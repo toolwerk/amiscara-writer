@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Amiscara Writer - Mockups (Entwurf)</title>
+<style>
+:root{--bg:#f4f1ea;--panel:#fbf9f4;--ink:#25221d;--mute:#7a7266;--line:#ddd6c8;--acc:#7a3b2e;--acc2:#2f5d62;--ok:#4d7a45;--warn:#b57a1c;--bad:#a63a2e}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,"Helvetica Neue",sans-serif;color:var(--ink);background:#d9d4c8}
+.top{display:flex;gap:6px;padding:10px 14px;background:#2b2722;color:#eee;align-items:center;position:sticky;top:0;z-index:5}
+.top b{margin-right:14px}
+.top button{background:#3d372f;color:#ddd;border:0;padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit}
+.top button.on{background:var(--acc);color:#fff}
+.note{margin:12px auto 0;max-width:1240px;color:var(--mute);font-size:12px;padding:0 8px}
+.win{max-width:1240px;margin:8px auto 30px;background:var(--bg);border-radius:10px;box-shadow:0 8px 30px #0004;overflow:hidden;display:none;min-height:640px}
+.win.on{display:block}
+.bar{height:38px;background:#e8e3d7;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 12px;gap:8px}
+.dot{width:12px;height:12px;border-radius:50%;background:#e0584f}.dot:nth-child(2){background:#e8b33a}.dot:nth-child(3){background:#58b957}
+.bar .t{margin-left:14px;font-weight:600}
+.bar .r{margin-left:auto;color:var(--mute);font-size:12px}
+.cols{display:grid;min-height:600px}
+.pane{padding:12px 14px;border-right:1px solid var(--line);background:var(--panel)}
+.pane:last-child{border-right:0}
+h3{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute)}
+h2{margin:0 0 10px;font-size:18px}
+.tree div{padding:3px 6px;border-radius:5px;white-space:nowrap}
+.tree .l1{font-weight:600;margin-top:8px}.tree .l2{padding-left:16px}.tree .l3{padding-left:30px;color:var(--mute)}
+.tree .sel{background:#e9d9d3;color:var(--acc)}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#e7e1d3;color:#5d564b}
+.pill.ok{background:#dbe9d7;color:var(--ok)}.pill.warn{background:#f3e3c3;color:var(--warn)}.pill.bad{background:#f1d4cf;color:var(--bad)}.pill.blue{background:#d4e4e6;color:var(--acc2)}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:10px}
+.grid{display:grid;gap:12px}
+.edit{font:16px/1.7 Georgia,"Times New Roman",serif;max-width:620px;margin:0 auto;padding:18px 10px}
+.edit h1{font:600 20px Georgia,serif;margin:0 0 4px}
+.edit .meta{font:12px -apple-system,sans-serif;color:var(--mute);margin-bottom:16px}
+.m{border-bottom:2px dotted var(--acc2);cursor:pointer}
+.m.hot{background:#d4e4e6}
+.new{border-bottom:2px dotted var(--warn);background:#f8ecd2}
+.fund{background:#f1d4cf;border-bottom:2px solid var(--bad)}
+.fn{font:12px sans-serif;color:var(--mute);border-top:1px solid var(--line);margin-top:16px;padding-top:6px}
+.pop{background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px #0003;padding:10px;font:13px sans-serif;width:280px;margin:-8px 0 0 160px;position:relative}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);border-bottom:1px solid var(--line);padding:5px 6px}
+td{padding:6px;border-bottom:1px solid #eee8da;vertical-align:top}
+tr.sel td{background:#f1e6e1}
+.field{margin-bottom:9px}.field label{display:block;font-size:11px;color:var(--mute);margin-bottom:2px}
+.field div{background:#fff;border:1px solid var(--line);border-radius:6px;padding:5px 8px;min-height:28px}
+.btn{display:inline-block;padding:4px 10px;border-radius:6px;border:1px solid var(--line);background:#fff;font-size:12px;margin-right:4px}
+.btn.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+.axis{position:relative;height:30px;border-bottom:2px solid #bbb2a1;margin:0 0 6px 150px}
+.axis span{position:absolute;top:6px;font-size:11px;color:var(--mute);transform:translateX(-50%)}
+.lane{display:flex;align-items:center;height:42px;border-bottom:1px solid #eee8da}
+.lane .n{width:150px;font-weight:600;font-size:13px}
+.lane .tr{position:relative;flex:1;height:100%}
+.ev{position:absolute;top:9px;height:24px;border-radius:12px;padding:0 10px;line-height:24px;font-size:11px;color:#fff;white-space:nowrap}
+.bk{position:absolute;top:0;bottom:0;border-left:2px dashed #bbb2a1;font-size:10px;color:var(--mute);padding-left:4px}
+.stat{display:flex;gap:10px;margin-bottom:12px}.stat .card{flex:1;margin:0;text-align:center}.stat b{font-size:22px;display:block}
+.bar2{height:8px;background:#e7e1d3;border-radius:4px;overflow:hidden;margin-top:6px}.bar2 i{display:block;height:100%;background:var(--acc2)}
+.sc{display:flex;gap:10px;margin:8px 0;align-items:flex-start}
+.sc .b{width:96px;color:var(--mute);font-size:12px;padding-top:2px}
+.sc .c{flex:1}
+</style>
+</head>
+<body>
+<div class="top">
+  <b>Amiscara Writer</b>
+  <button class="on" data-t="s1">1 Reihenübersicht</button>
+  <button data-t="s2">2 Schreiben</button>
+  <button data-t="s3">3 Almanach</button>
+  <button data-t="s4">4 Zeitstrahl</button>
+  <button data-t="s5">5 Prüfen</button>
+</div>
+<div class="note">Entwurf zur Diskussion, nicht Gestaltung. Inhalte stammen aus dem Heiligen Formularischen Reich. Texte und Zahlen sind Platzhalter.</div>
+
+<!-- 1 Reihenübersicht -->
+<div class="win on" id="s1">
+ <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">Das Heilige Formularische Reich</span><span class="r">Reihe · 9 Bände</span></div>
+ <div class="cols" style="grid-template-columns:1fr 320px">
+  <div class="pane" style="background:var(--bg)">
+   <h2>Bände</h2>
+   <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+    <div class="card"><b>1 Eine Steuerprüfung in der Drachenhöhle</b><div style="color:var(--mute);font-size:12px">Erzählt 2026</div><div class="bar2"><i style="width:100%"></i></div><div style="margin-top:6px"><span class="pill ok">abgeschlossen</span> 41.300 Wörter</div></div>
+    <div class="card"><b>2 Der Ring und das Fundbüro</b><div style="color:var(--mute);font-size:12px">Erzählt April 2027</div><div class="bar2"><i style="width:100%"></i></div><div style="margin-top:6px"><span class="pill ok">abgeschlossen</span> 55.143 Wörter</div></div>
+    <div class="card"><b>3 Der Imbiss zu Antragsburg</b><div style="color:var(--mute);font-size:12px">Erzählt 2027/28</div><div class="bar2"><i style="width:80%"></i></div><div style="margin-top:6px"><span class="pill blue">Überarbeitung</span> 12 Kapitel</div></div>
+    <div class="card"><b>4 Die große Vereinfachung</b><div style="color:var(--mute);font-size:12px">Erzählt 2029</div><div class="bar2"><i style="width:55%"></i></div><div style="margin-top:6px"><span class="pill warn">Rohfassung</span> 9 Kapitel</div></div>
+    <div class="card"><b>5 Formular A38</b><div style="color:var(--mute);font-size:12px">Erzählt 2029/30</div><div class="bar2"><i style="width:30%"></i></div><div style="margin-top:6px"><span class="pill warn">Rohfassung</span> 12 Kapitel</div></div>
+    <div class="card" style="border-style:dashed;color:var(--mute);text-align:center;padding-top:28px">+ Neuer Band</div>
+   </div>
+   <h3 style="margin-top:18px">Zuletzt bearbeitet</h3>
+   <table><tr><td>Band 4 · Kapitel 8 "Die Anhörung"</td><td>heute 09:12</td><td>1.840 Wörter</td></tr><tr><td>Band 3 · Kapitel 5 · Lektorat</td><td>gestern</td><td>2.210 Wörter</td></tr><tr><td>Almanach · Bernadette von Aktenberg</td><td>gestern</td><td>Verlauf ergänzt</td></tr></table>
+  </div>
+  <div class="pane">
+   <h3>Heute</h3>
+   <div class="card"><b>Tagesziel</b><div class="bar2"><i style="width:62%"></i></div><div style="font-size:12px;color:var(--mute);margin-top:4px">1.240 von 2.000 Wörtern</div></div>
+   <h3>Offene Funde</h3>
+   <div class="card"><span class="pill bad">3 Widersprüche</span> <span class="pill warn">7 Hinweise</span><div style="font-size:12px;margin-top:6px;color:var(--mute)">Bernadette: Geburtsjahr 1991 gegen 1994</div></div>
+   <h3>Offene Fäden</h3>
+   <div class="card" style="font-size:13px">Lichtschutt-Wiedereintragung<br><span class="pill blue">Band 1 gelegt</span> <span class="pill">keine Auflösung</span></div>
+   <h3>Almanach</h3>
+   <div class="card" style="font-size:13px">214 Figuren · 96 Orte · 412 Begriffe · 38 Ereignisse</div>
+  </div>
+ </div>
+</div>
+
+<!-- 2 Schreiben -->
+<div class="win" id="s2">
+ <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">Band 4 · Kapitel 8 · Die Anhörung</span><span class="r">1.840 Wörter · Ziel 2.000 · ✔ gespeichert</span></div>
+ <div class="cols" style="grid-template-columns:230px 1fr 290px">
+  <div class="pane tree">
+   <h3>Gliederung</h3>
+   <div class="l1">▾ Band 4 Die große Vereinfachung</div>
+   <div class="l2">06 Der Erlass</div><div class="l2">07 Ein Brief aus Aktenberg</div>
+   <div class="l2 sel">08 Die Anhörung</div>
+   <div class="l3">8.1 Der Saal</div><div class="l3">8.2 Die Zeugin</div><div class="l3" style="color:var(--acc)">8.3 Das Protokoll</div>
+   <div class="l2">09 Zwischenstück</div>
+   <div class="l1">▸ Band 3 Der Imbiss</div><div class="l1">▸ Band 5 Formular A38</div>
+   <h3 style="margin-top:18px">Werkstatt</h3><div class="l2">Notizen Kapitel 8</div>
+  </div>
+  <div class="pane" style="background:#fffdf8">
+   <div class="edit">
+    <h1>8.2 Die Zeugin</h1>
+    <div class="meta">POV <span class="m">Bernadette von Aktenberg</span> · Ort Anhörungssaal · Aktenberg · 14. Hornung 1744 n.A.</div>
+    <p>Der Saal roch nach Siegelwachs und alten Entscheidungen. <span class="m hot">Bernadette</span> legte den Aktenkoffer auf den Tisch, dessen Schloss sie seit Jahren nicht mehr geöffnet hatte, und wartete, bis <span class="m">Goldgrip</span> sich gesetzt hatte.</p>
+    <div class="pop"><b>Bernadette von Aktenberg</b> <span class="pill blue">Figur</span><br>
+     <span style="color:var(--mute)">Stand am 14. Hornung 1744 n.A.</span><br>
+     Alter 38 · Reichsfinanzprüferin<br>
+     Wissen: kennt die Aktenlöschung (seit Band 1)<br>
+     <span class="pill">Öffnen</span> <span class="pill">Verlauf</span></div>
+    <p>"Sie waren dabei?", fragte der Vorsitzende. Die Zeugin nickte. Hinter ihr schlug die Tür des <span class="new">Reichsarchivs der Verstorbenen</span> zu, was niemand außer dem Erzähler bemerkte.[^1]</p>
+    <p>Bernadette war <span class="fund">einunddreißig</span> Jahre alt und hatte noch nie gelogen, jedenfalls nicht schriftlich.</p>
+    <div class="fn">[^1] Die Tür schlug zu, weil sie es seit 1502 n.A. tat. Ein Antrag auf Abdichtung ruhte im Amt für Türen.</div>
+   </div>
+  </div>
+  <div class="pane">
+   <h3>Karteikarte</h3>
+   <div class="card"><b>Bernadette von Aktenberg</b><br><span style="color:var(--mute);font-size:12px">Figur · Aktenberg · geb. 7. Mai 1991</span>
+    <div style="margin-top:8px;font-size:13px">Reichsfinanzprüferin, Klasse-A-Lizenz. Tochter von Konrad von Aktenberg.</div>
+    <div style="margin-top:8px"><span class="pill">spricht in vollen Sätzen</span> <span class="pill">drei schwarze Stifte</span></div></div>
+   <h3>In dieser Szene</h3>
+   <div class="card" style="font-size:13px">Bernadette · Goldgrip Münzenzähler · Vorsitzender<br><span class="pill warn">1 neuer Name</span> <span class="pill bad">1 Fund</span></div>
+   <div class="card" style="font-size:13px;border-color:var(--warn)"><b>Neuer Name erkannt</b><br>"Reichsarchiv der Verstorbenen"<br><span class="btn p" style="margin-top:6px">Als Ort anlegen</span><span class="btn">Ignorieren</span></div>
+   <div class="card" style="font-size:13px;border-color:var(--bad)"><b>Alter widerspricht</b><br>Almanach: 38 am 14. Hornung 1744 n.A.<br>Text: "einunddreißig"<br><span class="btn p" style="margin-top:6px">Text anpassen</span><span class="btn">Gewollt</span></div>
+  </div>
+ </div>
+</div>
+
+<!-- 3 Almanach -->
+<div class="win" id="s3">
+ <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">Almanach · Figuren</span><span class="r">Suche: Aktenberg</span></div>
+ <div class="cols" style="grid-template-columns:150px 300px 1fr">
+  <div class="pane tree"><h3>Typ</h3><div class="sel">Figuren 214</div><div>Orte 96</div><div>Gegenstände 71</div><div>Gruppen 48</div><div>Ereignisse 38</div><div>Regeln 22</div><div>Lexikon 412</div><div>Stränge 9</div></div>
+  <div class="pane"><table><tr><th>Name</th><th>Bände</th></tr>
+   <tr class="sel"><td><b>Bernadette von Aktenberg</b><br><span class="pill blue">Hauptfigur</span></td><td>1 4 5 6</td></tr>
+   <tr><td>Konrad von Aktenberg</td><td>1 4</td></tr><tr><td>Adalbert von Aktenberg</td><td>1</td></tr>
+   <tr><td>Goldgrip Münzenzähler</td><td>1 3 4</td></tr><tr><td>Finn Formlos</td><td>2 3 5</td></tr>
+   <tr><td>Brunhilde Stempelfroh</td><td>2 4</td></tr><tr><td>Simplicius</td><td>1 4 5</td></tr></table></div>
+  <div class="pane" style="background:#fffdf8">
+   <h2>Bernadette von Aktenberg</h2>
+   <div class="grid" style="grid-template-columns:1fr 1fr 1fr">
+    <div class="field"><label>Name</label><div>Bernadette von Aktenberg</div></div>
+    <div class="field"><label>Aliase</label><div>Bernadette, BvA, die Prüferin</div></div>
+    <div class="field"><label>Rolle</label><div>Hauptfigur (POV Band 1)</div></div>
+    <div class="field"><label>Geburt (Pflicht)</label><div>7. Mai 1991 n.A.-Kalender</div></div>
+    <div class="field"><label>Herkunft (Ort)</label><div>[[Aktenberg]]</div></div>
+    <div class="field"><label>Stimme</label><div>Voice-Sheet öffnen</div></div>
+   </div>
+   <div class="field"><label>Beschreibung</label><div style="min-height:48px">Wuchs in der Welt auf, in der Goldgrip dient, nur eine Etage höher. Hält das System für gerecht, weil es bei ihr funktioniert hat.</div></div>
+   <h3>Verlauf</h3>
+   <table><tr><th>Ab</th><th>Aussage</th><th>Wert</th><th>Quelle</th></tr>
+    <tr><td>2018</td><td>Beruf</td><td>Klasse-A-Lizenz erworben</td><td>Band 1 K8</td></tr>
+    <tr><td>2026-06</td><td>Beruf</td><td>Außendienst-Probedienst</td><td>Band 1 K1</td></tr>
+    <tr class="sel"><td>2026-11</td><td>Wissen</td><td>kennt die Aktenlöschung</td><td>Band 1 K9</td></tr>
+    <tr><td>2029</td><td>Haltung</td><td>Widerstand gegen die Vereinfachung</td><td>Band 4 K1</td></tr>
+    <tr><td><span class="btn">+ Zeile</span></td><td></td><td></td><td></td></tr></table>
+   <h3 style="margin-top:12px">Beziehungen</h3>
+   <span class="pill blue">Tochter von Konrad</span> <span class="pill blue">Kollegin von Goldgrip</span> <span class="pill blue">Gegnerin von Simplicius</span>
+   <h3 style="margin-top:12px">Auftritte</h3>
+   <span style="font-size:13px">Band 1: 11 Kapitel · Band 4: 9 Kapitel · zuletzt Band 4 K8 · erste Erwähnung Prolog Band 1</span>
+  </div>
+ </div>
+</div>
+
+<!-- 4 Zeitstrahl -->
+<div class="win" id="s4">
+ <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">Zeitstrahl · Erzählte Zeit</span><span class="r">Ansicht: <b>Erzählte Zeit</b> | Erscheinungsreihenfolge</span></div>
+ <div class="pane" style="background:var(--bg)">
+  <div class="axis"><span style="left:5%">2026</span><span style="left:25%">2027</span><span style="left:45%">2028</span><span style="left:65%">2029</span><span style="left:85%">2030</span></div>
+  <div class="lane"><div class="n">Bernadette</div><div class="tr">
+   <div class="bk" style="left:3%">Band 1</div><div class="bk" style="left:60%">Band 4</div>
+   <div class="ev" style="left:4%;width:14%;background:var(--acc)">Prüfung Drachenhöhle</div>
+   <div class="ev" style="left:62%;width:20%;background:var(--acc)">Widerstand</div></div></div>
+  <div class="lane"><div class="n">Finn Formlos</div><div class="tr">
+   <div class="bk" style="left:24%">Band 2</div>
+   <div class="ev" style="left:25%;width:13%;background:var(--acc2)">Der Ring</div>
+   <div class="ev" style="left:68%;width:16%;background:var(--acc2)">Formular A38</div></div></div>
+  <div class="lane"><div class="n">Brunhilde</div><div class="tr">
+   <div class="ev" style="left:25%;width:13%;background:#8a6a2f">Fundbüro</div>
+   <div class="ev" style="left:64%;width:12%;background:#8a6a2f">Anhörung</div></div></div>
+  <div class="lane"><div class="n">Strang: Lichtschutt</div><div class="tr">
+   <div class="ev" style="left:8%;width:12%;background:#5c5c8a">gelegt (Band 1)</div>
+   <div class="ev" style="left:38%;width:10%;background:#9a9a9a">ruht</div>
+   <div class="ev" style="left:72%;width:12%;background:var(--bad)">offen</div></div></div>
+  <div class="lane"><div class="n">Ereignisse Welt</div><div class="tr">
+   <div class="ev" style="left:16%;width:20%;background:#6a6a6a">Erstes Reformpaket</div>
+   <div class="ev" style="left:56%;width:18%;background:#6a6a6a">Erlass Vereinfachung</div></div></div>
+  <div class="card" style="margin-top:16px;width:420px"><b>Erlass Vereinfachung</b> <span class="pill">Ereignis</span><br><span style="font-size:13px">März 2029 · Aktenberg · beteiligt: Simplicius, Reichsrat<br>erzählt in Band 4 K6 · erwähnt in Band 5 K2</span><br><span class="btn" style="margin-top:6px">Zur Szene springen</span></div>
+ </div>
+</div>
+
+<!-- 5 Prüfen -->
+<div class="win" id="s5">
+ <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">Prüfen · Band 4</span><span class="r">Zuletzt geprüft: heute 09:30</span></div>
+ <div class="cols" style="grid-template-columns:220px 1fr 340px">
+  <div class="pane tree">
+   <h3>Läufe</h3>
+   <div class="sel">Alle Funde 26</div><div>Konsistenz 3</div><div>Zeit 1</div><div>Stil 7</div><div>Duden 11</div><div>Leseranmerkungen 4</div><div>KI-Hinweise 0</div>
+   <h3 style="margin-top:16px">Neuer Lauf</h3>
+   <div class="field"><label>Umfang</label><div>Band 4, alle Kapitel</div></div>
+   <div class="field"><label>Prüfungen</label><div>☑ lokal ☑ Duden ☐ KI</div></div>
+   <span class="btn p">Prüfen</span>
+   <div style="font-size:11px;color:var(--mute);margin-top:8px">Duden: 9.800 Zeichen werden gesendet, Schlüssel im Schlüsselbund.</div>
+  </div>
+  <div class="pane"><table><tr><th></th><th>Fund</th><th>Fundstelle</th><th>Art</th></tr>
+   <tr class="sel"><td>●</td><td>Alter widerspricht dem Almanach</td><td>K8 8.2</td><td><span class="pill bad">Konsistenz</span></td></tr>
+   <tr><td>●</td><td>Figur taucht vor Geburt auf (Cameo)</td><td>K2</td><td><span class="pill bad">Konsistenz</span></td></tr>
+   <tr><td>●</td><td>"zehn Monate später" gegen Datum</td><td>K5</td><td><span class="pill bad">Zeit</span></td></tr>
+   <tr><td>○</td><td>Wortwiederholung "Akte" (6 in 3 Sätzen)</td><td>K3</td><td><span class="pill warn">Stil</span></td></tr>
+   <tr><td>○</td><td>Gedankenstrich statt Bindestrich</td><td>K6</td><td><span class="pill warn">Regel</span></td></tr>
+   <tr><td>○</td><td>Komma fehlt vor "dass"</td><td>K8 8.1</td><td><span class="pill blue">Duden</span></td></tr>
+   <tr><td>○</td><td>"Aktennotitz" möglicher Tippfehler</td><td>K4</td><td><span class="pill blue">Duden</span></td></tr>
+   <tr><td>●</td><td>"Hier verliere ich den Faden" (3 von 4 Lesern)</td><td>K5 5.2</td><td><span class="pill ok">Leseranmerkung</span></td></tr>
+   <tr><td>○</td><td>"Warum weiß sie das schon?" (Ralf, verschoben)</td><td>K8 8.1</td><td><span class="pill ok">Leseranmerkung</span></td></tr></table></div>
+  <div class="pane" style="background:#fffdf8">
+   <h3>Fund im Text</h3>
+   <div class="card"><b>Alter widerspricht dem Almanach</b><br><span style="font-size:13px">Text (K8 8.2): "<span class="fund">einunddreißig</span> Jahre alt"<br>Almanach: geb. 7. Mai 1991, am 14. Hornung 1744 n.A. 38 Jahre.<br>Mögliche Ursache: Buchprogramm nennt noch Geburt 1994.</span>
+    <div style="margin-top:8px"><span class="btn p">Text anpassen</span><span class="btn">Almanach prüfen</span><span class="btn">Gewollt</span><span class="btn">Verwerfen</span></div></div>
+   <div class="card" style="font-size:13px"><b>Duden-Vorschlag</b><br>"dass" statt "das"<br><span class="btn p" style="margin-top:6px">Annehmen</span><span class="btn">Wort zur Ausnahmeliste</span></div>
+  </div>
+ </div>
+</div>
+
+<script>
+document.querySelectorAll('.top button').forEach(function(b){b.onclick=function(){
+ document.querySelectorAll('.top button').forEach(function(x){x.classList.remove('on')});b.classList.add('on');
+ document.querySelectorAll('.win').forEach(function(w){w.classList.remove('on')});
+ document.getElementById(b.dataset.t).classList.add('on');}});
+if(location.hash){var h=document.querySelector('.top button[data-t="'+location.hash.slice(1)+'"]');if(h)h.click();}
+</script>
+</body>
+</html>

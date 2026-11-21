@@ -1,0 +1,4 @@
+.DS_Store
+CLAUDE.local.md
+*.local
+.env

@@ -14,3 +14,14 @@ Ideenphase, kein Code. Das Repo `toolwerk/amiscara-writer` ist privat und steht 
 - Dateien der Autoren bleiben reines Markdown, Indizes sind abgeleitet.
 - Texte ohne Gedankenstriche (—), stattdessen Bindestrich.
 - Commit-Messages auf Englisch.
+
+## Issues
+
+Ein Issue pro Aufgabe, kein Sammel-Issue. Aufgaben und Meilensteine stehen in `docs/umsetzungsplan.md`.
+
+- Labels: `scripts/labels.sh` (Art: `feature`, `bug`, `docs`, `chore`, `spike`; Bereich: `core`, `editor`, `apple`, `desktop`, `ai`, `mcp`, `release`, `almanach`, `zeit`, `pruefen`, `annotate`, `ausgabe`).
+- Meilensteine wie im Plan: `M0 Spikes`, `M1 Fundament`, `M2 Schreiben`, `M3 Almanach`, `M4 Zeit`, `M5 Alltagsreife`, `V1.1 Prüfen`, `V1.2 Duden`, `V1.3 Annotate`, `V1.4 KI und Agenten`, `V1.5 Ausgabe`, `V1.6 Planung`, `V2 Desktop`. Label `desktop` nur in V2.
+- Jedes Issue: kurzer Titel im Imperativ, Body mit Bezug auf Konzept und Plan, Akzeptanzkriterien als Checkliste, Abhängigkeiten als "Hängt ab von #n".
+- Offene Fragen als Issues mit Label `docs` und dem Wort "Entscheidung" im Titel.
+- Neue Issues dem Maintainer zuweisen (`--assignee staude`).
+- Keine Aufwands- oder Zeitschätzungen in Plänen und Issues.

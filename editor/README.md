@@ -6,12 +6,12 @@ Die Markdown-Zeichen bleiben sichtbar. Die Schrift hat Serifen, der Text steht i
 
 ## Schreiben
 
-Die Fläche zeigt Fließtext buchnah, ohne die Datei zu ändern; alles Folgende sind Klassen an den Zeilen (`src/absatz.ts`):
+Absatzsatz und Zitate sind nur Klassen an den Zeilen (`src/absatz.ts`) und ändern den Text nicht. Kursiv, Fett und Typografie schreiben dagegen Markdown-Zeichen bzw. Anführungszeichen und Striche in den Text, der Text bleibt dabei reines Markdown.
 
 - **Absatzsatz:** Ab dem zweiten von aufeinanderfolgenden Absätzen ist die erste Zeile eingezogen, die Leerzeile dazwischen wird schmal gezeichnet. Nach Überschrift, Zitat, Trenner, Liste und Front Matter gibt es keinen Einzug. Flattersatz ohne Silbentrennung, damit beim Tippen nichts springt.
 - **Zitate:** Blockzitate stehen links und rechts eingerückt und etwas kleiner, das `>` bleibt sichtbar.
-- **Kursiv und Fett** (`src/auszeichnung.ts`): ⌘I schaltet `*` um die Auswahl um, ⌘B `**`. Ohne Auswahl fügen sie das Paar ein und setzen den Cursor dazwischen. `*` oder `_` bei markiertem Text umschließen die Auswahl.
-- **Typografie beim Tippen** (`src/typografie.ts`): Nach den Regeln der Reihe (Nachricht `settings`) werden gerade getippte `"`, `'` und Striche umgewandelt: `"` je nach Stil in „“, »« oder «», `'` in das einfache Zeichen des Stils oder den Apostroph ’, ` - ` und `--` nach Text in den Halbgeviert- oder Geviertstrich. Die Rücktaste direkt danach stellt das Getippte wieder her. Vorhandener und eingefügter Text, Text von der Hülle (`load`, `replace`), Code, Front Matter, Links, HTML, Listenzeichen und Trenner bleiben unverändert. Ohne `settings` wird nichts umgewandelt.
+- **Kursiv und Fett** (`src/auszeichnung.ts`): ⌘I schaltet `*` um die Auswahl um, ⌘B `**`; Leerraum am Rand der Auswahl bleibt außerhalb. Ohne Auswahl fügen sie das Paar ein und setzen den Cursor dazwischen. `*` oder `_` bei markiertem Text umschließen die Auswahl.
+- **Typografie beim Tippen** (`src/typografie.ts`): Nach den Regeln der Reihe (Nachricht `settings`) werden gerade getippte `"`, `'` und Striche umgewandelt: `"` je nach Stil in „“, »« oder «», `'` in das einfache Zeichen des Stils oder den Apostroph ’, ` - ` und `--` nach Text in den Halbgeviert- oder Geviertstrich. Folgt auf ein gerade zum Schlusszeichen gewordenes einfaches Zeichen direkt ein Buchstabe, wird es zum Apostroph (`geht's` in einem Zitat). Die Rücktaste direkt nach einer Umwandlung stellt das Getippte wieder her. Vorhandener und eingefügter Text, Text von der Hülle (`load`, `replace`), Code, Front Matter, Links, Bilder, HTML, Kommentare, Adressen, Listenzeichen und Trenner bleiben unverändert, auch während sie noch getippt werden: Steht im Absatz vor dem Cursor ein Backtick, ein `<` vor einem Tag oder Kommentar, ein `](` oder `![`, das der Parser noch keinem geschlossenen Knoten zuordnet, wird nichts umgewandelt. Front Matter ohne Schlusszeile gilt bis zur ersten Leerzeile. Ohne `settings` wird nichts umgewandelt.
 
 ## Entwickeln
 
@@ -76,14 +76,14 @@ Fehlt ein Feld oder hat es den falschen Typ oder einen unbekannten Wert, ist `ty
 
 ## Ablauf
 
-1. **Bereit:** Die Hülle lädt die Seite, wartet auf `ready` und prüft `protocol`.
+1. **Bereit:** Die Hülle lädt die Seite, wartet auf `ready`, prüft `protocol` und schickt `settings` mit den Regeln der Reihe.
 2. **Laden:** Sie schickt `load`. Was an `changed` und `text` eintrifft, bevor dieser Aufruf von `receive` zurückgekehrt ist (in der Webansicht: bis zum Abschluss des Aufrufs), gehört noch zum alten Text.
 3. **Änderungen:** `changed` zeigt sofort, dass etwas ungespeichert ist; `text` liefert nach der Tipp-Pause den Stand.
 4. **Speichern:** Die Hülle schickt `getText` und speichert den Text der Antwort. Die Antwort ist gesendet, bevor `receive` zurückkehrt; maßgeblich ist also das letzte `text` bis dahin, nicht das erste nach dem Senden.
 5. **Dokument wechseln:** erst speichern wie in 4, dann `load`. `load` verwirft alles, was noch nicht abgeholt ist. Kommt zwischen Antwort und `load` noch ein `changed`, holt die Hülle den Text erneut; während des Wechsels sollte niemand tippen können.
 6. **Ersetzen:** Für Änderungen von außen holt die Hülle mit `getText` den Stand und schickt `replace` mit dessen `version`. Angewandt ist die Ersetzung, wenn das folgende `text` den geschickten Text enthält. Nach einem `load` schickt sie kein `replace` mehr, das zum alten Dokument gehört.
 
-Lädt die Webansicht die Seite neu (etwa nach einem Absturz ihres Prozesses), kommt wieder `ready`, und die Hülle schickt erneut `load` mit dem zuletzt bekannten Stand.
+Lädt die Webansicht die Seite neu (etwa nach einem Absturz ihres Prozesses), kommt wieder `ready`. Die Fläche hat dann ihre Einstellungen verloren: Die Hülle schickt erneut `settings` und danach `load` mit dem zuletzt bekannten Stand.
 
 ## Protokollversionen
 

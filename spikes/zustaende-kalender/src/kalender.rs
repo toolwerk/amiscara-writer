@@ -24,6 +24,8 @@ impl std::error::Error for Fehler {}
 pub const LETZTES_JAHR: i64 = 100_000;
 /// Größte Länge eines Monats oder Zusatztage-Blocks.
 const MAX_TAGE: u32 = 100_000;
+/// Größte Zahl an Monaten und an Zusatztage-Blöcken.
+const MAX_ABSCHNITTE: usize = 1_000;
 
 pub(crate) fn fehler<T>(grund: impl Into<String>) -> Result<T, Fehler> {
     Err(Fehler(grund.into()))
@@ -226,6 +228,23 @@ impl Kalender {
     fn aus_definition(def: Definition) -> Result<Kalender, Fehler> {
         if def.monate.is_empty() {
             return fehler("Kalender ohne Monate");
+        }
+        if def.monate.len() > MAX_ABSCHNITTE || def.zusatztage.len() > MAX_ABSCHNITTE {
+            return fehler(format!(
+                "höchstens {MAX_ABSCHNITTE} Monate und {MAX_ABSCHNITTE} Zusatztage-Blöcke"
+            ));
+        }
+        let namen = def
+            .monate
+            .iter()
+            .map(|m| &m.name)
+            .chain(def.zusatztage.iter().map(|z| &z.name))
+            .chain(def.woche.tage.iter().map(|w| &w.name))
+            .chain(def.woche.tage.iter().flat_map(|w| w.auch.iter()));
+        for name in namen {
+            if name.trim().is_empty() {
+                return fehler("leerer Name für Monat, Zusatztage oder Wochentag");
+            }
         }
         if def.zaehlung.erstes_jahr < 1 {
             return fehler("erstes_jahr muss mindestens 1 sein");
@@ -513,12 +532,26 @@ impl Kalender {
                     z.bis = self.jahr_als_zeitraum(jahr + 1)?.1;
                 }
                 Genauigkeit::Monat => {
-                    if z.von > 0 {
-                        let t = self.tag_aus_tageszahl(z.von - 1)?;
-                        z.von = self.abschnitt_als_zeitraum(t.jahr, t.abschnitt)?.0;
+                    // Eine Einheit ist ein Monat: Zusatztage dazwischen zählen mit,
+                    // der Rand ist der benachbarte Monat.
+                    let mut von = z.von;
+                    while von > 0 {
+                        let t = self.tag_aus_tageszahl(von - 1)?;
+                        von = self.abschnitt_als_zeitraum(t.jahr, t.abschnitt)?.0;
+                        if self.abschnitte[t.abschnitt].monat.is_some() {
+                            break;
+                        }
                     }
-                    let t = self.tag_aus_tageszahl(z.bis + 1)?;
-                    z.bis = self.abschnitt_als_zeitraum(t.jahr, t.abschnitt)?.1;
+                    z.von = von;
+                    let mut bis = z.bis;
+                    loop {
+                        let t = self.tag_aus_tageszahl(bis + 1)?;
+                        bis = self.abschnitt_als_zeitraum(t.jahr, t.abschnitt)?.1;
+                        if self.abschnitte[t.abschnitt].monat.is_some() {
+                            break;
+                        }
+                    }
+                    z.bis = bis;
                 }
                 Genauigkeit::Tag => {
                     z.von = (z.von - 1).max(0);

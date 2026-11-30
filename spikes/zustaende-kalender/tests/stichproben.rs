@@ -120,6 +120,40 @@ fn unlesbare_zeile_und_widerspruch_werden_gemeldet() {
     let text = "## Verlauf\n\n- ab 2026-05-07 | Beruf | X\n- ab 7. Mai 2026 | Beruf | Y\n";
     let f = Figur::lesen(text, "test.md", "test", &welt.aufl());
     assert_eq!(f.widersprueche.len(), 1);
+
+    // Bandbezug und Datum mit demselben Zeitraum ebenso.
+    let text = "## Verlauf\n\n- ab Band 2 | Beruf | X\n- ab April 2027 | Beruf | Y\n";
+    let f = Figur::lesen(text, "test.md", "test", &welt.aufl());
+    assert_eq!(f.widersprueche.len(), 1);
+}
+
+#[test]
+fn altersangabe_vor_geburt_ist_widerspruch() {
+    let w = Welt::greg();
+    let text = "## Verlauf\n\n- ab 1974 | geboren | x\n- ab 1973 | Alter | 2\n";
+    let f = Figur::lesen(text, "test.md", "test", &w.aufl());
+    let d = w.aufl().datum("2000").unwrap();
+    let e = verlauf::alter(&f, &d, &w.kalender).unwrap();
+    assert!(e.widerspruch);
+    assert!(!e.angaben[0].passt);
+    assert_eq!(e.alter, Some((25, 26)));
+}
+
+#[test]
+fn um_monat_ueberspringt_zusatztage() {
+    let k = Welt::reich().kalender;
+    let z = k.datum("um 2026-12").unwrap();
+    assert_eq!(k.beschreibe(&z), "1. November 2026 bis 30. Januar 2027");
+    let z = k.datum("um 2027-01").unwrap();
+    assert_eq!(k.beschreibe(&z), "1. Dezember 2026 bis 30. Februar 2027");
+}
+
+#[test]
+fn leere_namen_im_kalender_sind_fehler() {
+    let text = std::fs::read_to_string(daten("kalender-gregorianisch.md")).unwrap();
+    let kaputt = text.replace("{ name: Sonntag }", "{ name: Sonntag, auch: [\"\"] }");
+    assert_ne!(text, kaputt);
+    assert!(Kalender::aus_text(&kaputt).is_err());
 }
 
 #[test]

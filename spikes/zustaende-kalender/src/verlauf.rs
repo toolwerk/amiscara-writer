@@ -367,12 +367,14 @@ impl Figur {
         }
         let mut widersprueche = Vec::new();
         for (i, e) in eintraege.iter().enumerate() {
-            // Gleiches ab heißt: gleicher aufgelöster Zeitraum und gleicher Anker,
-            // egal in welcher Schreibweise.
-            if let Some(frueher) = eintraege[..i]
-                .iter()
-                .find(|f| f.aussage.to_lowercase() == e.aussage.to_lowercase() && f.ab == e.ab)
-            {
+            // Gleiches ab heißt: gleicher aufgelöster Zeitraum, egal in welcher
+            // Schreibweise, auch "Band 2" gegen "April 2027".
+            let gleich = |a: &Zeitraum, b: &Zeitraum| {
+                (a.von, a.bis, a.genauigkeit, a.um) == (b.von, b.bis, b.genauigkeit, b.um)
+            };
+            if let Some(frueher) = eintraege[..i].iter().find(|f| {
+                f.aussage.to_lowercase() == e.aussage.to_lowercase() && gleich(&f.ab, &e.ab)
+            }) {
                 widersprueche.push(Meldung {
                     datei: datei.to_string(),
                     zeile: e.zeile,
@@ -633,9 +635,14 @@ pub fn alter(figur: &Figur, d: &Zeitraum, kalender: &Kalender) -> Result<AlterEr
     let mut widerspruch = false;
     if let Some(g) = &geburt {
         for a in &mut angaben {
-            let s = kalender.alter_spanne(g, &a.bezug)?;
-            a.passt = s.0 <= a.wert && a.wert <= s.1;
-            a.berechnet = Some(s);
+            // Liegt der Bezug vor der Geburt, ist die Angabe ein Widerspruch, kein Fehler.
+            match kalender.alter_spanne(g, &a.bezug) {
+                Ok(s) => {
+                    a.passt = s.0 <= a.wert && a.wert <= s.1;
+                    a.berechnet = Some(s);
+                }
+                Err(_) => a.passt = false,
+            }
             widerspruch |= !a.passt;
         }
     } else if !angaben.is_empty() {

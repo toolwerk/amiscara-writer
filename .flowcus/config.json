@@ -1,0 +1,21 @@
+{
+  "format": 2,
+  "projekt": {
+    "owner": "toolwerk",
+    "nummer": 14
+  },
+  "review": {
+    "regeln": [
+      {
+        "muster": [
+          "scripts/**"
+        ],
+        "linsen": [
+          "security",
+          "wartbarkeit",
+          "tests"
+        ]
+      }
+    ]
+  }
+}

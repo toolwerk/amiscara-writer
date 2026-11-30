@@ -61,7 +61,11 @@ if command -v rustup >/dev/null 2>&1; then
     rustup component add rustfmt clippy ||
         fehler "rustfmt und Clippy ließen sich nicht installieren: rustup component add rustfmt clippy"
 else
-    echo "Warnung: rustup fehlt. rustfmt und Clippy selbst installieren, scripts/check.sh braucht beide (rustup: https://rustup.rs)." >&2
+    echo "Warnung: rustup fehlt, rustfmt und Clippy werden nur geprüft, nicht installiert." >&2
+    cargo fmt --version >/dev/null 2>&1 ||
+        echo "Warnung: cargo fmt fehlt, scripts/check.sh braucht es. rustfmt installieren, am einfachsten mit rustup: https://rustup.rs" >&2
+    cargo clippy --version >/dev/null 2>&1 ||
+        echo "Warnung: cargo clippy fehlt, scripts/check.sh braucht es. Clippy installieren, am einfachsten mit rustup: https://rustup.rs" >&2
 fi
 
 if [ "$git_identitaet" -eq 1 ]; then

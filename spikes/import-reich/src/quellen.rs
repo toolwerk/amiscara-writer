@@ -255,8 +255,6 @@ pub struct Figurendatei {
     pub sammelabschnitte: Vec<(usize, String)>,
     /// Text ohne Eintrag, zum Beispiel Vorbemerkungen.
     pub textbloecke: Vec<Zeile>,
-    /// Anzahl der Zeilen mit `### ` in der Quelle (Prüfsumme).
-    pub ueberschriften: usize,
     pub offen: Vec<usize>,
 }
 
@@ -308,7 +306,6 @@ pub fn lies_figuren(text: &str) -> Figurendatei {
                 continue;
             }
             if ebene == 3 {
-                datei.ueberschriften += 1;
                 im_sammler = titel.starts_with("Nebenfiguren");
                 if im_sammler {
                     datei.sammelabschnitte.push((z.nr, titel.to_string()));
@@ -569,11 +566,6 @@ pub struct Lexikon {
     pub nicht_uebernommen: Vec<Uebersprungen>,
     pub textbloecke: Vec<Zeile>,
     pub unbekannte_kategorien: Vec<String>,
-    /// Anzahl der Zeilen mit `### ` oder `#### ` in der Quelle (Prüfsumme).
-    pub ueberschriften: usize,
-    /// Überschriften ohne eigene Einheit: Sammler, Gruppen und
-    /// Unterüberschriften innerhalb eines Eintrags.
-    pub gliederung: usize,
     pub offen: Vec<usize>,
 }
 
@@ -609,9 +601,6 @@ pub fn lies_lexikon(text: &str) -> Lexikon {
                 sammler = false;
                 continue;
             }
-            if ebene <= 4 {
-                lex.ueberschriften += 1;
-            }
             match art {
                 Some(Behandlung::Eintraege {
                     typ,
@@ -620,7 +609,6 @@ pub fn lies_lexikon(text: &str) -> Lexikon {
                 }) if ebene == 3 => {
                     sammler = titel.starts_with("Nachtr\u{e4}ge");
                     if sammler {
-                        lex.gliederung += 1;
                         ziel = Ziel::Nirgends;
                     } else {
                         lex.eintraege.push(LexikonRoh {
@@ -637,7 +625,6 @@ pub fn lies_lexikon(text: &str) -> Lexikon {
                     continue;
                 }
                 Some(Behandlung::Abgleich) if ebene == 3 => {
-                    lex.gliederung += 1;
                     ziel = Ziel::Nirgends;
                     continue;
                 }
@@ -662,11 +649,7 @@ pub fn lies_lexikon(text: &str) -> Lexikon {
                     continue;
                 }
                 // Tiefere Überschriften gehören zum laufenden Eintrag.
-                Some(_) => {
-                    if ebene <= 4 {
-                        lex.gliederung += 1;
-                    }
-                }
+                Some(_) => {}
             }
         }
         // Fette Absätze in einem Sammler sind eigene Einträge.
@@ -818,7 +801,6 @@ mod tests {
         assert_eq!(namen, ["Mia Probe - Gast", "Ada", "Bo", "Cy", "die Eule"]);
         assert_eq!(datei.figuren[1].rumpf[0].text, "**Ada** (Katze)");
         assert!(datei.figuren[1].entwurf && !datei.figuren[0].entwurf);
-        assert_eq!(datei.ueberschriften, 2);
         assert_eq!(datei.sammelabschnitte.len(), 2);
         assert_eq!(datei.textbloecke.len(), 1);
         assert!(datei.offen.is_empty());
@@ -903,7 +885,6 @@ mod tests {
         assert_eq!(lex.referenzen.len(), 2);
         assert_eq!(lex.nicht_uebernommen.len(), 1);
         assert_eq!(lex.textbloecke.len(), 1);
-        assert_eq!((lex.ueberschriften, lex.gliederung), (4, 2));
         assert!(lex.offen.is_empty());
         assert_eq!(lex.referenzen[1].rumpf[0].text, "Beschreibung.");
     }
@@ -912,7 +893,6 @@ mod tests {
     fn unterueberschrift_gehoert_zum_eintrag() {
         let lex = lies_lexikon("## 1. Magie\n\n### Eins\n\n#### Unterpunkt\nText.\n");
         assert_eq!(lex.eintraege.len(), 1);
-        assert_eq!((lex.ueberschriften, lex.gliederung), (2, 1));
         assert!(lex.offen.is_empty());
     }
 }

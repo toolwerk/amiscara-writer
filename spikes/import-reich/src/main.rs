@@ -5,6 +5,7 @@
 mod abgleich;
 mod eintrag;
 mod quellen;
+mod zaehlung;
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -193,6 +194,53 @@ struct Lauf {
     protokoll: Protokoll,
 }
 
+/// Stellt je Quelle die unabhängig gezählten Einträge dem gegenüber, was
+/// umgewandelt oder ausdrücklich ausgelassen wurde. Die Texte stehen in der
+/// Reihenfolge Figurendatei, CSV, Lexikon.
+fn quellenzahlen(
+    [figurentext, csvtext, lexikontext]: [&str; 3],
+    figurendatei: &quellen::Figurendatei,
+    csv: &quellen::Csvdatei,
+    lex: &quellen::Lexikon,
+    figuren: &[eintrag::Figur],
+    lexikon: &[Eintrag],
+) -> Vec<Quellenzahl> {
+    let herkunft = |datei: &'static str| {
+        figuren
+            .iter()
+            .flat_map(|f| &f.eintrag.quellen)
+            .filter(move |q| q.starts_with(datei))
+            .count()
+    };
+    let nicht_lex = lex.referenzen.len() + lex.nicht_uebernommen.len();
+    vec![
+        Quellenzahl {
+            name: FIGUREN.into(),
+            gesamt: zaehlung::figuren(figurentext),
+            umgewandelt: herkunft(FIGUREN),
+            nicht: 0,
+            textbloecke: figurendatei.textbloecke.len(),
+            offene_zeilen: figurendatei.offen.clone(),
+        },
+        Quellenzahl {
+            name: CSV.into(),
+            gesamt: zaehlung::csv(csvtext),
+            umgewandelt: herkunft(CSV),
+            nicht: csv.ohne_namen.len(),
+            textbloecke: 0,
+            offene_zeilen: Vec::new(),
+        },
+        Quellenzahl {
+            name: LEXIKON.into(),
+            gesamt: zaehlung::lexikon(lexikontext),
+            umgewandelt: lexikon.len(),
+            nicht: nicht_lex,
+            textbloecke: lex.textbloecke.len(),
+            offene_zeilen: lex.offen.clone(),
+        },
+    ]
+}
+
 /// Liest alle Dateien und wertet sie aus, ohne etwas zu schreiben.
 fn werte_aus(aufruf: &Aufruf) -> Result<Lauf, String> {
     let figurentext = lies(&aufruf.quelle.join(FIGUREN))?;
@@ -253,66 +301,14 @@ fn werte_aus(aufruf: &Aufruf) -> Result<Lauf, String> {
         prot.merke("Sammelabschnitt", format!("{FIGUREN}#L{zeile}: {titel}"));
     }
 
-    let aus_ueberschrift = figurendatei.figuren.iter().filter(|f| !f.entwurf).count();
-    let sammler_ueberschriften = figurendatei
-        .sammelabschnitte
-        .iter()
-        .filter(|(_, t)| t.starts_with("Nebenfiguren"))
-        .count();
-    // Fette Namen bringen ihre eigene Zeile als ersten Teil des Rumpfs mit.
-    let lex_aus_ueberschrift = lex
-        .eintraege
-        .iter()
-        .filter(|e| e.rumpf.first().is_none_or(|z| z.nr != e.zeile))
-        .count();
-    let verweis_ueberschriften = lex.referenzen.iter().filter(|r| r.ueberschrift).count();
-    let ausgelassene_ueberschriften = lex
-        .nicht_uebernommen
-        .iter()
-        .filter(|u| u.grund.starts_with('\u{dc}'))
-        .count();
-    let nicht_lex = lex.referenzen.len() + lex.nicht_uebernommen.len();
-    let quellen = vec![
-        Quellenzahl {
-            name: FIGUREN.into(),
-            gesamt: figurendatei.figuren.len(),
-            umgewandelt: figuren
-                .iter()
-                .filter(|f| f.eintrag.quellen[0].starts_with(FIGUREN))
-                .count(),
-            nicht: 0,
-            textbloecke: figurendatei.textbloecke.len(),
-            offene_zeilen: figurendatei.offen.clone(),
-            ueberschriften_ok: figurendatei.ueberschriften
-                == aus_ueberschrift + sammler_ueberschriften,
-        },
-        Quellenzahl {
-            name: CSV.into(),
-            gesamt: csv.zeilen.len() + csv.ohne_namen.len(),
-            umgewandelt: figuren
-                .iter()
-                .flat_map(|f| &f.eintrag.quellen)
-                .filter(|q| q.starts_with(CSV))
-                .count(),
-            nicht: csv.ohne_namen.len(),
-            textbloecke: 0,
-            offene_zeilen: Vec::new(),
-            ueberschriften_ok: true,
-        },
-        Quellenzahl {
-            name: LEXIKON.into(),
-            gesamt: lex.eintraege.len() + nicht_lex,
-            umgewandelt: lexikon.len(),
-            nicht: nicht_lex,
-            textbloecke: lex.textbloecke.len(),
-            offene_zeilen: lex.offen.clone(),
-            ueberschriften_ok: lex.ueberschriften
-                == lex_aus_ueberschrift
-                    + lex.gliederung
-                    + verweis_ueberschriften
-                    + ausgelassene_ueberschriften,
-        },
-    ];
+    let quellen = quellenzahlen(
+        [&figurentext, &csvtext, &lexikontext],
+        &figurendatei,
+        &csv,
+        &lex,
+        &figuren,
+        &lexikon,
+    );
     Ok(Lauf {
         quellen,
         figuren,
@@ -489,6 +485,62 @@ mod tests {
         aufruf.vergleich = vec![wurzel.join("quelle/../plan.md")];
         assert_eq!(laufe(&aufruf), Ok(true));
         let _ = fs::remove_dir_all(wurzel);
+    }
+
+    #[test]
+    fn pruefsumme_meldet_jeden_verlust_des_zerlegers() {
+        let figurentext = "## A\n\n### Mia Probe\n\nProsa.\n\n## B\n\n**Ada** \u{b7} **Bo**\n";
+        let csvtext = "Namen,Typ\nMia Probe,\"a\nb\"\nAda,x\n,ohne\n";
+        let lexikontext = "## 4. Orte und Geografie\n\n### Au\n\nNass.\n\n\
+                           ## 9. Figuren - Kurz\n- Mia\n\n## 12. Offene Punkte\n- offen\n";
+        // `verliere` greift in das Ergebnis des Zerlegers ein, bevor
+        // umgewandelt wird.
+        type Verlust =
+            fn(&mut quellen::Figurendatei, &mut quellen::Csvdatei, &mut quellen::Lexikon);
+        let pruefe = |verliere: Verlust| {
+            let mut figurendatei = quellen::lies_figuren(figurentext);
+            let mut csv = quellen::lies_csv(csvtext).expect("CSV");
+            let mut lex = quellen::lies_lexikon(lexikontext);
+            verliere(&mut figurendatei, &mut csv, &mut lex);
+            let mut prot = Protokoll::default();
+            let mut figuren: Vec<eintrag::Figur> = figurendatei
+                .figuren
+                .iter()
+                .map(|r| eintrag::figur_aus(r, FIGUREN))
+                .collect();
+            abgleich::csv_einarbeiten(&mut figuren, &csv, CSV, FIGUREN, &mut prot);
+            let lexikon = abgleich::lexikon_eintraege(&lex, LEXIKON, &mut prot);
+            quellenzahlen(
+                [figurentext, csvtext, lexikontext],
+                &figurendatei,
+                &csv,
+                &lex,
+                &figuren,
+                &lexikon,
+            )
+            .iter()
+            .map(Quellenzahl::ok)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(pruefe(|_, _, _| {}), [true, true, true]);
+        // Ein verlorener Sammelname.
+        let sammelname: Verlust = |f, _, _| f.figuren.retain(|r| r.titel != "Bo");
+        assert_eq!(pruefe(sammelname), [false, true, true]);
+        // Eine verlorene CSV-Zeile, mit und ohne Namen.
+        let zeile: Verlust = |_, c, _| {
+            c.zeilen.pop();
+        };
+        assert_eq!(pruefe(zeile), [true, false, true]);
+        let namenlos: Verlust = |_, c, _| c.ohne_namen.clear();
+        assert_eq!(pruefe(namenlos), [true, false, true]);
+        // Verlorene Lexikoneinheiten jeder Art.
+        for verlust in [
+            (|_, _, l| l.eintraege.clear()) as Verlust,
+            |_, _, l| l.referenzen.clear(),
+            |_, _, l| l.nicht_uebernommen.clear(),
+        ] {
+            assert_eq!(pruefe(verlust), [true, true, false]);
+        }
     }
 
     #[test]

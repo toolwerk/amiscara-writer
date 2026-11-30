@@ -921,8 +921,9 @@ pub fn wikilinks(
     }
 }
 
-/// Zahlen einer Quelle. `gesamt` muss `umgewandelt + nicht` ergeben, und
-/// keine Zeile darf ohne Zuordnung sein.
+/// Zahlen einer Quelle. `gesamt` ist unabhängig vom Zerleger aus den
+/// Rohzeilen gezählt und muss `umgewandelt + nicht` ergeben, und keine Zeile
+/// darf ohne Zuordnung sein.
 #[derive(Debug)]
 pub struct Quellenzahl {
     pub name: String,
@@ -931,15 +932,11 @@ pub struct Quellenzahl {
     pub nicht: usize,
     pub textbloecke: usize,
     pub offene_zeilen: Vec<usize>,
-    /// Stimmt die Zahl der Überschriften mit den gezählten Einheiten überein?
-    pub ueberschriften_ok: bool,
 }
 
 impl Quellenzahl {
     pub fn ok(&self) -> bool {
-        self.gesamt == self.umgewandelt + self.nicht
-            && self.offene_zeilen.is_empty()
-            && self.ueberschriften_ok
+        self.gesamt == self.umgewandelt + self.nicht && self.offene_zeilen.is_empty()
     }
 }
 

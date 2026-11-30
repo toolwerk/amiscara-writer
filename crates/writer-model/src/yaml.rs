@@ -15,6 +15,9 @@ use crate::diagnostic::Diagnostic;
 /// Deeper nesting is refused, so that a hostile file cannot exhaust the stack.
 const MAX_DEPTH: usize = 64;
 
+/// More messages from building the tree of one file are left out.
+const MAX_MESSAGES: usize = 100;
+
 /// Start of the message for YAML that cannot be read.
 pub(crate) const UNREADABLE: &str = "YAML ist nicht lesbar";
 
@@ -136,11 +139,27 @@ impl Builder<'_> {
         (mark.line() + self.offset, mark.col() + 1)
     }
 
+    fn push(&mut self, d: Diagnostic) {
+        match self.diagnostics.len() {
+            n if n < MAX_MESSAGES => self.diagnostics.push(d),
+            MAX_MESSAGES => self.diagnostics.push(Diagnostic::hint(
+                d.line,
+                None,
+                None,
+                "Weitere Meldungen zum Aufbau dieser Datei werden ausgelassen.",
+            )),
+            _ => {}
+        }
+    }
+
     fn next(&mut self) -> Result<(Event, Marker), Diagnostic> {
         let result = self.parser.next_token();
         result.map_err(|e| {
             let mut d = unreadable(&e, self.offset);
-            if let Some((line, path)) = &self.last_key
+            // Only this error points into the value of the key on its line; others (a
+            // tab, for example) may be reported at the end of the line before.
+            if e.info().contains("mapping values are not allowed")
+                && let Some((line, path)) = &self.last_key
                 && *line == d.line
             {
                 d.field = Some(path.clone());
@@ -181,7 +200,7 @@ impl Builder<'_> {
             }
             Event::MappingStart(_, _) => Value::Map(self.map(path, depth)?),
             Event::Alias(_) => {
-                self.diagnostics.push(Diagnostic::error(
+                self.push(Diagnostic::error(
                     line,
                     Some(column),
                     field,
@@ -217,7 +236,7 @@ impl Builder<'_> {
             let name = match event {
                 Event::Scalar(name, _, _, _) => Some(name),
                 other => {
-                    self.diagnostics.push(Diagnostic::error(
+                    self.push(Diagnostic::error(
                         line,
                         Some(column),
                         (!path.is_empty()).then_some(path),
@@ -228,8 +247,8 @@ impl Builder<'_> {
                 }
             };
             let child = match &name {
-                Some(name) if !path.is_empty() => format!("{path}.{name}"),
-                Some(name) => name.clone(),
+                Some(name) if !path.is_empty() => format!("{path}.{}", shown(name)),
+                Some(name) => shown(name),
                 None => path.to_owned(),
             };
             if name.is_some() {
@@ -239,7 +258,7 @@ impl Builder<'_> {
             let value = self.node(event, mark, &child, depth + 1)?;
             let Some(name) = name else { continue };
             if !names.insert(name.clone()) {
-                self.diagnostics.push(Diagnostic::error(
+                self.push(Diagnostic::error(
                     line,
                     Some(column),
                     Some(&child),
@@ -284,8 +303,13 @@ fn unreadable(e: &ScanError, offset: usize) -> Diagnostic {
     )
 }
 
-/// A value of the file as shown in a message, cut after 40 characters.
+/// A value or key of the file as shown in a message: control characters and line breaks
+/// become blanks, and it is cut after 40 characters.
 pub(crate) fn shown(value: &str) -> String {
+    let value: String = value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     let value = value.trim();
     match value.char_indices().nth(40) {
         Some((end, _)) => format!("{}…", &value[..end]),
@@ -475,7 +499,7 @@ impl<'a> Fields<'a> {
                 d.push(Diagnostic::hint(
                     key.line,
                     Some(key.column),
-                    Some(&self.path(&key.name)),
+                    Some(&self.path(&shown(&key.name))),
                     "Unbekanntes Feld, Writer wertet es nicht aus.",
                 ));
             }
@@ -716,5 +740,28 @@ mod tests {
             super::shown(&"ä".repeat(50)),
             format!("{}…", "ä".repeat(40))
         );
+    }
+
+    #[test]
+    fn syntax_error_names_no_field_on_another_line() {
+        let d = document("titel: x\n\tsprache: de\n", 0).expect_err("unreadable");
+        assert_eq!(d[0].field, None, "{}", d[0]);
+    }
+
+    #[test]
+    fn long_keys_and_many_messages_stay_bounded() {
+        let key = "k".repeat(1000);
+        let mut text = format!("{key}:\n");
+        for _ in 0..5000 {
+            text.push_str("  a: 1\n");
+        }
+        let (_, _, d) = document(&text, 0).expect("readable");
+        assert_eq!(d.len(), 101);
+        assert!(
+            d.iter()
+                .all(|x| x.field.as_ref().is_none_or(|f| f.chars().count() < 100))
+        );
+        assert_eq!(d[100].severity, Severity::Hint);
+        assert_eq!(super::shown("a\nb\u{1b}c"), "a b c");
     }
 }

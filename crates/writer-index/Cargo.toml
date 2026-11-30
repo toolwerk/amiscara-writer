@@ -1,0 +1,12 @@
+[package]
+name = "writer-index"
+description = "Mentions, states, time and the SQLite cache of Amiscara Writer."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

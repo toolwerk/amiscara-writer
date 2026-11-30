@@ -3,5 +3,7 @@ CLAUDE.local.md
 *.local
 .env
 .tbd/
+target/
+/.worktrees/
 spikes/import-reich/target/
 spikes/import-reich/ausgabe/

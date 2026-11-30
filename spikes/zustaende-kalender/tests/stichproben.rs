@@ -121,6 +121,12 @@ fn unlesbare_zeile_und_widerspruch_werden_gemeldet() {
     let f = Figur::lesen(text, "test.md", "test", &welt.aufl());
     assert_eq!(f.widersprueche.len(), 1);
 
+    // Verschiedene Anker im selben Monat sind kein Widerspruch (Band 2
+    // beginnt und endet im April 2027).
+    let text = "## Verlauf\n\n- ab Band 2 | Beruf | X\n- ab Ende Band 2 | Beruf | Y\n";
+    let f = Figur::lesen(text, "test.md", "test", &welt.aufl());
+    assert!(f.widersprueche.is_empty());
+
     // Bandbezug und Datum mit demselben Zeitraum ebenso.
     let text = "## Verlauf\n\n- ab Band 2 | Beruf | X\n- ab April 2027 | Beruf | Y\n";
     let f = Figur::lesen(text, "test.md", "test", &welt.aufl());
@@ -180,7 +186,18 @@ fn reichskalender_zusatztage_und_gueltigkeit() {
         "Bescheidstag"
     );
     let n = k.datum("2026-01-01").unwrap().von;
+    assert_eq!(k.wochentag(n + 1), "Ablagetag");
+    assert_eq!(k.wochentag(n + 2), "Ruhetag");
+    assert_eq!(k.wochentag(n + 3), "Stempeltag");
+    assert_eq!(k.wochentag(n - 1), "Vermerktag");
     assert_eq!(k.wochentag(n + 6), "Bescheidstag");
+    // Entsprechungen aus dem Text
+    assert!(k.wochentag_passt(n + 1, "Freitag"));
+    assert!(!k.wochentag_passt(n + 1, "Donnerstag"));
+    assert!(k.wochentag_passt(n + 2, "Samstag"));
+    assert!(k.wochentag_passt(n + 2, "Sonntag"));
+    assert!(!k.wochentag_passt(n + 2, "Montag"));
+    assert!(k.wochentag_passt(n + 2, "Ruhetag"));
 }
 
 #[test]
@@ -353,20 +370,66 @@ fn abstaende_zwischen_baenden() {
 #[test]
 fn wochentage_im_text_pruefen() {
     let ordner = std::env::temp_dir().join(format!("zk-wochentage-{}", std::process::id()));
-    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::create_dir_all(ordner.join("unter")).unwrap();
+    // Front Matter mit falscher Angabe zählt nicht; nach dem Werkstatt-Abschnitt
+    // zählt der Text wieder.
     std::fs::write(
         ordner.join("01-kapitel.md"),
-        "---\nbuch: 9\n---\n\nTermin Freitag, den 16. April 2027.\nTermin Montag, 16. April 2027.\nTermin Sonntag, 3. Mai.\n\n## Anmerkungen zum Kapitel\n\nDienstag, 16. April 2027\n",
+        "---\nnotiz: Montag, 16. April 2027\n---\n\nTermin Freitag, den 16. April 2027.\nTermin Montag, 16. April 2027.\nTermin Sonntag, 3. Mai.\n\n## Anmerkungen zum Kapitel\n\nDienstag, 16. April 2027\n## Nachtrag\nFreitag, 16. April 2027\n",
+    )
+    .unwrap();
+    // Unterordner; Front Matter ohne schließende Zeile gilt als Text.
+    std::fs::write(
+        ordner.join("unter").join("02-kapitel.md"),
+        "---\nTermin Samstag, 17. April 2027\n",
     )
     .unwrap();
     let k = Welt::greg().kalender;
     let b = wochentage::pruefen(std::slice::from_ref(&ordner), &k).unwrap();
     std::fs::remove_dir_all(&ordner).unwrap();
+    assert_eq!(b.dateien, 2);
     assert_eq!(
         (b.mit_jahr, b.passend, b.ohne_jahr, b.in_werkstatt),
-        (2, 1, 1, 1)
+        (4, 3, 1, 1)
     );
     assert_eq!(b.abweichungen.len(), 1);
     assert_eq!(b.abweichungen[0].zeile, 6);
     assert_eq!(b.abweichungen[0].berechnet, "Freitag");
+}
+
+#[test]
+fn variante_b_meldet_fehler() {
+    let welt = Welt::greg();
+    let text = "## Verlauf\n\n| ab | bis | Aussage | Wert | Quelle |\n|---|---|---|---|---|\n| 2026 | | Beruf | A | x |\n| 31. Februar 2026 | | Beruf | B | x |\n| 2027 | | | C | x |\n";
+    let f = Figur::lesen(text, "test.md", "test", &welt.aufl());
+    assert_eq!(f.eintraege.len(), 1);
+    let zeilen: Vec<usize> = f.meldungen.iter().map(|m| m.zeile).collect();
+    assert_eq!(zeilen, vec![6, 7]);
+
+    let text = "## Verlauf\n\n| von | Was |\n|---|---|\n| 2026 | Beruf |\n";
+    let f = Figur::lesen(text, "test.md", "test", &welt.aufl());
+    assert!(f.eintraege.is_empty());
+    assert_eq!(f.meldungen[0].zeile, 3);
+    assert!(f.meldungen[0].grund.contains("Tabellenkopf"));
+    // Datenzeilen unter einem falschen Kopf werden ebenfalls gemeldet.
+    assert_eq!(f.meldungen.len(), 2);
+}
+
+#[test]
+fn um_monat_ist_schnell_bei_vielen_zusatztagen() {
+    let zusatz: String = (0..1000)
+        .map(|i| format!("  - {{ name: Z{i}, nach_monat: 12, anzahl: 1 }}\n"))
+        .collect();
+    let monate: String = (1..=12)
+        .map(|i| format!("  - {{ name: M{i}, tage: 30 }}\n"))
+        .collect();
+    let text = format!(
+        "---\nname: Gross\nzaehlung: {{ kuerzel: n.A., erstes_jahr: 1 }}\nmonate:\n{monate}zusatztage:\n{zusatz}woche:\n  tage: [ {{name: A}}, {{name: B}} ]\n  anker: {{ datum: 2026-01-01, tag: A }}\n---\n"
+    );
+    let k = Kalender::aus_text(&text).unwrap();
+    let start = std::time::Instant::now();
+    let z = k.datum("um 2000-12").unwrap();
+    let ohne = k.datum("2000-12").unwrap();
+    assert_eq!((ohne.von - z.von, z.bis - ohne.bis), (30, 1030));
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }

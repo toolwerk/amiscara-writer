@@ -1238,6 +1238,16 @@ mod tests {
     }
 
     #[test]
+    fn text_neben_der_geburt_ist_kein_widerspruch_zum_feld() {
+        let f = figuren("### Mia Probe (geb. 1479, am Fluss)\n\n**Alter**: 21\n");
+        assert_eq!(f[0].eintrag.feld("alter_ueberschrift"), None);
+        assert_eq!(f[0].eintrag.feld("rolle"), Some("am Fluss"));
+        let mut p = Protokoll::default();
+        figuren_pruefen(&f, "F", &mut p);
+        assert!(p.widersprueche.is_empty());
+    }
+
+    #[test]
     fn beschreibung_der_schnellreferenz_wird_gelistet_und_verglichen() {
         let f = figuren("### Mia Probe\n\n**Alter**: 30\n");
         let lex = lies_lexikon(

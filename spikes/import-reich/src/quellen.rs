@@ -167,8 +167,16 @@ fn werte_klammer(innen: &str, kopf: &mut Kopf) -> bool {
     {
         kopf.geburt = Some(geburt.iso);
         kopf.geburt_ungefaehr = geburt.ungefaehr;
+        // Der Text hinter dem Komma ist nur dann ein Alter, wenn sich eines
+        // lesen lässt, sonst beschreibt er die Rolle.
         if let Some((_, nach)) = innen.split_once(',') {
-            kopf.alter = Some(nach.trim().to_string());
+            let nach = nach.trim();
+            let ziel = if crate::eintrag::alter_aus(nach).is_empty() {
+                &mut kopf.rolle
+            } else {
+                &mut kopf.alter
+            };
+            *ziel = Some(nach.to_string()).filter(|t| !t.is_empty());
         }
         return true;
     }
@@ -772,6 +780,11 @@ mod tests {
         assert_eq!(kopf.geburt.as_deref(), Some("1412"));
         assert!(kopf.geburt_ungefaehr);
         assert_eq!(kopf.alter.as_deref(), Some("143 Winter gez\u{e4}hlt"));
+
+        let kopf = teile_ueberschrift("Ulf (geb. 1412, am Fluss)");
+        assert_eq!(kopf.geburt.as_deref(), Some("1412"));
+        assert_eq!(kopf.alter, None);
+        assert_eq!(kopf.rolle.as_deref(), Some("am Fluss"));
 
         let kopf = teile_ueberschrift("Ida Alt (\u{2020} 1533)");
         assert_eq!(kopf.tod.as_deref(), Some("1533"));

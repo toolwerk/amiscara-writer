@@ -19,8 +19,8 @@ Rust-Gerüst angelegt, noch ohne Funktionen. Das Repo `toolwerk/amiscara-writer`
 
 - Einrichtung: `./setup.sh` (prüft die Werkzeuge, baut und testet den Kern; `--git-identitaet` setzt Name und E-Mail im Repo).
 - Vor jedem PR Pflicht: `scripts/check.sh`. Es prüft nacheinander Workflows, Format, Clippy und Tests des Rust-Kerns (Clippy und Tests auch mit `--all-features`) und die Editor-Fläche, sobald es sie gibt, und bricht beim ersten Fehler ab.
-- Teststrategie: Tests liegen im Crate oder unter `crates/<crate>/tests/`, gezielt mit `cargo test -p <crate>`.
-- Arbeitsbereiche: `crates/`, `scripts/`, `docs/`, `spikes/` (eigener Cargo-Workspace je Spike, eigener Testlauf im Spike-Ordner, nicht Teil von `scripts/check.sh`).
+- Teststrategie: Tests liegen im Crate oder unter `crates/<crate>/tests/`, gezielt mit `cargo test -p <crate>`. Editor-Fläche: `npm --prefix editor test`.
+- Arbeitsbereiche: `crates/`, `editor/`, `scripts/`, `docs/`, `spikes/` (eigener Cargo-Workspace je Spike, eigener Testlauf im Spike-Ordner, nicht Teil von `scripts/check.sh`).
 - Workflows starten nur von Hand (`workflow_dispatch`); jeden anderen Auslöser lehnt `scripts/check.sh` ab.
 
 ## Issues

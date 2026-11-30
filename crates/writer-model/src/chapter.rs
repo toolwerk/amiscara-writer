@@ -5,7 +5,7 @@
 //! existing chapters open unchanged.
 
 use crate::book::{StoryTime, story_time};
-use crate::diagnostic::{Diagnostic, Read};
+use crate::diagnostic::{Diagnostic, Read, push};
 use crate::yaml::{self, Fields};
 
 /// What the front matter of a chapter says.
@@ -83,16 +83,19 @@ fn stage(f: &Fields<'_>, value: &str, d: &mut Vec<Diagnostic>) -> Option<Chapter
     }
     let node = f.map.get("stand");
     let names: Vec<String> = STAGES.iter().map(|(name, _)| format!("`{name}`")).collect();
-    d.push(Diagnostic::hint(
-        node.map_or(f.line, |n| n.line),
-        node.map(|n| n.column),
-        Some("stand"),
-        format!(
-            "Unbekannter Stand `{}`, bekannt sind {}.",
-            yaml::shown(value),
-            names.join(", ")
+    push(
+        d,
+        Diagnostic::hint(
+            node.map_or(f.line, |n| n.line),
+            node.map(|n| n.column),
+            Some("stand"),
+            format!(
+                "Unbekannter Stand `{}`, bekannt sind {}.",
+                yaml::shown(value),
+                names.join(", ")
+            ),
         ),
-    ));
+    );
     None
 }
 

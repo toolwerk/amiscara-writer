@@ -71,6 +71,25 @@ impl fmt::Display for Diagnostic {
     }
 }
 
+/// More messages about one file are left out, so that a hostile file cannot fill the
+/// memory with them.
+pub(crate) const MAX_MESSAGES: usize = 100;
+
+/// Adds `d` to `list` unless it holds [`MAX_MESSAGES`] already; the first message too many
+/// becomes a hint that the rest is left out.
+pub(crate) fn push(list: &mut Vec<Diagnostic>, d: Diagnostic) {
+    match list.len() {
+        n if n < MAX_MESSAGES => list.push(d),
+        MAX_MESSAGES => list.push(Diagnostic::hint(
+            d.line,
+            None,
+            None,
+            "Weitere Meldungen zu dieser Datei werden ausgelassen.",
+        )),
+        _ => {}
+    }
+}
+
 /// The result of reading a file: the value and every message about it.
 ///
 /// `value` is `None` only if the YAML cannot be read, its top level is not a table or a

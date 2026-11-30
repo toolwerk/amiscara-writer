@@ -10,13 +10,10 @@ use std::str::Chars;
 use yaml_rust2::parser::{Event, Parser};
 use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
 
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, push};
 
 /// Deeper nesting is refused, so that a hostile file cannot exhaust the stack.
 const MAX_DEPTH: usize = 64;
-
-/// More messages from building the tree of one file are left out.
-const MAX_MESSAGES: usize = 100;
 
 /// Start of the message for YAML that cannot be read.
 pub(crate) const UNREADABLE: &str = "YAML ist nicht lesbar";
@@ -74,17 +71,29 @@ pub(crate) fn document(
     text: &str,
     line_offset: usize,
 ) -> Result<(Map, usize, Vec<Diagnostic>), Vec<Diagnostic>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if let Some(i) = text.lines().position(|l| l.starts_with('%')) {
+        return Err(vec![Diagnostic::error(
+            line_offset + i + 1,
+            Some(1),
+            None,
+            format!("{UNREADABLE}: Angaben mit `%` am Zeilenanfang werden nicht unterstützt."),
+        )]);
+    }
     let (root, mut diagnostics) = load(text, line_offset).map_err(|d| vec![d])?;
     match root.value {
         Value::Map(map) => Ok((map, root.line, diagnostics)),
         Value::Empty => Ok((Map::default(), root.line, diagnostics)),
         _ => {
-            diagnostics.push(Diagnostic::error(
-                root.line,
-                Some(root.column),
-                None,
-                "Die oberste Ebene muss aus Feldern der Form `name: wert` bestehen.",
-            ));
+            push(
+                &mut diagnostics,
+                Diagnostic::error(
+                    root.line,
+                    Some(root.column),
+                    None,
+                    "Die oberste Ebene muss aus Feldern der Form `name: wert` bestehen.",
+                ),
+            );
             Err(diagnostics)
         }
     }
@@ -94,6 +103,7 @@ pub(crate) fn document(
 fn load(text: &str, line_offset: usize) -> Result<(Node, Vec<Diagnostic>), Diagnostic> {
     let mut b = Builder {
         parser: Parser::new_from_str(text),
+        text,
         offset: line_offset,
         diagnostics: Vec::new(),
         last_key: None,
@@ -116,7 +126,7 @@ fn load(text: &str, line_offset: usize) -> Result<(Node, Vec<Diagnostic>), Diagn
     let (_, _) = b.next()?; // DocumentEnd
     if let Ok((Event::DocumentStart, mark)) = b.parser.next_token() {
         let (line, column) = b.pos(mark);
-        b.diagnostics.push(Diagnostic::hint(
+        b.push(Diagnostic::hint(
             line,
             Some(column),
             None,
@@ -128,6 +138,7 @@ fn load(text: &str, line_offset: usize) -> Result<(Node, Vec<Diagnostic>), Diagn
 
 struct Builder<'a> {
     parser: Parser<Chars<'a>>,
+    text: &'a str,
     offset: usize,
     diagnostics: Vec<Diagnostic>,
     /// Line and path of the last key read, to name the field of a syntax error.
@@ -140,24 +151,21 @@ impl Builder<'_> {
     }
 
     fn push(&mut self, d: Diagnostic) {
-        match self.diagnostics.len() {
-            n if n < MAX_MESSAGES => self.diagnostics.push(d),
-            MAX_MESSAGES => self.diagnostics.push(Diagnostic::hint(
-                d.line,
-                None,
-                None,
-                "Weitere Meldungen zum Aufbau dieser Datei werden ausgelassen.",
-            )),
-            _ => {}
-        }
+        push(&mut self.diagnostics, d);
     }
 
     fn next(&mut self) -> Result<(Event, Marker), Diagnostic> {
         let result = self.parser.next_token();
         result.map_err(|e| {
             let mut d = unreadable(&e, self.offset);
-            // Only this error points into the value of the key on its line; others (a
-            // tab, for example) may be reported at the end of the line before.
+            // The parser reports a tab at the end of the value before it.
+            if is_tab_error(e.info())
+                && let Some((line, column)) = tab_at_or_after(self.text, e.marker())
+            {
+                d.line = line + self.offset;
+                d.column = Some(column);
+            }
+            // Only this error points into the value of the key on its line.
             if e.info().contains("mapping values are not allowed")
                 && let Some((line, path)) = &self.last_key
                 && *line == d.line
@@ -293,6 +301,28 @@ fn is_number(text: &str) -> bool {
         && text.parse::<f64>().is_ok()
 }
 
+fn is_tab_error(info: &str) -> bool {
+    info.contains("tab") && !info.contains("tag")
+}
+
+/// Line and column (both 1-based, column in characters) of the first tab at or after
+/// `mark`.
+fn tab_at_or_after(text: &str, mark: &Marker) -> Option<(usize, usize)> {
+    let (mut line, mut column) = (1, 0);
+    for c in text.chars() {
+        if c == '\n' {
+            line += 1;
+            column = 0;
+            continue;
+        }
+        if c == '\t' && (line, column) >= (mark.line(), mark.col()) {
+            return Some((line, column + 1));
+        }
+        column += 1;
+    }
+    None
+}
+
 fn unreadable(e: &ScanError, offset: usize) -> Diagnostic {
     let mark = e.marker();
     Diagnostic::error(
@@ -322,7 +352,7 @@ fn explain(info: &str) -> &'static str {
     let has = |s: &str| info.contains(s);
     if has("mapping values are not allowed") {
         "Doppelpunkt mit Leerzeichen in einem Wert ohne Anführungszeichen. Den Wert in Anführungszeichen setzen."
-    } else if has("tab") && !has("tag") {
+    } else if is_tab_error(info) {
         "Tabulator in der Einrückung. Mit Leerzeichen einrücken."
     } else if has("quoted scalar") && (has("end of stream") || has("document indicator")) {
         "Anführungszeichen nicht geschlossen."
@@ -379,12 +409,15 @@ impl<'a> Fields<'a> {
             Value::Map(_) => "Felder",
             Value::Empty => "nichts",
         };
-        d.push(Diagnostic::error(
-            node.line,
-            Some(node.column),
-            Some(&self.path(key)),
-            format!("{expected} erwartet, gefunden {found}. Das Feld bleibt leer."),
-        ));
+        push(
+            d,
+            Diagnostic::error(
+                node.line,
+                Some(node.column),
+                Some(&self.path(key)),
+                format!("{expected} erwartet, gefunden {found}. Das Feld bleibt leer."),
+            ),
+        );
     }
 
     /// Text, a number or truth value as written; `None` if missing, empty or blank.
@@ -484,24 +517,30 @@ impl<'a> Fields<'a> {
             .iter()
             .find(|(k, _)| k.name == key)
             .map_or((self.line, None), |(k, _)| (k.line, Some(k.column)));
-        d.push(Diagnostic::error(
-            line,
-            column,
-            Some(&self.path(key)),
-            "Pflichtfeld fehlt oder ist leer.",
-        ));
+        push(
+            d,
+            Diagnostic::error(
+                line,
+                column,
+                Some(&self.path(key)),
+                "Pflichtfeld fehlt oder ist leer.",
+            ),
+        );
     }
 
     /// A hint for every key not in `known`.
     pub(crate) fn unknown(&self, known: &[&str], d: &mut Vec<Diagnostic>) {
         for (key, _) in &self.map.entries {
             if !known.contains(&key.name.as_str()) {
-                d.push(Diagnostic::hint(
-                    key.line,
-                    Some(key.column),
-                    Some(&self.path(&shown(&key.name))),
-                    "Unbekanntes Feld, Writer wertet es nicht aus.",
-                ));
+                push(
+                    d,
+                    Diagnostic::hint(
+                        key.line,
+                        Some(key.column),
+                        Some(&self.path(&shown(&key.name))),
+                        "Unbekanntes Feld, Writer wertet es nicht aus.",
+                    ),
+                );
             }
         }
     }
@@ -746,6 +785,30 @@ mod tests {
     fn syntax_error_names_no_field_on_another_line() {
         let d = document("titel: x\n\tsprache: de\n", 0).expect_err("unreadable");
         assert_eq!(d[0].field, None, "{}", d[0]);
+        assert_eq!((d[0].line, d[0].column), (2, Some(1)), "{}", d[0]);
+        assert!(d[0].message.contains("Tabulator"), "{}", d[0].message);
+        let d = document("a:\n  b: 1\n\tc: 2\n", 2).expect_err("unreadable");
+        assert_eq!((d[0].line, d[0].column), (5, Some(1)), "{}", d[0]);
+    }
+
+    #[test]
+    fn byte_order_mark_is_skipped() {
+        let (m, line, d) = document("\u{feff}titel: x\n", 0).expect("readable");
+        assert!(m.get("titel").is_some());
+        assert_eq!(line, 1);
+        assert!(d.is_empty());
+    }
+
+    #[test]
+    fn directives_are_refused() {
+        let d =
+            document("%TAG !h! tag:beispiel,2000:\n---\na: !h!x 1\n", 3).expect_err("directive");
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].line, d[0].column), (4, Some(1)));
+        assert!(d[0].message.starts_with(UNREADABLE));
+        assert!(d[0].message.contains('%'));
+        let d = document("a: 1\n%YAML 1.2\n", 0).expect_err("directive");
+        assert_eq!(d[0].line, 2);
     }
 
     #[test]

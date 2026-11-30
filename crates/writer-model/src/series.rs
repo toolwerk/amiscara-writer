@@ -1,6 +1,6 @@
 //! `reihe.yml`: title, language, calendar and typography of a series.
 
-use crate::diagnostic::{Diagnostic, Read};
+use crate::diagnostic::{Diagnostic, Read, push};
 use crate::yaml::{self, Fields};
 
 /// The series as `reihe.yml` describes it.
@@ -101,12 +101,15 @@ fn inside_series(f: &Fields<'_>, path: &str, d: &mut Vec<Diagnostic>) -> bool {
         && !p.split('/').any(|part| part == "..");
     if !inside {
         let node = f.map.get("kalender");
-        d.push(Diagnostic::error(
-            node.map_or(f.line, |n| n.line),
-            node.map(|n| n.column),
-            Some("kalender"),
-            "Der Kalender muss im Reihenordner liegen: Pfad relativ zu ihm, ohne `..`. Das Feld bleibt leer.",
-        ));
+        push(
+            d,
+            Diagnostic::error(
+                node.map_or(f.line, |n| n.line),
+                node.map(|n| n.column),
+                Some("kalender"),
+                "Der Kalender muss im Reihenordner liegen: Pfad relativ zu ihm, ohne `..`. Das Feld bleibt leer.",
+            ),
+        );
     }
     inside
 }
@@ -155,16 +158,19 @@ fn choice<T: Copy + Default>(
         .iter()
         .map(|(name, _)| format!("`{name}`"))
         .collect();
-    d.push(Diagnostic::hint(
-        node.map_or(f.line, |n| n.line),
-        node.map(|n| n.column),
-        Some(&f.path(key)),
-        format!(
-            "Unbekannter Wert `{}`, erlaubt sind {}. Es gilt `aus`.",
-            yaml::shown(&value),
-            names.join(", ")
+    push(
+        d,
+        Diagnostic::hint(
+            node.map_or(f.line, |n| n.line),
+            node.map(|n| n.column),
+            Some(&f.path(key)),
+            format!(
+                "Unbekannter Wert `{}`, erlaubt sind {}. Es gilt `aus`.",
+                yaml::shown(&value),
+                names.join(", ")
+            ),
         ),
-    ));
+    );
     T::default()
 }
 
@@ -309,6 +315,23 @@ mod tests {
         }
         let read = read_series("titel: Reihe\nkalender: almanach/zeit/kalender.md\n");
         assert!(read.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn messages_are_limited_per_file() {
+        let mut text = String::from("titel: Reihe\n");
+        for i in 0..300 {
+            text.push_str(&format!("feld{i}: x\n"));
+        }
+        text.push_str("sprache: [");
+        text.push_str(&vec!["[x]"; 300].join(", "));
+        text.push_str("]\n");
+        let read = read_series(&text);
+        assert!(read.value.is_some());
+        assert_eq!(read.diagnostics.len(), 101);
+        assert_eq!(read.diagnostics[100].severity, Severity::Hint);
+        assert!(read.diagnostics[100].message.contains("ausgelassen"));
+        assert_eq!(read.diagnostics[100].field, None);
     }
 
     #[test]

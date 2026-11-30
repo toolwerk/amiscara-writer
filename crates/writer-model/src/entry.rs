@@ -3,7 +3,7 @@
 //! Every entry has a name; the other fields are optional. Unknown fields are passed over
 //! without a message. Dates stay text until the calendar reads them.
 
-use crate::diagnostic::{Diagnostic, Read};
+use crate::diagnostic::{Diagnostic, Read, push};
 use crate::yaml::{self, Fields};
 
 /// The eight kinds of entries, each with its folder under `almanach/`.
@@ -207,17 +207,20 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
         && typ.trim() != kind.type_name()
         && let Some(node) = map.get("typ")
     {
-        d.push(Diagnostic::error(
-            node.line,
-            Some(node.column),
-            Some("typ"),
-            format!(
-                "Der Typ `{}` passt nicht zum Ordner `{}`, es gilt der Ordner (`{}`).",
-                yaml::shown(&typ),
-                kind.folder(),
-                kind.type_name()
+        push(
+            &mut d,
+            Diagnostic::error(
+                node.line,
+                Some(node.column),
+                Some("typ"),
+                format!(
+                    "Der Typ `{}` passt nicht zum Ordner `{}`, es gilt der Ordner (`{}`).",
+                    yaml::shown(&typ),
+                    kind.folder(),
+                    kind.type_name()
+                ),
             ),
-        ));
+        );
     }
     let aliases = f.list("aliase", &mut d);
     let stage = f.text("stand", &mut d).and_then(|s| stage(&f, &s, &mut d));
@@ -249,16 +252,19 @@ fn stage(f: &Fields<'_>, value: &str, d: &mut Vec<Diagnostic>) -> Option<EntrySt
     }
     let node = f.map.get("stand");
     let names: Vec<String> = STAGES.iter().map(|(name, _)| format!("`{name}`")).collect();
-    d.push(Diagnostic::hint(
-        node.map_or(f.line, |n| n.line),
-        node.map(|n| n.column),
-        Some("stand"),
-        format!(
-            "Unbekannter Stand `{}`, bekannt sind {}.",
-            yaml::shown(value),
-            names.join(", ")
+    push(
+        d,
+        Diagnostic::hint(
+            node.map_or(f.line, |n| n.line),
+            node.map(|n| n.column),
+            Some("stand"),
+            format!(
+                "Unbekannter Stand `{}`, bekannt sind {}.",
+                yaml::shown(value),
+                names.join(", ")
+            ),
         ),
-    ));
+    );
     None
 }
 
@@ -282,12 +288,10 @@ fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDet
                     .zip([&figure.species, &figure.occupation, &figure.birth])
             {
                 if value.is_none() {
-                    d.push(Diagnostic::hint(
-                        f.line,
-                        None,
-                        Some(key),
-                        "Lücke: empfohlenes Feld fehlt.",
-                    ));
+                    push(
+                        d,
+                        Diagnostic::hint(f.line, None, Some(key), "Lücke: empfohlenes Feld fehlt."),
+                    );
                 }
             }
             EntryDetails::Figure(figure)

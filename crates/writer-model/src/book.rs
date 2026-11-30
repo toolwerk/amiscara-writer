@@ -1,6 +1,6 @@
 //! `band.yml`: title, status, story time and word goal of a book in the series.
 
-use crate::diagnostic::{Diagnostic, Read};
+use crate::diagnostic::{Diagnostic, Read, push};
 use crate::yaml::{self, Fields};
 
 /// A book as its `band.yml` describes it.
@@ -96,16 +96,19 @@ fn book_status(f: &Fields<'_>, value: String, d: &mut Vec<Diagnostic>) -> BookSt
     }
     let node = f.map.get("status");
     let names: Vec<String> = STATUS.iter().map(|(name, _)| format!("`{name}`")).collect();
-    d.push(Diagnostic::hint(
-        node.map_or(f.line, |n| n.line),
-        node.map(|n| n.column),
-        Some("status"),
-        format!(
-            "Unbekannter Status `{}`, bekannt sind {}.",
-            yaml::shown(&value),
-            names.join(", ")
+    push(
+        d,
+        Diagnostic::hint(
+            node.map_or(f.line, |n| n.line),
+            node.map(|n| n.column),
+            Some("status"),
+            format!(
+                "Unbekannter Status `{}`, bekannt sind {}.",
+                yaml::shown(&value),
+                names.join(", ")
+            ),
         ),
-    ));
+    );
     BookStatus::Other(value)
 }
 

@@ -11,6 +11,7 @@ pub mod chapter;
 pub mod diagnostic;
 pub mod entry;
 pub mod series;
+pub mod testdaten;
 mod yaml;
 
 pub use book::{Book, BookStatus, StoryTime, read_book};

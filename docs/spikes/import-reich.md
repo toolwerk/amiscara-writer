@@ -20,7 +20,7 @@ Die drei Dateien lassen sich vollständig in feste Formulare überführen. Der B
 
 - macOS, `cargo` 1.99.1, Aufruf siehe `spikes/import-reich/README.md`.
 - Importiert: Figurendatei (1147 Zeilen), Figuren-CSV (49 Datenzeilen, 9 Spalten), Lexikon (1366 Zeilen).
-- Nur zum Abgleich gelesen: das Planungsdokument zum Buchprogramm und die Datenbank-Ausfuhr des früheren Schreibprogramms. Dabei wurden 47 Angaben zu Alter oder Geburt geprüft (12 und 35).
+- Nur zum Abgleich gelesen: das Planungsdokument zum Buchprogramm und die Datenbank-Ausfuhr des früheren Schreibprogramms. Dabei wurden 49 Angaben zu Alter oder Geburt geprüft (12 und 37).
 - Die Quellen werden nur gelesen. Der umgewandelte Almanach (471 Dateien) liegt in einem Ordner, den git ignoriert.
 - Geprüft am Lauf: Jede Zeile mit Inhalt ist einem Eintrag, dem Abgleich, den nicht übernommenen Punkten oder einem Textblock zugeordnet. Das Front Matter aller 471 Dateien lässt sich als YAML lesen. Alle 706 Zeilen Freitext stehen wortgleich in den Quellen.
 
@@ -123,7 +123,7 @@ Die restlichen 31 Namen kommen je einmal vor und bleiben Freitext.
 | Figuren-Schnellreferenz | nur Abgleich | 18 | nicht übernommen |
 | Offene Punkte | keiner | 7 | nicht übernommen |
 
-- Ein Kürzel vor der Überschrift oder in Klammern wird Alias (80 Einträge).
+- Ein Kürzel vor der Überschrift oder in Klammern wird Alias (85 Einträge). Eine Reihe von Kürzeln vor einer Überschrift ergibt mehrere Aliase.
 - Im Nachtragsabschnitt ist jeder Absatz mit fettem Anfang ein eigener Eintrag.
 - Die abgesetzten Abschnitte mischen Orte, Personen, Gruppen, Regeln und Ereignisse. Eine Zuordnung nach Kategorie reicht dort nicht.
 
@@ -168,7 +168,7 @@ Füllgrad nach dem Import. "Pflicht" ist der Vorschlag für #8.
 - Ohne `art` sind 26 Figuren (die 16 aus Sammelabsätzen und die 10 aus dem Abschnitt mit reinem Fließtext), ohne `beruf` 28, ohne `wohnort` 45.
 - 6 Figuren aus Sammelabsätzen haben keinen Eigennamen, nur eine Beschreibung.
 - 1 Überschrift fasst zwei Figuren zusammen.
-- 4 Einträge stehen nur in der Figuren-Schnellreferenz und haben kein Profil. Sie gingen bei einem reinen Import verloren.
+- 5 Punkte der Figuren-Schnellreferenz treffen keine Figur. 4 davon haben kein Profil (3 Personen und 1 Adelshaus) und gingen bei einem reinen Import verloren. 1 meint eine vorhandene Figur unter anderem Namen.
 - Gegenstände und weitere Orte führt die Datenbank-Ausfuhr in eigenen Listen (laut ihrem Kopf 14 Gegenstände und 26 Orte). Sie wurden nicht importiert.
 
 ## Widersprüche
@@ -212,15 +212,15 @@ Das ist die Grenze eines Imports ohne Prüflauf. Solche Brüche gehören zu V1.1
 | Doppel-Eintrag aufteilen | 1 |
 | Profil für Einträge anlegen, die nur in der Schnellreferenz stehen | 4 |
 | Typ festlegen (`typ_pruefen`) | 72 Einträge |
-| Zusatz aus der Überschrift vom Namen trennen (10 Begriffe, 8 Orte, 1 Gruppe) | 19 Einträge |
+| Zusatz aus der Überschrift vom Namen trennen (5 Begriffe, 8 Orte, 1 Gruppe) | 14 Einträge |
 | Namensgleiche Lexikoneinträge zusammenführen oder unterscheiden (1 Fall: gleiches Kürzel) | 4 |
-| Figur, die zugleich Lexikoneintrag ist, zusammenführen | 1 |
-| Wiki-Links ohne passenden Eintrag reparieren | 9 von 60 |
+| Figur, die zugleich Lexikoneintrag ist, zusammenführen oder bewusst trennen | 3 |
+| Wiki-Links ohne passenden Eintrag reparieren | 10 von 60 |
 | Feldwerte mit Zeitangabe in Verlaufszeilen umwandeln (33 Beruf, 4 Wohnort, 2 Art) | 39 |
 | Übernommene Verlaufszeilen kürzen und prüfen | 50 |
 | Felder ohne Formularplatz entscheiden | 41 Namen, 125 Zeilen |
 
-Von den 60 Wiki-Links treffen 32 einen Eintrag, 19 zeigen auf Dateien außerhalb des Imports und 9 laufen ins Leere. Ursachen sind Zusätze in der Überschrift, abweichende Wortformen, Verweise auf eine ganze Datei oder Kategorie und Ziele, die es nicht als Eintrag gibt oder die nur in der Schnellreferenz stehen.
+Von den 60 Wiki-Links treffen 32 einen Eintrag, 18 zeigen auf Dateien außerhalb des Imports und 10 laufen ins Leere. Ursachen sind Zusätze in der Überschrift, abweichende Wortformen, Verweise auf eine ganze Datei oder Kategorie und Ziele, die es nicht als Eintrag gibt oder die nur in der Schnellreferenz stehen.
 
 Die Datei `auswertung.md` im Ausgabeordner nennt jeden Fall mit Fundstelle.
 
@@ -262,5 +262,6 @@ Die Datei `auswertung.md` im Ausgabeordner nennt jeden Fall mit Fundstelle.
 
 - Namen werden nur in ihrer vollen Schreibweise (mit und ohne Titel) in den Vergleichsdateien gefunden. Andere Schreibweisen und Vornamen allein bleiben unbemerkt.
 - Alter und Geburt werden nur aus Feldern, Überschriften und der Angabe direkt hinter einem Namen gelesen, nicht aus dem Fließtext.
+- Eine Figur, die auch im Lexikon steht, wird nur am Namen erkannt (voll oder als längere Kurzform vom Anfang).
 - Die Zahlen zu Sitz, Jahr und Datum beruhen auf einfachen Textmustern.
 - Gelesen wurde der Stand der Dateien am 2026-11-30.

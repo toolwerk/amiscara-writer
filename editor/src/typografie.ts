@@ -87,6 +87,28 @@ function ausgenommen(state: EditorState, pos: number, namen: Set<string>): boole
   }
 }
 
+/**
+ * Ob `pos` in Code, einem Tag, Kommentar, Link-Ziel oder Front Matter liegt,
+ * die gerade erst getippt werden und für den Parser noch nicht geschlossen sind.
+ */
+function offenesKonstrukt(state: EditorState, pos: number): boolean {
+  const line = state.doc.lineAt(pos);
+  const zeile = state.doc.sliceString(line.from, pos);
+  // Inline-Code: ungerade viele Backticks davor auf der Zeile.
+  if ((zeile.match(/`/g)?.length ?? 0) % 2 === 1) return true;
+  // Link-Ziel samt Titel: `](` ohne schließende Klammer.
+  if (zeile.lastIndexOf("](") > zeile.lastIndexOf(")")) return true;
+  // Tag, Autolink oder Kommentar: `<` gefolgt von Buchstabe, `/` oder `!`, noch ohne `>`.
+  const absatz = state.doc.sliceString(absatzAnfang(state, pos), pos);
+  const tag = absatz.lastIndexOf("<");
+  if (tag >= 0 && tag > absatz.lastIndexOf(">") && /^<[A-Za-z/!]/.test(absatz.slice(tag))) return true;
+  // Front Matter ohne Schlusszeile: Zeilen der Form `schluessel:` nach einem `---` am Anfang.
+  if (line.number > 1 && frontMatterEnde(state.doc) < 0 && state.doc.line(1).text === "---") {
+    return /^[\w-]+:/.test(zeile);
+  }
+  return false;
+}
+
 /** Ob vor dem Bindestrich auf der Zeile Text steht, nicht nur Einrückung, `>` und weitere Striche. */
 const textVorStrich = (rest: string) => /[^\s-]/.test(rest);
 
@@ -127,12 +149,14 @@ function umwandlung(state: EditorState, pos: number, text: string): Umwandlung &
       const oeffnend = davor === "" || /\s/.test(davor) || "([{/".includes(davor) || STRICHE.includes(davor) ||
         davor === z.doppeltAuf || davor === z.einfachAuf;
       insert = oeffnend ? z.doppeltAuf : z.doppeltZu;
-    } else if (/[\p{L}\p{N}]/u.test(davor)) {
+    } else if (davor === "" || /\s/.test(davor) || "([{/".includes(davor) || STRICHE.includes(davor) ||
+      davor === z.doppeltAuf || davor === z.einfachAuf) {
+      insert = z.einfachAuf;
+    } else {
+      // Nach Buchstabe, Ziffer oder Satzzeichen: schließend, wenn im Absatz ein einfaches offen ist.
       const absatz = state.doc.sliceString(absatzAnfang(state, pos), pos);
       const offen = absatz.lastIndexOf(z.einfachAuf) > absatz.lastIndexOf(z.einfachZu);
-      insert = offen ? z.einfachZu : APOSTROPH;
-    } else {
-      insert = z.einfachAuf;
+      insert = offen ? z.einfachZu : /[\p{L}\p{N}]/u.test(davor) ? APOSTROPH : z.einfachAuf;
     }
     return { from: pos, to: pos + insert.length, getippt: text, insert };
   }
@@ -160,7 +184,8 @@ const eingabe = EditorView.inputHandler.of((view, from, to, text) => {
   if (ranges.length !== 1 || !main.empty || main.head !== from) return false;
   const u = umwandlung(view.state, from, text);
   // Der Knoten vor dem Cursor enthält auch den Bindestrich davor.
-  if (!u || ausgenommen(view.state, from, text === '"' || text === "'" ? AUSGENOMMEN : AUSGENOMMEN_STRICH)) {
+  const namen = text === '"' || text === "'" ? AUSGENOMMEN : AUSGENOMMEN_STRICH;
+  if (!u || ausgenommen(view.state, from, namen) || offenesKonstrukt(view.state, from)) {
     return false;
   }
   view.dispatch({

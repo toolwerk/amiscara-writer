@@ -105,6 +105,8 @@ describe("Anführungszeichen", () => {
     ["öffnend am Zeilenanfang", "", "‚"],
     ["öffnend nach doppeltem", "„", "‚"],
     ["offenes einfaches aus einem früheren Absatz zählt nicht", "‚so\n\ngeht", "’"],
+    ["schließend nach Satzzeichen", "‚Geht’s?", "‘"],
+    ["öffnend nach Satzzeichen ohne offenes", "Na.", "‚"],
   ])("einfach: %s", (_name, davor, erwartet) => {
     const view = setup(DEUTSCH, davor);
     tippe(view, "'");
@@ -203,6 +205,30 @@ describe("Ausnahmen", () => {
     ensureSyntaxTree(view.state, view.state.doc.length, 1000);
     tippe(view, zeichen);
     expect(view.state.doc.toString()).toBe(erwartet);
+  });
+
+  test.each([
+    ["Kommentar", "a <!-- Notiz --> b"],
+    ["Inline-Code", 'x `y = "a" - b` z'],
+    ["Link-Titel", '[a](url "Titel")'],
+    ["Tag", '<span title="x">'],
+    ["Autolink", "<https://x.de/a'b>"],
+  ])("%s von links nach rechts getippt bleibt", (_name, text) => {
+    const view = setup(DEUTSCH);
+    tippe(view, text);
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
+  test("Front Matter von oben getippt bleibt", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, '---\ntitel: "X" - y\n---\n\n"b"');
+    expect(view.state.doc.toString()).toBe('---\ntitel: "X" - y\n---\n\n\u201Eb\u201C');
+  });
+
+  test("nach geschlossenem Code wird wieder umgewandelt", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, 'mit `ls` "a"');
+    expect(view.state.doc.toString()).toBe("mit `ls` \u201Ea\u201C");
   });
 
   test("Kommentar-Block bleibt", () => {

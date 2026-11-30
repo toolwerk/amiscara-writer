@@ -512,7 +512,7 @@ impl Kalender {
         if kern.is_empty() {
             return fehler("leeres Datum");
         }
-        let (genauigkeit, von, bis, jahr, _) = self.datum_kern(kern)?;
+        let (genauigkeit, von, bis, jahr, abschnitt) = self.datum_kern(kern)?;
         let mut z = Zeitraum {
             von,
             bis,
@@ -533,24 +533,42 @@ impl Kalender {
                 }
                 Genauigkeit::Monat => {
                     // Eine Einheit ist ein Monat: Zusatztage dazwischen zählen mit,
-                    // der Rand ist der benachbarte Monat.
+                    // der Rand ist der benachbarte Monat. Abschnittsweise gehen,
+                    // ohne Jahressummen neu zu rechnen.
+                    let n = self.abschnitte.len();
+                    let (mut j, mut a) = (jahr, abschnitt);
                     let mut von = z.von;
-                    while von > 0 {
-                        let t = self.tag_aus_tageszahl(von - 1)?;
-                        von = self.abschnitt_als_zeitraum(t.jahr, t.abschnitt)?.0;
-                        if self.abschnitte[t.abschnitt].monat.is_some() {
+                    loop {
+                        if a == 0 {
+                            if j <= self.erstes_jahr {
+                                break;
+                            }
+                            j -= 1;
+                            a = n - 1;
+                        } else {
+                            a -= 1;
+                        }
+                        von -= i64::from(self.abschnitt_laenge(j, a));
+                        if self.abschnitte[a].monat.is_some() {
+                            break;
+                        }
+                    }
+                    let (mut j, mut a) = (jahr, abschnitt);
+                    let mut bis = z.bis;
+                    loop {
+                        if a + 1 == n {
+                            j += 1;
+                            self.jahr_pruefen(j)?;
+                            a = 0;
+                        } else {
+                            a += 1;
+                        }
+                        bis += i64::from(self.abschnitt_laenge(j, a));
+                        if self.abschnitte[a].monat.is_some() {
                             break;
                         }
                     }
                     z.von = von;
-                    let mut bis = z.bis;
-                    loop {
-                        let t = self.tag_aus_tageszahl(bis + 1)?;
-                        bis = self.abschnitt_als_zeitraum(t.jahr, t.abschnitt)?.1;
-                        if self.abschnitte[t.abschnitt].monat.is_some() {
-                            break;
-                        }
-                    }
                     z.bis = bis;
                 }
                 Genauigkeit::Tag => {

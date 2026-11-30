@@ -6,7 +6,7 @@ Schreibwerkzeug für Autoren von Büchern und Buchreihen, siehe `docs/konzept.md
 
 ## Stand
 
-Ideenphase, kein Code. Das Repo `toolwerk/amiscara-writer` ist privat und steht unter MIT. Konzept: `docs/konzept.md`. Erstfall und Testdaten: das Heilige Formularische Reich (Repo `~/dev/Bücher/heiliges-formularisches-reich`, Vault `03 Bereiche/HFR Buchreihe`).
+Rust-Gerüst angelegt, noch ohne Funktionen. Das Repo `toolwerk/amiscara-writer` ist privat und steht unter MIT. Konzept: `docs/konzept.md`. Erstfall und Testdaten: das Heilige Formularische Reich (Repo `~/dev/Bücher/heiliges-formularisches-reich`, Vault `03 Bereiche/HFR Buchreihe`).
 
 ## Regeln
 

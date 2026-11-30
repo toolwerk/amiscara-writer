@@ -1,0 +1,12 @@
+[package]
+name = "writer-ffi"
+description = "UniFFI wrapper of Amiscara Writer for the Mac app."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

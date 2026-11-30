@@ -6,8 +6,10 @@ mod abgleich;
 mod eintrag;
 mod quellen;
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -64,11 +66,14 @@ fn lies(pfad: &Path) -> Result<String, String> {
     fs::read_to_string(pfad).map_err(|e| format!("{}: {e}", pfad.display()))
 }
 
-/// Löst einen Pfad auf, der noch nicht ganz existieren muss.
+/// Löst einen Zielpfad auf, der noch nicht ganz existieren muss.
 fn aufgeloest(pfad: &Path) -> Result<PathBuf, String> {
     let absolut = std::path::absolute(pfad).map_err(|e| format!("{}: {e}", pfad.display()))?;
     if absolut.components().any(|c| c == Component::ParentDir) {
-        return Err(format!("{}: \"..\" ist nicht erlaubt", pfad.display()));
+        return Err(format!(
+            "{}: \"..\" ist im Zielpfad nicht erlaubt",
+            pfad.display()
+        ));
     }
     for vorfahr in absolut.ancestors() {
         if let Ok(echt) = vorfahr.canonicalize() {
@@ -79,17 +84,41 @@ fn aufgeloest(pfad: &Path) -> Result<PathBuf, String> {
     Ok(absolut)
 }
 
-/// Bereitet den Zielordner vor. Er darf keine Quelle enthalten und in keiner
-/// Quelle liegen. Gelöscht wird nur mit `--ersetzen` und nur der Inhalt eines
+/// Liegt `pfad` in `ordner` oder ist er selbst dieser Ordner? Verglichen
+/// werden Gerät und Dateinummer, nicht der Pfadtext: Ein Ordner kann über
+/// mehrere Schreibweisen erreichbar sein.
+fn liegt_in(pfad: &Path, ordner: &Path) -> bool {
+    let nummer = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    nummer(ordner).is_some_and(|gesucht| pfad.ancestors().any(|v| nummer(v) == Some(gesucht)))
+}
+
+/// Bereitet den Zielordner vor. Er muss im Ordner des Spikes oder im
+/// temporären Ordner des Systems liegen, damit nie etwas in die Ablage der
+/// Autorin oder in ein Buchprojekt gerät, und er darf sich mit keiner Quelle
+/// überschneiden. Gelöscht wird nur mit `--ersetzen` und nur der Inhalt eines
 /// Ordners, den das Werkzeug selbst angelegt hat.
 fn bereite_ziel(aufruf: &Aufruf) -> Result<PathBuf, String> {
     let aus = aufgeloest(&aufruf.aus)?;
-    let quelle = aufgeloest(&aufruf.quelle)?;
-    if aus.starts_with(&quelle) || quelle.starts_with(&aus) {
+    let erlaubt = [
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        std::env::temp_dir(),
+    ];
+    if !erlaubt.iter().any(|o| liegt_in(&aus, o)) {
+        return Err(format!(
+            "{}: Der Zielordner muss im Ordner des Spikes oder im tempor\u{e4}ren Ordner liegen",
+            aus.display()
+        ));
+    }
+    let echt = |p: &Path| {
+        p.canonicalize()
+            .map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let quelle = echt(&aufruf.quelle)?;
+    if liegt_in(&aus, &quelle) || liegt_in(&quelle, &aus) {
         return Err("Zielordner und Quellordner d\u{fc}rfen sich nicht \u{fc}berschneiden".into());
     }
     for datei in &aufruf.vergleich {
-        if aufgeloest(datei)?.starts_with(&aus) {
+        if liegt_in(&echt(datei)?, &aus) {
             return Err("Zielordner enth\u{e4}lt eine Vergleichsdatei".into());
         }
     }
@@ -122,7 +151,39 @@ fn bereite_ziel(aufruf: &Aufruf) -> Result<PathBuf, String> {
         }
     }
     fs::write(aus.join(MARKE), "Ausgabe von import-reich\n").map_err(fehler)?;
+    // Die Ausgabe enthält Volltexte und darf in keinem Repo auftauchen.
+    fs::write(aus.join(".gitignore"), "*\n").map_err(fehler)?;
     Ok(aus)
+}
+
+/// Namen aller Markdown-Dateien neben und unter dem Ordner über der Quelle.
+/// Gelesen werden nur die Namen, Verknüpfungen werden nicht verfolgt.
+fn seitennamen(quelle: &Path) -> Result<BTreeSet<String>, String> {
+    let quelle = quelle
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", quelle.display()))?;
+    let mut offen = vec![quelle.parent().unwrap_or(&quelle).to_path_buf()];
+    let mut namen = BTreeSet::new();
+    while let Some(ordner) = offen.pop() {
+        // Nicht lesbare Ordner zählen nicht mit.
+        let Ok(inhalt) = fs::read_dir(&ordner) else {
+            continue;
+        };
+        for e in inhalt.flatten() {
+            let pfad = e.path();
+            let versteckt = e.file_name().to_string_lossy().starts_with('.');
+            match e.file_type() {
+                Ok(art) if art.is_dir() && !versteckt => offen.push(pfad),
+                Ok(art) if art.is_file() && pfad.extension().is_some_and(|x| x == "md") => {
+                    if let Some(name) = pfad.file_stem() {
+                        namen.insert(abgleich::vereinheitlicht(&name.to_string_lossy()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(namen)
 }
 
 struct Lauf {
@@ -179,6 +240,7 @@ fn werte_aus(aufruf: &Aufruf) -> Result<Lauf, String> {
         &figuren,
         &lexikon,
         &ueberschriften,
+        &seitennamen(&aufruf.quelle)?,
         &mut prot,
     );
     for z in &figurendatei.textbloecke {
@@ -361,6 +423,10 @@ mod tests {
         assert!(almanach.join("figuren/mia-probe-2.md").is_file());
         assert!(almanach.join("orte/au.md").is_file());
         assert!(aufruf.aus.join("auswertung.md").is_file());
+        assert_eq!(
+            fs::read_to_string(aufruf.aus.join(".gitignore")).expect("Datei"),
+            "*\n"
+        );
         assert!(laufe(&aufruf).is_err());
         aufruf.ersetzen = true;
         assert_eq!(laufe(&aufruf), Ok(true));
@@ -388,6 +454,40 @@ mod tests {
         }
         assert!(!aufruf.quelle.join("neu").exists());
         assert!(aufruf.quelle.join(FIGUREN).is_file());
+        let _ = fs::remove_dir_all(wurzel);
+    }
+
+    #[test]
+    fn ziel_ausserhalb_der_erlaubten_ordner_wird_abgelehnt() {
+        let (wurzel, mut aufruf) = probe("ort");
+        let spikes = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("Elternordner");
+        let verboten = spikes.join(format!("import-reich-verboten-{}", std::process::id()));
+        aufruf.aus = verboten.clone();
+        assert!(laufe(&aufruf).is_err());
+        assert!(!verboten.exists());
+        let _ = fs::remove_dir_all(wurzel);
+    }
+
+    #[test]
+    fn verknuepfung_in_die_quelle_wird_erkannt() {
+        let (wurzel, mut aufruf) = probe("link");
+        let link = wurzel.join("link");
+        std::os::unix::fs::symlink(&aufruf.quelle, &link).expect("Verkn\u{fc}pfung");
+        aufruf.aus = link.join("neu");
+        assert!(laufe(&aufruf).is_err());
+        assert!(!aufruf.quelle.join("neu").exists());
+        let _ = fs::remove_dir_all(wurzel);
+    }
+
+    #[test]
+    fn quellpfade_duerfen_zwei_punkte_enthalten() {
+        let (wurzel, mut aufruf) = probe("punkte");
+        fs::write(wurzel.join("plan.md"), "Mia Probe (3)\n").expect("Datei");
+        aufruf.quelle = wurzel.join("quelle/../quelle");
+        aufruf.vergleich = vec![wurzel.join("quelle/../plan.md")];
+        assert_eq!(laufe(&aufruf), Ok(true));
         let _ = fs::remove_dir_all(wurzel);
     }
 

@@ -487,20 +487,31 @@ fn ist_kuerzel(s: &str) -> bool {
         && s.chars().count() <= 20
 }
 
-/// Kürzelbereiche wie `X-4 bis X-6`.
-fn ist_kuerzelkopf(s: &str) -> bool {
-    ist_kuerzel(s)
-        || s.split_once(" bis ")
-            .is_some_and(|(a, b)| ist_kuerzel(a) && ist_kuerzel(b))
+/// Kürzel im Kopf einer Überschrift: eines, ein Bereich wie `X-4 bis X-6`,
+/// eine Reihe wie `X-4 / X-5` oder ein Kürzel mit Zusatz wie `X-4/alt`.
+/// Eine Reihe ergibt je Kürzel einen Eintrag.
+fn kopfkuerzel(s: &str) -> Option<Vec<String>> {
+    let reihe: Vec<&str> = s.split(" / ").map(str::trim).collect();
+    if reihe.len() > 1 {
+        return reihe
+            .iter()
+            .all(|t| ist_kuerzel(t))
+            .then(|| reihe.iter().map(|t| (*t).to_string()).collect());
+    }
+    let bereich = s
+        .split_once(" bis ")
+        .is_some_and(|(a, b)| ist_kuerzel(a) && ist_kuerzel(b));
+    let zusatz = !s.contains(' ') && s.split_once('/').is_some_and(|(a, _)| ist_kuerzel(a));
+    (ist_kuerzel(s) || bereich || zusatz).then(|| vec![s.to_string()])
 }
 
 /// Trennt Name und Kürzel einer Lexikonüberschrift.
 pub fn name_und_aliase(titel: &str) -> (String, Vec<String>) {
     if let Some((kopf, rest)) = titel.split_once(" - ")
-        && ist_kuerzelkopf(kopf.trim())
+        && let Some(mut aliase) = kopfkuerzel(kopf.trim())
     {
-        let (name, mut aliase) = name_und_aliase(rest.trim());
-        aliase.insert(0, kopf.trim().to_string());
+        let (name, weitere) = name_und_aliase(rest.trim());
+        aliase.extend(weitere);
         return (name, aliase);
     }
     if let Some(ohne) = titel.strip_suffix(')')
@@ -839,6 +850,12 @@ mod tests {
             fall("Amt der Proben (ADP)"),
             ("Amt der Proben".into(), vec!["ADP".into()])
         );
+        assert_eq!(
+            fall("Y-4 / Y-5 - Karten").1,
+            vec!["Y-4".to_string(), "Y-5".to_string()]
+        );
+        assert_eq!(fall("Y-9/alt - Probefall").1, vec!["Y-9/alt".to_string()]);
+        assert_eq!(fall("Hafen / Kai - Ort").1, Vec::<String>::new());
         assert_eq!(fall("Musterstadt - Hafenort").1, Vec::<String>::new());
         assert_eq!(fall("Listen (Probe)").0, "Listen (Probe)");
     }

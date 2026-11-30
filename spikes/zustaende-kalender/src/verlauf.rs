@@ -367,11 +367,12 @@ impl Figur {
         }
         let mut widersprueche = Vec::new();
         for (i, e) in eintraege.iter().enumerate() {
-            let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-            if let Some(frueher) = eintraege[..i].iter().find(|f| {
-                f.aussage.to_lowercase() == e.aussage.to_lowercase()
-                    && norm(&f.ab_text) == norm(&e.ab_text)
-            }) {
+            // Gleiches ab heißt: gleicher aufgelöster Zeitraum und gleicher Anker,
+            // egal in welcher Schreibweise.
+            if let Some(frueher) = eintraege[..i]
+                .iter()
+                .find(|f| f.aussage.to_lowercase() == e.aussage.to_lowercase() && f.ab == e.ab)
+            {
                 widersprueche.push(Meldung {
                     datei: datei.to_string(),
                     zeile: e.zeile,

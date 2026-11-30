@@ -20,6 +20,11 @@ impl fmt::Display for Fehler {
 
 impl std::error::Error for Fehler {}
 
+/// Größtes Jahr, das der Spike rechnet; schützt vor endlosen Jahresschleifen.
+pub const LETZTES_JAHR: i64 = 100_000;
+/// Größte Länge eines Monats oder Zusatztage-Blocks.
+const MAX_TAGE: u32 = 100_000;
+
 pub(crate) fn fehler<T>(grund: impl Into<String>) -> Result<T, Fehler> {
     Err(Fehler(grund.into()))
 }
@@ -229,8 +234,11 @@ impl Kalender {
         let mut abschnitte = Vec::new();
         let mut monat_index = vec![0usize; anzahl_monate + 1];
         for (i, monat) in def.monate.iter().enumerate() {
-            if monat.tage == 0 {
-                return fehler(format!("Monat {} hat keine Tage", monat.name));
+            if monat.tage == 0 || monat.tage > MAX_TAGE {
+                return fehler(format!(
+                    "Monat {}: Tage zwischen 1 und {MAX_TAGE}",
+                    monat.name
+                ));
             }
             monat_index[i + 1] = abschnitte.len();
             abschnitte.push(Abschnitt {
@@ -239,8 +247,11 @@ impl Kalender {
                 monat: Some(i + 1),
             });
             for zusatz in def.zusatztage.iter().filter(|z| z.nach_monat == i + 1) {
-                if zusatz.anzahl == 0 {
-                    return fehler(format!("Zusatztage {} ohne Anzahl", zusatz.name));
+                if zusatz.anzahl == 0 || zusatz.anzahl > MAX_TAGE {
+                    return fehler(format!(
+                        "Zusatztage {}: Anzahl zwischen 1 und {MAX_TAGE}",
+                        zusatz.name
+                    ));
                 }
                 abschnitte.push(Abschnitt {
                     name: zusatz.name.clone(),
@@ -376,6 +387,9 @@ impl Kalender {
                 self.erstes_jahr, self.kuerzel
             ));
         }
+        if jahr > LETZTES_JAHR {
+            return fehler(format!("Jahr {jahr} liegt nach {LETZTES_JAHR}"));
+        }
         Ok(())
     }
 
@@ -412,6 +426,7 @@ impl Kalender {
         let mut rest = tageszahl;
         let mut jahr = self.erstes_jahr;
         loop {
+            self.jahr_pruefen(jahr)?;
             let laenge = self.jahres_laenge(jahr);
             if rest < laenge {
                 break;
@@ -535,15 +550,18 @@ impl Kalender {
                     Ok((Genauigkeit::Jahr, von, bis, jahr, 0))
                 }
                 2 => {
-                    let m = zahl(teile[1], "Monat")? as usize;
+                    let m = usize::try_from(zahl(teile[1], "Monat")?)
+                        .map_err(|_| Fehler(format!("\"{kern}\": Monat zu groß")))?;
                     let a = self.abschnitt_nach_monat(m)?;
                     let (von, bis) = self.abschnitt_als_zeitraum(jahr, a)?;
                     Ok((Genauigkeit::Monat, von, bis, jahr, a))
                 }
                 3 => {
-                    let m = zahl(teile[1], "Monat")? as usize;
+                    let m = usize::try_from(zahl(teile[1], "Monat")?)
+                        .map_err(|_| Fehler(format!("\"{kern}\": Monat zu groß")))?;
                     let a = self.abschnitt_nach_monat(m)?;
-                    let t = zahl(teile[2], "Tag")? as u32;
+                    let t = u32::try_from(zahl(teile[2], "Tag")?)
+                        .map_err(|_| Fehler(format!("\"{kern}\": Tag zu groß")))?;
                     let tz = self.tageszahl(Tag {
                         jahr,
                         abschnitt: a,
@@ -563,7 +581,8 @@ impl Kalender {
         self.jahr_pruefen(jahr)?;
         let (tag, name_woerter) = match vorne.first() {
             Some(w) if w.ends_with('.') && w.len() > 1 => {
-                let t = zahl(&w[..w.len() - 1], "Tag")? as u32;
+                let t = u32::try_from(zahl(&w[..w.len() - 1], "Tag")?)
+                    .map_err(|_| Fehler(format!("\"{kern}\": Tag zu groß")))?;
                 (Some(t), &vorne[1..])
             }
             _ => (None, vorne),
@@ -680,7 +699,12 @@ impl Kalender {
         geburt: &Zeitraum,
         stichtag: &Zeitraum,
     ) -> Result<(i64, i64), Fehler> {
-        let min = self.alter(geburt.bis, stichtag.von)?;
+        // Überlappen Geburt und Stichtag, ist das kleinste Alter 0.
+        let min = if stichtag.von < geburt.bis {
+            0
+        } else {
+            self.alter(geburt.bis, stichtag.von)?
+        };
         let max = self.alter(geburt.von, stichtag.bis)?;
         Ok((min, max))
     }
@@ -700,8 +724,8 @@ impl Kalender {
 
     /// Mögliche Geburtstage, wenn jemand im Zeitraum `bezug` `alter` Jahre alt ist.
     pub fn geburt_aus_alter(&self, alter: i64, bezug: &Zeitraum) -> Result<Zeitraum, Fehler> {
-        if alter < 0 {
-            return fehler("negatives Alter");
+        if !(0..LETZTES_JAHR).contains(&alter) {
+            return fehler(format!("Alter {alter} außerhalb von 0 bis {LETZTES_JAHR}"));
         }
         let von = self.jahre_zurueck(bezug.von, alter + 1)? + 1;
         let bis = self.jahre_zurueck(bezug.bis, alter)?;
@@ -826,6 +850,32 @@ feiertage:
         assert_eq!(k.beschreibe(&um), "1. Januar 1983 bis 31. Dezember 1985");
         let monat = k.datum("um 2026-08").unwrap();
         assert_eq!(k.beschreibe(&monat), "1. Juli 2026 bis 30. September 2026");
+    }
+
+    #[test]
+    fn grenzen_geben_fehler_statt_absturz() {
+        let k = greg();
+        assert!(k.datum("2026-01-4294967297").is_err());
+        assert!(k.datum("4294967297. Mai 2026").is_err());
+        assert!(k.datum("9999999999").is_err());
+        assert!(k.tag_aus_tageszahl(i64::MAX).is_err());
+        let bezug = k.datum("2026").unwrap();
+        assert!(k.geburt_aus_alter(i64::MAX, &bezug).is_err());
+    }
+
+    #[test]
+    fn alter_im_geburtszeitraum_beginnt_bei_null() {
+        let k = greg();
+        let g = k.datum("1989").unwrap();
+        assert_eq!(
+            k.alter_spanne(&g, &k.datum("1989").unwrap()).unwrap(),
+            (0, 0)
+        );
+        assert_eq!(
+            k.alter_spanne(&g, &k.datum("1990").unwrap()).unwrap(),
+            (0, 1)
+        );
+        assert!(k.alter_spanne(&g, &k.datum("1988").unwrap()).is_err());
     }
 
     #[test]

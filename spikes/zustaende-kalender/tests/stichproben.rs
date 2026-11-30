@@ -115,6 +115,18 @@ fn unlesbare_zeile_und_widerspruch_werden_gemeldet() {
     assert_eq!(f.meldungen[1].zeile, 5);
     assert_eq!(f.widersprueche.len(), 1);
     assert_eq!(f.widersprueche[0].zeile, 6);
+
+    // Gleiches Datum in anderer Schreibweise ist derselbe Beginn.
+    let text = "## Verlauf\n\n- ab 2026-05-07 | Beruf | X\n- ab 7. Mai 2026 | Beruf | Y\n";
+    let f = Figur::lesen(text, "test.md", "test", &welt.aufl());
+    assert_eq!(f.widersprueche.len(), 1);
+}
+
+#[test]
+fn alter_im_geburtsjahr_scheitert_nicht() {
+    let w = Welt::greg();
+    assert_eq!(w.alter("zinnober", "1989"), Some((0, 0)));
+    assert_eq!(w.alter("bernadette", "Mai 1991"), Some((0, 0)));
 }
 
 // Kriterium 2: beide Kalender in derselben Form, Alter, Abstände, Wochentage.

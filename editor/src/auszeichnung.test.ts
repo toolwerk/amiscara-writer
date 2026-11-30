@@ -47,6 +47,10 @@ describe("kursiv und fett", () => {
     ["leeres Paar wird entfernt", kursiv, "a *|*b", "a |b"],
     ["leeres Fett-Paar", fett, "a |", "a **|**"],
     ["am Textanfang", kursiv, "[Wort]", "*[Wort]*"],
+    ["Leerzeichen am Ende bleibt außen", kursiv, "ein [Wort ]hier", "ein *[Wort]* hier"],
+    ["Leerraum am Anfang bleibt außen", fett, "ein[ Wort] hier", "ein **[Wort]** hier"],
+    ["Zeilenumbruch am Ende bleibt außen", kursiv, "[Erste Zeile.\n]Zweite.", "*[Erste Zeile.]*\nZweite."],
+    ["nur Leerraum fügt das Paar ein", kursiv, "a[ ]b", "a *|*b"],
   ])("%s", (_name, befehl, vorher, nachher) => {
     const view = setup(vorher);
     expect(befehl(view)).toBe(true);
@@ -71,6 +75,7 @@ describe("kursiv und fett", () => {
 describe("Eingabe mit Auswahl", () => {
   test.each([
     ["*", "ein [Wort]", "ein *[Wort]*"],
+    ["*", "[Erste Zeile.\n]Zweite.", "*[Erste Zeile.]*\nZweite."],
     ["_", "ein [Wort]", "ein _[Wort]_"],
   ])("%s umschließt die Auswahl", (zeichen, vorher, nachher) => {
     const view = setup(vorher);

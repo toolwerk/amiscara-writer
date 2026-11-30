@@ -29,7 +29,10 @@ function umschlossen(doc: Text, from: number, to: number, marke: string): boolea
 function umschliessen(state: EditorState, marke: string, umschalten: boolean) {
   const m = marke.length;
   return state.changeByRange((range) => {
-    const { from, to } = range;
+    // Leerraum und Zeilenumbrüche am Rand der Auswahl bleiben außerhalb der Marken.
+    let { from, to } = range;
+    while (from < to && /\s/.test(state.doc.sliceString(from, from + 1))) from++;
+    while (to > from && /\s/.test(state.doc.sliceString(to - 1, to))) to--;
     if (umschalten && from >= m && umschlossen(state.doc, from, to, marke)) {
       return {
         changes: [

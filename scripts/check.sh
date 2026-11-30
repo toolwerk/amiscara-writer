@@ -35,7 +35,7 @@ pruefe_workflows() {
     local kommentar='^[[:space:]]*#'
     local oberste_ebene='^[^[:space:]]'
 
-    shopt -s nullglob
+    shopt -s nullglob dotglob
     for datei in .github/workflows/*.yml .github/workflows/*.yaml; do
         if [ ! -f "$datei" ] || [ ! -r "$datei" ]; then
             echo "$datei: nicht lesbar" >&2
@@ -59,7 +59,7 @@ pruefe_workflows() {
             fi
         done <"$datei"
     done
-    shopt -u nullglob
+    shopt -u nullglob dotglob
 
     if [ "$funde" -ne 0 ]; then
         echo "Workflows dürfen nicht bei Push oder PR starten, nur von Hand (workflow_dispatch)." >&2

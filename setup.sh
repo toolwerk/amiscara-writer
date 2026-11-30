@@ -63,8 +63,9 @@ rust_ausgabe=$(rustc --version) ||
     fehler "rustc lässt sich nicht ausführen. Mit rustup hilft: rustup default stable"
 rust_version=${rust_ausgabe#rustc }
 rust_version=${rust_version%% *}
-version_ab "$rust_version" 1 85 ||
-    fehler "Rust $rust_version ist zu alt, nötig ist 1.85 oder neuer (Edition 2024). Aktualisieren: rustup update (ohne rustup über den Paketmanager oder https://rustup.rs)"
+# höchste rust-version unter den Abhängigkeiten in Cargo.lock (notify-types)
+version_ab "$rust_version" 1 91 ||
+    fehler "Rust $rust_version ist zu alt, nötig ist 1.91 oder neuer (Abhängigkeiten des Kerns). Aktualisieren: rustup update (ohne rustup über den Paketmanager oder https://rustup.rs)"
 echo "Rust $rust_version"
 
 if command -v rustup >/dev/null 2>&1; then

@@ -632,11 +632,40 @@ impl<'a> Fields<'a> {
 
 /// The front matter of a Markdown file and the number of lines before it.
 pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
-    let front = writer_markdown::parse(markdown).front_matter?;
+    let front = writer_markdown::parse(front_part(markdown)?).front_matter?;
     let before = markdown
         .get(..front.content.bytes.start)
         .unwrap_or_default();
     Some((front.text, line_breaks(before)))
+}
+
+/// The start of `markdown` up to the end of its front matter, found as the Markdown
+/// parser finds it. The parser gets only this part, because its time grows with the
+/// square of the length of a line full of links.
+fn front_part(markdown: &str) -> Option<&str> {
+    let line_break = |text: &str| {
+        ["\n", "\r\n"]
+            .into_iter()
+            .find(|b| text.starts_with(b))
+            .map(str::len)
+    };
+    // The Markdown model and its parser each pass over one byte order mark.
+    let skip = |text: &'_ str| text.len() - text.strip_prefix('\u{feff}').unwrap_or(text).len();
+    let first = skip(markdown);
+    let text = markdown.get(first + skip(markdown.get(first..)?)..)?;
+    let after_open = text.strip_prefix("---")?;
+    let open = 3 + line_break(after_open)?;
+    let rest = text.get(open..)?;
+    let close = ["\n---\r\n", "\n---\n", "\n---"]
+        .into_iter()
+        .find_map(|end| rest.find(end))?;
+    let mut end = open + close + "\n---".len();
+    // The break of the closing line is needed, one empty line behind it belongs to it.
+    if end < text.len() {
+        end += line_break(text.get(end..)?)?;
+        end += text.get(end..).and_then(line_break).unwrap_or(0);
+    }
+    markdown.get(..markdown.len() - text.len() + end)
 }
 
 /// Line breaks of any kind (`\n`, `\r\n`, `\r`).
@@ -850,6 +879,41 @@ mod tests {
             Some(("a: 1".into(), 1))
         );
         assert_eq!(front_matter("# Ohne\n"), None);
+    }
+
+    #[test]
+    fn front_matter_is_the_one_of_the_whole_document() {
+        for text in [
+            "",
+            "---",
+            "---\n",
+            "---\n---",
+            "---\n---\n",
+            "---\n\n---\n",
+            "---\na: 1\n---",
+            "---\na: 1\n---\n",
+            "---\na: 1\n---\n\n\nText\n",
+            "---\na: 1\n---\nText\n---\n",
+            "---\r\na: 1\r\n---\r\n\r\nText\r\n",
+            "---\na: 1\n---\r\nText\n",
+            "---\na: 1\n---\nText\n---\r\nMehr\n",
+            "---\na: 1\n----\n---\nText\n",
+            "---\na: 1\n----\nText\n",
+            "---\na: 1\n--- x\nText\n",
+            "---\na: 1\n---\rText\n",
+            "---\ra: 1\r---\r",
+            "--- \na: 1\n---\n",
+            "----\na: 1\n---\n",
+            "\n---\na: 1\n---\n",
+            "\u{feff}---\na: 1\n---\nText\n",
+            "\u{feff}\u{feff}---\na: 1\n---\n",
+            "---\nä: ö\n---\nü\n",
+        ] {
+            let whole = writer_markdown::parse(text)
+                .front_matter
+                .map(|f| (f.text, super::line_breaks(&text[..f.content.bytes.start])));
+            assert_eq!(front_matter(text), whole, "{text:?}");
+        }
     }
 
     #[test]

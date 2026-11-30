@@ -604,6 +604,32 @@ fn alter_in_beschreibung(text: &str) -> Vec<u32> {
         .collect()
 }
 
+/// Vergleicht Alterswerte der Schnellreferenz mit der Figur. Kennt die Figur
+/// selbst kein Alter, wird die Angabe gemeldet, statt wegzufallen.
+fn alter_der_referenz(
+    figur: &Figur,
+    alter: &[u32],
+    angabe: &str,
+    quelle: &str,
+    figurendatei: &str,
+    prot: &mut Protokoll,
+) {
+    if alter.is_empty() {
+        return;
+    }
+    let name = &figur.eintrag.name;
+    let bekannt = alterswerte(figur);
+    if bekannt.is_empty() {
+        prot.merke(
+            "Angabe nur in anderer Quelle",
+            format!("{name}: {angabe} ({quelle})"),
+        );
+    } else if alter.iter().any(|a| !bekannt.contains(a)) {
+        let hier = figur.eintrag.feld("alter_angabe").unwrap_or("");
+        prot.abweichung(name, "Alter", (figurendatei, hier), (quelle, angabe));
+    }
+}
+
 /// Gleicht die Schnellreferenz des Lexikons mit den Figuren ab.
 pub fn referenzen_pruefen(
     figuren: &[Figur],
@@ -626,22 +652,9 @@ pub fn referenzen_pruefen(
         for z in &r.rumpf {
             for (i, angabe) in nennungen(figuren, &z.text) {
                 let figur = &figuren[i];
-                let bekannt = alterswerte(figur);
-                if !bekannt.is_empty()
-                    && alter_aus(&angabe)
-                        .iter()
-                        .any(|a| !bekannt.contains(&a.wert))
-                {
-                    prot.abweichung(
-                        &figur.eintrag.name,
-                        "Alter",
-                        (
-                            figurendatei,
-                            figur.eintrag.feld("alter_angabe").unwrap_or(""),
-                        ),
-                        (&format!("{datei}#L{}", z.nr), &angabe),
-                    );
-                }
+                let alter: Vec<u32> = alter_aus(&angabe).iter().map(|a| a.wert).collect();
+                let quelle = format!("{datei}#L{}", z.nr);
+                alter_der_referenz(figur, &alter, &angabe, &quelle, figurendatei, prot);
             }
         }
         let (anker, titel, rest) = match erster_link(&r.text) {
@@ -674,20 +687,15 @@ pub fn referenzen_pruefen(
             );
             continue;
         };
-        let figur = &figuren[i];
-        let bekannt = alterswerte(figur);
         for alter in alter_in_beschreibung(rest.trim_start_matches([' ', '-'])) {
-            if !bekannt.is_empty() && !bekannt.contains(&alter) {
-                prot.abweichung(
-                    &figur.eintrag.name,
-                    "Alter",
-                    (
-                        figurendatei,
-                        figur.eintrag.feld("alter_angabe").unwrap_or(""),
-                    ),
-                    (&quelle, &alter.to_string()),
-                );
-            }
+            alter_der_referenz(
+                &figuren[i],
+                &[alter],
+                &alter.to_string(),
+                &quelle,
+                figurendatei,
+                prot,
+            );
         }
     }
 }
@@ -798,7 +806,7 @@ pub fn vergleich_pruefen(
                 }
                 (Some(_), None) => {
                     prot.merke(
-                        "Angabe nur in Vergleichsdatei",
+                        "Angabe nur in anderer Quelle",
                         format!("{name}: {angabe} ({quelle})"),
                     );
                 }
@@ -807,7 +815,7 @@ pub fn vergleich_pruefen(
             if !alter.is_empty() {
                 if bekannt.is_empty() {
                     prot.merke(
-                        "Angabe nur in Vergleichsdatei",
+                        "Angabe nur in anderer Quelle",
                         format!("{name}: {angabe} ({quelle})"),
                     );
                 } else if alter.iter().any(|a| !bekannt.contains(a)) {
@@ -1313,6 +1321,22 @@ mod tests {
         assert_eq!(p.pruefen[0].rechts, ("L#L3".into(), "21".into()));
         let liste = &p.listen["Nicht \u{fc}bernommen (Schnellreferenz, nur Abgleich)"];
         assert!(liste[0].contains("Kasse"));
+    }
+
+    #[test]
+    fn alter_der_schnellreferenz_ohne_alter_der_figur_wird_gemeldet() {
+        let f = figuren("### Mia Probe\n");
+        let lex = lies_lexikon(
+            "## 9. Figuren - Kurz\n- [[Figuren#Mia Probe|Mia]] - Gast, 21\n#### Verein Probe\n\
+             Kasse: Mia Probe, 25, allein.\n",
+        );
+        let mut p = Protokoll::default();
+        referenzen_pruefen(&f, &lex.referenzen, "L", "F", &mut p);
+        assert_eq!(
+            p.listen["Angabe nur in anderer Quelle"],
+            ["Mia Probe: 21 (L#L2)", "Mia Probe: 25 (L#L4)"]
+        );
+        assert!(p.pruefen.is_empty());
     }
 
     #[test]

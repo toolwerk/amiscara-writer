@@ -7,7 +7,7 @@ Stand: 2026-11-21. Grundlage ist `docs/konzept.md`. Der Plan legt Meilensteine u
 - **Mac zuerst.** Windows und Linux folgen nach V1. Kern, Datenformat und Editor-Fläche bleiben plattformneutral, kein Issue vor V2 darf von der Desktop-Hülle abhängen.
 - **Spikes vor dem Bau.** Die vier unsicheren Teile (Zustände und Weltkalender, Erwähnungs-Erkennung, Anker-Zuordnung, Import des Reichs) werden zuerst mit echten Daten gemessen. Ergebnis ist je ein Bericht in `docs/spikes/`, der den Bau des Teils freigibt oder ändert.
 - **Reines Markdown.** Dateien der Autoren bleiben lesbar, Indizes sind abgeleitet und aus den Dateien neu erzeugbar.
-- **Kern kopieren, später auslagern.** Writer übernimmt die benötigten Teile aus Amiscara Edit (Dokumente, Arbeitsbereich, Vorschlagsschicht, KI-Anbieter, MCP-Gerüst) als eigene Kopie. Ein gemeinsamer Kern entsteht erst, wenn Edit und Writer stabil sind (Entscheidung mit Termin, siehe 8).
+- **Kern kopieren, später auslagern.** Writer übernimmt die benötigten Teile aus Amiscara Edit (Dokumente, Arbeitsbereich, Vorschlagsschicht, KI-Anbieter, MCP-Server) als eigene Kopie. Ein gemeinsamer Kern entsteht erst, wenn Edit und Writer stabil sind (Entscheidung mit Termin, siehe 8).
 - **Echte Testdaten.** Das Heilige Formularische Reich (9 Bände, rund 40 Almanach-Dateien) ist der Dauertest. Ein bereinigter Ausschnitt liegt als Testreihe im Repo, der volle Bestand bleibt außerhalb.
 - **Keine Builds über GitHub Actions.** Prüfungen laufen lokal mit `scripts/check.sh` vor jedem PR. Workflows für Releases starten nur von Hand.
 - **Fremde Produkte** werden nirgends genannt (Dateien, Issues, Kommentare, PRs, Commit-Messages).
@@ -15,8 +15,8 @@ Stand: 2026-11-21. Grundlage ist `docs/konzept.md`. Der Plan legt Meilensteine u
 ## 2. Technik
 
 - Rust-Workspace, Edition 2024, Workspace-Lints wie in Amiscara Edit.
-- Neue Crates: `writer-model` (Typen, Front-Matter-Schema), `writer-index` (Erwähnungen, Zustände, Zeit, SQLite-Cache), `writer-check` (Prüfungen), `writer-export`, `writer-annotate`, `writer-mcp`, `writer-cli`, `writer-ffi` (nur UniFFI-Hülle).
-- Aus Edit kopiert: `edit-core`, `edit-markdown`, `edit-suggest`, `edit-ai`, MCP-Gerüst. Umbenannt in `writer-*`, Herkunft im Crate vermerkt.
+- Neue Crates: `writer-model` (Typen, Front-Matter-Schema), `writer-index` (Erwähnungen, Zustände, Zeit, SQLite-Cache), `writer-check` (Prüfungen), `writer-export`, `writer-annotate`, `writer-cli`, `writer-ffi` (nur UniFFI-Hülle).
+- Aus Edit kopiert: `edit-core`, `edit-markdown`, `edit-workspace`, `edit-suggest`, `edit-ai` und `edit-mcp` (vollständig, mit Rechten pro Ordner, Protokoll und Werkzeugen). Umbenannt in `writer-*`, Herkunft im Crate vermerkt.
 - Mac: SwiftUI, Kern über UniFFI, Xcode-Projekt nur über xcodegen. Editor-Fläche: CodeMirror 6 als Webkomponente.
 - Name und Kennungen: App "Amiscara Writer", Bundle-ID `net.staude.amiscara.writer`, URL-Schema `amiscara-writer://`, Befehl `amiscara-writer`.
 

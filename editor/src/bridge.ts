@@ -1,0 +1,88 @@
+import { type EditorMessage, parseHostMessage } from "./protocol";
+
+/** Teil des Editors, den die Brücke braucht. Stellen zählen in UTF-16-Einheiten. */
+export interface BridgeEditor {
+  getText(): string;
+  /** Neuer Text mit leerem Verlauf; meldet keine Änderung. */
+  setText(text: string): void;
+  /** Ersetzt den Text als ein Schritt für Rückgängig; meldet eine Änderung, wenn sich etwas ändert. */
+  replaceText(text: string): void;
+  /** Hauptauswahl: `cursor` ist der Kopf, `anchor` der Anker. */
+  getSelection(): { cursor: number; anchor: number };
+  /** Setzt den Cursor; `position` liegt zwischen 0 und der Länge des Textes. */
+  setCursor(position: number): void;
+  focus(): void;
+  /** Ruft `listener` nach jeder Änderung des Textes auf, außer durch `setText`. */
+  onChange(listener: () => void): void;
+}
+
+export interface BridgeOptions {
+  /** Tipp-Pause in ms, nach der der ganze Text gemeldet wird. */
+  debounceMs?: number;
+}
+
+export interface Bridge {
+  /** Nimmt eine Nachricht der Hülle entgegen (Objekt oder JSON-String). */
+  receive(raw: unknown): void;
+}
+
+export function createBridge(
+  editor: BridgeEditor,
+  post: (message: EditorMessage) => void,
+  { debounceMs = 300 }: BridgeOptions = {},
+): Bridge {
+  let version = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const cancelTimer = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+
+  /** Meldet den ganzen Text; eine ausstehende Meldung ist damit erledigt. */
+  const sendText = () => {
+    cancelTimer();
+    const { cursor, anchor } = editor.getSelection();
+    post({ type: "text", version, text: editor.getText(), cursor, anchor });
+  };
+
+  editor.onChange(() => {
+    version += 1;
+    cancelTimer();
+    timer = setTimeout(sendText, debounceMs);
+    post({ type: "changed", version });
+  });
+
+  return {
+    receive(raw) {
+      const parsed = parseHostMessage(raw);
+      if ("error" in parsed) {
+        post({ type: "error", message: parsed.error });
+        return;
+      }
+      const message = parsed.message;
+      switch (message.type) {
+        case "load": {
+          // Eine ausstehende Meldung gehört zum alten Text.
+          cancelTimer();
+          editor.setText(message.text);
+          version = 0;
+          const length = editor.getText().length;
+          editor.setCursor(Math.min(Math.max(message.cursor ?? 0, 0), length));
+          break;
+        }
+        case "replace":
+          // Wurde inzwischen getippt, bleibt der Text. Die Antwort zeigt der Hülle den Stand.
+          if (message.version === version) editor.replaceText(message.text);
+          sendText();
+          break;
+        case "getText":
+          sendText();
+          break;
+        case "focus":
+          editor.focus();
+          break;
+      }
+    },
+  };
+}

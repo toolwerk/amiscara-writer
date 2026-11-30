@@ -1,0 +1,199 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { type BridgeEditor, createBridge } from "./bridge";
+import type { EditorMessage } from "./protocol";
+
+/** Editor ohne Seite: hält Text und Auswahl, `type` ahmt Tippen nach. */
+function fakeEditor() {
+  let text = "";
+  let selection = { cursor: 0, anchor: 0 };
+  let listener = () => {};
+  const editor = {
+    getText: () => text,
+    setText: vi.fn((next: string) => {
+      text = next;
+      selection = { cursor: 0, anchor: 0 };
+    }),
+    replaceText: vi.fn((next: string) => {
+      if (next === text) return;
+      text = next;
+      listener();
+    }),
+    getSelection: () => selection,
+    setCursor: vi.fn((position: number) => {
+      selection = { cursor: position, anchor: position };
+    }),
+    focus: vi.fn(),
+    onChange: (next: () => void) => {
+      listener = next;
+    },
+    type(more: string) {
+      text += more;
+      selection = { cursor: text.length, anchor: text.length };
+      listener();
+    },
+    select(anchor: number, cursor: number) {
+      selection = { cursor, anchor };
+    },
+  } satisfies BridgeEditor & Record<string, unknown>;
+  return editor;
+}
+
+function setup(options?: { debounceMs: number }) {
+  const editor = fakeEditor();
+  const sent: EditorMessage[] = [];
+  const bridge = createBridge(editor, (message) => sent.push(message), options);
+  return { editor, sent, bridge };
+}
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+describe("Änderungen", () => {
+  test("meldet jede Änderung sofort mit steigender Version", () => {
+    const { editor, sent } = setup();
+    editor.type("a");
+    editor.type("b");
+    expect(sent).toEqual([
+      { type: "changed", version: 1 },
+      { type: "changed", version: 2 },
+    ]);
+  });
+
+  test("meldet den ganzen Text 300 ms nach der letzten Änderung", () => {
+    const { editor, sent } = setup();
+    editor.type("Hal");
+    vi.advanceTimersByTime(299);
+    editor.type("lo");
+    vi.advanceTimersByTime(299);
+    expect(sent.filter((m) => m.type === "text")).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(sent.at(-1)).toEqual({ type: "text", version: 2, text: "Hallo", cursor: 5, anchor: 5 });
+    vi.runAllTimers();
+    expect(sent.filter((m) => m.type === "text")).toHaveLength(1);
+  });
+
+  test("die Pause ist einstellbar", () => {
+    const { editor, sent } = setup({ debounceMs: 20 });
+    editor.type("a");
+    vi.advanceTimersByTime(20);
+    expect(sent.at(-1)).toMatchObject({ type: "text", version: 1 });
+  });
+
+  test("ein getText schon während der Änderungsmeldung lässt keinen Timer zurück", () => {
+    const editor = fakeEditor();
+    const sent: EditorMessage[] = [];
+    const bridge = createBridge(editor, (message) => {
+      sent.push(message);
+      if (message.type === "changed") bridge.receive({ type: "getText" });
+    });
+    editor.type("a");
+    vi.runAllTimers();
+    expect(sent.map((m) => m.type)).toEqual(["changed", "text"]);
+  });
+});
+
+describe("load", () => {
+  test("setzt den Text und die Version zurück, ohne etwas zu melden", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "load", text: "Kapitel" });
+    vi.runAllTimers();
+    expect(editor.setText).toHaveBeenCalledWith("Kapitel");
+    expect(sent).toEqual([]);
+
+    editor.type("!");
+    bridge.receive({ type: "load", text: "Neu" });
+    bridge.receive({ type: "getText" });
+    expect(sent.at(-1)).toEqual({ type: "text", version: 0, text: "Neu", cursor: 0, anchor: 0 });
+  });
+
+  test("verwirft eine ausstehende Textmeldung", () => {
+    const { editor, sent, bridge } = setup();
+    editor.type("alt");
+    bridge.receive({ type: "load", text: "neu" });
+    vi.runAllTimers();
+    expect(sent).toEqual([{ type: "changed", version: 1 }]);
+  });
+
+  test.each([
+    [undefined, 0],
+    [0, 0],
+    [3, 3],
+    [7, 7],
+    [8, 7],
+    [-1, 0],
+  ])("begrenzt cursor %s auf %i", (cursor, expected) => {
+    const { editor, bridge } = setup();
+    bridge.receive({ type: "load", text: "Kapitel", cursor });
+    expect(editor.setCursor).toHaveBeenLastCalledWith(expected);
+  });
+});
+
+describe("replace", () => {
+  test("ersetzt bei passender Version und meldet sofort den Text", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "load", text: "alt" });
+    bridge.receive({ type: "replace", text: "neu", version: 0 });
+    expect(editor.replaceText).toHaveBeenCalledWith("neu");
+    expect(sent).toEqual([
+      { type: "changed", version: 1 },
+      { type: "text", version: 1, text: "neu", cursor: 0, anchor: 0 },
+    ]);
+    vi.runAllTimers();
+    expect(sent).toHaveLength(2);
+  });
+
+  test("verwirft eine veraltete Ersetzung und meldet den Stand", () => {
+    const { editor, sent, bridge } = setup();
+    editor.type("getippt");
+    sent.length = 0;
+    bridge.receive({ type: "replace", text: "veraltet", version: 0 });
+    expect(editor.replaceText).not.toHaveBeenCalled();
+    expect(sent).toEqual([{ type: "text", version: 1, text: "getippt", cursor: 7, anchor: 7 }]);
+    vi.runAllTimers();
+    expect(sent).toHaveLength(1);
+  });
+
+  test("meldet bei gleichem Text nur den Text", () => {
+    const { sent, bridge } = setup();
+    bridge.receive({ type: "load", text: "gleich" });
+    bridge.receive({ type: "replace", text: "gleich", version: 0 });
+    expect(sent).toEqual([{ type: "text", version: 0, text: "gleich", cursor: 0, anchor: 0 }]);
+  });
+});
+
+describe("getText und focus", () => {
+  test("getText antwortet sofort und verwirft den Timer", () => {
+    const { editor, sent, bridge } = setup();
+    editor.type("Text");
+    editor.select(3, 1);
+    bridge.receive('{"type":"getText"}');
+    expect(sent.at(-1)).toEqual({ type: "text", version: 1, text: "Text", cursor: 1, anchor: 3 });
+    vi.runAllTimers();
+    expect(sent).toHaveLength(2);
+  });
+
+  test("focus gibt dem Editor den Fokus, ohne Meldung", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "focus" });
+    expect(editor.focus).toHaveBeenCalledOnce();
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("ungültige Nachrichten", () => {
+  test("werden mit error beantwortet und ändern nichts", () => {
+    const { editor, sent, bridge } = setup();
+    editor.type("bleibt");
+    sent.length = 0;
+    for (const raw of [null, "{", { type: "save" }, { type: "load" }, { type: "replace", text: "x" }]) {
+      expect(() => bridge.receive(raw)).not.toThrow();
+    }
+    expect(sent.map((m) => m.type)).toEqual(["error", "error", "error", "error", "error"]);
+    expect(editor.getText()).toBe("bleibt");
+    expect(editor.setText).not.toHaveBeenCalled();
+    expect(editor.replaceText).not.toHaveBeenCalled();
+    // Die ausstehende Textmeldung bleibt bestehen.
+    vi.runAllTimers();
+    expect(sent.at(-1)).toMatchObject({ type: "text", version: 1, text: "bleibt" });
+  });
+});

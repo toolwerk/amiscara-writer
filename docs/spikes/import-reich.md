@@ -22,7 +22,7 @@ Die drei Dateien lassen sich vollständig in feste Formulare überführen. Der B
 - Importiert: Figurendatei (1147 Zeilen), Figuren-CSV (49 Datenzeilen, 9 Spalten), Lexikon (1366 Zeilen).
 - Nur zum Abgleich gelesen: das Planungsdokument zum Buchprogramm und die Datenbank-Ausfuhr des früheren Schreibprogramms. Dabei wurden 49 Angaben zu Alter oder Geburt geprüft (12 und 37).
 - Die Quellen werden nur gelesen. Der umgewandelte Almanach (471 Dateien) liegt in einem Ordner, den git ignoriert.
-- Geprüft am Lauf: Jede Zeile mit Inhalt ist einem Eintrag, dem Abgleich, den nicht übernommenen Punkten oder einem Textblock zugeordnet. Das Front Matter aller 471 Dateien lässt sich als YAML lesen. Alle 706 Zeilen Freitext stehen wortgleich in den Quellen.
+- Geprüft am Lauf: Die Zahl der Einträge je Quelle wird unabhängig vom Zerleger aus den Rohzeilen gezählt und stimmt mit "umgewandelt plus nicht übernommen" überein. In Figurendatei und Lexikon ist jede Zeile mit Inhalt einem Eintrag, dem Abgleich, den nicht übernommenen Punkten oder einem Textblock zugeordnet. Das Front Matter aller 471 Dateien lässt sich als YAML lesen. Alle 706 Zeilen Freitext stehen wortgleich in den Quellen.
 
 ## Quellen in Zahlen
 

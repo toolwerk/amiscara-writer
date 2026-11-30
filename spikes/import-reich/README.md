@@ -29,7 +29,7 @@ ausgabe/
   almanach/<typ>/<kennung>.md
 ```
 
-Der Lauf endet mit Fehler, wenn die Prüfsumme einer Quelle nicht stimmt: Jeder Eintrag ist umgewandelt oder als nicht übernommen gezählt, und jede Zeile mit Inhalt ist zugeordnet.
+Der Lauf endet mit Fehler, wenn die Prüfsumme einer Quelle nicht stimmt: Die Zahl der Einträge wird unabhängig vom Zerleger aus den Rohzeilen gezählt und muss "umgewandelt plus nicht übernommen" ergeben, und in Figurendatei und Lexikon ist jede Zeile mit Inhalt zugeordnet.
 
 ## Prüfen
 
@@ -49,5 +49,6 @@ Die Tests verwenden nur erfundene Kurzbeispiele.
 |---|---|
 | `src/main.rs` | Aufruf, Schutz des Zielordners, Ablauf |
 | `src/quellen.rs` | zerlegt die drei Quellen, Zuordnung Kategorie zu Typ |
+| `src/zaehlung.rs` | zählt die Einträge unabhängig vom Zerleger für die Prüfsumme |
 | `src/eintrag.rs` | Eintragstypen, Figurenfelder, Datumsangaben, Markdown mit Front Matter |
 | `src/abgleich.rs` | CSV, Vergleichsdateien, Widersprüche, Wiki-Links, Schreiben, Auswertung |

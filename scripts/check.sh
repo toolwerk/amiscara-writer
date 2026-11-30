@@ -27,13 +27,21 @@ schritt() {
     fi
 }
 
-# Der Block unter "jobs:" bleibt außen vor, dort dürfen die Wörter vorkommen.
-# Alle anderen Zeilen werden geprüft, auch solche hinter dem Block.
+# Erlaubt ist nur der Auslöser workflow_dispatch. Gelesen wird nur, was unter
+# "on:" steht. Jede Schreibweise, die hier nicht erkannt wird, gilt als Fund,
+# ebenso eine Datei ohne "on:".
 pruefe_workflows() {
-    local datei zeile nr in_jobs funde=0
-    local ausloeser='(^|[^[:alnum:]_-])(push|pull_request|pull_request_target)([^[:alnum:]_-]|$)'
-    local kommentar='^[[:space:]]*#'
-    local oberste_ebene='^[^[:space:]]'
+    local datei zeile inhalt text wert nr funde=0
+    # im_block: Zeile folgt auf ein "on:" ohne Wert
+    # einzug: Einrückung der Auslöser im Block, -1 solange unbekannt
+    # tiefer_erlaubt: unter dem letzten Auslöser dürfen Zeilen eingerückt folgen
+    local im_block einzug tiefe tiefer_erlaubt gesehen
+    local wd="(workflow_dispatch|\"workflow_dispatch\"|'workflow_dispatch')"
+    local on_zeile="^(on|\"on\"|'on')[[:space:]]*:([[:space:]]+(.*))?$"
+    local on_wert="^($wd|\[[[:space:]]*$wd([[:space:]]*,[[:space:]]*$wd)*[[:space:]]*\])$"
+    local listenpunkt='^-([[:space:]]|$)'
+    local als_listenpunkt="^-[[:space:]]+$wd$"
+    local als_schluessel="^${wd}[[:space:]]*:([[:space:]].*)?$"
 
     shopt -s nullglob dotglob
     for datei in .github/workflows/*.yml .github/workflows/*.yaml; do
@@ -42,27 +50,71 @@ pruefe_workflows() {
             return 1
         fi
         nr=0
-        in_jobs=0
+        im_block=0
+        einzug=-1
+        tiefer_erlaubt=0
+        gesehen=0
         while IFS= read -r zeile || [ -n "$zeile" ]; do
             nr=$((nr + 1))
-            if [[ $zeile =~ $kommentar ]]; then
-                continue
+            if [ "$nr" -eq 1 ]; then
+                zeile=${zeile#$'\xef\xbb\xbf'}
             fi
-            if [[ $zeile == jobs:* ]]; then
-                in_jobs=1
-            elif [[ $zeile =~ $oberste_ebene ]]; then
-                in_jobs=0
-            fi
-            if [ "$in_jobs" -eq 0 ] && [[ $zeile =~ $ausloeser ]]; then
+            zeile=${zeile%$'\r'}
+            # ohne Kommentar am Ende und ohne Leerraum am Ende
+            inhalt=${zeile%%[[:space:]]#*}
+            inhalt=${inhalt%"${inhalt##*[![:space:]]}"}
+            text=${inhalt#"${inhalt%%[! ]*}"}
+            case "$text" in '' | '#'*) continue ;; esac
+            tiefe=$((${#inhalt} - ${#text}))
+
+            if [ "$im_block" -eq 1 ] &&
+                { [[ $inhalt == [[:space:]]* ]] || [[ $inhalt =~ $listenpunkt ]]; }; then
+                if [ "$einzug" -lt 0 ]; then
+                    einzug=$tiefe
+                fi
+                gesehen=1
+                if [ "$tiefe" -eq "$einzug" ] && [[ $text =~ $als_schluessel ]]; then
+                    tiefer_erlaubt=1
+                    continue
+                fi
+                if [ "$tiefe" -eq "$einzug" ] && [[ $text =~ $als_listenpunkt ]]; then
+                    tiefer_erlaubt=0
+                    continue
+                fi
+                if [ "$tiefe" -gt "$einzug" ] && [ "$tiefer_erlaubt" -eq 1 ]; then
+                    continue
+                fi
                 echo "$datei:$nr: $zeile" >&2
                 funde=1
+                continue
+            fi
+
+            im_block=0
+            if [[ $inhalt =~ $on_zeile ]]; then
+                wert=${BASH_REMATCH[3]}
+                if [ -z "$wert" ]; then
+                    im_block=1
+                    einzug=-1
+                    tiefer_erlaubt=0
+                    continue
+                fi
+                gesehen=1
+                if [[ ! $wert =~ $on_wert ]]; then
+                    echo "$datei:$nr: $zeile" >&2
+                    funde=1
+                fi
             fi
         done <"$datei"
+        if [ "$gesehen" -eq 0 ]; then
+            echo "$datei:1: kein Auslöser unter \"on:\" gefunden" >&2
+            funde=1
+        fi
     done
     shopt -u nullglob dotglob
 
     if [ "$funde" -ne 0 ]; then
-        echo "Workflows dürfen nicht bei Push oder PR starten, nur von Hand (workflow_dispatch)." >&2
+        echo "Als Auslöser ist nur workflow_dispatch erlaubt, Workflows starten nur von Hand." >&2
+        echo "Erkannt werden \"on: workflow_dispatch\", \"on: [workflow_dispatch]\" und ein Block unter \"on:\" mit workflow_dispatch." >&2
         return 1
     fi
 }

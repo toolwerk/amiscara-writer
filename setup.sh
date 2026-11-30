@@ -27,6 +27,16 @@ version_ab() {
     [ "$major" -gt "$2" ] || { [ "$major" -eq "$2" ] && [ "$minor" -ge "$3" ]; }
 }
 
+# wie "engines" in editor/package.json: ^22.12.0 || ^24.0.0 || >=26.0.0
+node_passt() {
+    case "${1%%.*}" in
+        22) version_ab "$1" 22 12 ;;
+        24) return 0 ;;
+        *) version_ab "$1" 26 0 ;;
+    esac
+}
+node_hinweis="Node installieren (22 ab 22.12, 24 oder ab 26): https://nodejs.org"
+
 git_identitaet=0
 for arg in "$@"; do
     case "$arg" in
@@ -78,14 +88,14 @@ fi
 
 if [ -f editor/package.json ]; then
     command -v node >/dev/null 2>&1 ||
-        fehler "node fehlt. Node 22.12 oder neuer installieren: https://nodejs.org"
+        fehler "node fehlt. $node_hinweis"
     command -v npm >/dev/null 2>&1 ||
-        fehler "npm fehlt. Node 22.12 oder neuer installieren: https://nodejs.org"
+        fehler "npm fehlt. $node_hinweis"
     node_ausgabe=$(node --version) ||
-        fehler "node lässt sich nicht ausführen. Node 22.12 oder neuer installieren: https://nodejs.org"
+        fehler "node lässt sich nicht ausführen. $node_hinweis"
     node_version=${node_ausgabe#v}
-    version_ab "$node_version" 22 12 ||
-        fehler "Node $node_version ist zu alt, nötig ist 22.12 oder neuer: https://nodejs.org"
+    node_passt "$node_version" ||
+        fehler "Node $node_version passt nicht zur Editor-Fläche. $node_hinweis"
     echo "Node $node_version"
     npm --prefix editor ci ||
         fehler "Die Abhängigkeiten der Editor-Fläche ließen sich nicht installieren."

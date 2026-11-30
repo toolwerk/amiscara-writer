@@ -912,4 +912,29 @@ mod tests {
         assert_eq!(super::shown("a\nb\u{1b}c"), "a b c");
         assert_eq!(super::shown("a\u{2028}b\u{202e}c\u{200b}d"), "a b c d");
     }
+
+    #[test]
+    fn nested_tables_are_limited() {
+        let deep: String = (0..70).map(|i| format!("{}a:\n", "  ".repeat(i))).collect();
+        let d = load(&deep, 0).expect_err("too deep");
+        assert!(d.message.starts_with(UNREADABLE), "{}", d.message);
+        assert!(d.message.contains("zu tief"), "{}", d.message);
+        assert_eq!(d.line, 66);
+        assert!(d.field.as_deref().is_some_and(|f| f.starts_with("a.a.")));
+        let ok: String = (0..60).map(|i| format!("{}a:\n", "  ".repeat(i))).collect();
+        assert!(load(&ok, 0).is_ok());
+    }
+
+    #[test]
+    fn key_that_is_not_text_is_passed_over() {
+        let (m, _, d) = document("? [a, b]\n: x\nc: 1\n", 4).expect("readable");
+        assert_eq!(m.entries.len(), 1);
+        assert!(m.get("c").is_some());
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            (d[0].severity, d[0].line, d[0].field.as_deref()),
+            (Severity::Error, 5, None)
+        );
+        assert!(d[0].message.starts_with("Ein Feldname muss Text sein"));
+    }
 }

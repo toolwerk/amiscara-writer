@@ -331,4 +331,15 @@ mod tests {
         assert_eq!(read.diagnostics.len(), 1);
         assert_eq!(read.diagnostics[0].line, 2);
     }
+
+    #[test]
+    fn long_values_are_cut_in_messages() {
+        let value = "w".repeat(60);
+        let read = read_series(&format!(
+            "titel: Reihe\ntypografie:\n  gedankenstrich: {value}\n"
+        ));
+        let m = &read.diagnostics[0].message;
+        assert!(m.contains(&format!("`{}…`", "w".repeat(40))), "{m}");
+        assert!(!m.contains(&value), "{m}");
+    }
 }

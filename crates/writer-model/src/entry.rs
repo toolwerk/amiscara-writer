@@ -553,4 +553,78 @@ mod tests {
         assert_eq!(read.diagnostics[0].line, 3);
         assert!(read.diagnostics[0].message.starts_with(UNREADABLE));
     }
+
+    #[test]
+    fn every_kind_accepts_its_own_type_only() {
+        for kind in EntryKind::ALL {
+            let read = read_entry(
+                kind,
+                "x",
+                &format!("---\nname: N\ntyp: {}\n---\n", kind.type_name()),
+            );
+            assert!(
+                read.diagnostics
+                    .iter()
+                    .all(|d| d.severity == Severity::Hint),
+                "{kind:?}"
+            );
+            assert_eq!(read.value.expect("entry").kind, kind);
+            for other in EntryKind::ALL.into_iter().filter(|o| *o != kind) {
+                let read = read_entry(
+                    kind,
+                    "x",
+                    &format!("---\nname: N\ntyp: {}\n---\n", other.type_name()),
+                );
+                assert_eq!(read.errors().count(), 1, "{kind:?} {other:?}");
+                let d = read.errors().next().expect("error");
+                assert_eq!((d.line, d.field.as_deref()), (3, Some("typ")));
+                assert!(d.message.contains(kind.folder()), "{}", d.message);
+                assert_eq!(read.value.expect("entry").kind, kind);
+            }
+        }
+        let names: Vec<_> = EntryKind::ALL.iter().map(|k| k.type_name()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "figur",
+                "ort",
+                "gegenstand",
+                "gruppe",
+                "begriff",
+                "ereignis",
+                "regel",
+                "strang"
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_stage_and_long_type_are_hints_with_line() {
+        let value = "t".repeat(60);
+        let read = read_entry(
+            EntryKind::Thread,
+            "x",
+            &format!("---\nname: N\nstand: halbfertig\ntyp: {value}\n---\n"),
+        );
+        let e = read.value.as_ref().expect("entry");
+        assert_eq!(e.stage, None);
+        let found: Vec<_> = read
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.line, d.field.clone()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (Severity::Error, 4, Some("typ".into())),
+                (Severity::Hint, 3, Some("stand".into()))
+            ]
+        );
+        assert!(
+            read.diagnostics[0]
+                .message
+                .contains(&format!("`{}…`", "t".repeat(40)))
+        );
+        assert!(!read.diagnostics[0].message.contains(&value));
+    }
 }

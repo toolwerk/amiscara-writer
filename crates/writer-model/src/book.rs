@@ -237,4 +237,17 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn long_status_is_cut_in_message_and_kept() {
+        let value = "s".repeat(60);
+        let read = read_book(&format!("titel: T\nstatus: {value}\n"));
+        assert_eq!(
+            read.value.as_ref().expect("book").status,
+            Some(BookStatus::Other(value.clone()))
+        );
+        let m = &read.diagnostics[0].message;
+        assert!(m.contains(&format!("`{}…`", "s".repeat(40))), "{m}");
+        assert!(!m.contains(&value), "{m}");
+    }
 }

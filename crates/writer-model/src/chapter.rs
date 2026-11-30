@@ -184,4 +184,19 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn long_stage_is_cut_in_message() {
+        let value = "k".repeat(60);
+        let read = read_chapter(&format!("---\nstand: {value}\n---\n"));
+        assert_eq!(read.value.expect("chapter").stage, None);
+        assert_eq!(read.diagnostics.len(), 1);
+        let d = &read.diagnostics[0];
+        assert_eq!((d.severity, d.line), (Severity::Hint, 2));
+        assert!(
+            d.message.contains(&format!("`{}…`", "k".repeat(40))),
+            "{}",
+            d.message
+        );
+    }
 }

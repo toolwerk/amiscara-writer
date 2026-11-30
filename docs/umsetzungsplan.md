@@ -84,7 +84,7 @@ Je ein Issue, Label `spike`, Bericht in `docs/spikes/`.
 
 ### M3 Almanach
 
-- Eintragstypen mit festen Formularen und Pflichtfeldern: Figur, Ort, Gegenstand, Gruppe, Begriff, Ereignis, Regel, Strang.
+- Eintragstypen mit festen Formularen (Pflicht ist nur der Name, empfohlene Felder melden Lücken): Figur, Ort, Gegenstand, Gruppe, Begriff, Ereignis, Regel, Strang.
 - Almanach-Bildschirm mit Liste, Suche, Filter und Formular, Verknüpfungen und Rückverweise (Wiki-Links).
 - Erwähnungsindex (`writer-index`): Namen und Aliase erkennen, Auftritte je Band und Kapitel.
 - Im Editor: Markierung erkannter Namen, Hover-Karteikarte, "Neu im Almanach anlegen" für unbekannte Namen.

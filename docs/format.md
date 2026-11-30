@@ -31,20 +31,22 @@ Bände liegen nur unter `baende/`, jeder mit einer `band.yml`. Die Reihenfolge d
 
 ## Meldungen
 
-Writer meldet Probleme mit Zeile und Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang. Bei unlesbarem YAML nennt die Meldung das Feld, wenn der Fehler in der Zeile eines Feldes liegt. Werte und Feldnamen aus der Datei zeigt eine Meldung höchstens 40 Zeichen lang und ohne Zeilenumbrüche. Zum Aufbau einer Datei meldet Writer höchstens 100 Fehler.
+Writer meldet Probleme mit Zeile und, wo es um ein Feld geht, mit dem Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang. Bei unlesbarem YAML nennt die Meldung die Zeile des Fehlers; das Feld nennt sie nur, wenn der Fehler im Wert eines Feldes liegt, etwa bei einem Doppelpunkt ohne Anführungszeichen. Ein Tabulator wird in seiner eigenen Zeile gemeldet, ohne Feld. Werte und Feldnamen aus der Datei zeigt eine Meldung höchstens 40 Zeichen lang, ohne Zeilenumbrüche und ohne unsichtbare Zeichen. Zu einer Datei meldet Writer höchstens 100 Fehler und Hinweise, danach einen Hinweis, dass weitere ausgelassen sind.
+
+Ein Byte Order Mark am Anfang einer Datei überliest Writer.
 
 - **Fehler**: Die Datei oder ein Feld ist falsch. Ein falsches Feld bleibt leer. Fehlt ein Pflichtfeld oder ist das YAML nicht lesbar, lädt Writer die Datei nicht. Ausnahme sind Kapitel: Sie bleiben immer offen, auch mit unlesbarem Front Matter.
 - **Hinweis**: Etwas fehlt oder ist unbekannt. Writer lädt die Datei trotzdem und rechnet so, als stünde das Feld nicht da.
 
 Fehler sind:
 
-- unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`randnotiz: Kielwasser: tief` statt `randnotiz: "Kielwasser: tief"`), ein Tabulator in der Einrückung oder ein nicht geschlossenes Anführungszeichen,
+- unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`randnotiz: Kielwasser: tief` statt `randnotiz: "Kielwasser: tief"`), ein Tabulator in der Einrückung, ein nicht geschlossenes Anführungszeichen oder eine Zeile, die mit `%` beginnt (YAML-Angaben wie `%TAG` werden nicht unterstützt),
 - eine oberste Ebene, die nicht aus Feldern der Form `name: wert` besteht,
 - ein fehlendes oder leeres Pflichtfeld,
-- ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder Text, wo eine ganze Zahl stehen soll,
+- ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder `90.000` oder `-3`, wo eine ganze Zahl ab 0 ohne Punkt, Komma und Vorzeichen stehen soll (`90000`); ein Pflichtfeld oder empfohlenes Feld mit Wert der falschen Art meldet nur diesen Fehler, nicht zusätzlich "fehlt",
 - ein Feld, das doppelt steht (es gilt das erste),
-- ein Verweis mit `&` und `*` (wird nicht unterstützt),
-- ein `kalender` außerhalb des Reihenordners (absoluter Pfad, `..`, Laufwerk oder `\`),
+- ein Verweis mit `*` auf einen Anker (wird nicht unterstützt, der Wert bleibt leer); ein Anker mit `&` allein ist erlaubt und wird übergangen,
+- ein `kalender`, der aus dem Reihenordner führen könnte: `/` oder `~` am Anfang, `..`, `\`, `:` oder unsichtbare Zeichen (der Wert bleibt leer),
 - bei Almanach-Einträgen ein `typ`, der nicht zum Ordner passt (es gilt der Ordner).
 
 Hinweise sind:
@@ -70,7 +72,7 @@ typografie:
 |---|---|---|---|
 | `titel` | ja | Titel der Reihe | Fehler |
 | `sprache` | nein | Sprachkennung, zum Beispiel `de` oder `de-AT` | `de` |
-| `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner und in ihm (kein absoluter Pfad, kein `..`) | gregorianischer Kalender |
+| `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner und in ihm, zum Beispiel `almanach/zeit/kalender.md`; Leerraum am Rand fällt weg | gregorianischer Kalender |
 | `typografie` | nein | Regeln des Editors, siehe unten | alles `aus` |
 
 `typografie` hat zwei Felder. Ein unbekannter Wert ergibt einen Hinweis, dann gilt `aus`.

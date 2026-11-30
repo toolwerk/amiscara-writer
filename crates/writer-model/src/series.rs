@@ -10,8 +10,9 @@ pub struct Series {
     pub title: String,
     /// `sprache`, `de` if missing.
     pub language: String,
-    /// `kalender`: path of the calendar relative to the series folder and inside it
-    /// (an absolute path or `..` is an error); without it the Gregorian calendar applies.
+    /// `kalender`: path of the calendar relative to the series folder and inside it,
+    /// trimmed; a path that could leave the folder (`/` or `~` first, `..`, `\`, `:`,
+    /// invisible characters) is an error. Without it the Gregorian calendar applies.
     pub calendar: Option<String>,
     /// `typografie`.
     pub typography: Typography,

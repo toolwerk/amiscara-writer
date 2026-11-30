@@ -98,7 +98,7 @@ Writer erkennt Namen und Aliase im Manuskript (Wortliste aus dem Almanach) und f
 
 ### 2. Almanach (Worldbuilding)
 
-- Eintragstypen wie oben, feste Formulare mit Pflichtfeldern, dazu ein Freitextfeld für Prosa.
+- Eintragstypen wie oben, feste Formulare (Pflicht ist nur der Name, fehlende empfohlene Felder meldet Writer als Lücke), dazu ein Freitextfeld für Prosa.
 - Verknüpfungen und Rückverweise: "Wo wird dieser Ort erwähnt?".
 - Module: ein Eintrag kann zu einem Themenmodul gehören (Energie, Medizin, Verkehr), wie die Module im Reich.
 - Weltkalender mit eigener Zeitrechnung, Wochentagen, Monaten, Feiertagen.

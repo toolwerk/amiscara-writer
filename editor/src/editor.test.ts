@@ -51,25 +51,45 @@ describe("createEditor", () => {
   test("replaceText ist ein eigener Schritt für Rückgängig", () => {
     const { editor, view, changed, type } = setup();
     editor.setText("Der Saal");
-    type(" war leer.");
-    editor.replaceText("Der Flur war voll.");
-    type(" Sehr.");
+    type(" war leer");
+    // Die Ersetzung reicht bis ans Ende, das Tippen danach grenzt also direkt an.
+    editor.replaceText("Der Saal war voll");
+    type(" besetzt");
     expect(changed).toHaveBeenCalledTimes(3);
 
     undo(view);
-    expect(editor.getText()).toBe("Der Flur war voll.");
+    expect(editor.getText()).toBe("Der Saal war voll");
     undo(view);
-    expect(editor.getText()).toBe("Der Saal war leer.");
+    expect(editor.getText()).toBe("Der Saal war leer");
     redo(view);
-    expect(editor.getText()).toBe("Der Flur war voll.");
+    expect(editor.getText()).toBe("Der Saal war voll");
   });
 
   test("replaceText lässt den Cursor neben der Änderung stehen", () => {
     const { editor } = setup();
     editor.setText("eins zwei drei");
-    editor.setCursor(14);
+    editor.setCursor(12);
     editor.replaceText("eins 2 drei");
-    expect(editor.getSelection()).toEqual({ cursor: 11, anchor: 11 });
+    expect(editor.getSelection()).toEqual({ cursor: 9, anchor: 9 });
+  });
+
+  test("getSelection unterscheidet Kopf und Anker der Auswahl", () => {
+    const { editor, view } = setup();
+    editor.setText("Kapitel");
+    view.dispatch({ selection: { anchor: 4, head: 1 } });
+    expect(editor.getSelection()).toEqual({ cursor: 1, anchor: 4 });
+  });
+
+  test("Mod-z nimmt das Getippte zurück", () => {
+    const { editor, view, type } = setup();
+    editor.setText("a");
+    type("b");
+    // `Mod` ist auf dem Mac die Befehlstaste, sonst Strg.
+    const mac = /Mac/.test(navigator.platform);
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: mac, ctrlKey: !mac, bubbles: true }),
+    );
+    expect(editor.getText()).toBe("a");
   });
 
   test("replaceText mit gleichem Text meldet nichts", () => {
@@ -87,16 +107,25 @@ describe("createEditor", () => {
     expect(editor.getText()).toBe("a\nb\nc\nd");
   });
 
-  test("replaceText teilt kein Zeichen aus zwei UTF-16-Einheiten", () => {
+  test("replaceText hängt an, wo Anfang und Ende sich überschneiden", () => {
+    const { editor } = setup();
+    editor.setText("aa");
+    editor.replaceText("aaa");
+    expect(editor.getText()).toBe("aaa");
+  });
+
+  test.each([
+    ["erste", "😀", "😁"],
+    ["zweite", "\u{1F600}", "\u{1F200}"],
+  ])("replaceText teilt kein Zeichen, dessen %s UTF-16-Einheit gleich bleibt", (_unit, before, after) => {
     const { editor, view } = setup();
-    // Beide Zeichen haben dieselbe erste UTF-16-Einheit.
-    editor.setText("a😀b");
+    editor.setText(`a${before}b`);
     const dispatch = vi.spyOn(view, "dispatch");
-    editor.replaceText("a😁b");
+    editor.replaceText(`a${after}b`);
     expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ changes: { from: 1, to: 3, insert: "😁" } }),
+      expect.objectContaining({ changes: { from: 1, to: 3, insert: after } }),
     );
-    expect(editor.getText()).toBe("a😁b");
+    expect(editor.getText()).toBe(`a${after}b`);
   });
 
   test("hebt Markdown mit eigenen Klassen hervor, die Zeichen bleiben sichtbar", () => {

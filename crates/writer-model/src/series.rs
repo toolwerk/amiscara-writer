@@ -114,8 +114,20 @@ fn inside_series(f: &Fields<'_>, path: &str, d: &mut Vec<Diagnostic>) -> bool {
     inside
 }
 
+/// One of `options`; missing or unknown gives the default (`aus`).
+fn choose<T: Clone + Default>(
+    f: &Fields<'_>,
+    key: &str,
+    options: &[(&str, T)],
+    d: &mut Vec<Diagnostic>,
+) -> T {
+    f.choice(key, options, "Es gilt `aus`.", d)
+        .and_then(Result::ok)
+        .unwrap_or_default()
+}
+
 fn typography(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Typography {
-    let quotes = choice(
+    let quotes = choose(
         f,
         "anfuehrungszeichen",
         &[
@@ -126,7 +138,7 @@ fn typography(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Typography {
         ],
         d,
     );
-    let dash = choice(
+    let dash = choose(
         f,
         "gedankenstrich",
         &[
@@ -138,40 +150,6 @@ fn typography(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Typography {
     );
     f.unknown(TYPOGRAPHY_KEYS, d);
     Typography { quotes, dash }
-}
-
-/// One of `options`; an unknown value is a hint and gives the default.
-fn choice<T: Copy + Default>(
-    f: &Fields<'_>,
-    key: &str,
-    options: &[(&str, T)],
-    d: &mut Vec<Diagnostic>,
-) -> T {
-    let Some(value) = f.text(key, d) else {
-        return T::default();
-    };
-    if let Some((_, v)) = options.iter().find(|(name, _)| *name == value.trim()) {
-        return *v;
-    }
-    let node = f.map.get(key);
-    let names: Vec<String> = options
-        .iter()
-        .map(|(name, _)| format!("`{name}`"))
-        .collect();
-    push(
-        d,
-        Diagnostic::hint(
-            node.map_or(f.line, |n| n.line),
-            node.map(|n| n.column),
-            Some(&f.path(key)),
-            format!(
-                "Unbekannter Wert `{}`, erlaubt sind {}. Es gilt `aus`.",
-                yaml::shown(&value),
-                names.join(", ")
-            ),
-        ),
-    );
-    T::default()
 }
 
 #[cfg(test)]

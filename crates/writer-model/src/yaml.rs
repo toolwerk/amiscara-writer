@@ -338,13 +338,30 @@ fn unreadable(e: &ScanError, offset: usize) -> Diagnostic {
 pub(crate) fn shown(value: &str) -> String {
     let value: String = value
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if invisible(c) { ' ' } else { c })
         .collect();
     let value = value.trim();
     match value.char_indices().nth(40) {
         Some((end, _)) => format!("{}…", &value[..end]),
         None => value.to_owned(),
     }
+}
+
+/// Control characters, line and paragraph separators, and characters that are invisible
+/// or change the direction of text.
+pub(crate) fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00ad}'
+                | '\u{061c}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
 }
 
 /// The parser's English reason as a German hint for the author.
@@ -488,7 +505,22 @@ impl<'a> Fields<'a> {
             Value::Empty => return None,
             _ => {}
         }
-        self.wrong(node, key, "Eine ganze Zahl ab 0", d);
+        if let Value::Text(t) | Value::Number(t) = &node.value {
+            push(
+                d,
+                Diagnostic::error(
+                    node.line,
+                    Some(node.column),
+                    Some(&self.path(key)),
+                    format!(
+                        "Eine ganze Zahl ab 0 ohne Punkt, Komma oder Vorzeichen erwartet, zum Beispiel `90000`; gefunden `{}`. Das Feld bleibt leer.",
+                        shown(t)
+                    ),
+                ),
+            );
+        } else {
+            self.wrong(node, key, "Eine ganze Zahl ab 0", d);
+        }
         None
     }
 
@@ -509,14 +541,66 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// The error for a missing mandatory field.
-    pub(crate) fn missing(&self, key: &str, d: &mut Vec<Diagnostic>) {
-        let (line, column) = self
-            .map
+    /// Line and column of `key`, or the line of the table if it is not there.
+    pub(crate) fn key_position(&self, key: &str) -> (usize, Option<usize>) {
+        self.map
             .entries
             .iter()
             .find(|(k, _)| k.name == key)
-            .map_or((self.line, None), |(k, _)| (k.line, Some(k.column)));
+            .map_or((self.line, None), |(k, _)| (k.line, Some(k.column)))
+    }
+
+    /// Whether `key` is missing, empty or blank; a value of the wrong kind is not absent.
+    pub(crate) fn absent(&self, key: &str) -> bool {
+        match self.map.get(key).map(|n| &n.value) {
+            None | Some(Value::Empty) => true,
+            Some(Value::Text(t)) => t.trim().is_empty(),
+            Some(_) => false,
+        }
+    }
+
+    /// A field with a fixed choice of `options`: `None` if missing, the option if the value
+    /// is one, else a hint that ends in `fallback` and the value as written in `Err`.
+    pub(crate) fn choice<T: Clone>(
+        &self,
+        key: &str,
+        options: &[(&str, T)],
+        fallback: &str,
+        d: &mut Vec<Diagnostic>,
+    ) -> Option<Result<T, String>> {
+        let value = self.text(key, d)?;
+        let value = value.trim();
+        if let Some((_, v)) = options.iter().find(|(name, _)| *name == value) {
+            return Some(Ok(v.clone()));
+        }
+        let names: Vec<String> = options
+            .iter()
+            .map(|(name, _)| format!("`{name}`"))
+            .collect();
+        let node = self.map.get(key);
+        push(
+            d,
+            Diagnostic::hint(
+                node.map_or(self.line, |n| n.line),
+                node.map(|n| n.column),
+                Some(&self.path(key)),
+                format!(
+                    "Unbekannter Wert `{}`, bekannt sind {}. {fallback}",
+                    shown(value),
+                    names.join(", ")
+                ),
+            ),
+        );
+        Some(Err(value.to_owned()))
+    }
+
+    /// The error for a missing mandatory field; nothing if the field is there with a value
+    /// of the wrong kind, which has its own error.
+    pub(crate) fn missing(&self, key: &str, d: &mut Vec<Diagnostic>) {
+        if !self.absent(key) {
+            return;
+        }
+        let (line, column) = self.key_position(key);
         push(
             d,
             Diagnostic::error(
@@ -826,5 +910,6 @@ mod tests {
         );
         assert_eq!(d[100].severity, Severity::Hint);
         assert_eq!(super::shown("a\nb\u{1b}c"), "a b c");
+        assert_eq!(super::shown("a\u{2028}b\u{202e}c\u{200b}d"), "a b c d");
     }
 }

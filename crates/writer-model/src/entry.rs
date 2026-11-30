@@ -223,7 +223,9 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
         );
     }
     let aliases = f.list("aliase", &mut d);
-    let stage = f.text("stand", &mut d).and_then(|s| stage(&f, &s, &mut d));
+    let stage = f
+        .choice("stand", STAGES, "Das Feld bleibt leer.", &mut d)
+        .and_then(Result::ok);
     let sources = f.list("quelle", &mut d);
     let category = f.text("kategorie", &mut d);
     let module = f.text("modul", &mut d);
@@ -246,28 +248,6 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     }
 }
 
-fn stage(f: &Fields<'_>, value: &str, d: &mut Vec<Diagnostic>) -> Option<EntryStage> {
-    if let Some((_, s)) = STAGES.iter().find(|(name, _)| *name == value.trim()) {
-        return Some(*s);
-    }
-    let node = f.map.get("stand");
-    let names: Vec<String> = STAGES.iter().map(|(name, _)| format!("`{name}`")).collect();
-    push(
-        d,
-        Diagnostic::hint(
-            node.map_or(f.line, |n| n.line),
-            node.map(|n| n.column),
-            Some("stand"),
-            format!(
-                "Unbekannter Stand `{}`, bekannt sind {}.",
-                yaml::shown(value),
-                names.join(", ")
-            ),
-        ),
-    );
-    None
-}
-
 fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDetails {
     match kind {
         EntryKind::Figure => {
@@ -282,15 +262,12 @@ fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDet
                 death: f.text("tod", d),
                 age_note: f.text("alter_angabe", d),
             };
-            for (key, value) in
-                FIGURE_RECOMMENDED
-                    .iter()
-                    .zip([&figure.species, &figure.occupation, &figure.birth])
-            {
-                if value.is_none() {
+            for key in FIGURE_RECOMMENDED {
+                if f.absent(key) {
+                    let (line, column) = f.key_position(key);
                     push(
                         d,
-                        Diagnostic::hint(f.line, None, Some(key), "Lücke: empfohlenes Feld fehlt."),
+                        Diagnostic::hint(line, column, Some(key), "Lücke: empfohlenes Feld fehlt."),
                     );
                 }
             }
@@ -397,6 +374,31 @@ mod tests {
             );
             assert_eq!(e.value.expect("entry").stage, Some(stage));
         }
+    }
+
+    #[test]
+    fn wrong_kind_is_no_gap() {
+        let read = read_entry(
+            EntryKind::Figure,
+            "x",
+            "---\nname: N\nart: [a]\nberuf: \"\"\ngeburt: 1\n---\n",
+        );
+        let found: Vec<_> = read
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.line, d.field.clone()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (Severity::Error, 3, Some("art".into())),
+                (Severity::Hint, 4, Some("beruf".into()))
+            ]
+        );
+        let read = read_entry(EntryKind::Figure, "x", "---\nname: [a]\n---\n");
+        assert!(read.value.is_none());
+        assert_eq!(read.diagnostics.len(), 4);
+        assert_eq!(read.errors().count(), 1);
     }
 
     #[test]

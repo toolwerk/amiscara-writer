@@ -1,6 +1,6 @@
 //! `band.yml`: title, status, story time and word goal of a book in the series.
 
-use crate::diagnostic::{Diagnostic, Read, push};
+use crate::diagnostic::{Diagnostic, Read};
 use crate::yaml::{self, Fields};
 
 /// A book as its `band.yml` describes it.
@@ -74,7 +74,9 @@ pub fn read_book(text: &str) -> Read<Book> {
     if title.is_none() {
         f.missing("titel", &mut d);
     }
-    let status = f.text("status", &mut d).map(|s| book_status(&f, s, &mut d));
+    let status = f
+        .choice("status", STATUS, "Der Wert bleibt so erhalten.", &mut d)
+        .map(|s| s.unwrap_or_else(BookStatus::Other));
     let story_time = story_time(&f, true, &mut d);
     let word_goal = f.count("ziel_woerter", &mut d);
     f.unknown(KEYS, &mut d);
@@ -88,28 +90,6 @@ pub fn read_book(text: &str) -> Read<Book> {
         }),
         diagnostics: d,
     }
-}
-
-fn book_status(f: &Fields<'_>, value: String, d: &mut Vec<Diagnostic>) -> BookStatus {
-    if let Some((_, s)) = STATUS.iter().find(|(name, _)| *name == value.trim()) {
-        return s.clone();
-    }
-    let node = f.map.get("status");
-    let names: Vec<String> = STATUS.iter().map(|(name, _)| format!("`{name}`")).collect();
-    push(
-        d,
-        Diagnostic::hint(
-            node.map_or(f.line, |n| n.line),
-            node.map(|n| n.column),
-            Some("status"),
-            format!(
-                "Unbekannter Status `{}`, bekannt sind {}.",
-                yaml::shown(&value),
-                names.join(", ")
-            ),
-        ),
-    );
-    BookStatus::Other(value)
 }
 
 /// `erzaehlzeit` of `f`; `strict` adds hints for unknown keys.
@@ -189,6 +169,29 @@ mod tests {
         assert_eq!(read.diagnostics[0].severity, Severity::Hint);
         assert_eq!(read.diagnostics[0].line, 2);
         assert_eq!(read.diagnostics[0].field.as_deref(), Some("status"));
+    }
+
+    #[test]
+    fn word_goal_message_shows_the_written_number() {
+        for (goal, shown) in [
+            ("90.000", "`90.000`"),
+            ("-3", "`-3`"),
+            ("90,000", "`90,000`"),
+        ] {
+            let read = read_book(&format!("titel: T\nziel_woerter: {goal}\n"));
+            assert_eq!(read.diagnostics.len(), 1, "{goal}");
+            let m = &read.diagnostics[0].message;
+            assert!(m.contains("zum Beispiel `90000`"), "{m}");
+            assert!(m.contains(shown), "{m}");
+        }
+    }
+
+    #[test]
+    fn title_of_wrong_kind_is_one_error() {
+        let read = read_book("titel: [a, b]\n");
+        assert!(read.value.is_none());
+        assert_eq!(read.diagnostics.len(), 1);
+        assert!(read.diagnostics[0].message.starts_with("Text erwartet"));
     }
 
     #[test]

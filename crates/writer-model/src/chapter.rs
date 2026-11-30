@@ -5,7 +5,7 @@
 //! existing chapters open unchanged.
 
 use crate::book::{StoryTime, story_time};
-use crate::diagnostic::{Diagnostic, Read, push};
+use crate::diagnostic::Read;
 use crate::yaml::{self, Fields};
 
 /// What the front matter of a chapter says.
@@ -67,7 +67,9 @@ pub fn read_chapter(markdown: &str) -> Read<Chapter> {
     let chapter = Chapter {
         title: f.text("titel", &mut d),
         number: f.text("kapitel", &mut d),
-        stage: f.text("stand", &mut d).and_then(|s| stage(&f, &s, &mut d)),
+        stage: f
+            .choice("stand", STAGES, "Das Feld bleibt leer.", &mut d)
+            .and_then(Result::ok),
         pov: f.text("pov", &mut d),
         story_time: story_time(&f, false, &mut d),
     };
@@ -75,28 +77,6 @@ pub fn read_chapter(markdown: &str) -> Read<Chapter> {
         value: Some(chapter),
         diagnostics: d,
     }
-}
-
-fn stage(f: &Fields<'_>, value: &str, d: &mut Vec<Diagnostic>) -> Option<ChapterStage> {
-    if let Some((_, s)) = STAGES.iter().find(|(name, _)| *name == value.trim()) {
-        return Some(*s);
-    }
-    let node = f.map.get("stand");
-    let names: Vec<String> = STAGES.iter().map(|(name, _)| format!("`{name}`")).collect();
-    push(
-        d,
-        Diagnostic::hint(
-            node.map_or(f.line, |n| n.line),
-            node.map(|n| n.column),
-            Some("stand"),
-            format!(
-                "Unbekannter Stand `{}`, bekannt sind {}.",
-                yaml::shown(value),
-                names.join(", ")
-            ),
-        ),
-    );
-    None
 }
 
 #[cfg(test)]

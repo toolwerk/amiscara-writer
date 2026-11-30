@@ -6,6 +6,7 @@
 //! (`.md`). The layout is described for authors in `docs/format.md`.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
@@ -487,6 +488,7 @@ impl Loader<'_> {
         }
         for kind in EntryKind::ALL.into_iter().filter(|k| kinds.contains(k)) {
             let folder = almanac.join(kind.folder());
+            let mut ids = HashSet::new();
             for child in self.markdown_files(&folder) {
                 let path = folder.join(&child.name);
                 let Some(id) = child.markdown_stem() else {
@@ -497,10 +499,23 @@ impl Loader<'_> {
                 };
                 let read = read_entry(kind, id, &text);
                 self.diagnostics(&path, read.diagnostics);
-                entries.extend(read.value);
+                entries.extend(read.value.filter(|e| self.new_id(&mut ids, &path, e)));
             }
         }
         entries
+    }
+
+    /// Whether no other entry of the kind has the id of `entry`, else an error. Two files
+    /// can share an id if they differ in the case of the extension only.
+    fn new_id(&mut self, ids: &mut HashSet<String>, path: &Path, entry: &Entry) -> bool {
+        let new = ids.insert(entry.id.clone());
+        if !new {
+            self.error(
+                path,
+                "Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen.",
+            );
+        }
+        new
     }
 }
 
@@ -595,17 +610,19 @@ fn digits(text: &str) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use std::cmp::Ordering;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, HashSet};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
 
     use tempfile::TempDir;
 
-    use super::{LoadError, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, natural};
+    use super::{
+        LoadError, Loader, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, natural,
+    };
     use crate::chapter::Chapter;
     use crate::diagnostic::Severity;
-    use crate::entry::EntryKind;
+    use crate::entry::{EntryKind, read_entry};
     use crate::yaml::MAX_YAML_BYTES;
 
     fn write(root: &Path, path: &str, content: impl AsRef<[u8]>) {
@@ -721,6 +738,28 @@ mod tests {
         assert!(folder.series.is_some());
         assert!(folder.books.is_empty() && folder.entries.is_empty());
         assert!(folder.messages.is_empty());
+    }
+
+    /// Not every file system can hold `mole.md` and `mole.MD` side by side, so the
+    /// check is tested on its own.
+    #[test]
+    fn a_second_entry_with_the_same_id_is_refused() {
+        let entry = read_entry(EntryKind::Place, "mole", "---\nname: Mole\n---\n")
+            .value
+            .expect("entry");
+        let mut loader = Loader {
+            root: Path::new("."),
+            messages: Vec::new(),
+        };
+        let mut ids = HashSet::new();
+        assert!(loader.new_id(&mut ids, Path::new("almanach/orte/mole.MD"), &entry));
+        assert!(loader.messages.is_empty());
+        assert!(!loader.new_id(&mut ids, Path::new("almanach/orte/mole.md"), &entry));
+        assert_eq!(
+            loader.messages[0].to_string(),
+            "almanach/orte/mole.md: Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen."
+        );
+        assert_eq!(loader.messages[0].severity, Severity::Error);
     }
 
     #[test]

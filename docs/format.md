@@ -117,6 +117,7 @@ Beim Laden des Reihenordners kommen diese Fehler dazu:
 | "Nicht lesbar: ..." | Writer kann nicht feststellen, was an diesem Pfad liegt. |
 | "Keine gewöhnliche Datei, Writer liest sie nicht." | An der Stelle liegt etwas anderes als eine Datei, etwa eine Pipe, oder statt `band.yml` ein Ordner. |
 | "Verknüpfung, Writer folgt ihr nicht." | Nur bei `reihe.yml` und `band.yml` ein Fehler, weil die Angaben dann fehlen. |
+| "Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen." | Zwei Einträge eines Typs unterscheiden sich nur in der Schreibweise der Endung, zum Beispiel `mole.md` und `mole.MD`. Es gilt die erste in der Reihenfolge, hier `mole.MD`. |
 
 Ein Kapitel, dessen Datei Writer nicht liest, bleibt in der Gliederung, ohne Angaben aus dem Front Matter. Ein Band ohne lesbare `band.yml` bleibt mit seinem Ordnernamen und seinen Kapiteln in der Gliederung. Ein Eintrag, dessen Datei Writer nicht liest, fehlt. Ist `reihe.yml` nicht lesbar, lädt Writer Bände und Einträge trotzdem.
 

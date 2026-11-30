@@ -1,0 +1,630 @@
+//! Front matter of an entry in the almanac.
+//!
+//! Every entry has a name; the other fields are optional. Unknown fields are passed over
+//! without a message. Dates stay text until the calendar reads them.
+
+use crate::diagnostic::{Diagnostic, Read, push};
+use crate::yaml::{self, Fields};
+
+/// The eight kinds of entries, each with its folder under `almanach/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EntryKind {
+    Figure,
+    Place,
+    Item,
+    Group,
+    Term,
+    Event,
+    Rule,
+    Thread,
+}
+
+impl EntryKind {
+    pub const ALL: [EntryKind; 8] = [
+        EntryKind::Figure,
+        EntryKind::Place,
+        EntryKind::Item,
+        EntryKind::Group,
+        EntryKind::Term,
+        EntryKind::Event,
+        EntryKind::Rule,
+        EntryKind::Thread,
+    ];
+
+    /// Folder of the kind under `almanach/`.
+    #[must_use]
+    pub fn folder(self) -> &'static str {
+        match self {
+            EntryKind::Figure => "figuren",
+            EntryKind::Place => "orte",
+            EntryKind::Item => "gegenstaende",
+            EntryKind::Group => "gruppen",
+            EntryKind::Term => "lexikon",
+            EntryKind::Event => "ereignisse",
+            EntryKind::Rule => "regeln",
+            EntryKind::Thread => "straenge",
+        }
+    }
+
+    /// The kind whose folder is `folder`.
+    #[must_use]
+    pub fn from_folder(folder: &str) -> Option<EntryKind> {
+        Self::ALL.into_iter().find(|k| k.folder() == folder)
+    }
+
+    /// Value of the field `typ` for the kind.
+    #[must_use]
+    pub fn type_name(self) -> &'static str {
+        match self {
+            EntryKind::Figure => "figur",
+            EntryKind::Place => "ort",
+            EntryKind::Item => "gegenstand",
+            EntryKind::Group => "gruppe",
+            EntryKind::Term => "begriff",
+            EntryKind::Event => "ereignis",
+            EntryKind::Rule => "regel",
+            EntryKind::Thread => "strang",
+        }
+    }
+}
+
+/// An entry of the almanac.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// From the folder, never from `typ`.
+    pub kind: EntryKind,
+    /// File name without extension, unique within the kind.
+    pub id: String,
+    /// `name`, mandatory.
+    pub name: String,
+    /// `aliase`.
+    pub aliases: Vec<String>,
+    /// `stand`.
+    pub stage: Option<EntryStage>,
+    /// `quelle`: where the entry is told or mentioned.
+    pub sources: Vec<String>,
+    /// `kategorie`.
+    pub category: Option<String>,
+    /// `modul`: theme module the entry belongs to.
+    pub module: Option<String>,
+    /// `typ_pruefen`: the kind still has to be checked, for example after an import.
+    pub check_kind: bool,
+    pub details: EntryDetails,
+}
+
+/// How far an entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryStage {
+    /// `entwurf`
+    Draft,
+    /// `importiert`
+    Imported,
+    /// `fertig`
+    Done,
+}
+
+const STAGES: &[(&str, EntryStage)] = &[
+    ("entwurf", EntryStage::Draft),
+    ("importiert", EntryStage::Imported),
+    ("fertig", EntryStage::Done),
+];
+
+/// The fields of one kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryDetails {
+    Figure(Figure),
+    Place(Place),
+    Item(Item),
+    Group(Group),
+    Term,
+    Event(Event),
+    Rule(Rule),
+    Thread,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Figure {
+    /// `rolle`
+    pub role: Option<String>,
+    /// `art`, recommended.
+    pub species: Option<String>,
+    /// `beruf`, recommended.
+    pub occupation: Option<String>,
+    /// `wohnort`
+    pub residence: Option<String>,
+    /// `herkunft`
+    pub origin: Option<String>,
+    /// `geburtsname`
+    pub birth_name: Option<String>,
+    /// `geburt`, recommended; a date in the calendar of the series.
+    pub birth: Option<String>,
+    /// `tod`
+    pub death: Option<String>,
+    /// `alter_angabe`: an age as told, if there is no date of birth.
+    pub age_note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Place {
+    /// `art`
+    pub kind: Option<String>,
+    /// `liegt_in`: the place this one lies in.
+    pub within: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Item {
+    /// `art`
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Group {
+    /// `sitz`
+    pub seat: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Event {
+    /// `datum`
+    pub date: Option<String>,
+    /// `ende`
+    pub end: Option<String>,
+    /// `ort`
+    pub place: Option<String>,
+    /// `beteiligte`
+    pub participants: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Rule {
+    /// `gilt_ab`
+    pub valid_from: Option<String>,
+}
+
+/// Recommended fields of a figure; a missing one is a gap.
+const FIGURE_RECOMMENDED: &[&str] = &["art", "beruf", "geburt"];
+
+/// Reads the front matter of an entry of `kind` with the file name `id` (without extension).
+#[must_use]
+pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
+    let (text, offset) = yaml::front_matter(markdown).unwrap_or_default();
+    let (map, line, mut d) = match yaml::document(&text, offset) {
+        Ok(doc) => doc,
+        Err(diagnostics) => {
+            return Read {
+                value: None,
+                diagnostics,
+            };
+        }
+    };
+    let f = Fields::new(&map, line);
+    let name = f.text("name", &mut d).map(|n| n.trim().to_owned());
+    if name.is_none() {
+        f.missing("name", &mut d);
+    }
+    if let Some(typ) = f.text("typ", &mut d)
+        && typ.trim() != kind.type_name()
+        && let Some(node) = map.get("typ")
+    {
+        push(
+            &mut d,
+            Diagnostic::error(
+                node.line,
+                Some(node.column),
+                Some("typ"),
+                format!(
+                    "Der Typ `{}` passt nicht zum Ordner `{}`, es gilt der Ordner (`{}`).",
+                    yaml::shown(&typ),
+                    kind.folder(),
+                    kind.type_name()
+                ),
+            ),
+        );
+    }
+    let aliases = f.list("aliase", &mut d);
+    let stage = f
+        .choice("stand", STAGES, "Das Feld bleibt leer.", &mut d)
+        .and_then(Result::ok);
+    let sources = f.list("quelle", &mut d);
+    let category = f.text("kategorie", &mut d);
+    let module = f.text("modul", &mut d);
+    let check_kind = f.boolean("typ_pruefen", &mut d).unwrap_or(false);
+    let details = details(kind, &f, &mut d);
+    Read {
+        value: name.map(|name| Entry {
+            kind,
+            id: id.to_owned(),
+            name,
+            aliases,
+            stage,
+            sources,
+            category,
+            module,
+            check_kind,
+            details,
+        }),
+        diagnostics: d,
+    }
+}
+
+fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDetails {
+    match kind {
+        EntryKind::Figure => {
+            let figure = Figure {
+                role: f.text("rolle", d),
+                species: f.text("art", d),
+                occupation: f.text("beruf", d),
+                residence: f.text("wohnort", d),
+                origin: f.text("herkunft", d),
+                birth_name: f.text("geburtsname", d),
+                birth: f.text("geburt", d),
+                death: f.text("tod", d),
+                age_note: f.text("alter_angabe", d),
+            };
+            for key in FIGURE_RECOMMENDED {
+                if f.absent(key) {
+                    let (line, column) = f.key_position(key);
+                    push(
+                        d,
+                        Diagnostic::hint(line, column, Some(key), "Lücke: empfohlenes Feld fehlt."),
+                    );
+                }
+            }
+            EntryDetails::Figure(figure)
+        }
+        EntryKind::Place => EntryDetails::Place(Place {
+            kind: f.text("art", d),
+            within: f.text("liegt_in", d),
+        }),
+        EntryKind::Item => EntryDetails::Item(Item {
+            kind: f.text("art", d),
+        }),
+        EntryKind::Group => EntryDetails::Group(Group {
+            seat: f.text("sitz", d),
+        }),
+        EntryKind::Term => EntryDetails::Term,
+        EntryKind::Event => EntryDetails::Event(Event {
+            date: f.text("datum", d),
+            end: f.text("ende", d),
+            place: f.text("ort", d),
+            participants: f.list("beteiligte", d),
+        }),
+        EntryKind::Rule => EntryDetails::Rule(Rule {
+            valid_from: f.text("gilt_ab", d),
+        }),
+        EntryKind::Thread => EntryDetails::Thread,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        EntryDetails, EntryKind, EntryStage, Event, Figure, Group, Item, Place, Rule, read_entry,
+    };
+    use crate::diagnostic::Severity;
+    use crate::yaml::UNREADABLE;
+
+    #[test]
+    fn folders_round_trip() {
+        let folders: Vec<_> = EntryKind::ALL.iter().map(|k| k.folder()).collect();
+        assert_eq!(
+            folders,
+            vec![
+                "figuren",
+                "orte",
+                "gegenstaende",
+                "gruppen",
+                "lexikon",
+                "ereignisse",
+                "regeln",
+                "straenge"
+            ]
+        );
+        for kind in EntryKind::ALL {
+            assert_eq!(EntryKind::from_folder(kind.folder()), Some(kind));
+        }
+        assert_eq!(EntryKind::from_folder("zeit"), None);
+    }
+
+    #[test]
+    fn common_fields() {
+        let read = read_entry(
+            EntryKind::Term,
+            "gezeitenglocke",
+            "---\nname: Gezeitenglocke\naliase: [Tidenruf, TG]\nstand: importiert\nquelle: [\"Heft 9, Abschnitt 14\"]\nkategorie: Mole\nmodul: Schifffahrt\ntyp_pruefen: true\ntyp: begriff\neigenes_feld: x\n---\nText.\n",
+        );
+        assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+        let e = read.value.expect("entry");
+        assert_eq!(e.kind, EntryKind::Term);
+        assert_eq!(e.id, "gezeitenglocke");
+        assert_eq!(e.name, "Gezeitenglocke");
+        assert_eq!(e.aliases, vec!["Tidenruf", "TG"]);
+        assert_eq!(e.stage, Some(EntryStage::Imported));
+        assert_eq!(e.sources, vec!["Heft 9, Abschnitt 14"]);
+        assert_eq!(e.category.as_deref(), Some("Mole"));
+        assert_eq!(e.module.as_deref(), Some("Schifffahrt"));
+        assert!(e.check_kind);
+        assert_eq!(e.details, EntryDetails::Term);
+    }
+
+    #[test]
+    fn defaults_and_single_alias() {
+        let read = read_entry(
+            EntryKind::Thread,
+            "s",
+            "---\nname: Die Driftlinie\naliase: Driftlinie\n---\n",
+        );
+        assert!(read.diagnostics.is_empty());
+        let e = read.value.expect("entry");
+        assert_eq!(e.aliases, vec!["Driftlinie"]);
+        assert_eq!(e.stage, None);
+        assert!(e.sources.is_empty());
+        assert!(!e.check_kind);
+        assert_eq!(e.details, EntryDetails::Thread);
+        for (text, stage) in [
+            ("entwurf", EntryStage::Draft),
+            ("importiert", EntryStage::Imported),
+            ("fertig", EntryStage::Done),
+        ] {
+            let e = read_entry(
+                EntryKind::Thread,
+                "s",
+                &format!("---\nname: N\nstand: {text}\n---\n"),
+            );
+            assert_eq!(e.value.expect("entry").stage, Some(stage));
+        }
+    }
+
+    #[test]
+    fn wrong_kind_is_no_gap() {
+        let read = read_entry(
+            EntryKind::Figure,
+            "x",
+            "---\nname: N\nart: [a]\nberuf: \"\"\ngeburt: 1\n---\n",
+        );
+        let found: Vec<_> = read
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.line, d.field.clone()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (Severity::Error, 3, Some("art".into())),
+                (Severity::Hint, 4, Some("beruf".into()))
+            ]
+        );
+        let read = read_entry(EntryKind::Figure, "x", "---\nname: [a]\n---\n");
+        assert!(read.value.is_none());
+        assert_eq!(read.diagnostics.len(), 4);
+        assert_eq!(read.errors().count(), 1);
+    }
+
+    #[test]
+    fn figure_fields_and_gaps() {
+        let read = read_entry(
+            EntryKind::Figure,
+            "merle",
+            "---\nname: Merle Fanholt\nrolle: Lotsin\nart: Robbenvolk\nberuf: Leuchtturmwärterin\nwohnort: Muschelhafen\nherkunft: Nebelmoor\ngeburtsname: Merle Brack\ngeburt: 1170-03-01\ntod: 1532\nalter_angabe: um die dreißig\n---\n",
+        );
+        assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+        assert_eq!(
+            read.value.expect("entry").details,
+            EntryDetails::Figure(Figure {
+                role: Some("Lotsin".into()),
+                species: Some("Robbenvolk".into()),
+                occupation: Some("Leuchtturmwärterin".into()),
+                residence: Some("Muschelhafen".into()),
+                origin: Some("Nebelmoor".into()),
+                birth_name: Some("Merle Brack".into()),
+                birth: Some("1170-03-01".into()),
+                death: Some("1532".into()),
+                age_note: Some("um die dreißig".into()),
+            })
+        );
+
+        let read = read_entry(
+            EntryKind::Figure,
+            "b",
+            "---\nname: Oskar\nberuf: Fährmann\n---\n",
+        );
+        assert!(read.value.is_some());
+        let gaps: Vec<_> = read
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.line, d.field.clone()))
+            .collect();
+        assert_eq!(
+            gaps,
+            vec![
+                (Severity::Hint, 2, Some("art".into())),
+                (Severity::Hint, 2, Some("geburt".into()))
+            ]
+        );
+        assert!(read.diagnostics[0].message.starts_with("Lücke"));
+    }
+
+    #[test]
+    fn fields_of_the_other_kinds() {
+        let detail = |kind, text: &str| {
+            let read = read_entry(kind, "x", &format!("---\nname: N\n{text}---\n"));
+            assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+            read.value.expect("entry").details
+        };
+        assert_eq!(
+            detail(EntryKind::Place, "art: Küstenort\nliegt_in: Nebelmoor\n"),
+            EntryDetails::Place(Place {
+                kind: Some("Küstenort".into()),
+                within: Some("Nebelmoor".into())
+            })
+        );
+        assert_eq!(
+            detail(EntryKind::Item, "art: Kompass\n"),
+            EntryDetails::Item(Item {
+                kind: Some("Kompass".into())
+            })
+        );
+        assert_eq!(
+            detail(EntryKind::Group, "sitz: Muschelhafen\n"),
+            EntryDetails::Group(Group {
+                seat: Some("Muschelhafen".into())
+            })
+        );
+        assert_eq!(
+            detail(
+                EntryKind::Event,
+                "datum: 1488-04-01\nende: 1488-04-02\nort: Mole\nbeteiligte: [Merle, Oskar]\n"
+            ),
+            EntryDetails::Event(Event {
+                date: Some("1488-04-01".into()),
+                end: Some("1488-04-02".into()),
+                place: Some("Mole".into()),
+                participants: vec!["Merle".into(), "Oskar".into()],
+            })
+        );
+        assert_eq!(
+            detail(EntryKind::Rule, "gilt_ab: 917\n"),
+            EntryDetails::Rule(Rule {
+                valid_from: Some("917".into())
+            })
+        );
+        assert_eq!(detail(EntryKind::Term, ""), EntryDetails::Term);
+    }
+
+    #[test]
+    fn missing_or_empty_name_is_an_error() {
+        for text in [
+            "---\nart: Küstenort\n---\n",
+            "---\nname: \"  \"\n---\n",
+            "Nur Text.\n",
+        ] {
+            let read = read_entry(EntryKind::Place, "x", text);
+            assert!(read.value.is_none(), "{text}");
+            assert_eq!(read.errors().count(), 1, "{text}");
+            let d = read.errors().next().expect("error");
+            assert_eq!(d.field.as_deref(), Some("name"));
+        }
+        let read = read_entry(EntryKind::Place, "x", "---\nart: Küstenort\n---\n");
+        assert_eq!(read.diagnostics[0].line, 2);
+        let read = read_entry(EntryKind::Place, "x", "---\nart: Küstenort\nname:\n---\n");
+        assert_eq!(read.diagnostics[0].line, 3);
+    }
+
+    #[test]
+    fn kind_against_folder() {
+        let read = read_entry(EntryKind::Place, "x", "---\nname: N\ntyp: figur\n---\n");
+        let e = read.value.as_ref().expect("entry");
+        assert_eq!(e.kind, EntryKind::Place);
+        assert!(matches!(e.details, EntryDetails::Place(_)));
+        assert_eq!(read.diagnostics.len(), 1);
+        let d = &read.diagnostics[0];
+        assert_eq!(
+            (d.severity, d.line, d.field.as_deref()),
+            (Severity::Error, 3, Some("typ"))
+        );
+        assert!(d.message.contains("`orte`"), "{}", d.message);
+    }
+
+    #[test]
+    fn wrong_types_and_unreadable() {
+        let read = read_entry(
+            EntryKind::Event,
+            "x",
+            "---\nname: N\nbeteiligte:\n  a: b\ntyp_pruefen: ja\n---\n",
+        );
+        assert!(read.value.is_some());
+        let lines: Vec<_> = read.errors().map(|d| (d.line, d.field.clone())).collect();
+        assert_eq!(
+            lines,
+            vec![
+                (5, Some("typ_pruefen".into())),
+                (4, Some("beteiligte".into()))
+            ]
+        );
+
+        let read = read_entry(
+            EntryKind::Event,
+            "x",
+            "---\nname: N\nort: Mole: Keller\n---\n",
+        );
+        assert!(read.value.is_none());
+        assert_eq!(read.diagnostics.len(), 1);
+        assert_eq!(read.diagnostics[0].line, 3);
+        assert!(read.diagnostics[0].message.starts_with(UNREADABLE));
+    }
+
+    #[test]
+    fn every_kind_accepts_its_own_type_only() {
+        for kind in EntryKind::ALL {
+            let read = read_entry(
+                kind,
+                "x",
+                &format!("---\nname: N\ntyp: {}\n---\n", kind.type_name()),
+            );
+            assert!(
+                read.diagnostics
+                    .iter()
+                    .all(|d| d.severity == Severity::Hint),
+                "{kind:?}"
+            );
+            assert_eq!(read.value.expect("entry").kind, kind);
+            for other in EntryKind::ALL.into_iter().filter(|o| *o != kind) {
+                let read = read_entry(
+                    kind,
+                    "x",
+                    &format!("---\nname: N\ntyp: {}\n---\n", other.type_name()),
+                );
+                assert_eq!(read.errors().count(), 1, "{kind:?} {other:?}");
+                let d = read.errors().next().expect("error");
+                assert_eq!((d.line, d.field.as_deref()), (3, Some("typ")));
+                assert!(d.message.contains(kind.folder()), "{}", d.message);
+                assert_eq!(read.value.expect("entry").kind, kind);
+            }
+        }
+        let names: Vec<_> = EntryKind::ALL.iter().map(|k| k.type_name()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "figur",
+                "ort",
+                "gegenstand",
+                "gruppe",
+                "begriff",
+                "ereignis",
+                "regel",
+                "strang"
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_stage_and_long_type_are_hints_with_line() {
+        let value = "t".repeat(60);
+        let read = read_entry(
+            EntryKind::Thread,
+            "x",
+            &format!("---\nname: N\nstand: halbfertig\ntyp: {value}\n---\n"),
+        );
+        let e = read.value.as_ref().expect("entry");
+        assert_eq!(e.stage, None);
+        let found: Vec<_> = read
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.line, d.field.clone()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (Severity::Error, 4, Some("typ".into())),
+                (Severity::Hint, 3, Some("stand".into()))
+            ]
+        );
+        assert!(
+            read.diagnostics[0]
+                .message
+                .contains(&format!("`{}…`", "t".repeat(40)))
+        );
+        assert!(!read.diagnostics[0].message.contains(&value));
+    }
+}

@@ -1,0 +1,1231 @@
+//! A Markdown document on disk: read, keep the path, write back, notice
+//! changes from outside.
+//!
+//! Encoding, byte order mark and line endings are detected on opening and
+//! kept when saving, so an unchanged document is written back byte for
+//! byte. The text handed out always uses `\n`. Saving goes through a
+//! temporary file in the same folder that replaces the file at once.
+
+use std::borrow::Cow;
+use std::fmt;
+use std::fs;
+use std::hash::{DefaultHasher, Hasher};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
+
+use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
+use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
+use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+
+/// Error while opening, saving or watching a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocumentError {
+    /// The file could not be read (missing, no permission, ...).
+    Read(String),
+    /// The file is no text or in an unknown encoding.
+    NotText,
+    /// The file could not be written.
+    Write(String),
+    /// The file changed on disk since it was last read or saved.
+    ChangedOnDisk,
+    /// `character` does not exist in `encoding`; nothing was written.
+    Unencodable {
+        /// Name of the encoding, e.g. `windows-1252`.
+        encoding: String,
+        /// The first character that cannot be written.
+        character: String,
+    },
+    /// The file cannot be watched for changes.
+    Watch(String),
+    /// The file to create exists already; nothing was written.
+    Exists,
+}
+
+impl fmt::Display for DocumentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read(message) => write!(f, "Die Datei konnte nicht gelesen werden: {message}"),
+            Self::NotText => {
+                f.write_str("Die Datei ist keine Textdatei oder in einer unbekannten Kodierung.")
+            }
+            Self::Write(message) => {
+                write!(f, "Die Datei konnte nicht gesichert werden: {message}")
+            }
+            Self::ChangedOnDisk => f.write_str("Die Datei wurde inzwischen von außen geändert."),
+            Self::Unencodable {
+                encoding,
+                character,
+            } => write!(
+                f,
+                "Das Zeichen „{character}“ gibt es in der Kodierung {encoding} nicht."
+            ),
+            Self::Watch(message) => {
+                write!(f, "Die Datei lässt sich nicht beobachten: {message}")
+            }
+            Self::Exists => f.write_str("Die Datei gibt es schon."),
+        }
+    }
+}
+
+impl std::error::Error for DocumentError {}
+
+/// Line ending of a file. The text of a [`Document`] always uses `\n`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEnding {
+    /// `\n` (Unix, macOS).
+    Lf,
+    /// `\r\n` (Windows).
+    Crlf,
+    /// `\r` (classic Mac OS).
+    Cr,
+}
+
+/// How the text is stored on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextFormat {
+    /// Encoding of the bytes.
+    pub encoding: &'static Encoding,
+    /// The file starts with a byte order mark.
+    pub bom: bool,
+    /// Line ending used when saving.
+    pub line_ending: LineEnding,
+}
+
+/// A change of the file on disk, found by [`Document::check_disk`] or
+/// reported by [`Document::watch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiskChange {
+    /// The content differs from the state last read or saved.
+    Modified,
+    /// The file is gone (deleted or moved).
+    Removed,
+}
+
+/// State of the file on disk, to notice changes from outside. Only the
+/// content counts: the modification time is too coarse on some file
+/// systems and kept by some tools, so it is not trusted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fingerprint {
+    Missing,
+    Present { len: u64, hash: u64 },
+}
+
+impl Fingerprint {
+    fn of(bytes: &[u8]) -> Self {
+        Self::Present {
+            len: bytes.len() as u64,
+            hash: hash(bytes),
+        }
+    }
+
+    /// Reads the file at `path`; a missing file is [`Fingerprint::Missing`].
+    fn read(path: &Path) -> Result<Self, DocumentError> {
+        match fs::read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::Missing),
+            Err(e) => Err(DocumentError::Read(e.to_string())),
+            Ok(bytes) => Ok(Self::of(&bytes)),
+        }
+    }
+}
+
+fn hash(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytes);
+    hasher.finish()
+}
+
+#[derive(Debug)]
+struct Inner {
+    path: PathBuf,
+    /// Text as last read or saved, with `\n`.
+    text: String,
+    format: TextFormat,
+    /// The file as last read or saved (or acknowledged).
+    disk: Fingerprint,
+    /// The state last reported by the watcher, so it is reported once.
+    reported: Option<Fingerprint>,
+}
+
+impl Inner {
+    /// Compares the file with `disk`.
+    fn check_disk(&mut self) -> Result<Option<(DiskChange, Fingerprint)>, DocumentError> {
+        let current = Fingerprint::read(&self.path)?;
+        let change = if current == self.disk {
+            None
+        } else if current == Fingerprint::Missing {
+            Some((DiskChange::Removed, current))
+        } else {
+            Some((DiskChange::Modified, current))
+        };
+        if change.is_none() {
+            self.reported = None;
+        }
+        Ok(change)
+    }
+}
+
+/// A document with its path, the text last read or saved and the format
+/// on disk. Clones share the same document.
+#[derive(Debug, Clone)]
+pub struct Document {
+    inner: Arc<Mutex<Inner>>,
+}
+
+/// Watches the file of a [`Document`]; dropping it ends watching.
+pub struct Watch {
+    _debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
+}
+
+impl fmt::Debug for Watch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Watch")
+    }
+}
+
+impl Document {
+    /// Reads the file at `path`, detecting encoding and line ending.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Read`] if the file cannot be read,
+    /// [`DocumentError::NotText`] if it is no text in a known encoding.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, DocumentError> {
+        let path = path.as_ref().to_path_buf();
+        let (text, format, disk) = read(&path)?;
+        Ok(Self {
+            inner: Arc::new(Mutex::new(Inner {
+                path,
+                text,
+                format,
+                disk,
+                reported: None,
+            })),
+        })
+    }
+
+    /// Creates the file at `path` empty (UTF-8 without byte order mark,
+    /// `\n` as line ending) and opens it. An existing file stays untouched.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Exists`] if there is a file (or link, folder) at
+    /// `path`, [`DocumentError::Write`] if it cannot be created, e.g.
+    /// because the folder is missing.
+    pub fn create(path: impl AsRef<Path>) -> Result<Self, DocumentError> {
+        let path = path.as_ref().to_path_buf();
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(DocumentError::Exists);
+            }
+            Err(e) => return Err(DocumentError::Write(e.to_string())),
+        }
+        Ok(Self {
+            inner: Arc::new(Mutex::new(Inner {
+                path,
+                text: String::new(),
+                format: TextFormat {
+                    encoding: UTF_8,
+                    bom: false,
+                    line_ending: LineEnding::Lf,
+                },
+                disk: Fingerprint::of(&[]),
+                reported: None,
+            })),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        lock(&self.inner)
+    }
+
+    /// Text as last read or saved, with `\n` as line ending.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.lock().text.clone()
+    }
+
+    /// Path of the file.
+    #[must_use]
+    pub fn path(&self) -> PathBuf {
+        self.lock().path.clone()
+    }
+
+    /// How the text is stored on disk.
+    #[must_use]
+    pub fn format(&self) -> TextFormat {
+        self.lock().format
+    }
+
+    /// Writes `text` in the format of the file and keeps it as the current
+    /// text. Without `overwrite`, a file changed from outside since it was
+    /// last read or saved is left alone.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::ChangedOnDisk`] without `overwrite` if the file
+    /// changed, [`DocumentError::Unencodable`] if the encoding lacks a
+    /// character, [`DocumentError::Write`] if writing fails. The file and
+    /// the document stay unchanged then.
+    pub fn save(&self, text: &str, overwrite: bool) -> Result<(), DocumentError> {
+        self.save_in(text, overwrite, None)
+    }
+
+    /// Like [`Document::save`], but writes UTF-8 without byte order mark
+    /// (keeping the line ending) and keeps that format once it worked.
+    ///
+    /// # Errors
+    ///
+    /// Like [`Document::save`]; the format stays unchanged then.
+    pub fn save_as_utf8(&self, text: &str, overwrite: bool) -> Result<(), DocumentError> {
+        self.save_in(text, overwrite, Some(UTF_8))
+    }
+
+    fn save_in(
+        &self,
+        text: &str,
+        overwrite: bool,
+        encoding: Option<&'static Encoding>,
+    ) -> Result<(), DocumentError> {
+        let mut inner = self.lock();
+        if !overwrite && inner.check_disk()?.is_some() {
+            return Err(DocumentError::ChangedOnDisk);
+        }
+        let mut format = inner.format;
+        if let Some(encoding) = encoding {
+            format.encoding = encoding;
+            format.bom = false;
+        }
+        let text = normalize(text);
+        let bytes = encode(&text, format)?;
+        write_atomic(&inner.path, &bytes)?;
+        inner.disk = Fingerprint::of(&bytes);
+        inner.format = format;
+        inner.text = text.into_owned();
+        inner.reported = None;
+        Ok(())
+    }
+
+    /// Reads the file again.
+    ///
+    /// # Errors
+    ///
+    /// Like [`Document::open`]; the document keeps its state then.
+    pub fn reload(&self) -> Result<(), DocumentError> {
+        let mut inner = self.lock();
+        let (text, format, disk) = read(&inner.path)?;
+        inner.text = text;
+        inner.format = format;
+        inner.disk = disk;
+        inner.reported = None;
+        Ok(())
+    }
+
+    /// Takes the file on disk as the known state without reading its text,
+    /// e.g. when the user keeps their version after a change from outside.
+    /// The next save then needs no `overwrite`.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Read`] if the file cannot be read.
+    pub fn acknowledge_disk(&self) -> Result<(), DocumentError> {
+        let mut inner = self.lock();
+        // Take the state that was reported (and asked about), not a newer
+        // one written meanwhile: that one still has to be reported.
+        inner.disk = match inner.reported.take() {
+            Some(reported) => reported,
+            None => Fingerprint::read(&inner.path)?,
+        };
+        Ok(())
+    }
+
+    /// Moves the document to `new_path` after its file was renamed or
+    /// moved there: the state on disk is taken from the file at the new
+    /// path, text and format stay. A running [`Watch`] keeps watching the
+    /// old path and has to be started anew.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Read`] if the file at `new_path` is missing or
+    /// cannot be read; the document keeps its old path then.
+    pub fn relocate(&self, new_path: impl AsRef<Path>) -> Result<(), DocumentError> {
+        let new_path = new_path.as_ref().to_path_buf();
+        let mut inner = self.lock();
+        let bytes = fs::read(&new_path).map_err(|e| DocumentError::Read(e.to_string()))?;
+        inner.path = new_path;
+        inner.disk = Fingerprint::of(&bytes);
+        inner.reported = None;
+        Ok(())
+    }
+
+    /// Compares the file on disk with the state last read or saved.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Read`] if the file exists but cannot be read.
+    pub fn check_disk(&self) -> Result<Option<DiskChange>, DocumentError> {
+        let mut inner = self.lock();
+        let found = inner.check_disk()?;
+        if let Some((_, state)) = found {
+            inner.reported = Some(state);
+        }
+        Ok(found.map(|(change, _)| change))
+    }
+
+    /// Calls `listener` when the file changes from outside or disappears.
+    /// The own saving is not reported, and the same state only once.
+    /// `listener` runs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Watch`] if the folder cannot be watched.
+    pub fn watch(
+        &self,
+        listener: impl Fn(DiskChange) + Send + 'static,
+    ) -> Result<Watch, DocumentError> {
+        let path = self.path();
+        // FSEvents reports resolved paths (/private/var for /var): watch the
+        // folder of the resolved target and compare by file name.
+        let target = fs::canonicalize(&path).unwrap_or(path);
+        let name = target
+            .file_name()
+            .map(std::ffi::OsStr::to_os_string)
+            .ok_or_else(|| DocumentError::Watch("kein Dateiname".into()))?;
+        let parent = target
+            .parent()
+            .ok_or_else(|| DocumentError::Watch("kein Ordner".into()))?;
+        let dir = fs::canonicalize(parent).map_err(|e| DocumentError::Watch(e.to_string()))?;
+
+        let weak: Weak<Mutex<Inner>> = Arc::downgrade(&self.inner);
+        let mut debouncer = new_debouncer(
+            Duration::from_millis(200),
+            None,
+            move |result: DebounceEventResult| {
+                // On errors (lost events, rescan) check the file anyway.
+                let concerns_file = result.map_or(true, |events| {
+                    events.iter().any(|event| {
+                        event
+                            .paths
+                            .iter()
+                            .any(|p| p.file_name() == Some(name.as_os_str()))
+                    })
+                });
+                if !concerns_file {
+                    return;
+                }
+                let Some(inner) = weak.upgrade() else { return };
+                let change = {
+                    let mut guard = lock(&inner);
+                    match guard.check_disk() {
+                        Ok(Some((change, state))) if guard.reported != Some(state) => {
+                            guard.reported = Some(state);
+                            Some(change)
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(change) = change {
+                    listener(change);
+                }
+            },
+        )
+        .map_err(|e| DocumentError::Watch(e.to_string()))?;
+        debouncer
+            .watch(&dir, RecursiveMode::NonRecursive)
+            .map_err(|e| DocumentError::Watch(e.to_string()))?;
+        Ok(Watch {
+            _debouncer: debouncer,
+        })
+    }
+}
+
+fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    inner.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Text of the file at `path` as [`Document::text`] gives it (decoded,
+/// with `\n`, without byte order mark).
+pub(crate) fn read_text(path: &Path) -> Result<String, DocumentError> {
+    read(path).map(|(text, _, _)| text)
+}
+
+/// Reads and decodes the file at `path`.
+fn read(path: &Path) -> Result<(String, TextFormat, Fingerprint), DocumentError> {
+    let bytes = fs::read(path).map_err(|e| DocumentError::Read(e.to_string()))?;
+    let (text, format) = decode(&bytes)?;
+    Ok((text, format, Fingerprint::of(&bytes)))
+}
+
+/// Detects encoding, byte order mark and line ending, returns the text
+/// with `\n`.
+fn decode(bytes: &[u8]) -> Result<(String, TextFormat), DocumentError> {
+    let (encoding, bom, raw) = if let Some((encoding, bom_len)) = Encoding::for_bom(bytes) {
+        let body = bytes.get(bom_len..).unwrap_or_default();
+        let (text, had_errors) = encoding.decode_without_bom_handling(body);
+        if had_errors {
+            return Err(DocumentError::NotText);
+        }
+        (encoding, true, text.into_owned())
+    } else if let Ok(text) = std::str::from_utf8(bytes) {
+        (UTF_8, false, text.to_owned())
+    } else if bytes.contains(&0) || looks_like_damaged_utf8(bytes) {
+        return Err(DocumentError::NotText);
+    } else {
+        let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
+        detector.feed(bytes, true);
+        let encoding = detector.guess(None, Utf8Detection::Deny);
+        let (text, had_errors) = encoding.decode_without_bom_handling(bytes);
+        // Some legacy encodings do not give the same bytes back; such a file
+        // would change on saving, so it is not opened.
+        if had_errors || encoding.encode(&text).0.as_ref() != bytes {
+            return Err(DocumentError::NotText);
+        }
+        (encoding, false, text.into_owned())
+    };
+    let line_ending = detect_line_ending(&raw);
+    let text = normalize(&raw).into_owned();
+    Ok((
+        text,
+        TextFormat {
+            encoding,
+            bom,
+            line_ending,
+        },
+    ))
+}
+
+/// Mostly valid UTF-8 with a few broken bytes: decoding it in a legacy
+/// encoding would garble every umlaut, and saving as UTF-8 later would
+/// keep that garbled text for good.
+fn looks_like_damaged_utf8(bytes: &[u8]) -> bool {
+    let (text, _) = UTF_8.decode_without_bom_handling(bytes);
+    let (mut valid, mut broken) = (0usize, 0usize);
+    for c in text.chars() {
+        match c {
+            '\u{FFFD}' => broken += 1,
+            c if !c.is_ascii() => valid += 1,
+            _ => {}
+        }
+    }
+    valid > 0 && valid >= broken
+}
+
+/// The most frequent line ending; a tie or none at all gives `Lf`.
+fn detect_line_ending(text: &str) -> LineEnding {
+    let (mut lf, mut crlf, mut cr) = (0usize, 0usize, 0usize);
+    let mut bytes = text.bytes().peekable();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'\r' if bytes.peek() == Some(&b'\n') => {
+                bytes.next();
+                crlf += 1;
+            }
+            b'\r' => cr += 1,
+            b'\n' => lf += 1,
+            _ => {}
+        }
+    }
+    if crlf > lf && crlf > cr {
+        LineEnding::Crlf
+    } else if cr > lf && cr > crlf {
+        LineEnding::Cr
+    } else {
+        LineEnding::Lf
+    }
+}
+
+/// Turns `\r\n` and `\r` into `\n`.
+fn normalize(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Encodes `text` (with `\n`) in `format`.
+fn encode(text: &str, format: TextFormat) -> Result<Vec<u8>, DocumentError> {
+    let text: Cow<'_, str> = match format.line_ending {
+        LineEnding::Lf => Cow::Borrowed(text),
+        LineEnding::Crlf => Cow::Owned(text.replace('\n', "\r\n")),
+        LineEnding::Cr => Cow::Owned(text.replace('\n', "\r")),
+    };
+    let encoding = format.encoding;
+    // encoding_rs never encodes to UTF-16, so that is done here.
+    if encoding == UTF_16LE || encoding == UTF_16BE {
+        let little = encoding == UTF_16LE;
+        let mut bytes = Vec::with_capacity(text.len() * 2 + 2);
+        let units = format.bom.then_some(0xFEFF_u16).into_iter();
+        for unit in units.chain(text.encode_utf16()) {
+            if little {
+                bytes.extend_from_slice(&unit.to_le_bytes());
+            } else {
+                bytes.extend_from_slice(&unit.to_be_bytes());
+            }
+        }
+        return Ok(bytes);
+    }
+    let mut bytes = Vec::with_capacity(text.len() + 3);
+    if format.bom {
+        // Only UTF-8 has a byte order mark besides UTF-16.
+        bytes.extend_from_slice(b"\xEF\xBB\xBF");
+    }
+    if encoding == UTF_8 {
+        bytes.extend_from_slice(text.as_bytes());
+        return Ok(bytes);
+    }
+    let (encoded, _, had_unmappable) = encoding.encode(&text);
+    if had_unmappable {
+        // encoding_rs would write `&#…;` instead; name the first culprit.
+        let character = text
+            .chars()
+            .find(|c| encoding.encode(c.encode_utf8(&mut [0; 4])).2)
+            .map(String::from)
+            .unwrap_or_default();
+        return Err(DocumentError::Unencodable {
+            encoding: encoding.name().to_owned(),
+            character,
+        });
+    }
+    bytes.extend_from_slice(&encoded);
+    Ok(bytes)
+}
+
+/// The file a save writes to: the target of a symbolic link (also of one
+/// whose target is gone, so the link stays), otherwise `path`.
+fn resolve(path: &Path) -> PathBuf {
+    if let Ok(target) = fs::canonicalize(path) {
+        return target;
+    }
+    let mut current = path.to_path_buf();
+    // Follow a chain of links by hand, with a limit against loops.
+    for _ in 0..32 {
+        let is_link = fs::symlink_metadata(&current).is_ok_and(|m| m.file_type().is_symlink());
+        if !is_link {
+            break;
+        }
+        let Ok(link) = fs::read_link(&current) else {
+            break;
+        };
+        current = match current.parent() {
+            Some(parent) => parent.join(link),
+            None => link,
+        };
+    }
+    current
+}
+
+/// Replaces the file at `path` with `bytes` through a temporary file in
+/// the same folder. A symbolic link stays and its target is replaced.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
+    let write_error = |e: io::Error| DocumentError::Write(e.to_string());
+    let target = resolve(path);
+    let existing = fs::metadata(&target).ok();
+    if existing.is_some() {
+        // Respect a write-protected file: replacing it would bypass that.
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&target)
+            .map_err(write_error)?;
+    }
+    let dir = match target.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = tempfile::Builder::new()
+        .prefix(&format!(".{name}."))
+        .suffix(".amiscara-tmp")
+        .tempfile_in(dir);
+    let mut temp = match temp {
+        Ok(temp) => temp,
+        // No right to create files in the folder: write in place. Not
+        // atomic, a failure midway (disk full) can cut the file short.
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            return fs::write(&target, bytes).map_err(write_error);
+        }
+        Err(e) => return Err(write_error(e)),
+    };
+    temp.write_all(bytes).map_err(write_error)?;
+    temp.as_file().sync_all().map_err(write_error)?;
+    if let Some(metadata) = &existing {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            // Keep group and owner where allowed (owner only works as root);
+            // before the mode, since chown may clear setuid bits.
+            let _ = std::os::unix::fs::chown(temp.path(), None, Some(metadata.gid()));
+            let _ = std::os::unix::fs::chown(temp.path(), Some(metadata.uid()), None);
+        }
+        fs::set_permissions(temp.path(), metadata.permissions()).map_err(write_error)?;
+        #[cfg(unix)]
+        copy_xattrs(&target, temp.path());
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            // tempfile creates 0o600; a new file gets the usual rights.
+            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o644))
+                .map_err(write_error)?;
+        }
+    }
+    temp.persist(&target).map_err(|e| write_error(e.error))?;
+    Ok(())
+}
+
+/// Copies extended attributes (Finder tags, ...); failures are ignored.
+#[cfg(unix)]
+fn copy_xattrs(from: &Path, to: &Path) {
+    let Ok(names) = xattr::list(from) else { return };
+    for name in names {
+        if let Ok(Some(value)) = xattr::get(from, &name) {
+            let _ = xattr::set(to, &name, &value);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DiskChange, Document, DocumentError, LineEnding};
+    use encoding_rs::{UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// Fresh directory under the system temp dir, removed on drop.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "amiscara-writer-core-{name}-{}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("temp dir");
+            Self(dir)
+        }
+
+        fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.0.join(name);
+            fs::write(&path, bytes).expect("write");
+            path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .expect("read dir")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".amiscara-tmp"))
+            .collect()
+    }
+
+    #[test]
+    fn create_makes_an_empty_utf8_file() {
+        let dir = TempDir::new("create");
+        let path = dir.0.join("neu.md");
+        let doc = Document::create(&path).expect("create");
+        assert_eq!(doc.text(), "");
+        assert_eq!(fs::read(&path).expect("read"), b"");
+        let format = doc.format();
+        assert_eq!(format.encoding, UTF_8);
+        assert!(!format.bom);
+        assert_eq!(format.line_ending, LineEnding::Lf);
+        assert_eq!(doc.check_disk(), Ok(None));
+        doc.save("# Neu\n", false).expect("save");
+        assert_eq!(fs::read_to_string(&path).expect("read"), "# Neu\n");
+    }
+
+    #[test]
+    fn create_leaves_an_existing_file_alone() {
+        let dir = TempDir::new("create-exists");
+        let path = dir.file("da.md", b"bleibt\n");
+        assert!(matches!(
+            Document::create(&path),
+            Err(DocumentError::Exists)
+        ));
+        assert_eq!(fs::read(&path).expect("read"), b"bleibt\n");
+        assert_eq!(
+            DocumentError::Exists.to_string(),
+            "Die Datei gibt es schon."
+        );
+    }
+
+    #[test]
+    fn create_in_a_missing_folder_fails_to_write() {
+        let dir = TempDir::new("create-missing");
+        let path = dir.0.join("fehlt").join("neu.md");
+        assert!(matches!(
+            Document::create(&path),
+            Err(DocumentError::Write(_))
+        ));
+    }
+
+    #[test]
+    fn open_edit_save_round_trip() {
+        let dir = TempDir::new("round-trip");
+        let path = dir.file("notiz.md", "# Überschrift\n".as_bytes());
+
+        let doc = Document::open(&path).expect("open");
+        assert_eq!(doc.text(), "# Überschrift\n");
+        assert_eq!(doc.path(), path);
+
+        doc.save("# Neu\n\nText mit **fett**\n", false)
+            .expect("save");
+        assert_eq!(doc.text(), "# Neu\n\nText mit **fett**\n");
+        assert_eq!(fs::read_to_string(&path).expect("read"), doc.text());
+
+        let reopened = Document::open(&path).expect("reopen");
+        assert_eq!(reopened.text(), doc.text());
+        assert!(leftovers(&dir.0).is_empty());
+    }
+
+    #[test]
+    fn unchanged_save_keeps_bytes() {
+        let dir = TempDir::new("bytes");
+        let mut utf16le = vec![0xFF, 0xFE];
+        let mut utf16be = vec![0xFE, 0xFF];
+        for unit in "Grüße 😀\r\nZeile\r\n".encode_utf16() {
+            utf16le.extend_from_slice(&unit.to_le_bytes());
+            utf16be.extend_from_slice(&unit.to_be_bytes());
+        }
+        let cases: Vec<(
+            &str,
+            Vec<u8>,
+            &'static encoding_rs::Encoding,
+            bool,
+            LineEnding,
+        )> = vec![
+            (
+                "utf8.md",
+                "Grüße\nZeile\n".into(),
+                UTF_8,
+                false,
+                LineEnding::Lf,
+            ),
+            (
+                "utf8-bom.md",
+                b"\xEF\xBB\xBFGr\xC3\xBC\xC3\x9Fe\r\n".to_vec(),
+                UTF_8,
+                true,
+                LineEnding::Crlf,
+            ),
+            ("utf16le.md", utf16le, UTF_16LE, true, LineEnding::Crlf),
+            ("utf16be.md", utf16be, UTF_16BE, true, LineEnding::Crlf),
+            (
+                "cp1252.md",
+                b"Gr\xfc\xdfe \x80\r\nZeile\r\n".to_vec(),
+                WINDOWS_1252,
+                false,
+                LineEnding::Crlf,
+            ),
+            (
+                "crlf.md",
+                b"a\r\nb\r\n".to_vec(),
+                UTF_8,
+                false,
+                LineEnding::Crlf,
+            ),
+            ("cr.md", b"a\rb\r".to_vec(), UTF_8, false, LineEnding::Cr),
+            ("leer.md", Vec::new(), UTF_8, false, LineEnding::Lf),
+        ];
+        for (name, bytes, encoding, bom, line_ending) in cases {
+            let path = dir.file(name, &bytes);
+            let doc = Document::open(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let format = doc.format();
+            assert_eq!(format.encoding, encoding, "{name}");
+            assert_eq!(format.bom, bom, "{name}");
+            assert_eq!(format.line_ending, line_ending, "{name}");
+            assert!(!doc.text().contains('\r'), "{name}");
+            assert!(!doc.text().starts_with('\u{FEFF}'), "{name}");
+            doc.save(&doc.text(), false)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(fs::read(&path).expect("read"), bytes, "{name}");
+        }
+    }
+
+    #[test]
+    fn latin1_is_decoded() {
+        let dir = TempDir::new("latin1");
+        let path = dir.file("alt.md", b"Gr\xfc\xdfe\r\n");
+        let doc = Document::open(&path).expect("open");
+        assert_eq!(doc.text(), "Grüße\n");
+        doc.save("Grüße!\n", false).expect("save");
+        assert_eq!(fs::read(&path).expect("read"), b"Gr\xfc\xdfe!\r\n");
+    }
+
+    #[test]
+    fn mixed_line_endings_become_uniform() {
+        let dir = TempDir::new("mixed");
+        let path = dir.file("mixed.md", b"a\r\nb\r\nc\nd\re");
+        let doc = Document::open(&path).expect("open");
+        assert_eq!(doc.text(), "a\nb\nc\nd\ne");
+        assert_eq!(doc.format().line_ending, LineEnding::Crlf);
+        doc.save(&doc.text(), false).expect("save");
+        assert_eq!(fs::read(&path).expect("read"), b"a\r\nb\r\nc\r\nd\r\ne");
+
+        // A tie falls back to `\n`.
+        let tie = dir.file("tie.md", b"a\r\nb\n");
+        assert_eq!(
+            Document::open(&tie).expect("open").format().line_ending,
+            LineEnding::Lf
+        );
+    }
+
+    #[test]
+    fn binary_is_rejected() {
+        let dir = TempDir::new("binary");
+        let path = dir.file("bild.md", &[0x89, b'P', b'N', b'G', 0x00, 0x00, 0xFF]);
+        assert!(matches!(Document::open(&path), Err(DocumentError::NotText)));
+    }
+
+    #[test]
+    fn damaged_utf8_is_rejected() {
+        let dir = TempDir::new("damaged");
+        // Valid UTF-8 umlauts with one stray Latin-1 byte.
+        let path = dir.file("kaputt.md", "Grüße, schöne Äpfel ".as_bytes());
+        let mut bytes = fs::read(&path).expect("read");
+        bytes.push(0xFC);
+        fs::write(&path, &bytes).expect("write");
+        assert!(matches!(Document::open(&path), Err(DocumentError::NotText)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_group() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let dir = TempDir::new("group");
+        let path = dir.file("notiz.md", b"alt\n");
+        let before = fs::metadata(&path).expect("meta");
+        let doc = Document::open(&path).expect("open");
+        doc.save("neu\n", false).expect("save");
+        let after = fs::metadata(&path).expect("meta");
+        assert_eq!((after.uid(), after.gid()), (before.uid(), before.gid()));
+    }
+
+    #[test]
+    fn missing_file_is_read_error() {
+        let dir = TempDir::new("missing");
+        let err = Document::open(dir.0.join("fehlt.md")).expect_err("must fail");
+        assert!(matches!(err, DocumentError::Read(_)), "{err:?}");
+    }
+
+    #[test]
+    fn unencodable_character_keeps_file() {
+        let dir = TempDir::new("unencodable");
+        let original = b"Gr\xfc\xdfe\n";
+        let path = dir.file("alt.md", original);
+        let doc = Document::open(&path).expect("open");
+        assert_eq!(doc.format().encoding, WINDOWS_1252);
+
+        let err = doc.save("Grüße 😀\n", false).expect_err("must fail");
+        assert_eq!(
+            err,
+            DocumentError::Unencodable {
+                encoding: "windows-1252".into(),
+                character: "😀".into(),
+            }
+        );
+        assert_eq!(fs::read(&path).expect("read"), original);
+        assert_eq!(doc.text(), "Grüße\n");
+
+        doc.save_as_utf8("Grüße 😀\n", false)
+            .expect("save as UTF-8");
+        assert_eq!(fs::read_to_string(&path).expect("read"), "Grüße 😀\n");
+        assert_eq!(doc.format().encoding, UTF_8);
+        assert!(!doc.format().bom);
+    }
+
+    #[test]
+    fn failed_save_keeps_text() {
+        let dir = TempDir::new("save-fails");
+        let path = dir.file("notiz.md", b"alt");
+        let doc = Document::open(&path).expect("open");
+        fs::remove_dir_all(&dir.0).expect("remove dir");
+
+        let err = doc.save("neu", true).expect_err("must fail");
+        assert!(matches!(err, DocumentError::Write(_)), "{err:?}");
+        assert_eq!(doc.text(), "alt");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_permissions_and_symlink() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let dir = TempDir::new("permissions");
+        let path = dir.file("notiz.md", b"alt\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("chmod");
+        let doc = Document::open(&path).expect("open");
+        doc.save("neu\n", false).expect("save");
+        let mode = fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+
+        let link = dir.0.join("link.md");
+        symlink(&path, &link).expect("symlink");
+        let linked = Document::open(&link).expect("open link");
+        linked.save("über den Link\n", false).expect("save link");
+        assert!(
+            fs::symlink_metadata(&link)
+                .expect("meta")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&path).expect("read"), "über den Link\n");
+        assert!(leftovers(&dir.0).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn link_with_missing_target_stays_a_link() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new("dangling");
+        let path = dir.file("ziel.md", b"alt\n");
+        let link = dir.0.join("link.md");
+        symlink("ziel.md", &link).expect("symlink");
+        let doc = Document::open(&link).expect("open link");
+        fs::remove_file(&path).expect("remove target");
+        doc.acknowledge_disk().expect("acknowledge");
+        doc.save("neu\n", false).expect("save");
+        assert!(
+            fs::symlink_metadata(&link)
+                .expect("meta")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read(&path).expect("read"), b"neu\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_utf8_save_keeps_encoding() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = TempDir::new("utf8-fails");
+        let path = dir.file("alt.md", b"Gr\xfc\xdfe\n");
+        let doc = Document::open(&path).expect("open");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).expect("chmod");
+        let err = doc
+            .save_as_utf8("Grüße 😀\n", false)
+            .expect_err("must fail");
+        assert!(matches!(err, DocumentError::Write(_)), "{err:?}");
+        assert_eq!(doc.format().encoding, WINDOWS_1252);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_protected_file_is_not_replaced() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = TempDir::new("readonly");
+        let path = dir.file("notiz.md", b"alt\n");
+        let doc = Document::open(&path).expect("open");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).expect("chmod");
+        let err = doc.save("neu\n", false).expect_err("must fail");
+        assert!(matches!(err, DocumentError::Write(_)), "{err:?}");
+        assert_eq!(fs::read(&path).expect("read"), b"alt\n");
+    }
+
+    #[test]
+    fn changed_on_disk_needs_overwrite() {
+        let dir = TempDir::new("changed");
+        let path = dir.file("notiz.md", b"alt\n");
+        let doc = Document::open(&path).expect("open");
+        fs::write(&path, b"von aussen, laenger\n").expect("write");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+
+        assert_eq!(
+            doc.save("meins\n", false),
+            Err(DocumentError::ChangedOnDisk)
+        );
+        assert_eq!(fs::read(&path).expect("read"), b"von aussen, laenger\n");
+        doc.save("meins\n", true).expect("overwrite");
+        assert_eq!(fs::read(&path).expect("read"), b"meins\n");
+        assert_eq!(doc.check_disk(), Ok(None));
+
+        // Keeping the own version after a change: no question when saving.
+        fs::write(&path, b"wieder von aussen\n").expect("write");
+        doc.acknowledge_disk().expect("acknowledge");
+        assert_eq!(doc.check_disk(), Ok(None));
+        doc.save("meins\n", false).expect("save");
+
+        // Reload takes the text from disk.
+        fs::write(&path, b"neu von aussen\r\n").expect("write");
+        doc.reload().expect("reload");
+        assert_eq!(doc.text(), "neu von aussen\n");
+        assert_eq!(doc.format().line_ending, LineEnding::Crlf);
+        assert_eq!(doc.check_disk(), Ok(None));
+    }
+
+    #[test]
+    fn keeping_acknowledges_the_reported_state_only() {
+        let dir = TempDir::new("ack-reported");
+        let path = dir.file("notiz.md", b"alt\n");
+        let doc = Document::open(&path).expect("open");
+        fs::write(&path, b"Stand A\n").expect("write A");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+        // B arrives while the question about A is open.
+        fs::write(&path, b"Stand B, laenger\n").expect("write B");
+        doc.acknowledge_disk().expect("keep");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+        assert_eq!(
+            doc.save("meins\n", false),
+            Err(DocumentError::ChangedOnDisk)
+        );
+    }
+
+    #[test]
+    fn change_of_same_length_is_found() {
+        let dir = TempDir::new("same-length");
+        let path = dir.file("notiz.md", b"aaaa\n");
+        let doc = Document::open(&path).expect("open");
+        fs::write(&path, b"bbbb\n").expect("write");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+    }
+
+    #[test]
+    fn same_content_with_new_time_is_unchanged() {
+        let dir = TempDir::new("touch");
+        let path = dir.file("notiz.md", b"gleich\n");
+        let doc = Document::open(&path).expect("open");
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&path, b"gleich\n").expect("write");
+        assert_eq!(doc.check_disk(), Ok(None));
+    }
+
+    #[test]
+    fn removed_file_is_reported_and_saving_recreates_it() {
+        let dir = TempDir::new("removed");
+        let path = dir.file("notiz.md", b"alt\n");
+        let doc = Document::open(&path).expect("open");
+        fs::remove_file(&path).expect("remove");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+
+        doc.acknowledge_disk().expect("acknowledge");
+        doc.save("wieder da\n", false).expect("save");
+        assert_eq!(fs::read(&path).expect("read"), b"wieder da\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&path).expect("meta").permissions().mode();
+            assert_eq!(mode & 0o777, 0o644);
+        }
+    }
+
+    #[test]
+    fn watcher_reports_changes_from_outside_only() {
+        let dir = TempDir::new("watch");
+        let path = dir.file("notiz.md", b"alt\n");
+        let other = dir.file("andere.md", b"x\n");
+        let doc = Document::open(&path).expect("open");
+        let (tx, rx) = mpsc::channel();
+        let _watch = doc
+            .watch(move |change| {
+                let _ = tx.send(change);
+            })
+            .expect("watch");
+        // Let the watcher start before touching files.
+        std::thread::sleep(Duration::from_millis(300));
+
+        // Own saving and other files stay quiet.
+        doc.save("eigenes Sichern\n", false).expect("save");
+        fs::write(&other, b"y\n").expect("write other");
+        assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
+
+        fs::write(&path, b"von aussen\n").expect("write");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok(DiskChange::Modified)
+        );
+        // The same state is reported once.
+        fs::write(&path, b"von aussen\n").expect("write again");
+        assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
+
+        fs::remove_file(&path).expect("remove");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok(DiskChange::Removed)
+        );
+    }
+
+    #[test]
+    fn relocate_follows_a_rename() {
+        let dir = TempDir::new("relocate");
+        let old = dir.file("alt.md", b"Inhalt\r\n");
+        let doc = Document::open(&old).expect("open");
+        let new = dir.0.join("neu.md");
+        fs::rename(&old, &new).expect("rename");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+
+        doc.relocate(&new).expect("relocate");
+        assert_eq!(doc.path(), new);
+        assert_eq!(doc.check_disk(), Ok(None));
+        assert_eq!(doc.text(), "Inhalt\n");
+        assert_eq!(doc.format().line_ending, LineEnding::Crlf);
+
+        doc.save("Neu\n", false).expect("save");
+        assert_eq!(fs::read(&new).expect("read"), b"Neu\r\n");
+        assert!(!old.exists());
+    }
+
+    #[test]
+    fn relocate_to_missing_file_keeps_path() {
+        let dir = TempDir::new("relocate-missing");
+        let path = dir.file("da.md", b"x\n");
+        let doc = Document::open(&path).expect("open");
+        assert!(matches!(
+            doc.relocate(dir.0.join("fehlt.md")),
+            Err(DocumentError::Read(_))
+        ));
+        assert_eq!(doc.path(), path);
+        assert_eq!(doc.check_disk(), Ok(None));
+    }
+
+    #[test]
+    fn errors_have_german_messages() {
+        assert_eq!(
+            DocumentError::NotText.to_string(),
+            "Die Datei ist keine Textdatei oder in einer unbekannten Kodierung."
+        );
+        assert!(
+            DocumentError::Read("x".into())
+                .to_string()
+                .contains("gelesen")
+        );
+        assert!(
+            DocumentError::Write("x".into())
+                .to_string()
+                .contains("gesichert")
+        );
+        assert_eq!(
+            DocumentError::Unencodable {
+                encoding: "windows-1252".into(),
+                character: "😀".into()
+            }
+            .to_string(),
+            "Das Zeichen „😀“ gibt es in der Kodierung windows-1252 nicht."
+        );
+        assert!(DocumentError::ChangedOnDisk.to_string().contains("außen"));
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "writer-markdown"
+description = "Markdown model of Amiscara Writer: headings, links, footnotes, tables and front matter with positions"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+comrak = { version = "0.59.0", default-features = false, features = ["attributes"] }
+unicode-segmentation = "1.13.3"
+unicode-width = "0.2.3"
+yaml-rust2 = { version = "0.13", default-features = false }

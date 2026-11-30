@@ -1,14 +1,19 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/writer-ai",
     "crates/writer-annotate",
     "crates/writer-check",
     "crates/writer-cli",
+    "crates/writer-core",
     "crates/writer-export",
     "crates/writer-ffi",
     "crates/writer-index",
+    "crates/writer-markdown",
     "crates/writer-mcp",
     "crates/writer-model",
+    "crates/writer-suggest",
+    "crates/writer-workspace",
 ]
 
 [workspace.package]

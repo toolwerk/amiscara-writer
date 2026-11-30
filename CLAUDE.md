@@ -6,7 +6,7 @@ Schreibwerkzeug für Autoren von Büchern und Buchreihen, siehe `docs/konzept.md
 
 ## Stand
 
-Rust-Gerüst angelegt, noch ohne Funktionen. Editor-Fläche in `editor/` (`cd editor && npm ci && npm run build && npm test`). Das Repo `toolwerk/amiscara-writer` ist privat und steht unter MIT. Konzept: `docs/konzept.md`. Erstfall und Testdaten: das Heilige Formularische Reich (Repo `~/dev/Bücher/heiliges-formularisches-reich`, Vault `03 Bereiche/HFR Buchreihe`).
+Kern aus Amiscara Edit als `writer-*`-Crates übernommen, noch ohne Mac-App. Editor-Fläche in `editor/` (`cd editor && npm ci && npm run build && npm test`). Das Repo `toolwerk/amiscara-writer` ist privat und steht unter MIT. Konzept: `docs/konzept.md`. Erstfall und Testdaten: das Heilige Formularische Reich (Repo `~/dev/Bücher/heiliges-formularisches-reich`, Vault `03 Bereiche/HFR Buchreihe`).
 
 ## Regeln
 

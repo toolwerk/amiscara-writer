@@ -33,6 +33,14 @@ describe("createEditor", () => {
     expect(editor.getText()).toBe("neu");
   });
 
+  test("setText beginnt oben, nicht an der alten Rollposition", () => {
+    const { editor, view } = setup();
+    editor.setText("lang\n".repeat(200));
+    view.scrollDOM.scrollTop = 500;
+    editor.setText("neu");
+    expect(view.scrollDOM.scrollTop).toBe(0);
+  });
+
   test("meldet auch nach setText jede Änderung", () => {
     const { editor, changed, type } = setup();
     editor.setText("a");

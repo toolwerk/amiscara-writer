@@ -55,6 +55,8 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     setText(text) {
       // Neuer State: Der Verlauf ist leer, der Listener feuert nicht.
       view.setState(createState(text));
+      // Die Rollposition gehört zum alten Text und bliebe sonst stehen.
+      view.scrollDOM.scrollTop = 0;
     },
     replaceText(text) {
       // Wie der Editor selbst mit `\n` rechnen, sonst entstünden aus `\r\n` zusätzliche Zeilen.

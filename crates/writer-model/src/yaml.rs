@@ -22,7 +22,7 @@ pub(crate) const UNREADABLE: &str = "YAML ist nicht lesbar";
 pub(crate) enum Value {
     /// A quoted or block scalar, or a plain one that is neither number, truth value nor empty.
     Text(String),
-    /// A plain scalar that reads as a number, as written (`4.5`, `012`).
+    /// A plain scalar that reads as a number, as written (`9.5`, `012`).
     Number(String),
     /// Only plain `true` or `false`.
     Bool(bool),
@@ -661,12 +661,12 @@ mod tests {
     #[test]
     fn scalars_get_their_kind() {
         let m = map(
-            "a: x\nb: 4.5\nc: true\nd:\ne: \"12\"\nf: yes\ng: ~\nh: 2026-05-25\ni: ca. 5.500\n",
+            "a: x\nb: 9.5\nc: true\nd:\ne: \"12\"\nf: yes\ng: ~\nh: 2031-09-14\ni: ca. 3.750\n",
         );
         assert_eq!(m.get("a").map(|n| &n.value), Some(&Value::Text("x".into())));
         assert_eq!(
             m.get("b").map(|n| &n.value),
-            Some(&Value::Number("4.5".into()))
+            Some(&Value::Number("9.5".into()))
         );
         assert_eq!(m.get("c").map(|n| &n.value), Some(&Value::Bool(true)));
         assert_eq!(m.get("d").map(|n| &n.value), Some(&Value::Empty));
@@ -681,11 +681,11 @@ mod tests {
         assert_eq!(m.get("g").map(|n| &n.value), Some(&Value::Empty));
         assert_eq!(
             m.get("h").map(|n| &n.value),
-            Some(&Value::Text("2026-05-25".into()))
+            Some(&Value::Text("2031-09-14".into()))
         );
         assert_eq!(
             m.get("i").map(|n| &n.value),
-            Some(&Value::Text("ca. 5.500".into()))
+            Some(&Value::Text("ca. 3.750".into()))
         );
     }
 
@@ -787,11 +787,11 @@ mod tests {
     #[test]
     fn field_helpers() {
         let m = map(
-            "t: 4.5\nl: [a, 2]\neins: x\nb: true\nbt: ja\nz: 12\nzn: -3\nzt: zwölf\nleer: \"  \"\nwrong: [x]\nnested: [[x], y]\ntab:\n  k: v\n",
+            "t: 9.5\nl: [a, 2]\neins: x\nb: true\nbt: ja\nz: 12\nzn: -3\nzt: zwölf\nleer: \"  \"\nwrong: [x]\nnested: [[x], y]\ntab:\n  k: v\n",
         );
         let f = Fields::new(&m, 1);
         let mut d = Vec::new();
-        assert_eq!(f.text("t", &mut d).as_deref(), Some("4.5"));
+        assert_eq!(f.text("t", &mut d).as_deref(), Some("9.5"));
         assert_eq!(f.text("b", &mut d).as_deref(), Some("true"));
         assert_eq!(f.text("leer", &mut d), None);
         assert_eq!(f.text("fehlt", &mut d), None);

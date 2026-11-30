@@ -6,7 +6,7 @@ use crate::yaml::{self, Fields};
 /// A book as its `band.yml` describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Book {
-    /// `band`: how the book is numbered for display (`1`, `V9`), as written.
+    /// `band`: how the book is numbered for display (`1`, `Q4`), as written.
     pub number: Option<String>,
     /// `titel`, mandatory.
     pub title: String,
@@ -114,18 +114,18 @@ mod tests {
     #[test]
     fn all_fields() {
         let read = read_book(
-            "band: 2\ntitel: Das Wartezimmer\nstatus: in-schreibung\nerzaehlzeit:\n  beginn: 1203-04-01\n  ende: 1203-06\nziel_woerter: 90000\n",
+            "band: 2\ntitel: Das Nebelhorn\nstatus: in-schreibung\nerzaehlzeit:\n  beginn: 1488-04-01\n  ende: 1488-06\nziel_woerter: 90000\n",
         );
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
         let b = read.value.expect("book");
         assert_eq!(b.number.as_deref(), Some("2"));
-        assert_eq!(b.title, "Das Wartezimmer");
+        assert_eq!(b.title, "Das Nebelhorn");
         assert_eq!(b.status, Some(BookStatus::Writing));
         assert_eq!(
             b.story_time,
             StoryTime {
-                start: Some("1203-04-01".into()),
-                end: Some("1203-06".into())
+                start: Some("1488-04-01".into()),
+                end: Some("1488-06".into())
             }
         );
         assert_eq!(b.word_goal, Some(90000));
@@ -160,10 +160,10 @@ mod tests {
 
     #[test]
     fn other_status_is_kept_with_hint() {
-        let read = read_book("titel: T\nstatus: ruht\n");
+        let read = read_book("titel: T\nstatus: Flaute\n");
         assert_eq!(
             read.value.expect("book").status,
-            Some(BookStatus::Other("ruht".into()))
+            Some(BookStatus::Other("Flaute".into()))
         );
         assert_eq!(read.diagnostics.len(), 1);
         assert_eq!(read.diagnostics[0].severity, Severity::Hint);
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn word_goal_must_be_a_whole_number() {
-        for goal in ["viele", "1.5", "-3", "[1]"] {
+        for goal in ["viele", "7.25", "-3", "[1]"] {
             let read = read_book(&format!("titel: T\nziel_woerter: {goal}\n"));
             assert_eq!(read.value.as_ref().expect("book").word_goal, None);
             assert_eq!(read.diagnostics.len(), 1, "{goal}");

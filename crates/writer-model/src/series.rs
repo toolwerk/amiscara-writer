@@ -163,11 +163,11 @@ mod tests {
     #[test]
     fn all_fields() {
         let read = read_series(
-            "titel: Die Akten von Nirgendwo\nsprache: de-AT\nkalender: almanach/zeit/kalender.md\ntypografie:\n  anfuehrungszeichen: franzoesisch\n  gedankenstrich: halbgeviert\n",
+            "titel: Die Chroniken von Muschelhafen\nsprache: de-AT\nkalender: almanach/zeit/kalender.md\ntypografie:\n  anfuehrungszeichen: franzoesisch\n  gedankenstrich: halbgeviert\n",
         );
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
         let s = read.value.expect("series");
-        assert_eq!(s.title, "Die Akten von Nirgendwo");
+        assert_eq!(s.title, "Die Chroniken von Muschelhafen");
         assert_eq!(s.language, "de-AT");
         assert_eq!(s.calendar.as_deref(), Some("almanach/zeit/kalender.md"));
         assert_eq!(

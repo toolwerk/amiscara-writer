@@ -2,7 +2,7 @@
 
 Diese Referenz beschreibt die Dateien einer Reihe so, dass ein Autor sie von Hand anlegen kann. Alle Dateien sind reines Markdown oder YAML. Writer liest sie, schreibt aber nichts hinein, was der Autor nicht selbst sieht. Hintergrund und Begriffe stehen in [`konzept.md`](konzept.md), Abschnitt "Datenmodell".
 
-Feldnamen und Werte sind deutsch und ohne Umlaute geschrieben (`ueberarbeitung`, `gegenstaende`). Datumsangaben bleiben Text im Kalender der Reihe, zum Beispiel `1203-04-01`; Writer rechnet erst mit ihnen, wenn der Kalender sie liest.
+Feldnamen und Werte sind deutsch und ohne Umlaute geschrieben (`ueberarbeitung`, `gegenstaende`). Datumsangaben bleiben Text im Kalender der Reihe, zum Beispiel `1488-04-01`; Writer rechnet erst mit ihnen, wenn der Kalender sie liest.
 
 ## Aufbau des Reihenordners
 
@@ -10,7 +10,7 @@ Feldnamen und Werte sind deutsch und ohne Umlaute geschrieben (`ueberarbeitung`,
 meine-reihe/
   reihe.yml
   almanach/
-    figuren/       eine Datei je Figur, zum Beispiel ida-siegel.md
+    figuren/       eine Datei je Figur, zum Beispiel merle-fanholt.md
     orte/
     gegenstaende/
     gruppen/
@@ -38,7 +38,7 @@ Writer meldet Probleme mit Zeile und Feld, zum Beispiel "Zeile 3, Feld `titel`: 
 
 Fehler sind:
 
-- unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`hinweis: Achtung: neu` statt `hinweis: "Achtung: neu"`), ein Tabulator in der Einrückung oder ein nicht geschlossenes Anführungszeichen,
+- unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`randnotiz: Kielwasser: tief` statt `randnotiz: "Kielwasser: tief"`), ein Tabulator in der Einrückung oder ein nicht geschlossenes Anführungszeichen,
 - eine oberste Ebene, die nicht aus Feldern der Form `name: wert` besteht,
 - ein fehlendes oder leeres Pflichtfeld,
 - ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder Text, wo eine ganze Zahl stehen soll,
@@ -53,12 +53,12 @@ Hinweise sind:
 - ein unbekannter Wert in Feldern mit fester Auswahl,
 - eine Lücke: ein empfohlenes Feld fehlt.
 
-Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 4.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
+Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
 
 ## reihe.yml
 
 ```yaml
-titel: Die Akten von Nirgendwo
+titel: Die Chroniken von Muschelhafen
 sprache: de
 kalender: almanach/zeit/kalender.md
 typografie:
@@ -84,17 +84,17 @@ typografie:
 
 ```yaml
 band: 1
-titel: Das Wartezimmer
+titel: Das Nebelhorn
 status: in-schreibung
 erzaehlzeit:
-  beginn: 1203-04-01
-  ende: 1203-06-30
+  beginn: 1488-04-01
+  ende: 1488-06-30
 ziel_woerter: 90000
 ```
 
 | Feld | Pflicht | Inhalt |
 |---|---|---|
-| `band` | nein | Anzeige der Bandnummer, Zahl oder Text (`1`, `V9`) |
+| `band` | nein | Anzeige der Bandnummer, Zahl oder Text (`1`, `Q4`) |
 | `titel` | ja | Titel des Bandes |
 | `status` | nein | `idee`, `planung`, `in-schreibung`, `rohfassung`, `ueberarbeitung` oder `abgeschlossen`; ein anderer Wert bleibt erhalten und ergibt einen Hinweis |
 | `erzaehlzeit` | nein | `beginn` und `ende` als Datum im Kalender der Reihe |
@@ -106,21 +106,21 @@ Ein Kapitel ist eine Markdown-Datei unter `manuskript/`. Das Front Matter steht 
 
 ```markdown
 ---
-titel: Die Wartenummer
+titel: Die Flutmarke
 kapitel: 3
 stand: rohfassung
-pov: Ida Siegel
+pov: Merle Fanholt
 erzaehlzeit:
-  beginn: 1203-04-02
-  ende: 1203-04-03
+  beginn: 1488-04-02
+  ende: 1488-04-03
 ---
-# Die Wartenummer
+# Die Flutmarke
 ```
 
 | Feld | Inhalt |
 |---|---|
 | `titel` | Titel des Kapitels |
-| `kapitel` | Anzeige der Kapitelnummer, Zahl oder Text (`3`, `4.5`, `Epilog`) |
+| `kapitel` | Anzeige der Kapitelnummer, Zahl oder Text (`3`, `9.5`, `Epilog`) |
 | `stand` | `skizze`, `rohfassung`, `ueberarbeitet` oder `final`; ein anderer Wert ergibt einen Hinweis |
 | `pov` | Erzählperspektive, Text |
 | `erzaehlzeit` | `beginn` und `ende` als Datum im Kalender der Reihe |
@@ -133,14 +133,14 @@ Ein Eintrag ist eine Markdown-Datei im Ordner seines Typs. Der Dateiname ohne `.
 
 ```markdown
 ---
-name: Ida Siegel
-aliase: [Ida, die Siegel]
-art: Mensch
-beruf: Sachbearbeiterin
+name: Merle Fanholt
+aliase: [Merle, die Fanholt]
+art: Robbenvolk
+beruf: Leuchtturmwärterin
 geburt: 1170-03-01
 stand: entwurf
 ---
-Ida arbeitet in der Meldestelle.
+Merle hütet das Leuchtfeuer.
 ```
 
 ### Felder aller Typen

@@ -331,19 +331,19 @@ mod tests {
     fn common_fields() {
         let read = read_entry(
             EntryKind::Term,
-            "wartemarke",
-            "---\nname: Wartemarke\naliase: [Marke, WM]\nstand: importiert\nquelle: [\"Band 2, Kapitel 3\"]\nkategorie: Amt\nmodul: Verwaltung\ntyp_pruefen: true\ntyp: begriff\neigenes_feld: x\n---\nText.\n",
+            "gezeitenglocke",
+            "---\nname: Gezeitenglocke\naliase: [Tidenruf, TG]\nstand: importiert\nquelle: [\"Heft 9, Abschnitt 14\"]\nkategorie: Mole\nmodul: Schifffahrt\ntyp_pruefen: true\ntyp: begriff\neigenes_feld: x\n---\nText.\n",
         );
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
         let e = read.value.expect("entry");
         assert_eq!(e.kind, EntryKind::Term);
-        assert_eq!(e.id, "wartemarke");
-        assert_eq!(e.name, "Wartemarke");
-        assert_eq!(e.aliases, vec!["Marke", "WM"]);
+        assert_eq!(e.id, "gezeitenglocke");
+        assert_eq!(e.name, "Gezeitenglocke");
+        assert_eq!(e.aliases, vec!["Tidenruf", "TG"]);
         assert_eq!(e.stage, Some(EntryStage::Imported));
-        assert_eq!(e.sources, vec!["Band 2, Kapitel 3"]);
-        assert_eq!(e.category.as_deref(), Some("Amt"));
-        assert_eq!(e.module.as_deref(), Some("Verwaltung"));
+        assert_eq!(e.sources, vec!["Heft 9, Abschnitt 14"]);
+        assert_eq!(e.category.as_deref(), Some("Mole"));
+        assert_eq!(e.module.as_deref(), Some("Schifffahrt"));
         assert!(e.check_kind);
         assert_eq!(e.details, EntryDetails::Term);
     }
@@ -353,11 +353,11 @@ mod tests {
         let read = read_entry(
             EntryKind::Thread,
             "s",
-            "---\nname: Der Faden\naliase: Faden\n---\n",
+            "---\nname: Die Driftlinie\naliase: Driftlinie\n---\n",
         );
         assert!(read.diagnostics.is_empty());
         let e = read.value.expect("entry");
-        assert_eq!(e.aliases, vec!["Faden"]);
+        assert_eq!(e.aliases, vec!["Driftlinie"]);
         assert_eq!(e.stage, None);
         assert!(e.sources.is_empty());
         assert!(!e.check_kind);
@@ -405,21 +405,21 @@ mod tests {
     fn figure_fields_and_gaps() {
         let read = read_entry(
             EntryKind::Figure,
-            "ida",
-            "---\nname: Ida Siegel\nrolle: Hauptfigur\nart: Mensch\nberuf: Sachbearbeiterin\nwohnort: Papierstadt\nherkunft: Tintental\ngeburtsname: Ida Lot\ngeburt: 1170-03-01\ntod: 1240\nalter_angabe: um die dreißig\n---\n",
+            "merle",
+            "---\nname: Merle Fanholt\nrolle: Lotsin\nart: Robbenvolk\nberuf: Leuchtturmwärterin\nwohnort: Muschelhafen\nherkunft: Nebelmoor\ngeburtsname: Merle Brack\ngeburt: 1170-03-01\ntod: 1532\nalter_angabe: um die dreißig\n---\n",
         );
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
         assert_eq!(
             read.value.expect("entry").details,
             EntryDetails::Figure(Figure {
-                role: Some("Hauptfigur".into()),
-                species: Some("Mensch".into()),
-                occupation: Some("Sachbearbeiterin".into()),
-                residence: Some("Papierstadt".into()),
-                origin: Some("Tintental".into()),
-                birth_name: Some("Ida Lot".into()),
+                role: Some("Lotsin".into()),
+                species: Some("Robbenvolk".into()),
+                occupation: Some("Leuchtturmwärterin".into()),
+                residence: Some("Muschelhafen".into()),
+                origin: Some("Nebelmoor".into()),
+                birth_name: Some("Merle Brack".into()),
                 birth: Some("1170-03-01".into()),
-                death: Some("1240".into()),
+                death: Some("1532".into()),
                 age_note: Some("um die dreißig".into()),
             })
         );
@@ -427,7 +427,7 @@ mod tests {
         let read = read_entry(
             EntryKind::Figure,
             "b",
-            "---\nname: Bruno\nberuf: Bote\n---\n",
+            "---\nname: Oskar\nberuf: Fährmann\n---\n",
         );
         assert!(read.value.is_some());
         let gaps: Vec<_> = read
@@ -453,40 +453,40 @@ mod tests {
             read.value.expect("entry").details
         };
         assert_eq!(
-            detail(EntryKind::Place, "art: Stadt\nliegt_in: Tintental\n"),
+            detail(EntryKind::Place, "art: Küstenort\nliegt_in: Nebelmoor\n"),
             EntryDetails::Place(Place {
-                kind: Some("Stadt".into()),
-                within: Some("Tintental".into())
+                kind: Some("Küstenort".into()),
+                within: Some("Nebelmoor".into())
             })
         );
         assert_eq!(
-            detail(EntryKind::Item, "art: Stempel\n"),
+            detail(EntryKind::Item, "art: Kompass\n"),
             EntryDetails::Item(Item {
-                kind: Some("Stempel".into())
+                kind: Some("Kompass".into())
             })
         );
         assert_eq!(
-            detail(EntryKind::Group, "sitz: Papierstadt\n"),
+            detail(EntryKind::Group, "sitz: Muschelhafen\n"),
             EntryDetails::Group(Group {
-                seat: Some("Papierstadt".into())
+                seat: Some("Muschelhafen".into())
             })
         );
         assert_eq!(
             detail(
                 EntryKind::Event,
-                "datum: 1203-04-01\nende: 1203-04-02\nort: Amt\nbeteiligte: [Ida, Bruno]\n"
+                "datum: 1488-04-01\nende: 1488-04-02\nort: Mole\nbeteiligte: [Merle, Oskar]\n"
             ),
             EntryDetails::Event(Event {
-                date: Some("1203-04-01".into()),
-                end: Some("1203-04-02".into()),
-                place: Some("Amt".into()),
-                participants: vec!["Ida".into(), "Bruno".into()],
+                date: Some("1488-04-01".into()),
+                end: Some("1488-04-02".into()),
+                place: Some("Mole".into()),
+                participants: vec!["Merle".into(), "Oskar".into()],
             })
         );
         assert_eq!(
-            detail(EntryKind::Rule, "gilt_ab: 1200\n"),
+            detail(EntryKind::Rule, "gilt_ab: 917\n"),
             EntryDetails::Rule(Rule {
-                valid_from: Some("1200".into())
+                valid_from: Some("917".into())
             })
         );
         assert_eq!(detail(EntryKind::Term, ""), EntryDetails::Term);
@@ -495,7 +495,7 @@ mod tests {
     #[test]
     fn missing_or_empty_name_is_an_error() {
         for text in [
-            "---\nart: Stadt\n---\n",
+            "---\nart: Küstenort\n---\n",
             "---\nname: \"  \"\n---\n",
             "Nur Text.\n",
         ] {
@@ -505,9 +505,9 @@ mod tests {
             let d = read.errors().next().expect("error");
             assert_eq!(d.field.as_deref(), Some("name"));
         }
-        let read = read_entry(EntryKind::Place, "x", "---\nart: Stadt\n---\n");
+        let read = read_entry(EntryKind::Place, "x", "---\nart: Küstenort\n---\n");
         assert_eq!(read.diagnostics[0].line, 2);
-        let read = read_entry(EntryKind::Place, "x", "---\nart: Stadt\nname:\n---\n");
+        let read = read_entry(EntryKind::Place, "x", "---\nart: Küstenort\nname:\n---\n");
         assert_eq!(read.diagnostics[0].line, 3);
     }
 
@@ -546,7 +546,7 @@ mod tests {
         let read = read_entry(
             EntryKind::Event,
             "x",
-            "---\nname: N\nort: Amt: Keller\n---\n",
+            "---\nname: N\nort: Mole: Keller\n---\n",
         );
         assert!(read.value.is_none());
         assert_eq!(read.diagnostics.len(), 1);

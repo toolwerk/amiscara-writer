@@ -13,7 +13,7 @@ use crate::yaml::{self, Fields};
 pub struct Chapter {
     /// `titel`.
     pub title: Option<String>,
-    /// `kapitel`: number for display, as written (`4`, `4.5`, `Epilog`).
+    /// `kapitel`: number for display, as written (`4`, `9.5`, `Epilog`).
     pub number: Option<String>,
     /// `stand`.
     pub stage: Option<ChapterStage>,
@@ -89,19 +89,19 @@ mod tests {
     #[test]
     fn all_fields() {
         let read = read_chapter(
-            "---\ntitel: Die Wartenummer\nkapitel: 3\nstand: ueberarbeitet\npov: Ida Siegel\nerzaehlzeit:\n  beginn: 1203-04-02\n  ende: 1203-04-03\n---\n# Die Wartenummer\n",
+            "---\ntitel: Die Flutmarke\nkapitel: 3\nstand: ueberarbeitet\npov: Merle Fanholt\nerzaehlzeit:\n  beginn: 1488-04-02\n  ende: 1488-04-03\n---\n# Die Flutmarke\n",
         );
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
         assert_eq!(
             read.value,
             Some(Chapter {
-                title: Some("Die Wartenummer".into()),
+                title: Some("Die Flutmarke".into()),
                 number: Some("3".into()),
                 stage: Some(ChapterStage::Revised),
-                pov: Some("Ida Siegel".into()),
+                pov: Some("Merle Fanholt".into()),
                 story_time: StoryTime {
-                    start: Some("1203-04-02".into()),
-                    end: Some("1203-04-03".into())
+                    start: Some("1488-04-02".into()),
+                    end: Some("1488-04-03".into())
                 },
             })
         );
@@ -134,23 +134,25 @@ mod tests {
     #[test]
     fn existing_style_reads_without_error() {
         let read = read_chapter(
-            "---\ntags: [alpha, beta]\nstatus: aktiv\ndate: 2026-01-02\ntyp: vollständiges-kapitel\nbuch: V9\nkapitel: 4.5\nwortzahl: ca. 5.500\npov: Ida Siegel und Bruno Falz\nhinweis: \"Notiz: mit Doppelpunkt\"\n---\nText.\n",
+            "---\ntags: [gischt, brandung]\nstatus: zwischenhalt\ndate: 2031-09-14\ntyp: langes-kapitel\nbuch: Q4\nkapitel: 9.5\nwortzahl: ca. 3.750\npov: Merle Fanholt und Oskar Lindquist\nrandnotiz: \"Vermerk am Rand: mit Doppelpunkt\"\n---\nText.\n",
         );
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
         let c = read.value.expect("chapter");
-        assert_eq!(c.number.as_deref(), Some("4.5"));
-        assert_eq!(c.pov.as_deref(), Some("Ida Siegel und Bruno Falz"));
+        assert_eq!(c.number.as_deref(), Some("9.5"));
+        assert_eq!(c.pov.as_deref(), Some("Merle Fanholt und Oskar Lindquist"));
         assert_eq!(c.stage, None);
 
-        let read = read_chapter("---\nstatus: aktiv\nbuch: 1\nwortzahl: 4050\n---\nProlog.\n");
+        let read =
+            read_chapter("---\nstatus: zwischenhalt\nbuch: 1\nwortzahl: 6370\n---\nFlutbeginn.\n");
         assert!(read.diagnostics.is_empty());
         assert_eq!(read.value.expect("chapter").number, None);
     }
 
     #[test]
     fn unreadable_front_matter_keeps_chapter_open() {
-        let read =
-            read_chapter("---\nbuch: 1\nhinweis: Notiz: ohne Anführungszeichen\n---\nText.\n");
+        let read = read_chapter(
+            "---\nbuch: 1\nrandnotiz: Kielwasser: ohne Anführungszeichen\n---\nText.\n",
+        );
         assert_eq!(read.value, Some(Chapter::default()));
         assert_eq!(read.diagnostics.len(), 1);
         let d = &read.diagnostics[0];

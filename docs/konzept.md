@@ -39,7 +39,7 @@ Writer soll all das als erste Klasse kennen, statt es als lose Notizen zu behand
 
 ## Datenmodell
 
-Alles liegt als Markdown mit Front Matter in einem Reihenordner. Schema je Typ, Verknüpfung über Kennungen und Wiki-Links.
+Alles liegt als Markdown mit Front Matter in einem Reihenordner. Schema je Typ, Verknüpfung über Kennungen und Wiki-Links. Die Felder aller Dateien beschreibt [`format.md`](format.md).
 
 ```
 reihe/
@@ -71,6 +71,7 @@ reihe/
 - **Ort**: Hierarchie (Kontinent, Region, Stadt, Gebäude), Karte optional, Zustände über die Zeit.
 - **Gegenstand, Gruppe, Begriff**: ähnlich, mit Besitzern und Mitgliedern über die Zeit.
 - **Ereignis**: Datum oder Zeitraum, Beteiligte, Ort, Quelle (in welchem Band und Kapitel erzählt oder erwähnt).
+- **Regel**: Regeln der Welt, Gesetze und Logik, mit dem Zeitpunkt, ab dem sie gelten.
 - **Strang**: ein Handlungsfaden über mehrere Bände, mit Aufhängern, Hinweisen und Auflösung.
 - **Szene**: Kapitel, POV-Figur, Ort, Erzählzeit, Beteiligte, Funktion, Stand (Skizze, Rohfassung, überarbeitet, final).
 
@@ -315,7 +316,7 @@ Die Duden-Prüfung kommt mit Phase 4 (Prüfen). Der Anschluss der API ist unabh�
 1. Name der bandübergreifenden Sammlung: **Almanach** (Anspielung auf den Sport-Almanach aus Zurück in die Zukunft). Im Reich heißt ein Band "Der Reichsalmanach", dort ist der Begriff schon belegt, das ist bei den Testdaten zu beachten.
 2. **Eigenes Programm** mit gemeinsamem Kern mit Edit.
 3. **Szenen als Abschnitte** in der Kapiteldatei.
-4. **Feste Formulare je Eintragstyp** mit Pflichtfeldern (Figur, Ort, Gegenstand, Gruppe, Ereignis, Strang). Der Import bestehender Dateien (zum Beispiel Figuren.md und CSV) braucht eine Zuordnung und Nacharbeit. Prosa bleibt als Freitextfeld je Eintrag erhalten.
+4. **Feste Formulare je Eintragstyp** (Figur, Ort, Gegenstand, Gruppe, Begriff, Ereignis, Regel, Strang). Pflicht ist nur der Name; fehlen empfohlene Felder, meldet Writer eine Lücke und lädt den Eintrag trotzdem. Der Import bestehender Dateien (zum Beispiel Figuren.md und CSV) braucht eine Zuordnung und Nacharbeit. Prosa bleibt als Freitextfeld je Eintrag erhalten.
 5. **Zustände über Zeit** als Zeilenliste im Abschnitt "Verlauf" der Eintragsdatei, zum Beispiel `ab 2027-04 | Beruf | Fundbüro-Obersachbearbeiterin`. Der Kern liest sie ein.
 6. **Weltkalender frei definierbar**: Monate, Wochentage, Jahreszählung, Schaltregeln und Feiertage selbst festlegen, Alter und Abstände bleiben berechenbar.
 7. **Satz über bestehende Ketten** (zum Beispiel Python und LaTeX) anbinden. EPUB und einfaches PDF kommen selbst.

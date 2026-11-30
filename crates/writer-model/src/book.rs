@@ -130,12 +130,12 @@ mod tests {
     #[test]
     fn all_fields() {
         let read = read_book(
-            "band: 2\ntitel: Das Fundbuch\nstatus: in-schreibung\nerzaehlzeit:\n  beginn: 1203-04-01\n  ende: 1203-06\nziel_woerter: 90000\n",
+            "band: 2\ntitel: Das Wartezimmer\nstatus: in-schreibung\nerzaehlzeit:\n  beginn: 1203-04-01\n  ende: 1203-06\nziel_woerter: 90000\n",
         );
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
         let b = read.value.expect("book");
         assert_eq!(b.number.as_deref(), Some("2"));
-        assert_eq!(b.title, "Das Fundbuch");
+        assert_eq!(b.title, "Das Wartezimmer");
         assert_eq!(b.status, Some(BookStatus::Writing));
         assert_eq!(
             b.story_time,

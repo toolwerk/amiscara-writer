@@ -1,0 +1,175 @@
+# Amiscara Writer - Formatreferenz
+
+Diese Referenz beschreibt die Dateien einer Reihe so, dass ein Autor sie von Hand anlegen kann. Alle Dateien sind reines Markdown oder YAML. Writer liest sie, schreibt aber nichts hinein, was der Autor nicht selbst sieht. Hintergrund und Begriffe stehen in [`konzept.md`](konzept.md), Abschnitt "Datenmodell".
+
+Feldnamen und Werte sind deutsch und ohne Umlaute geschrieben (`ueberarbeitung`, `gegenstaende`). Datumsangaben bleiben Text im Kalender der Reihe, zum Beispiel `1203-04-01`; Writer rechnet erst mit ihnen, wenn der Kalender sie liest.
+
+## Aufbau des Reihenordners
+
+```
+meine-reihe/
+  reihe.yml
+  almanach/
+    figuren/       eine Datei je Figur, zum Beispiel ida-siegel.md
+    orte/
+    gegenstaende/
+    gruppen/
+    lexikon/       Begriffe, Ämter, Kürzel
+    ereignisse/
+    regeln/        Regeln der Welt, Gesetze, Logik
+    straenge/      Handlungsstränge über mehrere Bände
+    zeit/          Kalender der Reihe
+  baende/
+    01-erster-band/
+      band.yml
+      manuskript/
+        00-prolog.md
+        01-kapitel.md
+```
+
+Bände liegen nur unter `baende/`, jeder mit einer `band.yml`. Die Reihenfolge der Bände und Kapitel ergibt sich aus den Ordner- und Dateinamen.
+
+## Meldungen
+
+Writer meldet Probleme mit Zeile und Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang.
+
+- **Fehler**: Die Datei oder ein Feld ist falsch. Ein falsches Feld bleibt leer. Fehlt ein Pflichtfeld oder ist das YAML nicht lesbar, lädt Writer die Datei nicht. Ausnahme sind Kapitel: Sie bleiben immer offen, auch mit unlesbarem Front Matter.
+- **Hinweis**: Etwas fehlt oder ist unbekannt. Writer lädt die Datei trotzdem und rechnet so, als stünde das Feld nicht da.
+
+Fehler sind:
+
+- unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`hinweis: Achtung: neu` statt `hinweis: "Achtung: neu"`), ein Tabulator in der Einrückung oder ein nicht geschlossenes Anführungszeichen,
+- eine oberste Ebene, die nicht aus Feldern der Form `name: wert` besteht,
+- ein fehlendes oder leeres Pflichtfeld,
+- ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder Text, wo eine ganze Zahl stehen soll,
+- ein Feld, das doppelt steht (es gilt das erste),
+- ein Verweis mit `&` und `*` (wird nicht unterstützt),
+- bei Almanach-Einträgen ein `typ`, der nicht zum Ordner passt (es gilt der Ordner).
+
+Hinweise sind:
+
+- ein unbekanntes Feld in `reihe.yml` und `band.yml` (in Kapiteln und Einträgen bleiben eigene Felder ohne Meldung erhalten),
+- ein unbekannter Wert in Feldern mit fester Auswahl,
+- eine Lücke: ein empfohlenes Feld fehlt.
+
+Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 4.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
+
+## reihe.yml
+
+```yaml
+titel: Die Akten von Nirgendwo
+sprache: de
+kalender: almanach/zeit/kalender.md
+typografie:
+  anfuehrungszeichen: deutsch
+  gedankenstrich: halbgeviert
+```
+
+| Feld | Pflicht | Inhalt | Ohne Angabe |
+|---|---|---|---|
+| `titel` | ja | Titel der Reihe | Fehler |
+| `sprache` | nein | Sprachkennung, zum Beispiel `de` oder `de-AT` | `de` |
+| `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner | gregorianischer Kalender |
+| `typografie` | nein | Regeln des Editors, siehe unten | alles `aus` |
+
+`typografie` hat zwei Felder. Ein unbekannter Wert ergibt einen Hinweis, dann gilt `aus`.
+
+| Feld | Werte | Ohne Angabe |
+|---|---|---|
+| `anfuehrungszeichen` | `deutsch` („…“ und ‚…‘), `franzoesisch` (»…« und ›…‹), `schweizerisch` («…» und ‹…›), `aus` | `aus` |
+| `gedankenstrich` | `halbgeviert` (Halbgeviertstrich), `geviert` (Geviertstrich), `aus` | `aus` |
+
+## band.yml
+
+```yaml
+band: 1
+titel: Das Wartezimmer
+status: in-schreibung
+erzaehlzeit:
+  beginn: 1203-04-01
+  ende: 1203-06-30
+ziel_woerter: 90000
+```
+
+| Feld | Pflicht | Inhalt |
+|---|---|---|
+| `band` | nein | Anzeige der Bandnummer, Zahl oder Text (`1`, `V9`) |
+| `titel` | ja | Titel des Bandes |
+| `status` | nein | `idee`, `planung`, `in-schreibung`, `rohfassung`, `ueberarbeitung` oder `abgeschlossen`; ein anderer Wert bleibt erhalten und ergibt einen Hinweis |
+| `erzaehlzeit` | nein | `beginn` und `ende` als Datum im Kalender der Reihe |
+| `ziel_woerter` | nein | Ziel-Umfang als ganze Zahl ab 0 |
+
+## Kapitel
+
+Ein Kapitel ist eine Markdown-Datei unter `manuskript/`. Das Front Matter steht zwischen zwei Zeilen `---` am Anfang. Es ist ganz freiwillig: Ein Kapitel ohne Front Matter ist gültig.
+
+```markdown
+---
+titel: Die Wartenummer
+kapitel: 3
+stand: rohfassung
+pov: Ida Siegel
+erzaehlzeit:
+  beginn: 1203-04-02
+  ende: 1203-04-03
+---
+# Die Wartenummer
+```
+
+| Feld | Inhalt |
+|---|---|
+| `titel` | Titel des Kapitels |
+| `kapitel` | Anzeige der Kapitelnummer, Zahl oder Text (`3`, `4.5`, `Epilog`) |
+| `stand` | `skizze`, `rohfassung`, `ueberarbeitet` oder `final`; ein anderer Wert ergibt einen Hinweis |
+| `pov` | Erzählperspektive, Text |
+| `erzaehlzeit` | `beginn` und `ende` als Datum im Kalender der Reihe |
+
+Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und werden ohne Meldung übergangen. Der Stand heißt `stand` und nicht `status`, damit ein vorhandenes `status` nicht anders gelesen wird. Angaben je Szene folgen mit den Szenen.
+
+## Almanach-Einträge
+
+Ein Eintrag ist eine Markdown-Datei im Ordner seines Typs. Der Dateiname ohne `.md` ist die Kennung des Eintrags und innerhalb des Typs eindeutig. Unter dem Front Matter steht die Prosa zum Eintrag.
+
+```markdown
+---
+name: Ida Siegel
+aliase: [Ida, die Siegel]
+art: Mensch
+beruf: Sachbearbeiterin
+geburt: 1170-03-01
+stand: entwurf
+---
+Ida arbeitet in der Meldestelle.
+```
+
+### Felder aller Typen
+
+| Feld | Pflicht | Inhalt |
+|---|---|---|
+| `name` | ja | Name des Eintrags; leer zählt als fehlend |
+| `aliase` | nein | Liste anderer Namen |
+| `stand` | nein | `entwurf`, `importiert` oder `fertig`; ein anderer Wert ergibt einen Hinweis |
+| `quelle` | nein | Liste, wo der Eintrag erzählt oder erwähnt wird |
+| `kategorie` | nein | Text |
+| `modul` | nein | Themenmodul, zu dem der Eintrag gehört |
+| `typ_pruefen` | nein | `true`, wenn der Typ noch zu prüfen ist, etwa nach einem Import; ohne Angabe `false` |
+| `typ` | nein | Typ des Eintrags; muss zum Ordner passen, sonst Fehler |
+
+Andere Felder bleiben erhalten und werden ohne Meldung übergangen.
+
+### Typen und ihre Felder
+
+Alle Felder sind Text, außer `beteiligte` (Liste).
+
+| Typ | `typ` | Ordner | Weitere Felder | Empfohlen |
+|---|---|---|---|---|
+| Figur | `figur` | `figuren/` | `rolle`, `art`, `beruf`, `wohnort`, `herkunft`, `geburtsname`, `geburt`, `tod`, `alter_angabe` | `art`, `beruf`, `geburt` |
+| Ort | `ort` | `orte/` | `art`, `liegt_in` | |
+| Gegenstand | `gegenstand` | `gegenstaende/` | `art` | |
+| Gruppe | `gruppe` | `gruppen/` | `sitz` | |
+| Begriff | `begriff` | `lexikon/` | keine | |
+| Ereignis | `ereignis` | `ereignisse/` | `datum`, `ende`, `ort`, `beteiligte` | |
+| Regel | `regel` | `regeln/` | `gilt_ab` | |
+| Strang | `strang` | `straenge/` | keine | |
+
+Pflicht ist bei allen Typen nur `name`. Fehlt ein empfohlenes Feld, meldet Writer eine Lücke als Hinweis und lädt den Eintrag trotzdem. `alter_angabe` hält ein erzähltes Alter fest, solange es kein Geburtsdatum gibt. Zustände über die Zeit und weitere Abschnitte im Text der Einträge folgen mit dem Almanach.

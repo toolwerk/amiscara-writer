@@ -1,0 +1,1050 @@
+//! Führt die Quellen zusammen, sucht Lücken und Widersprüche und schreibt
+//! Almanach und Auswertung.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write as _;
+use std::path::Path;
+
+use crate::eintrag::{self, Eintrag, Figur, Kennungen, Typ, alter_aus, geburt_aus};
+use crate::quellen::{self, Csvdatei, Lexikon, Referenz};
+
+/// Zwei Quellen sagen Verschiedenes.
+#[derive(Debug, PartialEq)]
+pub struct Befund {
+    pub eintrag: String,
+    pub feld: String,
+    pub links: (String, String),
+    pub rechts: (String, String),
+}
+
+/// Alles, was beim Import auffällt. Jede Zählung ist die Länge einer Liste.
+#[derive(Debug, Default)]
+pub struct Protokoll {
+    pub widersprueche: Vec<Befund>,
+    /// Abweichungen, bei denen der Zeitpunkt offen ist.
+    pub pruefen: Vec<Befund>,
+    pub listen: BTreeMap<&'static str, Vec<String>>,
+}
+
+impl Protokoll {
+    pub fn merke(&mut self, liste: &'static str, text: impl Into<String>) {
+        self.listen.entry(liste).or_default().push(text.into());
+    }
+
+    #[cfg(test)]
+    pub fn anzahl(&self, liste: &str) -> usize {
+        self.listen.get(liste).map_or(0, Vec::len)
+    }
+
+    fn widerspruch(
+        &mut self,
+        eintrag: &str,
+        feld: &str,
+        links: (&str, &str),
+        rechts: (&str, &str),
+    ) {
+        self.widersprueche
+            .push(befund(eintrag, feld, links, rechts));
+    }
+
+    fn abweichung(&mut self, eintrag: &str, feld: &str, links: (&str, &str), rechts: (&str, &str)) {
+        let b = befund(eintrag, feld, links, rechts);
+        if !self.pruefen.contains(&b) {
+            self.pruefen.push(b);
+        }
+    }
+}
+
+fn befund(eintrag: &str, feld: &str, links: (&str, &str), rechts: (&str, &str)) -> Befund {
+    Befund {
+        eintrag: eintrag.into(),
+        feld: feld.into(),
+        links: (links.0.into(), links.1.into()),
+        rechts: (rechts.0.into(), rechts.1.into()),
+    }
+}
+
+/// Text für Vergleiche: klein, Striche, Anführungszeichen und Leerraum
+/// vereinheitlicht, ohne Auszeichnung.
+pub fn vereinheitlicht(text: &str) -> String {
+    let t = text
+        .to_lowercase()
+        .replace("---", "-")
+        .replace("--", "-")
+        .replace(['\u{2014}', '\u{2013}'], "-")
+        .replace(['\u{201e}', '\u{201c}', '\u{201d}'], "\"")
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['*', '_'], "");
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+const TITEL: [&str; 9] = [
+    "Magister",
+    "Magistra",
+    "Magnifica",
+    "Doktor",
+    "Dr.",
+    "Professor",
+    "Professorin",
+    "Inspektor",
+    "Reichsformulardirektor",
+];
+
+/// Name ohne vorangestellte Titel.
+pub fn ohne_titel(name: &str) -> &str {
+    let mut rest = name.trim();
+    while let Some((erstes, danach)) = rest.split_once(' ') {
+        if !TITEL.contains(&erstes) {
+            break;
+        }
+        rest = danach.trim_start();
+    }
+    rest
+}
+
+fn finde(figuren: &[Figur], name: &str) -> Option<usize> {
+    let gesucht = vereinheitlicht(name);
+    figuren
+        .iter()
+        .position(|f| vereinheitlicht(&f.eintrag.name) == gesucht)
+        .or_else(|| {
+            let gesucht = vereinheitlicht(ohne_titel(name));
+            figuren
+                .iter()
+                .position(|f| vereinheitlicht(ohne_titel(&f.eintrag.name)) == gesucht)
+        })
+}
+
+/// Steht jede Zeile (ersatzweise jeder Satz) des Werts in der Quelle?
+fn enthalten(quelle: &str, wert: &str) -> bool {
+    let quelle = vereinheitlicht(quelle);
+    wert.lines()
+        .map(|z| quellen::listenpunkt(z).unwrap_or(z))
+        .map(vereinheitlicht)
+        .filter(|z| !z.is_empty())
+        .all(|z| {
+            quelle.contains(&z)
+                || z.split(". ")
+                    .all(|s| quelle.contains(s.trim_end_matches('.')))
+        })
+}
+
+fn alterswerte(figur: &Figur) -> BTreeSet<u32> {
+    [
+        figur.eintrag.feld("alter_angabe"),
+        figur.kopf.alter.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(alter_aus)
+    .map(|a| a.wert)
+    .collect()
+}
+
+fn jahr(iso: &str) -> &str {
+    iso.split('-').next().unwrap_or(iso)
+}
+
+/// Spalte der CSV und der Feldname, der ihr in der Figurendatei entspricht.
+const TEXTSPALTEN: [(&str, &str); 4] = [
+    ("Ziele_und_Motivation", "Motivation"),
+    ("Eigenschaften", "Eigenarten"),
+    ("Geschichte", "Hintergrund"),
+    ("Entwicklung", "Entwicklung"),
+];
+
+/// Ergänzt die Figuren aus der CSV. Gefüllt werden nur leere Felder.
+pub fn csv_einarbeiten(
+    figuren: &mut Vec<Figur>,
+    datei: &Csvdatei,
+    dateiname: &str,
+    figurendatei: &str,
+    prot: &mut Protokoll,
+) {
+    for spalte in &datei.kopf {
+        let bekannt = ["Namen", "Typ", "Alter", "Konflikt", "Aussehen"].contains(&spalte.as_str())
+            || TEXTSPALTEN.iter().any(|(s, _)| s == spalte);
+        if !bekannt {
+            prot.merke("CSV: unbekannte Spalte", spalte.clone());
+        }
+    }
+    let mut getroffen = BTreeSet::new();
+    for zeile in &datei.zeilen {
+        let kopf = quellen::teile_ueberschrift(&zeile.name);
+        let quelle = format!("{dateiname}#{}", zeile.nr);
+        let i = match finde(figuren, &kopf.name) {
+            Some(i) => {
+                let name = &figuren[i].eintrag.name;
+                if vereinheitlicht(name) != vereinheitlicht(&kopf.name) {
+                    prot.merke(
+                        "Namensabweichung zwischen CSV und Figurendatei",
+                        format!("{name} / {} ({quelle})", kopf.name),
+                    );
+                }
+                figuren[i].eintrag.quellen.push(quelle.clone());
+                i
+            }
+            None => {
+                prot.merke("CSV-Zeile ohne Figur", format!("{} ({quelle})", kopf.name));
+                let mut eintrag = Eintrag::neu(Typ::Figur, &kopf.name, quelle.clone());
+                eintrag.setze("geburt", kopf.geburt.as_deref().unwrap_or(""));
+                eintrag.setze("tod", kopf.tod.as_deref().unwrap_or(""));
+                figuren.push(Figur {
+                    eintrag,
+                    kopf: kopf.clone(),
+                    quelltext: String::new(),
+                    labels: Vec::new(),
+                    ohne_platz: Vec::new(),
+                    verlaufskandidaten: Vec::new(),
+                    nicht_verschoben: Vec::new(),
+                });
+                figuren.len() - 1
+            }
+        };
+        if !getroffen.insert(i) {
+            prot.merke(
+                "Mehrere CSV-Zeilen zu einer Figur",
+                format!("{} ({quelle})", kopf.name),
+            );
+        }
+        zeile_einarbeiten(&mut figuren[i], zeile, &quelle, figurendatei, prot);
+    }
+    for (i, figur) in figuren.iter().enumerate() {
+        if !getroffen.contains(&i) {
+            prot.merke("Figur ohne CSV-Zeile", figur.eintrag.name.clone());
+        }
+    }
+}
+
+fn zeile_einarbeiten(
+    figur: &mut Figur,
+    zeile: &quellen::CsvZeile,
+    quelle: &str,
+    figurendatei: &str,
+    prot: &mut Protokoll,
+) {
+    let name = figur.eintrag.name.clone();
+    let gefuellt = |prot: &mut Protokoll, feld: &str| {
+        prot.merke(
+            "Leeres Feld aus der CSV gef\u{fc}llt",
+            format!("{name}: {feld}"),
+        );
+    };
+
+    let art = zeile.wert("Typ");
+    if !figur.eintrag.setze("art", art) {
+        match figur.eintrag.feld("art") {
+            Some(alt) if !art.is_empty() && vereinheitlicht(alt) != vereinheitlicht(art) => {
+                prot.widerspruch(&name, "art", (figurendatei, alt), (quelle, art));
+            }
+            _ => {}
+        }
+    } else {
+        gefuellt(prot, "art");
+    }
+
+    let alter = zeile.wert("Alter");
+    let alt = figur.eintrag.feld("alter_angabe").map(str::to_string);
+    match alt {
+        None if !alter.is_empty() => {
+            figur.eintrag.setze("alter_angabe", alter);
+            gefuellt(prot, "alter_angabe");
+        }
+        Some(alt) if !alter.is_empty() && vereinheitlicht(&alt) != vereinheitlicht(alter) => {
+            let erste = alter.lines().next().unwrap_or("").trim();
+            if alter.contains('\n') && vereinheitlicht(erste) == vereinheitlicht(&alt) {
+                prot.merke(
+                    "CSV: Alter-Zelle mit angeh\u{e4}ngtem Flie\u{df}text",
+                    format!("{name} ({quelle})"),
+                );
+            } else if alter_aus(&alt).first().map(|a| a.wert)
+                != alter_aus(alter).first().map(|a| a.wert)
+            {
+                prot.widerspruch(&name, "Alter", (figurendatei, &alt), (quelle, alter));
+            } else {
+                prot.merke("CSV: Alter anders formuliert", format!("{name} ({quelle})"));
+            }
+        }
+        _ => {}
+    }
+    if let Some(g) = geburt_aus(alter) {
+        match figur.eintrag.feld("geburt") {
+            None => {
+                figur.eintrag.setze("geburt", &g.iso);
+                gefuellt(prot, "geburt");
+            }
+            Some(alt) if jahr(alt) != jahr(&g.iso) => {
+                prot.widerspruch(&name, "geburt", (figurendatei, alt), (quelle, &g.iso));
+            }
+            Some(_) => {}
+        }
+    }
+
+    // Die Spalte "Konflikt" trägt die Rolle aus der Überschrift.
+    let konflikt = zeile.wert("Konflikt");
+    if !konflikt.is_empty() {
+        if figur.eintrag.setze("rolle", konflikt) {
+            gefuellt(prot, "rolle");
+        } else if !enthalten(&figur.quelltext, konflikt) {
+            let alt = figur.eintrag.feld("rolle").unwrap_or("");
+            prot.widerspruch(&name, "rolle", (figurendatei, alt), (quelle, konflikt));
+        }
+    }
+
+    for (spalte, label) in TEXTSPALTEN {
+        let wert = zeile.wert(spalte);
+        if wert.is_empty() {
+            continue;
+        }
+        if enthalten(&figur.quelltext, wert) {
+            prot.merke(
+                "CSV-Text steht schon in der Figurendatei",
+                format!("{name}: {spalte}"),
+            );
+            continue;
+        }
+        let feld = figur.labels.iter().any(|l| l.starts_with(label));
+        // Für die Geschichte ist auch Fließtext ohne Feldnamen das Gegenstück.
+        let prosa = spalte == "Geschichte"
+            && figur
+                .eintrag
+                .freitext
+                .lines()
+                .any(|z| !z.trim().is_empty() && !z.starts_with("**"));
+        if feld || prosa {
+            prot.widerspruch(
+                &name,
+                spalte,
+                (figurendatei, "anderer Wortlaut"),
+                (quelle, wert),
+            );
+        } else {
+            let text = &mut figur.eintrag.freitext;
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            let _ = write!(text, "**{spalte}** (aus der CSV): {wert}");
+            prot.merke(
+                "CSV-Text in den Freitext erg\u{e4}nzt",
+                format!("{name}: {spalte}"),
+            );
+        }
+    }
+    if !zeile.wert("Aussehen").is_empty() {
+        prot.merke("CSV: Spalte Aussehen gef\u{fc}llt", name.clone());
+    }
+}
+
+/// Prüft jede Figur für sich: Altersangaben, fehlende Felder, Sonderfälle.
+pub fn figuren_pruefen(figuren: &[Figur], figurendatei: &str, prot: &mut Protokoll) {
+    for figur in figuren {
+        let e = &figur.eintrag;
+        let name = e.name.clone();
+        let angabe = e.feld("alter_angabe");
+        let geburt = e.feld("geburt");
+        let werte = angabe.map(alter_aus).unwrap_or_default();
+        let kategorie = match geburt {
+            Some(g) if g.len() == 10 => "Alter: Geburtsdatum mit Tag",
+            Some(_) => "Alter: nur Geburtsjahr",
+            None if werte.iter().any(|a| a.jahr.is_some()) => {
+                "Alter: ohne Geburtsdatum, mit Bezugsjahr"
+            }
+            None if angabe.is_some() => "Alter: ohne Geburtsdatum und ohne Bezugsjahr",
+            None => "Alter: keine Angabe",
+        };
+        prot.merke(
+            kategorie,
+            match angabe {
+                Some(a) => format!("{name}: {a}"),
+                None => name.clone(),
+            },
+        );
+        if let (Some(g), Some(angabe)) = (geburt, angabe) {
+            if let Some(feld) = geburt_aus(angabe)
+                && jahr(&feld.iso) != jahr(g)
+            {
+                prot.widerspruch(
+                    &name,
+                    "geburt",
+                    ("\u{dc}berschrift", g),
+                    ("Feld Alter", &feld.iso),
+                );
+            }
+            if let Ok(g) = jahr(g).parse::<i64>() {
+                for a in &werte {
+                    // Je nach Geburtstag ist das Alter die Differenz oder
+                    // eins weniger.
+                    if let Some(j) = a.jahr
+                        && !(0..=1).contains(&(i64::from(j) - g - i64::from(a.wert)))
+                    {
+                        prot.widerspruch(
+                            &name,
+                            "Alter und Geburtsjahr",
+                            (figurendatei, &format!("geboren {g}")),
+                            (figurendatei, &format!("{} im Jahr {j}", a.wert)),
+                        );
+                    }
+                }
+            }
+        }
+        for feld in ["art", "beruf", "wohnort", "herkunft"] {
+            if e.feld(feld).is_none() {
+                prot.merke(
+                    match feld {
+                        "art" => "Figur ohne art",
+                        "beruf" => "Figur ohne beruf",
+                        "wohnort" => "Figur ohne wohnort",
+                        _ => "Figur ohne herkunft",
+                    },
+                    name.clone(),
+                );
+            }
+        }
+        if e.entwurf {
+            prot.merke("Figur aus Sammelabsatz (Entwurf)", name.clone());
+            if ["die ", "der ", "das "].iter().any(|a| name.starts_with(a)) {
+                prot.merke("Figur ohne Eigennamen", name.clone());
+            }
+        }
+        if name.contains(" und ") {
+            prot.merke("Mehrere Figuren in einem Eintrag", name.clone());
+        }
+        for label in &figur.ohne_platz {
+            prot.merke("Feld ohne Formularplatz", label.clone());
+        }
+        for label in &figur.nicht_verschoben {
+            prot.merke(
+                "Feld blieb im Freitext (Folgezeilen, Zusatz oder doppelt)",
+                format!("{name}: {label}"),
+            );
+        }
+        for feld in &figur.verlaufskandidaten {
+            prot.merke(
+                "Verlaufskandidat",
+                format!("{name}: {feld}: {}", e.feld(feld).unwrap_or("")),
+            );
+        }
+        for zeile in &e.verlauf {
+            prot.merke("Verlaufszeile", format!("{name}: {zeile}"));
+            if zeile.matches('|').count() > 2 {
+                prot.merke(
+                    "Verlaufszeile mit weiterem Trennzeichen im Wert",
+                    format!("{name}: {zeile}"),
+                );
+            }
+        }
+    }
+}
+
+/// Wandelt die Lexikoneinträge um und zählt, was der Fließtext hergibt.
+pub fn lexikon_eintraege(lex: &Lexikon, datei: &str, prot: &mut Protokoll) -> Vec<Eintrag> {
+    let mut aus = Vec::new();
+    for roh in &lex.eintraege {
+        let (name, aliase) = quellen::name_und_aliase(&roh.titel);
+        let mut e = Eintrag::neu(roh.typ, &name, format!("{datei}#L{}", roh.zeile));
+        e.aliase = aliase;
+        e.setze("kategorie", &roh.kategorie);
+        e.typ_pruefen = roh.pruefen;
+        e.kalender = roh.kalender;
+        // Die eigene Überschrift steht nicht im Rumpf, ein fetter Name schon.
+        e.freitext = eintrag::freitext(roh.rumpf.iter().map(|z| z.text.as_str()));
+        if e.freitext.is_empty() {
+            prot.merke("Eintrag ohne Text", name.clone());
+        }
+        if e.typ_pruefen {
+            prot.merke("Typ pr\u{fc}fen", format!("{name} ({})", roh.kategorie));
+        }
+        if roh.typ == Typ::Gruppe
+            && (e.freitext.contains("Sitz:") || e.freitext.contains("Sitz in"))
+        {
+            prot.merke("Gruppe: Flie\u{df}text nennt einen Sitz", name.clone());
+        }
+        if matches!(roh.typ, Typ::Regel | Typ::Ereignis) {
+            let mit_jahr = format!("{} {}", roh.titel, e.freitext)
+                .split(|c: char| !c.is_ascii_digit())
+                .any(|w| w.len() == 4 && (w.starts_with('1') || w.starts_with('2')));
+            if mit_jahr {
+                prot.merke(
+                    match roh.typ {
+                        Typ::Regel => "Regel: Text nennt eine Jahreszahl",
+                        _ => "Ereignis: Text nennt eine Jahreszahl",
+                    },
+                    name.clone(),
+                );
+            }
+        }
+        // Datumsangaben im Weltkalender stehen in der Überschrift.
+        if roh.typ == Typ::Ereignis && roh.titel.contains("Monats") {
+            prot.merke(
+                "Ereignis: \u{dc}berschrift nennt Tag und Monat",
+                name.clone(),
+            );
+        }
+        if name.contains(" - ") || name.contains(" --- ") {
+            prot.merke(
+                "Lexikon: Zusatz der \u{dc}berschrift bleibt im Namen",
+                format!("{} / {name}", roh.typ.name()),
+            );
+        }
+        aus.push(e);
+    }
+    for u in &lex.nicht_uebernommen {
+        prot.merke(
+            "Nicht \u{fc}bernommen (Lexikon)",
+            format!(
+                "{datei}#L{} [{}] {}: {}",
+                u.zeile, u.kategorie, u.grund, u.text
+            ),
+        );
+    }
+    for k in &lex.unbekannte_kategorien {
+        prot.merke("Unbekannte Kategorie", k.clone());
+    }
+    aus
+}
+
+/// Erstes Wikilink-Ziel einer Zeile mit dem Rest dahinter.
+fn erster_link(text: &str) -> Option<(&str, &str, &str)> {
+    let auf = text.find("[[")?;
+    let zu = auf + text[auf..].find("]]")?;
+    let innen = &text[auf + 2..zu];
+    let (ziel, titel) = innen.split_once('|').unwrap_or((innen, innen));
+    Some((ziel.trim_end_matches('\\'), titel, &text[zu + 2..]))
+}
+
+/// Altersangaben einer Beschreibung: ganze Kommateile wie `40` oder `40 Jahre`.
+fn alter_in_beschreibung(text: &str) -> Vec<u32> {
+    text.split(',')
+        .filter_map(|teil| {
+            let teil = teil.trim();
+            let teil = teil.strip_suffix(" Jahre").unwrap_or(teil);
+            teil.parse().ok()
+        })
+        .collect()
+}
+
+/// Gleicht die Schnellreferenz des Lexikons mit den Figuren ab.
+pub fn referenzen_pruefen(
+    figuren: &[Figur],
+    referenzen: &[Referenz],
+    datei: &str,
+    figurendatei: &str,
+    prot: &mut Protokoll,
+) {
+    for r in referenzen {
+        let quelle = format!("{datei}#L{}", r.zeile);
+        prot.merke(
+            "Nicht \u{fc}bernommen (Schnellreferenz, nur Abgleich)",
+            format!("{quelle}: {}", r.text),
+        );
+        let (anker, titel, rest) = match erster_link(&r.text) {
+            Some((ziel, titel, rest)) if !r.ueberschrift => {
+                (ziel.split_once('#').map(|(_, a)| a), titel, rest)
+            }
+            _ => (None, r.text.as_str(), ""),
+        };
+        let nach_anker = anker.and_then(|a| {
+            figuren
+                .iter()
+                .position(|f| f.quelltext.lines().next() == Some(a))
+        });
+        if anker.is_some() && nach_anker.is_none() {
+            prot.merke(
+                "Schnellreferenz: Verweis passt zu keiner \u{dc}berschrift",
+                format!("{quelle}: {titel}"),
+            );
+        }
+        let gefunden = nach_anker.or_else(|| finde(figuren, titel)).or_else(|| {
+            let anfang = format!("{} ", vereinheitlicht(titel));
+            figuren
+                .iter()
+                .position(|f| vereinheitlicht(&f.eintrag.name).starts_with(&anfang))
+        });
+        let Some(i) = gefunden else {
+            prot.merke(
+                "Schnellreferenz-Eintrag ohne Figur",
+                format!("{quelle}: {titel}"),
+            );
+            continue;
+        };
+        let figur = &figuren[i];
+        let bekannt = alterswerte(figur);
+        for alter in alter_in_beschreibung(rest.trim_start_matches([' ', '-'])) {
+            if !bekannt.is_empty() && !bekannt.contains(&alter) {
+                prot.abweichung(
+                    &figur.eintrag.name,
+                    "Alter",
+                    (
+                        figurendatei,
+                        figur.eintrag.feld("alter_angabe").unwrap_or(""),
+                    ),
+                    (&quelle, &alter.to_string()),
+                );
+            }
+        }
+    }
+}
+
+/// Namen, unter denen eine Figur in anderen Dateien gesucht wird.
+fn suchnamen(name: &str) -> BTreeSet<&str> {
+    [name, ohne_titel(name)]
+        .into_iter()
+        .filter(|n| {
+            n.starts_with(char::is_uppercase) && (n.contains(' ') || n.chars().count() >= 6)
+        })
+        .collect()
+}
+
+/// Alter und Geburtsangabe direkt hinter einem Namen.
+fn angabe_hinter(rest: &str) -> Option<&str> {
+    let rest = rest.trim_start_matches('*').trim_start();
+    if let Some(innen) = rest.strip_prefix('(') {
+        return Some(&innen[..innen.find(')').unwrap_or(innen.len())]);
+    }
+    let nach = rest.strip_prefix(", ")?;
+    let ziffern = nach.chars().take_while(char::is_ascii_digit).count();
+    (ziffern > 0 && nach[ziffern..].starts_with(" Jahre alt")).then(|| &nach[..ziffern])
+}
+
+/// Durchsucht eine Vergleichsdatei nach Alter und Geburt der Figuren: Felder
+/// `Alter` unter einer passenden Überschrift und Angaben hinter dem Namen.
+pub fn vergleich_pruefen(
+    figuren: &[Figur],
+    dateiname: &str,
+    text: &str,
+    figurendatei: &str,
+    prot: &mut Protokoll,
+) {
+    let mut unter: Option<usize> = None;
+    let mut gesehen = BTreeSet::new();
+    for z in quellen::zeilen(text) {
+        let mut angaben: Vec<(usize, String)> = Vec::new();
+        if let Some((_, titel)) = quellen::ueberschrift(&z.text) {
+            unter = finde(figuren, &quellen::teile_ueberschrift(titel).name);
+        }
+        if let Some(i) = unter
+            && let Some(feld) = quellen::feldzeile(&z.text)
+            && feld.label == "Alter"
+            && !feld.wert.is_empty()
+        {
+            angaben.push((i, feld.wert.to_string()));
+        }
+        for (i, figur) in figuren.iter().enumerate() {
+            for name in suchnamen(&figur.eintrag.name) {
+                for (ab, _) in z.text.match_indices(name) {
+                    let davor = z.text[..ab].chars().next_back();
+                    if davor.is_some_and(char::is_alphanumeric) {
+                        continue;
+                    }
+                    if let Some(a) = angabe_hinter(&z.text[ab + name.len()..]) {
+                        angaben.push((i, a.to_string()));
+                    }
+                }
+            }
+        }
+        for (i, angabe) in angaben {
+            let geburt = geburt_aus(&angabe);
+            let alter = alter_aus(&angabe).first().map(|a| a.wert);
+            if (geburt.is_none() && alter.is_none()) || !gesehen.insert((i, z.nr, angabe.clone())) {
+                continue;
+            }
+            let figur = &figuren[i];
+            let name = &figur.eintrag.name;
+            let quelle = format!("{dateiname}#L{}", z.nr);
+            prot.merke(
+                "Vergleich: Angabe gepr\u{fc}ft",
+                format!("{name} ({quelle})"),
+            );
+            let bekannt = alterswerte(figur);
+            let eigene = figur.eintrag.feld("geburt");
+            let hier = figur.eintrag.feld("alter_angabe").unwrap_or("");
+            match (&geburt, eigene) {
+                (Some(g), Some(e)) if jahr(&g.iso) != jahr(e) => {
+                    prot.widerspruch(
+                        name,
+                        "geburt",
+                        (figurendatei, &format!("{e} (Alter: {hier})")),
+                        (&quelle, &angabe),
+                    );
+                    continue;
+                }
+                (Some(_), None) => {
+                    prot.merke(
+                        "Angabe nur in Vergleichsdatei",
+                        format!("{name}: {angabe} ({quelle})"),
+                    );
+                }
+                _ => {}
+            }
+            if let Some(alter) = alter {
+                if bekannt.is_empty() {
+                    prot.merke(
+                        "Angabe nur in Vergleichsdatei",
+                        format!("{name}: {angabe} ({quelle})"),
+                    );
+                } else if !bekannt.contains(&alter) {
+                    prot.abweichung(name, "Alter", (figurendatei, hier), (&quelle, &angabe));
+                }
+            }
+        }
+    }
+}
+
+/// Namen, die mehrfach vorkommen: im Lexikon oder als Figur und Lexikon.
+pub fn doppelte_namen(figuren: &[Figur], lexikon: &[Eintrag], prot: &mut Protokoll) {
+    let mut nach_name: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    for (i, e) in lexikon.iter().enumerate() {
+        for name in std::iter::once(&e.name).chain(&e.aliase) {
+            nach_name
+                .entry(vereinheitlicht(name))
+                .or_default()
+                .insert(i);
+        }
+    }
+    for (name, treffer) in &nach_name {
+        if treffer.len() > 1 {
+            let orte: Vec<String> = treffer
+                .iter()
+                .map(|i| format!("{} {}", lexikon[*i].typ.name(), lexikon[*i].quellen[0]))
+                .collect();
+            prot.merke(
+                "Namensgleiche Lexikoneintr\u{e4}ge",
+                format!("{name}: {}", orte.join(", ")),
+            );
+        }
+    }
+    for e in lexikon {
+        if finde(figuren, &e.name).is_some() {
+            prot.merke(
+                "Figur auch als Lexikoneintrag",
+                format!("{} ({} {})", e.name, e.typ.name(), e.quellen[0]),
+            );
+        }
+    }
+}
+
+/// Alle Wikilink-Ziele eines Textes.
+fn linkziele(text: &str) -> Vec<&str> {
+    let mut aus = Vec::new();
+    let mut rest = text;
+    while let Some((ziel, _, danach)) = erster_link(rest) {
+        aus.push(ziel.trim());
+        rest = danach;
+    }
+    aus
+}
+
+/// Zählt Wiki-Links und prüft, ob ihr Ziel ein umgewandelter Eintrag ist.
+pub fn wikilinks(
+    texte: &[(&str, &str)],
+    importiert: &[&str],
+    figuren: &[Figur],
+    lexikon: &[Eintrag],
+    ueberschriften: &[&str],
+    prot: &mut Protokoll,
+) {
+    let mut namen: BTreeSet<String> = ueberschriften.iter().map(|u| vereinheitlicht(u)).collect();
+    for e in figuren.iter().map(|f| &f.eintrag).chain(lexikon) {
+        namen.extend(
+            std::iter::once(&e.name)
+                .chain(&e.aliase)
+                .map(|n| vereinheitlicht(n)),
+        );
+    }
+    for (datei, text) in texte {
+        for ziel in linkziele(text) {
+            let (seite, anker) = ziel.split_once('#').unwrap_or((ziel, ""));
+            let gesucht = if anker.is_empty() { seite } else { anker };
+            let eintrag = format!("{datei}: {ziel}");
+            let intern = seite.is_empty() || importiert.contains(&seite);
+            let liste = if (intern || anker.is_empty()) && namen.contains(&vereinheitlicht(gesucht))
+            {
+                "Wiki-Link mit passendem Eintrag"
+            } else if intern {
+                "Wiki-Link ohne passenden Eintrag"
+            } else {
+                "Wiki-Link auf eine nicht importierte Datei"
+            };
+            prot.merke(liste, eintrag);
+        }
+    }
+}
+
+/// Zahlen einer Quelle. `gesamt` muss `umgewandelt + nicht` ergeben, und
+/// keine Zeile darf ohne Zuordnung sein.
+#[derive(Debug)]
+pub struct Quellenzahl {
+    pub name: String,
+    pub gesamt: usize,
+    pub umgewandelt: usize,
+    pub nicht: usize,
+    pub textbloecke: usize,
+    pub offene_zeilen: Vec<usize>,
+    /// Stimmt die Zahl der Überschriften mit den gezählten Einheiten überein?
+    pub ueberschriften_ok: bool,
+}
+
+impl Quellenzahl {
+    pub fn ok(&self) -> bool {
+        self.gesamt == self.umgewandelt + self.nicht
+            && self.offene_zeilen.is_empty()
+            && self.ueberschriften_ok
+    }
+}
+
+/// Schreibt je Eintrag eine Datei unter `almanach/<typ>/<kennung>.md`.
+/// Vorhandene Dateien werden nie überschrieben.
+pub fn schreibe<'a>(
+    ordner: &Path,
+    eintraege: impl IntoIterator<Item = &'a Eintrag>,
+    prot: &mut Protokoll,
+) -> Result<usize, String> {
+    let almanach = ordner.join("almanach");
+    let mut kennungen = Kennungen::default();
+    let mut anzahl = 0;
+    for typ in Typ::ALLE {
+        let pfad = almanach.join(typ.ordner());
+        fs::create_dir_all(&pfad).map_err(|e| format!("{}: {e}", pfad.display()))?;
+    }
+    for e in eintraege {
+        let (kennung, doppelt) = kennungen.vergib(e.typ, &e.name);
+        if doppelt {
+            prot.merke(
+                "Kennungskollision",
+                format!("{}/{kennung} ({})", e.typ.ordner(), e.quellen[0]),
+            );
+        }
+        let pfad = almanach.join(e.typ.ordner()).join(format!("{kennung}.md"));
+        fs::File::create_new(&pfad)
+            .and_then(|mut f| f.write_all(e.als_markdown().as_bytes()))
+            .map_err(|e| format!("{}: {e}", pfad.display()))?;
+        anzahl += 1;
+    }
+    Ok(anzahl)
+}
+
+fn kurz(text: &str) -> String {
+    let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match t.char_indices().nth(200) {
+        Some((i, _)) => format!("{} [gek\u{fc}rzt]", &t[..i]),
+        None => t,
+    }
+}
+
+/// Füllgrad je Typ: wie viele Einträge ein Feld tragen.
+pub fn fuellgrad(eintraege: &[&Eintrag]) -> BTreeMap<Typ, (usize, BTreeMap<&'static str, usize>)> {
+    let mut aus: BTreeMap<Typ, (usize, BTreeMap<&'static str, usize>)> = BTreeMap::new();
+    for e in eintraege {
+        let (anzahl, felder) = aus.entry(e.typ).or_default();
+        *anzahl += 1;
+        let mut namen: Vec<&'static str> = e.felder.iter().map(|(n, _)| *n).collect();
+        namen.push("name");
+        for (name, gesetzt) in [
+            ("aliase", !e.aliase.is_empty()),
+            ("freitext", !e.freitext.is_empty()),
+            ("verlauf", !e.verlauf.is_empty()),
+            ("typ_pruefen", e.typ_pruefen),
+            ("kalender", e.kalender),
+        ] {
+            if gesetzt {
+                namen.push(name);
+            }
+        }
+        for name in namen {
+            *felder.entry(name).or_default() += 1;
+        }
+    }
+    aus
+}
+
+pub fn auswertung(quellen: &[Quellenzahl], eintraege: &[&Eintrag], prot: &Protokoll) -> String {
+    let mut a = String::from("# Auswertung des Imports\n\n## Quellen\n\n");
+    a.push_str(
+        "| Quelle | Eintr\u{e4}ge | umgewandelt | nicht \u{fc}bernommen | \
+         Textbl\u{f6}cke | Zeilen ohne Zuordnung | Pr\u{fc}fsumme |\n\
+         |---|---|---|---|---|---|---|\n",
+    );
+    for q in quellen {
+        let _ = writeln!(
+            a,
+            "| {} | {} | {} | {} | {} | {} | {} |",
+            q.name,
+            q.gesamt,
+            q.umgewandelt,
+            q.nicht,
+            q.textbloecke,
+            q.offene_zeilen.len(),
+            if q.ok() { "ok" } else { "FEHLER" }
+        );
+    }
+    a.push_str("\n## Eintr\u{e4}ge und F\u{fc}llgrad je Typ\n");
+    let grade = fuellgrad(eintraege);
+    for typ in Typ::ALLE {
+        let Some((anzahl, felder)) = grade.get(&typ) else {
+            let _ = writeln!(a, "\n### {}: 0", typ.name());
+            continue;
+        };
+        let _ = writeln!(a, "\n### {}: {anzahl}\n", typ.name());
+        for (feld, n) in felder {
+            let _ = writeln!(a, "- {feld}: {n} ({} %)", n * 100 / anzahl);
+        }
+    }
+    for (titel, befunde) in [
+        ("Widerspr\u{fc}che", &prot.widersprueche),
+        ("Abweichungen mit offenem Zeitpunkt", &prot.pruefen),
+    ] {
+        let _ = writeln!(a, "\n## {titel}: {}\n", befunde.len());
+        for b in befunde {
+            let _ = writeln!(
+                a,
+                "- {} / {}: {} = {} | {} = {}",
+                b.eintrag,
+                b.feld,
+                b.links.0,
+                kurz(&b.links.1),
+                b.rechts.0,
+                kurz(&b.rechts.1)
+            );
+        }
+    }
+    a.push_str("\n## Listen\n");
+    for (titel, eintraege) in &prot.listen {
+        let _ = writeln!(a, "\n### {titel}: {}\n", eintraege.len());
+        let mut gruppen: BTreeMap<&str, usize> = BTreeMap::new();
+        for e in eintraege {
+            *gruppen.entry(e).or_default() += 1;
+        }
+        for (e, n) in gruppen {
+            if n > 1 {
+                let _ = writeln!(a, "- {} ({n} mal)", kurz(e));
+            } else {
+                let _ = writeln!(a, "- {}", kurz(e));
+            }
+        }
+    }
+    a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quellen::{lies_csv, lies_figuren, lies_lexikon};
+
+    fn figuren(text: &str) -> Vec<Figur> {
+        lies_figuren(text)
+            .figuren
+            .iter()
+            .map(|r| eintrag::figur_aus(r, "F"))
+            .collect()
+    }
+
+    #[test]
+    fn csv_meldet_widerspruch_statt_zu_ueberschreiben() {
+        let mut f = figuren(
+            "### Mia Probe - Gast\n\n**Alter**: 30\n**Rasse**: Mensch\n\n\
+             **Eigenarten**: summt.\n\n### Bo Ohne\n",
+        );
+        let csv = lies_csv(
+            "Namen,Typ,Alter,Eigenschaften,Konflikt,Entwicklung\n\
+             Mia Probe,Zwerg,31,summt.,Gast,w\u{e4}chst.\nNeu Dazu,Elf,,,,\n",
+        )
+        .expect("CSV");
+        let mut p = Protokoll::default();
+        csv_einarbeiten(&mut f, &csv, "C", "F", &mut p);
+        assert_eq!(f[0].eintrag.feld("art"), Some("Mensch"));
+        assert_eq!(f[0].eintrag.feld("alter_angabe"), Some("30"));
+        let felder: Vec<&str> = p.widersprueche.iter().map(|b| b.feld.as_str()).collect();
+        assert_eq!(felder, ["art", "Alter"]);
+        assert_eq!(p.widersprueche[0].links, ("F".into(), "Mensch".into()));
+        assert_eq!(p.widersprueche[0].rechts, ("C#1".into(), "Zwerg".into()));
+        assert!(
+            f[0].eintrag
+                .freitext
+                .ends_with("**Entwicklung** (aus der CSV): w\u{e4}chst.")
+        );
+        assert_eq!(f.len(), 3);
+        assert_eq!(p.anzahl("CSV-Zeile ohne Figur"), 1);
+        assert_eq!(p.anzahl("Figur ohne CSV-Zeile"), 1);
+    }
+
+    #[test]
+    fn angehaengter_text_in_der_alterszelle_ist_kein_widerspruch() {
+        let mut f = figuren("### Mia Probe\n\n**Alter**: 30\n");
+        let csv = lies_csv("Namen,Alter\nMia Probe,\"30\n\nLanger Text.\"\n").expect("CSV");
+        let mut p = Protokoll::default();
+        csv_einarbeiten(&mut f, &csv, "C", "F", &mut p);
+        assert!(p.widersprueche.is_empty());
+        assert_eq!(
+            p.anzahl("CSV: Alter-Zelle mit angeh\u{e4}ngtem Flie\u{df}text"),
+            1
+        );
+    }
+
+    #[test]
+    fn vergleich_findet_anderes_geburtsjahr_und_anderes_alter() {
+        let f = figuren(
+            "### Mia Probe\n\n**Alter**: 30 (2000) - geboren 1970\n\n### Otto Alt\n\n**Alter**: 50\n",
+        );
+        let mut p = Protokoll::default();
+        vergleich_pruefen(
+            &f,
+            "V",
+            "- Mia Probe (26, Wirtin, geboren 1974)\n- **Otto Alt** (51) und Otto Alt, 50 Jahre alt\n\
+             ## Otto Alt\n**Alter:** 50\n",
+            "F",
+            &mut p,
+        );
+        assert_eq!(p.widersprueche.len(), 1);
+        assert_eq!(p.widersprueche[0].eintrag, "Mia Probe");
+        assert_eq!(p.pruefen.len(), 1);
+        assert_eq!(p.pruefen[0].eintrag, "Otto Alt");
+        assert_eq!(p.anzahl("Vergleich: Angabe gepr\u{fc}ft"), 4);
+    }
+
+    #[test]
+    fn alter_passt_nicht_zum_geburtsjahr() {
+        let f = figuren("### Mia Probe\n\n**Alter**: 30 (2000) - geboren 1960\n");
+        let mut p = Protokoll::default();
+        figuren_pruefen(&f, "F", &mut p);
+        assert_eq!(p.widersprueche.len(), 1);
+        assert_eq!(p.anzahl("Alter: nur Geburtsjahr"), 1);
+    }
+
+    #[test]
+    fn schnellreferenz_wird_nur_abgeglichen() {
+        let f = figuren("### Mia Probe - Gast\n\n**Alter**: 30\n");
+        let lex = lies_lexikon(
+            "## 9. Figuren - Kurz\n- [[Figuren#Mia Probe - Gast|Mia]] - Gast, 29\n\
+             - [[Figuren#Falsch|Mia Probe]] - Gast\n#### Nie Da\n",
+        );
+        let mut p = Protokoll::default();
+        referenzen_pruefen(&f, &lex.referenzen, "L", "F", &mut p);
+        assert_eq!(p.pruefen.len(), 1);
+        assert_eq!(
+            p.anzahl("Schnellreferenz: Verweis passt zu keiner \u{dc}berschrift"),
+            1
+        );
+        assert_eq!(p.anzahl("Schnellreferenz-Eintrag ohne Figur"), 1);
+        assert!(lexikon_eintraege(&lex, "L", &mut p).is_empty());
+    }
+
+    #[test]
+    fn links_werden_nach_ziel_gezaehlt() {
+        let lex = lies_lexikon("## 4. Orte und Geografie\n### Au\n");
+        let mut p = Protokoll::default();
+        let eintraege = lexikon_eintraege(&lex, "L", &mut p);
+        wikilinks(
+            &[("L", "[[#Au]] [[#Weg|x]] [[Anderes#Au]] [[Au]]")],
+            &["Lexikon"],
+            &[],
+            &eintraege,
+            &[],
+            &mut p,
+        );
+        assert_eq!(p.anzahl("Wiki-Link mit passendem Eintrag"), 2);
+        assert_eq!(p.anzahl("Wiki-Link ohne passenden Eintrag"), 1);
+        assert_eq!(p.anzahl("Wiki-Link auf eine nicht importierte Datei"), 1);
+    }
+}

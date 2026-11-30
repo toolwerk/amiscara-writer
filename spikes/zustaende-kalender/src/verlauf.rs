@@ -369,8 +369,13 @@ impl Figur {
         for (i, e) in eintraege.iter().enumerate() {
             // Gleiches ab heißt: gleicher aufgelöster Zeitraum, egal in welcher
             // Schreibweise, auch "Band 2" gegen "April 2027".
+            // Zwei verschiedene Anker ("Band 2", "Ende Band 2") bleiben verschieden,
+            // auch wenn sie auf denselben Monat fallen.
             let gleich = |a: &Zeitraum, b: &Zeitraum| {
-                (a.von, a.bis, a.genauigkeit, a.um) == (b.von, b.bis, b.genauigkeit, b.um)
+                let anker_verschieden =
+                    matches!((&a.anker, &b.anker), (Some(x), Some(y)) if x != y);
+                !anker_verschieden
+                    && (a.von, a.bis, a.genauigkeit, a.um) == (b.von, b.bis, b.genauigkeit, b.um)
             };
             if let Some(frueher) = eintraege[..i].iter().find(|f| {
                 f.aussage.to_lowercase() == e.aussage.to_lowercase() && gleich(&f.ab, &e.ab)

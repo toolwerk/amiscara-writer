@@ -27,11 +27,19 @@ schritt() {
     fi
 }
 
-# Erlaubt ist nur der Auslöser workflow_dispatch. Gelesen wird nur, was unter
-# "on:" steht. Jede Schreibweise, die hier nicht erkannt wird, gilt als Fund,
-# ebenso eine Datei ohne "on:".
-pruefe_workflows() {
+# Erlaubt ist nur der Auslöser workflow_dispatch. Gelesen wird zeilenweise, was
+# unter "on:" steht; der Block endet erst an einem schlichten Schlüssel in
+# Spalte 0. Jede nicht erkannte Zeile im Block gilt als Fund, ebenso eine Datei
+# ohne "on:". Das ist kein YAML-Parser: Er fängt versehentliche Auslöser,
+# absichtlich gebaute Verschleierungen können durchgehen.
+# Der Rumpf läuft in einer Subshell, damit Locale und shopt dort bleiben.
+pruefe_workflows() (
+    # Bytes vergleichen, unabhängig von der Locale
+    export LC_ALL=C
     local datei zeile inhalt text wert nr funde=0
+    # YAML kennt neben LF weitere Zeilenumbrüche, read trennt dort nicht
+    local cr=$'\r' nel=$'\xc2\x85' u2028=$'\xe2\x80\xa8' u2029=$'\xe2\x80\xa9'
+    local schlichter_schluessel='^[A-Za-z_][A-Za-z0-9_-]*:([[:space:]]|$)'
     # im_block: Zeile folgt auf ein "on:" ohne Wert
     # einzug: Einrückung der Auslöser im Block, -1 solange unbekannt
     # tiefer_erlaubt: unter dem letzten Auslöser dürfen Zeilen eingerückt folgen
@@ -39,15 +47,14 @@ pruefe_workflows() {
     local wd="(workflow_dispatch|\"workflow_dispatch\"|'workflow_dispatch')"
     local on_zeile="^(on|\"on\"|'on')[[:space:]]*:([[:space:]]+(.*))?$"
     local on_wert="^($wd|\[[[:space:]]*$wd([[:space:]]*,[[:space:]]*$wd)*[[:space:]]*\])$"
-    local listenpunkt='^-([[:space:]]|$)'
     local als_listenpunkt="^-[[:space:]]+$wd$"
     local als_schluessel="^${wd}[[:space:]]*:([[:space:]].*)?$"
 
-    shopt -s nullglob dotglob
+    shopt -s nullglob dotglob nocaseglob
     for datei in .github/workflows/*.yml .github/workflows/*.yaml; do
         if [ ! -f "$datei" ] || [ ! -r "$datei" ]; then
             echo "$datei: nicht lesbar" >&2
-            return 1
+            exit 1
         fi
         nr=0
         im_block=0
@@ -59,7 +66,15 @@ pruefe_workflows() {
             if [ "$nr" -eq 1 ]; then
                 zeile=${zeile#$'\xef\xbb\xbf'}
             fi
-            zeile=${zeile%$'\r'}
+            zeile=${zeile%"$cr"}
+            # vor allem anderen, auch Kommentare können so etwas verstecken
+            if [[ $zeile == *"$cr"* || $zeile == *"$nel"* ||
+                $zeile == *"$u2028"* || $zeile == *"$u2029"* ]]; then
+                echo "$datei:$nr: unerlaubter Zeilenumbruch (CR ohne LF, U+0085, U+2028 oder U+2029)" >&2
+                funde=1
+                gesehen=1
+                continue
+            fi
             # ohne Kommentar am Ende und ohne Leerraum am Ende
             inhalt=${zeile%%[[:space:]]#*}
             inhalt=${inhalt%"${inhalt##*[![:space:]]}"}
@@ -67,8 +82,7 @@ pruefe_workflows() {
             case "$text" in '' | '#'*) continue ;; esac
             tiefe=$((${#inhalt} - ${#text}))
 
-            if [ "$im_block" -eq 1 ] &&
-                { [[ $inhalt == [[:space:]]* ]] || [[ $inhalt =~ $listenpunkt ]]; }; then
+            if [ "$im_block" -eq 1 ] && [[ ! $inhalt =~ $schlichter_schluessel ]]; then
                 if [ "$einzug" -lt 0 ]; then
                     einzug=$tiefe
                 fi
@@ -110,14 +124,13 @@ pruefe_workflows() {
             funde=1
         fi
     done
-    shopt -u nullglob dotglob
 
     if [ "$funde" -ne 0 ]; then
         echo "Als Auslöser ist nur workflow_dispatch erlaubt, Workflows starten nur von Hand." >&2
         echo "Erkannt werden \"on: workflow_dispatch\", \"on: [workflow_dispatch]\" und ein Block unter \"on:\" mit workflow_dispatch." >&2
-        return 1
+        exit 1
     fi
-}
+)
 
 command -v cargo >/dev/null 2>&1 ||
     abbruch "cargo fehlt. Rust mit rustup installieren: https://rustup.rs"
@@ -127,7 +140,7 @@ cargo clippy --version >/dev/null 2>&1 ||
     abbruch "cargo clippy fehlt. Installieren: rustup component add clippy (ohne rustup: https://rustup.rs)"
 if [ -f editor/package.json ]; then
     command -v npm >/dev/null 2>&1 ||
-        abbruch "npm fehlt. Node 22.12 oder neuer installieren: https://nodejs.org"
+        abbruch "npm fehlt. Node installieren (22 ab 22.12, 24 oder ab 26): https://nodejs.org"
 fi
 
 schritt "Workflows" pruefe_workflows

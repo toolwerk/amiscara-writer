@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { EditorMessage } from "./protocol";
 import { type EditorWindow, start } from "./start";
@@ -33,7 +34,7 @@ describe("start", () => {
       },
     };
     start(win);
-    expect(sent).toEqual([{ type: "ready", protocol: 1 }]);
+    expect(sent).toEqual([{ type: "ready", protocol: 2 }]);
     expect(seen).toEqual([true]);
   });
 
@@ -78,6 +79,39 @@ describe("start", () => {
     expect(document.activeElement).toBe(document.querySelector("#editor .cm-content"));
   });
 
+  test("wandelt nach settings getippte Zeichen um, auch nach load", () => {
+    page();
+    const sent = host();
+    const api = start(win);
+    api.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch", gedankenstrich: "halbgeviert" } });
+    api.receive({ type: "load", text: "Er sagte " });
+    const view = EditorView.findFromDOM(document.querySelector<HTMLElement>("#editor .cm-editor")!)!;
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    for (const zeichen of `"Ja" - geht's`) {
+      const { from, to } = view.state.selection.main;
+      const insert = () => view.state.update({ changes: { from, to, insert: zeichen } });
+      if (!view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, zeichen, insert))) {
+        view.dispatch({ changes: { from, insert: zeichen }, selection: { anchor: from + 1 }, userEvent: "input.type" });
+      }
+    }
+    api.receive({ type: "getText" });
+    expect(sent.at(-1)).toMatchObject({ type: "text", text: "Er sagte \u201EJa\u201C \u2013 geht\u2019s" });
+  });
+
+  test("load und replace bleiben bei eingeschalteter Typografie unverändert", () => {
+    page();
+    const sent = host();
+    const api = start(win);
+    api.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch", gedankenstrich: "geviert" } });
+    const text = `"Bestand" - alt -- 'so'`;
+    api.receive({ type: "load", text });
+    api.receive({ type: "getText" });
+    expect(sent.at(-1)).toMatchObject({ type: "text", text });
+    const neu = `"Neu" - von 'außen'`;
+    api.receive({ type: "replace", text: neu, version: 0 });
+    expect(sent.at(-1)).toMatchObject({ type: "text", text: neu });
+  });
+
   test("beantwortet Ungültiges mit error", () => {
     page();
     const sent = host();
@@ -90,7 +124,7 @@ describe("start", () => {
     page();
     const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
     start(win);
-    expect(debug).toHaveBeenCalledWith("amiscara-writer", { type: "ready", protocol: 1 });
+    expect(debug).toHaveBeenCalledWith("amiscara-writer", { type: "ready", protocol: 2 });
   });
 
   test("bricht ohne #editor mit klarer Meldung ab", () => {

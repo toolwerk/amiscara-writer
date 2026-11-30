@@ -2,6 +2,7 @@ import { redo, undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createEditor } from "./editor";
+import { typografieConfig } from "./typografie";
 
 function setup() {
   const parent = document.body.appendChild(document.createElement("div"));
@@ -144,5 +145,65 @@ describe("createEditor", () => {
     const { parent } = setup();
     expect(parent.querySelector(".cm-content.cm-lineWrapping")).not.toBeNull();
     expect(parent.querySelector(".cm-gutters")).toBeNull();
+  });
+
+  test("Mod-i und Mod-b schalten Kursiv und Fett um", () => {
+    const { editor, view } = setup();
+    editor.setText("ein Wort");
+    view.dispatch({ selection: { anchor: 4, head: 8 } });
+    const mac = /Mac/.test(navigator.platform);
+    const taste = (key: string) =>
+      view.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", { key, code: `Key${key.toUpperCase()}`, metaKey: mac, ctrlKey: !mac, bubbles: true }),
+      );
+    taste("i");
+    expect(editor.getText()).toBe("ein *Wort*");
+    taste("i");
+    expect(editor.getText()).toBe("ein Wort");
+    taste("b");
+    expect(editor.getText()).toBe("ein **Wort**");
+  });
+
+  test("setTypografie gilt auch nach setText", () => {
+    const { editor, view } = setup();
+    expect(view.state.facet(typografieConfig)).toEqual({ anfuehrungszeichen: "aus", gedankenstrich: "aus" });
+    const regeln = { anfuehrungszeichen: "deutsch", gedankenstrich: "geviert" } as const;
+    editor.setTypografie(regeln);
+    expect(view.state.facet(typografieConfig)).toEqual(regeln);
+    editor.setText("neu");
+    expect(view.state.facet(typografieConfig)).toEqual(regeln);
+  });
+
+  test("setzt Absatzeinzug und Zitat als Zeilenklassen, getText bleibt reines Markdown", () => {
+    const { parent, editor } = setup();
+    const text = "Erster Absatz.\n\nZweiter Absatz.\n\n> Zitat\n\nDritter.";
+    editor.setText(text);
+    expect(parent.querySelectorAll(".cm-absatz-einzug")).toHaveLength(1);
+    expect(parent.querySelector(".cm-absatz-einzug")!.textContent).toBe("Zweiter Absatz.");
+    expect(parent.querySelector(".cm-zitat")!.textContent).toBe("> Zitat");
+    expect(editor.getText()).toBe(text);
+  });
+
+  test("* mit Auswahl umschließt sie, die Rücktaste nach einer Umwandlung stellt das Getippte her", () => {
+    const { editor, view } = setup();
+    editor.setText("ein Wort");
+    view.dispatch({ selection: { anchor: 4, head: 8 } });
+    const tippe = (zeichen: string) => {
+      const { from, to } = view.state.selection.main;
+      const insert = () => view.state.update({ changes: { from, to, insert: zeichen } });
+      if (!view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, zeichen, insert))) {
+        view.dispatch({ changes: { from, to, insert: zeichen }, selection: { anchor: from + 1 }, userEvent: "input.type" });
+      }
+    };
+    tippe("*");
+    expect(editor.getText()).toBe("ein *Wort*");
+
+    editor.setTypografie({ anfuehrungszeichen: "deutsch", gedankenstrich: "aus" });
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    tippe('"');
+    expect(editor.getText()).toBe("ein *Wort*\u201C");
+    // Echter Tastendruck: Die eigene Rücktaste muss vor der des Standards laufen.
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", bubbles: true }));
+    expect(editor.getText()).toBe('ein *Wort*"');
   });
 });

@@ -12,6 +12,13 @@
   --tok-quote: #5b5648;
   --tok-code: #7a3e1d;
   --tok-code-bg: #f0ece2;
+  /*
+   * Grundschrift und Spalte. Als Länge in rem, damit sie in kleiner gesetzten
+   * Zeilen (Zitat) gleich bleiben; der Rand rechnet mit der Breite der Zeile.
+   */
+  --grundschrift: 1.125rem;
+  --spalte: calc(40 * var(--grundschrift));
+  --spaltenrand: max(1.5rem, calc((100% - var(--spalte)) / 2));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -53,7 +60,7 @@ body {
 
 #editor .cm-scroller {
   font-family: ui-serif, "New York", Georgia, serif;
-  font-size: 1.125rem;
+  font-size: var(--grundschrift);
   line-height: 1.65;
 }
 
@@ -67,7 +74,29 @@ body {
  * beim Zeichnen der Auswahl frei.
  */
 #editor .cm-line {
-  padding: 0 max(1.5rem, calc((100% - 40em) / 2));
+  padding: 0 var(--spaltenrand);
+}
+
+/*
+ * Absatzsatz: Ab dem zweiten Absatz ist die erste Zeile eingezogen, die
+ * Leerzeile davor schmal. Flattersatz ohne Silbentrennung, damit beim Tippen
+ * nichts springt.
+ */
+#editor .cm-line.cm-absatz-einzug {
+  text-indent: 1.5em;
+}
+
+#editor .cm-line.cm-absatz-luecke {
+  line-height: 0.8;
+}
+
+/*
+ * Blockzitat: links und rechts zwei Grundschriftbreiten mehr als die Spalte,
+ * etwas kleiner. Spalte und Rand kommen aus den Variablen oben.
+ */
+#editor .cm-line.cm-zitat {
+  font-size: 0.95em;
+  padding: 0 calc(var(--spaltenrand) + 2 * var(--grundschrift));
 }
 
 /* Cursor und Auswahl zeichnet der Editor selbst, auch ihre Farben folgen dem System. */

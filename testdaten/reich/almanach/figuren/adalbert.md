@@ -11,4 +11,4 @@ Adalbert leitet die [[Reichsformulardirektion]]. Ein Geburtsdatum fehlt noch.
 
 ## Verlauf
 
-- ab Band 1 | Alter | 88 | Figurendatei
+- am Band 1 | Alter | 88 | Figurendatei

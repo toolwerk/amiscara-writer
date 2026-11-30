@@ -3,7 +3,7 @@ name: Fundsache Ring
 quelle: ["Band 2, Kapitel 1"]
 ---
 
-Dieser Strang verbindet die Platzhalterkapitel, in denen [[Der Ring|der Ring]] vorkommt.
+Dieser Strang gehört zu dem Platzhalterkapitel, das [[Der Ring|den Ring]] verlinkt.
 
 ## Verlauf
 

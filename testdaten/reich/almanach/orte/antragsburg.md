@@ -3,4 +3,4 @@ name: Antragsburg
 art: Freie Reichsstadt
 ---
 
-In Antragsburg beginnt Band 2 der Testreihe.
+Ein Ort, den Band 2 der Testreihe verlinkt.

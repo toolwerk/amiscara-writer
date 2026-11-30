@@ -15,4 +15,4 @@ Brunhilde ist die Tochter von [[Magistra Hildegunde Stempelfroh|Hildegunde]].
 ## Verlauf
 
 - ab 1995 | Wohnort | Antragsburg, Reichszinnstraße 23 | Figurendatei
-- ab Band 2 | Alter | 53 | Figurendatei
+- am Band 2 | Alter | 53 | Figurendatei

@@ -4,7 +4,7 @@
 //! Front Matter und Werkstatt-Abschnitte (`## Anmerkungen ...`, `## Werkstatt ...`)
 //! gehören nicht zum Text; Treffer dort werden nur gezählt.
 
-use crate::kalender::{Fehler, Kalender};
+use crate::kalender::{Fehler, Kalender, front_matter};
 use std::path::{Path, PathBuf};
 
 /// Eine Wochentagsangabe mit Jahr, die nicht zum Kalender passt.
@@ -133,20 +133,12 @@ pub fn pruefen(ordner: &[PathBuf], kalender: &Kalender) -> Result<Bericht, Fehle
             let text = std::fs::read_to_string(&pfad)
                 .map_err(|e| Fehler(format!("{}: nicht lesbar: {e}", pfad.display())))?;
             let name = pfad.display().to_string();
-            let mut im_front_matter = false;
+            // Front Matter wie beim Kalender erkennen; ohne schließende Zeile
+            // gilt die ganze Datei als Text.
+            let erste_textzeile = front_matter(&text).map_or(0, |(_, erste)| erste - 1);
             let mut in_werkstatt = false;
-            for (i, zeile) in text.lines().enumerate() {
+            for (i, zeile) in text.lines().enumerate().skip(erste_textzeile) {
                 let nr = i + 1;
-                if i == 0 && zeile.trim_end() == "---" {
-                    im_front_matter = true;
-                    continue;
-                }
-                if im_front_matter {
-                    if zeile.trim_end() == "---" {
-                        im_front_matter = false;
-                    }
-                    continue;
-                }
                 if zeile.starts_with("## ") || zeile.starts_with("# ") {
                     in_werkstatt = ist_werkstatt(zeile);
                 }

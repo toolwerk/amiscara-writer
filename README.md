@@ -2,15 +2,25 @@
 
 **Schreibwerkzeug für Autoren von Büchern und Buchreihen.** Intern reines Markdown, mit gemeinsamer Almanach für die ganze Reihe (Figuren, Orte, Zeit, Handlungsstränge), Konsistenzprüfung über alle Bände, KI-Vorschlägen und MCP-Schnittstelle.
 
-> Stand: Rust-Gerüst angelegt, noch ohne Funktionen. Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
+> Stand: Kern aus Amiscara Edit als `writer-*`-Crates übernommen, noch ohne Mac-App. Editor-Fläche in [`editor/`](editor/README.md). Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
 
 Abgrenzung: Amiscara Edit ist ein Markdown-Editor für Entwickler. Writer baut auf demselben Kern auf, denkt aber in Reihe, Band, Kapitel und Szene.
 
 ## Entwickeln
 
-`./setup.sh` prüft auf einem neuen Rechner die Werkzeuge und baut und testet den Rust-Kern.
+`./setup.sh` prüft auf einem neuen Rechner die Werkzeuge, installiert die Abhängigkeiten der Editor-Fläche und baut und testet den Rust-Kern.
 
-Vor jedem PR prüft `scripts/check.sh` Workflows, Format, Clippy und Tests und bricht beim ersten Fehler ab.
+Vor jedem PR prüft `scripts/check.sh` Workflows, Format, Clippy, Tests und die Editor-Fläche und bricht beim ersten Fehler ab.
+
+## Editor-Fläche
+
+Die Schreibfläche für Kapitel ist eine Webkomponente in `editor/`. Sie braucht Node 22 ab 22.12, Node 24 oder Node ab 26:
+
+```sh
+cd editor && npm ci && npm run build && npm test
+```
+
+Entwickeln, Einbinden und die Brücke zur Mac-App beschreibt [`editor/README.md`](editor/README.md).
 
 ## Lizenz
 

@@ -1,0 +1,37 @@
+//! Markdown model of a document: headings, links, footnotes, tables and front matter,
+//! each with its position in the text, the formatter ([`format`]), the linter
+//! ([`lint`]), the check of links and anchors ([`links`]), the targets of links as
+//! written for changing them ([`relink`]) and the checks of agent
+//! files ([`agents`]).
+//!
+//! Every position exists twice: as byte range for the tools in the core and as range
+//! counted the way the editor surface counts (UTF-16 code units, a line break of any
+//! kind counts as one character).
+//!
+//! # Provenance
+//!
+//! Copied from Amiscara Edit
+//! (<https://github.com/toolwerk/amiscara-edit>), `crates/edit-markdown`,
+//! commit `e793f83921bf6d2112e4925eb064bed02e57cc7e`. References to
+//! `docs/...` and to issue numbers in this crate mean that repository.
+
+pub mod agents;
+mod format;
+pub mod links;
+mod lint;
+mod meta;
+mod model;
+mod parse;
+mod position;
+pub mod relink;
+mod section;
+pub mod toc;
+
+pub use format::{Bullet, FormatOutcome, FormatRule, FormatRules, HeadingStyle, format};
+pub use lint::{LintHint, LintRule, LintRules, lint};
+pub use meta::front_matter_title;
+pub use model::{Alignment, Footnote, FrontMatter, Heading, Link, LinkKind, Model, Table};
+pub use parse::parse;
+pub use position::{Pos, Span};
+pub use section::section_at;
+pub use toc::TextEdit;

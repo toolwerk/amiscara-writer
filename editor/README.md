@@ -1,0 +1,82 @@
+# Editor-Fläche
+
+Schreibfläche von Amiscara Writer: eine Seite mit CodeMirror 6, in der ein Kapitel als Markdown bearbeitet wird. Sie wird einmal gebaut und von der Mac-App geladen, später auch von der Desktop-Hülle. Sie enthält keine plattformspezifische Logik, alles läuft über die Brücke unten.
+
+Die Markdown-Zeichen bleiben sichtbar. Die Schrift hat Serifen, der Text steht in einer mittigen Spalte (höchstens 40em) mit weichem Umbruch ohne Zeilennummern, hell oder dunkel folgt dem System. Jedes hervorgehobene Zeichen bekommt eine Klasse `tok-<name>` (`src/editor.ts`), Aussehen und Farben stehen in `src/style.css`. Die Seite hat keine Vorschau, keine Werkzeugleisten und keine Gliederung, das ist Sache der Hülle. Nur die Suchleiste (⌘F) blendet der Editor selbst ein.
+
+## Entwickeln
+
+```sh
+npm ci            # Abhängigkeiten laut package-lock.json
+npm run dev       # Entwicklungsserver, die ausgegebene Adresse im Browser öffnen
+npm run build     # Typprüfung und Bau nach dist/
+npm test          # Tests von Protokoll, Brücke, Editor und Start
+```
+
+Gebraucht wird Node 22 ab 22.12, Node 24 oder Node ab 26 (genau: `engines` in `package.json`). Der Bau legt die Seite mit relativen Pfaden in `dist/` ab (`index.html` und `assets/`), `dist/` wird nicht eingecheckt.
+
+Ohne Hülle schreibt die Seite ihre Nachrichten mit `console.debug` in die Konsole (je nach Browser erst mit der Stufe „Verbose“ bzw. „Debug“ sichtbar). Nachrichten an die Fläche lassen sich dort von Hand schicken:
+
+```js
+amiscaraEditor.receive({ type: "load", text: "# Test\n\nÄrger über „Zitate“" });
+amiscaraEditor.receive({ type: "getText" });
+```
+
+## Einbinden in eine Hülle
+
+1. **Ausliefern:** Der Inhalt von `dist/` kommt ins App-Paket. Die Hülle lädt `index.html` über ein eigenes URL-Schema, nicht über `file://`: Modul-Skripte brauchen einen echten Ursprung (der Bau schreibt `crossorigin`).
+2. **`window.amiscaraHost` einspritzen:** vor dem Seitenskript, etwa als Skript bei Dokumentbeginn und nur im Hauptrahmen. Das Objekt hat eine Methode `postMessage(nachricht)`. In einer Mac-Webansicht reicht sie die Nachricht an einen Nachrichten-Handler der App weiter.
+3. **Absender prüfen:** Die Hülle nimmt nur Nachrichten aus dem Hauptrahmen und vom eigenen Ursprung an und verhindert, dass die Webansicht die Seite verlässt (Links, abgelegte Dateien).
+4. **Senden:** über `window.amiscaraEditor.receive(m)`. `m` wird als Argument übergeben (etwa `callAsyncJavaScript` mit `arguments`) und nie in JavaScript-Quelltext eingesetzt, sonst könnte Text aus einem Kapitel als Code laufen.
+
+## Brücke
+
+Nachrichten sind einfache Objekte mit dem Feld `type`.
+
+- **Fläche an Hülle:** `window.amiscaraHost.postMessage(nachricht)`. Fehlt das Objekt, geht die Nachricht an `console.debug`.
+- **Hülle an Fläche:** `window.amiscaraEditor.receive(nachricht)`. Die Nachricht ist ein Objekt oder ein JSON-String.
+
+Stellen im Text (`cursor`, `anchor`) zählen in UTF-16-Einheiten. Die Fläche rechnet mit dem Zeilenende `\n`: `\r\n` und `\r` aus `load` und `replace` werden zu `\n`, und `text` enthält nur `\n`. Das Zeilenende der Datei merkt sich die Hülle und stellt es beim Speichern wieder her.
+
+### Hülle an Fläche
+
+| `type` | Felder | Wirkung |
+|---|---|---|
+| `load` | `text` (String), optional `cursor` (ganze Zahl) | Ersetzt den Inhalt, leert den Verlauf (kein Rückgängig auf den alten Text) und setzt `version` auf 0. Der Cursor kommt an `cursor`, auf 0 bis zur Länge des Textes begrenzt, ohne das Feld an den Anfang. Keine Meldung; eine noch ausstehende `text`-Meldung zum alten Text entfällt. |
+| `replace` | `text` (String), `version` (ganze Zahl) | Ersetzt den Inhalt als ein Schritt für Rückgängig, geändert wird nur der Teil zwischen gleichem Anfang und gleichem Ende. Nur wenn `version` die aktuelle ist; sonst wurde inzwischen getippt, und der Text bleibt. Bei geändertem Text kommt `changed`, danach in beiden Fällen sofort `text`. |
+| `getText` | - | Antwortet sofort mit `text`; eine ausstehende Meldung ist damit erledigt. |
+| `focus` | - | Gibt dem Editor den Fokus. Keine Antwort. |
+
+Fehlt ein Feld oder hat es den falschen Typ, ist `type` unbekannt oder die Nachricht kein Objekt bzw. kein gültiges JSON, antwortet die Fläche mit `error`. Es ändert sich dann nichts. Weitere Felder werden ignoriert.
+
+### Fläche an Hülle
+
+| `type` | Felder | Bedeutung |
+|---|---|---|
+| `ready` | `protocol` (Zahl) | Die Fläche ist bereit, `receive` ist gesetzt. |
+| `changed` | `version` (Zahl) | Der Text hat sich geändert. Kommt sofort bei jeder Änderung, ohne Text. |
+| `text` | `version`, `text`, `cursor`, `anchor` | Der ganze Text (nie nur die Änderung), dazu Kopf (`cursor`) und Anker (`anchor`) der Hauptauswahl; ohne Auswahl sind beide gleich. Kommt 300 ms nach der letzten Änderung und als Antwort auf `getText` und `replace`. |
+| `error` | `message` (String) | Eine Nachricht der Hülle war ungültig. |
+
+### `version`
+
+`version` zählt die Änderungen seit dem letzten `load`: 0 nach `load`, plus 1 je Änderung am Text, auch durch Rückgängig oder `replace`. Reine Cursorbewegungen zählen nicht und werden nicht gemeldet. Weil die Zählung mit jedem `load` neu beginnt, sagt `version` nicht, zu welchem Dokument eine Nachricht gehört; dafür gelten die Regeln im Ablauf.
+
+## Ablauf
+
+1. **Bereit:** Die Hülle lädt die Seite, wartet auf `ready` und prüft `protocol`.
+2. **Laden:** Sie schickt `load`. Was an `changed` und `text` eintrifft, bevor dieser Aufruf von `receive` zurückgekehrt ist (in der Webansicht: bis zum Abschluss des Aufrufs), gehört noch zum alten Text.
+3. **Änderungen:** `changed` zeigt sofort, dass etwas ungespeichert ist; `text` liefert nach der Tipp-Pause den Stand.
+4. **Speichern:** Die Hülle schickt `getText` und speichert den Text der Antwort. Die Antwort ist gesendet, bevor `receive` zurückkehrt; maßgeblich ist also das letzte `text` bis dahin, nicht das erste nach dem Senden.
+5. **Dokument wechseln:** erst speichern wie in 4, dann `load`. `load` verwirft alles, was noch nicht abgeholt ist. Kommt zwischen Antwort und `load` noch ein `changed`, holt die Hülle den Text erneut; während des Wechsels sollte niemand tippen können.
+6. **Ersetzen:** Für Änderungen von außen holt die Hülle mit `getText` den Stand und schickt `replace` mit dessen `version`. Angewandt ist die Ersetzung, wenn das folgende `text` den geschickten Text enthält. Nach einem `load` schickt sie kein `replace` mehr, das zum alten Dokument gehört.
+
+Lädt die Webansicht die Seite neu (etwa nach einem Absturz ihres Prozesses), kommt wieder `ready`, und die Hülle schickt erneut `load` mit dem zuletzt bekannten Stand.
+
+## Protokollversionen
+
+`PROTOCOL_VERSION` (`src/protocol.ts`) ist `1` (#12) und zählt unabhängig von anderen Brücken. Jede Änderung an den Nachrichten erhöht die Zahl und ergänzt diesen Abschnitt und die Tabellen.
+
+| Version | Inhalt |
+|---|---|
+| 1 | `load`, `replace`, `getText`, `focus`; `ready`, `changed`, `text`, `error` |

@@ -167,7 +167,8 @@ Füllgrad nach dem Import. "Pflicht" ist der Vorschlag für #8.
 - Ein Alter ohne Bezugsjahr lässt sich nicht in ein Geburtsdatum umrechnen. Beispiel: Brunhilde. Teils steht daneben nur eine Buchnummer.
 - Ohne `art` sind 26 Figuren (die 16 aus Sammelabsätzen und die 10 aus dem Abschnitt mit reinem Fließtext), ohne `beruf` 28, ohne `wohnort` 45.
 - 6 Figuren aus Sammelabsätzen haben keinen Eigennamen, nur eine Beschreibung.
-- 1 Überschrift fasst zwei Figuren zusammen.
+- 4 Einträge meinen mehrere Figuren: 1 Überschrift mit zwei Figuren und 3 Einträge aus Sammelabsätzen (Paare und Gruppen).
+- Für 2 Figuren ohne Altersangabe in Feld oder Überschrift nennt eine andere Quelle ein Alter, das nicht ins Formular kommt: Fafnir (Figuren-Schnellreferenz) und Eisenmut (Planungsdokument).
 - 5 Punkte der Figuren-Schnellreferenz treffen keine Figur. 4 davon haben kein Profil (3 Personen und 1 Adelshaus) und gingen bei einem reinen Import verloren. 1 meint eine vorhandene Figur unter anderem Namen.
 - Die Beschreibungen unter den Unterüberschriften der Schnellreferenz werden nicht übernommen, auch die zu vorhandenen Figuren. Ob sie mehr enthalten als die Figurendatei, ist vor einem echten Import zu prüfen.
 - Gegenstände und weitere Orte führt die Datenbank-Ausfuhr in eigenen Listen (laut ihrem Kopf 14 Gegenstände und 26 Orte). Sie wurden nicht importiert.
@@ -211,7 +212,7 @@ Das ist die Grenze eines Imports ohne Prüflauf. Solche Brüche gehören zu V1.1
 | `art` nachtragen | 26 Figuren |
 | `beruf` nachtragen | 28 Figuren |
 | Entwürfe ausarbeiten oder verwerfen (davon 6 ohne Eigennamen) | 16 Figuren |
-| Doppel-Eintrag aufteilen | 1 |
+| Einträge mit mehreren Figuren aufteilen oder als Gruppe führen | 4 |
 | Profil für Einträge anlegen, die nur in der Schnellreferenz stehen | 4 |
 | Typ festlegen (`typ_pruefen`) | 72 Einträge |
 | Zusatz aus der Überschrift vom Namen trennen (5 Begriffe, 8 Orte, 1 Gruppe) | 14 Einträge |
@@ -265,5 +266,7 @@ Die Datei `auswertung.md` im Ausgabeordner nennt jeden Fall mit Fundstelle.
 - Namen werden nur in ihrer vollen Schreibweise (mit und ohne Titel) in den Vergleichsdateien gefunden. Andere Schreibweisen und Vornamen allein bleiben unbemerkt.
 - Alter und Geburt werden nur aus Feldern, Überschriften und der Angabe direkt hinter einem Namen gelesen, nicht aus dem Fließtext.
 - Eine Figur, die auch im Lexikon steht, wird nur am Namen erkannt (voll oder als längere Kurzform vom Anfang).
+- Mehrere Figuren in einem Eintrag werden nur am Namen erkannt ("und", "Ehepaar", "die beiden", "die zwei", "die drei"). Die 4 Fälle sind von Hand gegen die Namen der Einträge geprüft, andere Formen blieben in neuen Daten unbemerkt.
+- In der Figuren-Schnellreferenz werden nur Alterswerte verglichen, keine Geburtsangaben.
 - Die Zahlen zu Sitz, Jahr und Datum beruhen auf einfachen Textmustern.
 - Gelesen wurde der Stand der Dateien am 2026-11-30.

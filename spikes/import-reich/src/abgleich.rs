@@ -267,9 +267,10 @@ fn zeile_einarbeiten(
     }
 
     // Die erste Zeile ist die Altersangabe, weiterer Text ist angehängt.
+    // Auch dort stehende Angaben zu Alter und Geburt zählen.
     let zelle = zeile.wert("Alter");
-    let (alter, anhang) = zelle.split_once('\n').unwrap_or((zelle, ""));
-    let (alter, anhang) = (alter.trim(), anhang.trim());
+    let (erste, anhang) = zelle.split_once('\n').unwrap_or((zelle, ""));
+    let (erste, anhang) = (erste.trim(), anhang.trim());
     if !anhang.is_empty() {
         prot.merke(
             "CSV: Alter-Zelle mit angeh\u{e4}ngtem Flie\u{df}text",
@@ -279,22 +280,40 @@ fn zeile_einarbeiten(
             ergaenze(figur, "Alter", anhang, prot);
         }
     }
+    let weitere: Vec<&str> = anhang.lines().filter_map(altersangabe).collect();
+    let angaben: Vec<&str> = std::iter::once(erste)
+        .chain(weitere.iter().copied())
+        .filter(|a| !a.is_empty())
+        .collect();
     let alt = figur.eintrag.feld("alter_angabe").map(str::to_string);
     match alt {
-        None if !alter.is_empty() => {
-            figur.eintrag.setze("alter_angabe", alter);
+        None if !angaben.is_empty() => {
+            figur.eintrag.setze("alter_angabe", &angaben.join(" - "));
             gefuellt(prot, "alter_angabe");
         }
-        Some(alt) if !alter.is_empty() && vereinheitlicht(&alt) != vereinheitlicht(alter) => {
-            if !alter_passt(&alt, alter) {
-                prot.widerspruch(&name, "Alter", (figurendatei, &alt), (quelle, alter));
-            } else {
+        Some(alt) if !angaben.is_empty() => {
+            let abweichend: Vec<&str> = angaben
+                .iter()
+                .copied()
+                .filter(|a| vereinheitlicht(&alt) != vereinheitlicht(a))
+                // Eine Folgezeile ohne Alterswert nennt nur die Geburt.
+                .filter(|a| *a == erste || !alter_aus(a).is_empty())
+                .filter(|a| !alter_passt(&alt, a))
+                .collect();
+            if !abweichend.is_empty() {
+                prot.widerspruch(
+                    &name,
+                    "Alter",
+                    (figurendatei, &alt),
+                    (quelle, &abweichend.join(" - ")),
+                );
+            } else if vereinheitlicht(&alt) != vereinheitlicht(erste) {
                 prot.merke("CSV: Alter anders formuliert", format!("{name} ({quelle})"));
             }
         }
         _ => {}
     }
-    if let Some(g) = geburt_aus(alter) {
+    for g in angaben.iter().filter_map(|a| geburt_aus(a)) {
         match figur.eintrag.feld("geburt") {
             None => {
                 figur.eintrag.setze("geburt", &g.iso);
@@ -356,6 +375,22 @@ fn zeile_einarbeiten(
     if !zeile.wert("Aussehen").is_empty() {
         prot.merke("CSV: Spalte Aussehen gef\u{fc}llt", name.clone());
     }
+}
+
+/// Eine Folgezeile, die selbst Alter oder Geburt angibt: eine Zahl allein,
+/// vor Klammer, Komma, Strich oder `Jahre`, oder eine Geburtsangabe am
+/// Zeilenanfang bzw. in einer kurzen Zeile. Fließtext zählt nicht.
+fn altersangabe(zeile: &str) -> Option<&str> {
+    let zeile = zeile.trim().trim_start_matches(['-', '*', '(', ' ']);
+    let ziffern = zeile.chars().take_while(char::is_ascii_digit).count();
+    let danach = zeile[ziffern..].trim_start();
+    let alter = (1..4).contains(&ziffern)
+        && (danach.is_empty()
+            || danach.starts_with(['(', ',', '-'])
+            || danach.starts_with("Jahre"));
+    let geburt =
+        geburt_aus(zeile).is_some() && (zeile.starts_with("geb") || zeile.chars().count() <= 80);
+    (alter || geburt).then_some(zeile)
 }
 
 /// Hängt Text, der nur in der CSV steht, an den Freitext an.
@@ -1166,6 +1201,30 @@ mod tests {
         assert!(p.widersprueche.is_empty());
         assert!(f[0].eintrag.freitext.ends_with("(aus der CSV): Nur hier."));
         assert_eq!(p.anzahl("CSV: Alter anders formuliert"), 1);
+    }
+
+    #[test]
+    fn folgezeilen_der_alterszelle_werden_ausgewertet() {
+        let mut f = figuren("### Mia Probe\n\n**Alter**: 21\n\n### Otto Alt\n");
+        let csv = lies_csv(
+            "Namen,Alter\nMia Probe,\"21\n\n25 (1504)\ngeboren 1479\n3 Katzen im Haus.\"\n\
+             Otto Alt,\"44\n- geboren 1460\"\n",
+        )
+        .expect("CSV");
+        let mut p = Protokoll::default();
+        csv_einarbeiten(&mut f, &csv, "C", "F", &mut p);
+        assert_eq!(p.widersprueche.len(), 1);
+        assert_eq!(p.widersprueche[0].rechts.1, "25 (1504)");
+        assert_eq!(f[0].eintrag.feld("geburt"), Some("1479"));
+        assert_eq!(f[1].eintrag.feld("geburt"), Some("1460"));
+        assert_eq!(f[1].eintrag.feld("alter_angabe"), Some("44 - geboren 1460"));
+
+        // Eine abweichende Geburt in einer Folgezeile ist ein Widerspruch.
+        let csv = lies_csv("Namen,Alter\nMia Probe,\"21\ngeboren 1480\"\n").expect("CSV");
+        let mut p = Protokoll::default();
+        csv_einarbeiten(&mut f, &csv, "C", "F", &mut p);
+        let felder: Vec<&str> = p.widersprueche.iter().map(|b| b.feld.as_str()).collect();
+        assert_eq!(felder, ["geburt"]);
     }
 
     #[test]

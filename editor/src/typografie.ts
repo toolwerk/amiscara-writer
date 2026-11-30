@@ -33,21 +33,18 @@ const STRICH: Record<Exclude<Typografie["gedankenstrich"], "aus">, string> = {
 /** Bindestrich, Halbgeviert- und Geviertstrich. */
 const STRICHE = "-–—";
 
-/** Knoten, in denen nichts umgewandelt wird. */
+/** Knoten, in denen nichts umgewandelt wird. Blöcke zählen bis einschließlich ihres Endes. */
 const AUSGENOMMEN = new Set([
   "FencedCode",
   "CodeBlock",
-  "InlineCode",
-  "CodeText",
-  "Link",
-  "Image",
-  "Autolink",
-  "URL",
   "LinkReference",
   "HTMLBlock",
-  "HTMLTag",
-  "Comment",
+  "CommentBlock",
+  "ProcessingInstructionBlock",
 ]);
+
+/** Inline-Knoten zählen nur, wenn das Zeichen in ihnen steht, nicht direkt dahinter. */
+const AUSGENOMMEN_INLINE = new Set(["InlineCode", "CodeText", "Link", "Image", "Autolink", "URL", "HTMLTag", "Comment"]);
 
 /** Dazu für Striche: Listenzeichen und Trenner. Ein `*"` am Zeilenanfang ist dagegen Kursiv, keine Liste. */
 const AUSGENOMMEN_STRICH = new Set([...AUSGENOMMEN, "ListMark", "HorizontalRule"]);
@@ -84,7 +81,7 @@ function ausgenommen(state: EditorState, pos: number, namen: Set<string>): boole
   if (pos <= frontMatterEnde(state.doc)) return true;
   let node = syntaxTree(state).resolveInner(pos, -1);
   for (;;) {
-    if (namen.has(node.name)) return true;
+    if (namen.has(node.name) || (AUSGENOMMEN_INLINE.has(node.name) && node.to > pos)) return true;
     if (!node.parent) return false;
     node = node.parent;
   }

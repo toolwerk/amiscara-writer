@@ -193,6 +193,26 @@ describe("Ausnahmen", () => {
     expect(view.state.doc.toString()).toBe(davor + zeichen + ende);
   });
 
+  test.each([
+    ["Link", "„siehe [Kapitel](k.md)", '"', "„siehe [Kapitel](k.md)\u201C"],
+    ["Inline-Code", "der Befehl `ls`", '"', "der Befehl `ls`\u201C"],
+    ["Link mit einfachem Zeichen", "[Anna](a.md)", "'", "[Anna](a.md)\u201A"],
+    ["Link mit Strich", "[Anna](a.md) -", " ", "[Anna](a.md) \u2013 "],
+  ])("direkt hinter %s wird umgewandelt", (_name, davor, zeichen, erwartet) => {
+    const view = setup(DEUTSCH, davor);
+    ensureSyntaxTree(view.state, view.state.doc.length, 1000);
+    tippe(view, zeichen);
+    expect(view.state.doc.toString()).toBe(erwartet);
+  });
+
+  test("Kommentar-Block bleibt", () => {
+    const view = setup(DEUTSCH, "<!--\na \n-->");
+    view.dispatch({ selection: { anchor: 7 } });
+    ensureSyntaxTree(view.state, view.state.doc.length, 1000);
+    tippe(view, '"');
+    expect(view.state.doc.toString()).toBe('<!--\na "\n-->');
+  });
+
   test("Front Matter bleibt, Text danach wird umgewandelt", () => {
     const view = setup(DEUTSCH, "---\ntitel: \n---\n\n");
     view.dispatch({ selection: { anchor: 11 } });

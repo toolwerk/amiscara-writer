@@ -8,7 +8,7 @@ Nutzung: ./setup.sh [--git-identitaet] [-h|--help]
 
 Prüft die Werkzeuge, baut und testet den Rust-Kern.
 
-  --git-identitaet  setzt user.name und user.email nur in diesem Repo
+  --git-identitaet  setzt user.name und user.email des Maintainers nur in diesem Repo
   -h, --help        zeigt diese Hilfe
 EOF
 }
@@ -54,7 +54,7 @@ rust_ausgabe=$(rustc --version) ||
 rust_version=${rust_ausgabe#rustc }
 rust_version=${rust_version%% *}
 version_ab "$rust_version" 1 85 ||
-    fehler "Rust $rust_version ist zu alt, nötig ist 1.85 oder neuer (Edition 2024). Aktualisieren: rustup update"
+    fehler "Rust $rust_version ist zu alt, nötig ist 1.85 oder neuer (Edition 2024). Aktualisieren: rustup update (ohne rustup über den Paketmanager oder https://rustup.rs)"
 echo "Rust $rust_version"
 
 if command -v rustup >/dev/null 2>&1; then
@@ -73,7 +73,7 @@ if [ "$git_identitaet" -eq 1 ]; then
         fehler "Git-Identität ließ sich nicht setzen."
     git config --local user.email "frank@staude.net" ||
         fehler "Git-Identität ließ sich nicht setzen."
-    echo "Git-Identität für dieses Repo gesetzt."
+    echo "Git-Identität des Maintainers für dieses Repo gesetzt."
 fi
 
 if [ -f editor/package.json ]; then

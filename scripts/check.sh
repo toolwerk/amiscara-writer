@@ -70,9 +70,9 @@ pruefe_workflows() {
 command -v cargo >/dev/null 2>&1 ||
     abbruch "cargo fehlt. Rust mit rustup installieren: https://rustup.rs"
 cargo fmt --version >/dev/null 2>&1 ||
-    abbruch "cargo fmt fehlt. Installieren: rustup component add rustfmt"
+    abbruch "cargo fmt fehlt. Installieren: rustup component add rustfmt (ohne rustup: https://rustup.rs)"
 cargo clippy --version >/dev/null 2>&1 ||
-    abbruch "cargo clippy fehlt. Installieren: rustup component add clippy"
+    abbruch "cargo clippy fehlt. Installieren: rustup component add clippy (ohne rustup: https://rustup.rs)"
 if [ -f editor/package.json ]; then
     command -v npm >/dev/null 2>&1 ||
         abbruch "npm fehlt. Node 22.12 oder neuer installieren: https://nodejs.org"

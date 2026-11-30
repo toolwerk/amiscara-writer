@@ -487,7 +487,7 @@ pub fn figuren_pruefen(figuren: &[Figur], figurendatei: &str, prot: &mut Protoko
                 prot.merke("Figur ohne Eigennamen", name.clone());
             }
         }
-        if name.contains(" und ") {
+        if mehrere_figuren(&name) {
             prot.merke("Mehrere Figuren in einem Eintrag", name.clone());
         }
         for label in &figur.ohne_platz {
@@ -628,6 +628,16 @@ fn alter_der_referenz(
         let hier = figur.eintrag.feld("alter_angabe").unwrap_or("");
         prot.abweichung(name, "Alter", (figurendatei, hier), (quelle, angabe));
     }
+}
+
+/// Meint der Name mehrere Figuren? Erkannt werden "und", "Ehepaar" und
+/// Gruppen wie "die beiden" oder "die drei".
+fn mehrere_figuren(name: &str) -> bool {
+    name.contains(" und ")
+        || name.contains("Ehepaar")
+        || ["die beiden ", "die zwei ", "die drei "]
+            .iter()
+            .any(|a| name.starts_with(a))
 }
 
 /// Gleicht die Schnellreferenz des Lexikons mit den Figuren ab.
@@ -1337,6 +1347,26 @@ mod tests {
             ["Mia Probe: 21 (L#L2)", "Mia Probe: 25 (L#L4)"]
         );
         assert!(p.pruefen.is_empty());
+    }
+
+    #[test]
+    fn paare_und_gruppen_zaehlen_als_mehrere_figuren() {
+        let f = figuren(
+            "## A\n\n**Imker-Ehepaar Probe** \u{b7} **die beiden Seiler** \u{b7} \
+             **die drei Harfner** \u{b7} **Mia und Otto** \u{b7} **die Imkerin** \u{b7} \
+             **Dreizehn**\n",
+        );
+        let mut p = Protokoll::default();
+        figuren_pruefen(&f, "F", &mut p);
+        assert_eq!(
+            p.listen["Mehrere Figuren in einem Eintrag"],
+            [
+                "Imker-Ehepaar Probe",
+                "die beiden Seiler",
+                "die drei Harfner",
+                "Mia und Otto"
+            ]
+        );
     }
 
     #[test]

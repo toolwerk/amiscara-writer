@@ -227,14 +227,6 @@ impl Child {
         let (stem, extension) = self.name.rsplit_once('.')?;
         extension.eq_ignore_ascii_case("md").then_some(stem)
     }
-
-    /// What the order goes by: a Markdown file without its extension, else the name.
-    fn order_name(&self) -> &str {
-        match self.markdown_stem() {
-            Some(stem) if self.kind != Kind::Folder => stem,
-            _ => &self.name,
-        }
-    }
 }
 
 struct Loader<'a> {
@@ -331,9 +323,7 @@ impl Loader<'_> {
                 ),
             }
         }
-        children.sort_by(|a, b| {
-            natural(a.order_name(), b.order_name()).then_with(|| a.name.cmp(&b.name))
-        });
+        children.sort_by(|a, b| natural(&a.name, &b.name));
         children
     }
 
@@ -573,8 +563,10 @@ fn reason(e: &io::Error) -> String {
     }
 }
 
-/// Compares character by character, but runs of digits as numbers (`2-a` before `10-a`).
-/// Names that are equal that way (`01` and `1`) are ordered by their bytes.
+/// Compares character by character without case, but runs of digits as numbers (`2-a`
+/// before `10-a`). Names that are equal that way (`01` and `1`, `A` and `a`) are ordered
+/// by their bytes. The same rule orders the file tree (`natural_cmp` in
+/// `writer-workspace`).
 fn natural(a: &str, b: &str) -> Ordering {
     let (mut x, mut y) = (a, b);
     loop {
@@ -591,7 +583,7 @@ fn natural(a: &str, b: &str) -> Ordering {
         } else {
             x = &x[c.len_utf8()..];
             y = &y[d.len_utf8()..];
-            c.cmp(&d)
+            c.to_lowercase().cmp(d.to_lowercase())
         };
         if order != Ordering::Equal {
             return order;
@@ -1294,8 +1286,13 @@ mod tests {
             ("1", "01x"),
             ("01", "1"),
             ("9", "a"),
-            ("Z", "a"),
-            ("z", "ä"),
+            ("a", "B"),
+            ("anhang", "Prolog"),
+            ("Anhang", "anhang"),
+            ("a1", "A2"),
+            ("Kapitel 9", "kapitel 10"),
+            ("x007", "x7"),
+            ("Z", "ä"),
             (long.as_str(), longer.as_str()),
         ] {
             assert_eq!(natural(a, b), Ordering::Less, "{a} {b}");
@@ -1305,22 +1302,27 @@ mod tests {
     }
 
     #[test]
-    fn chapters_are_ordered_without_their_extension() {
+    fn names_are_ordered_whole_and_without_case() {
         let dir = series();
-        for file in ["kapitel-2.md", "kapitel.md"] {
+        for file in ["Prolog.md", "kapitel.md", "anhang.md", "kapitel-2.md"] {
             write(dir.path(), &format!("baende/01/manuskript/{file}"), "x");
         }
         write(dir.path(), "baende/01/band.yml", "titel: B\n");
         write(dir.path(), "baende/teil.b/band.yml", "titel: Z\n");
+        write(dir.path(), "baende/Teil-c/band.yml", "titel: Y\n");
         write(dir.path(), "baende/teil-a/band.yml", "titel: Y\n");
         let folder = load(&dir);
         let books: Vec<_> = folder.books.iter().map(|b| b.folder.as_str()).collect();
-        assert_eq!(books, vec!["01", "teil-a", "teil.b"]);
+        assert_eq!(books, vec!["01", "teil-a", "Teil-c", "teil.b"]);
         let files: Vec<_> = folder.books[0]
             .chapters
             .iter()
             .map(|c| c.file.as_str())
             .collect();
-        assert_eq!(files, vec!["kapitel.md", "kapitel-2.md"]);
+        // As in the file tree, `-` comes before the `.` of the extension.
+        assert_eq!(
+            files,
+            vec!["anhang.md", "kapitel-2.md", "kapitel.md", "Prolog.md"]
+        );
     }
 }

@@ -54,7 +54,7 @@ Verknüpfungen (symbolischen Links) innerhalb des Reihenordners folgt Writer nic
 
 ### Reihenfolge
 
-Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge ihrer Dateinamen ohne `.md`. Einträge stehen nach Typ in der Reihenfolge der Tabelle unter "Typen und ihre Felder", je Typ nach Dateinamen ohne `.md`. Ziffern im Namen zählen als Zahl (`2-ankunft` vor `10-abschied`). Alles andere wird Zeichen für Zeichen nach dem Zeichencode verglichen, Großbuchstaben stehen also vor Kleinbuchstaben. Sind zwei Namen so gleich, etwa `01` und `1`, entscheidet die Schreibweise (`01` zuerst).
+Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge ihrer Dateinamen. Einträge stehen nach Typ in der Reihenfolge der Tabelle unter "Typen und ihre Felder", je Typ nach Dateinamen. Es ist dieselbe Reihenfolge wie im Dateibaum: Ziffern im Namen zählen als Zahl (`2-ankunft` vor `10-abschied`), Groß- und Kleinschreibung spielt keine Rolle (`anhang` vor `Prolog`). Alles andere wird Zeichen für Zeichen nach dem Zeichencode verglichen. Verglichen wird der ganze Name samt Endung, deshalb steht `kapitel-2.md` vor `kapitel.md`. Sind zwei Namen so gleich, entscheidet die Schreibweise: `01` steht vor `1`, `Anhang` vor `anhang`.
 
 ### Größengrenzen
 

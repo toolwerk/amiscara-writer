@@ -7,3 +7,5 @@ target/
 /.worktrees/
 spikes/import-reich/target/
 spikes/import-reich/ausgabe/
+editor/dist/
+node_modules/

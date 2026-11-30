@@ -104,10 +104,34 @@ function imFrontMatter(state: EditorState, pos: number): boolean {
   return true;
 }
 
+/** Anfang einer Fußnote `[^k]:`; anders als eine Referenzdefinition ist ihr Text Prosa. */
+const FUSSNOTE = /^ {0,3}(?:> ?)*\[\^[^\]]*\]:/;
+
+/** Anfang einer Referenzdefinition `[k]:`, ohne Fußnoten. */
+const REFERENZ = /^ {0,3}(?:> ?)*\[(?!\^)[^\]]*\]:/;
+
+/**
+ * Ob Zeile `n` zu einer Fußnote gehört: Über Leerzeilen und eingerückte Zeilen
+ * hinweg nach oben ist die erste andere Zeile ein Fußnotenanfang. Der Parser
+ * liest eingerückte Folgezeilen einer Fußnote sonst als Codeblock.
+ */
+function inFussnote(state: EditorState, n: number): boolean {
+  for (let i = n; i >= 1; i--) {
+    const text = state.doc.line(i).text;
+    if (FUSSNOTE.test(text)) return true;
+    if (i < n && text.trim() !== "" && !/^( {4}|\t)/.test(text)) return false;
+  }
+  return false;
+}
+
 /** Ob der Knoten an `pos` (Zeichen davor) oder einer seiner Vorfahren die Umwandlung sperrt. */
 function imMarkup(state: EditorState, pos: number, strich: boolean): boolean {
   let node = syntaxTree(state).resolveInner(pos, -1);
   for (;;) {
+    // Fußnoten liest der Parser als Referenzdefinition bzw. ihre Folgezeilen als Code.
+    if ((node.name === "LinkReference" || node.name === "CodeBlock") && inFussnote(state, state.doc.lineAt(node.from).number)) {
+      return false;
+    }
     if (BLOECKE.has(node.name) || (INLINE.has(node.name) && node.to > pos)) return true;
     if (strich && STRUKTUR.has(node.name)) return true;
     if (!node.parent) return false;
@@ -134,7 +158,10 @@ function offenesMarkup(state: EditorState, pos: number): boolean {
   const anfang = absatzAnfang(state, pos);
   const absatz = state.doc.sliceString(anfang, pos);
   // Referenzdefinition `[k]: ziel "Titel"`, auch mit Titel auf der Folgezeile.
-  if (/^ {0,3}(> ?)*\[[^\]]*\]:/.test(absatz)) return true;
+  const zeilen = absatz.split("\n");
+  const letzte = zeilen[zeilen.length - 1];
+  if (REFERENZ.test(letzte)) return true;
+  if (zeilen.length > 1 && /^\s*(?:> ?)*(?:["'(]|$)/.test(letzte) && REFERENZ.test(zeilen[zeilen.length - 2])) return true;
   const ausloeser = /`|(?:^|(?<=[\s(]))<[A-Za-z!/?]|\]\(|!\[/g;
   for (const treffer of absatz.matchAll(ausloeser)) {
     // Bei `](` zählt die Klammer: `[a]` allein ist schon ein Link-Knoten.
@@ -148,14 +175,15 @@ function offenesMarkup(state: EditorState, pos: number): boolean {
 function codeEinrueckung(state: EditorState, pos: number): boolean {
   const line = state.doc.lineAt(pos);
   const davor = state.doc.sliceString(line.from, pos);
-  if (!/^\s*$/.test(davor) || davor.replace(/\t/g, "    ").length < 4) return false;
+  if (!/^\s*$/.test(davor) || davor.replace(/\t/g, "    ").length < 4 || inFussnote(state, line.number)) return false;
   return line.number === 1 || state.doc.line(line.number - 1).text.trim() === "" || imMarkup(state, line.from - 1, false);
 }
 
 /** Das Wort vor `pos` sieht aus wie eine Adresse (`https://…`, `www.…`, `mailto:`). */
 function adresse(state: EditorState, pos: number): boolean {
   const line = state.doc.lineAt(pos);
-  const wort = /\S*$/.exec(state.doc.sliceString(line.from, pos))![0];
+  // Ohne die Sperre davor liefe die Suche bei einem sehr langen Wort quadratisch.
+  const wort = /(?<!\S)\S*$/.exec(state.doc.sliceString(line.from, pos))![0];
   return /:\/\/|^<?www\.|^<?mailto:/i.test(wort);
 }
 

@@ -367,3 +367,95 @@ describe("Apostroph im einfachen Zitat", () => {
     expect(view.state.doc.toString()).toBe("so 'ne");
   });
 });
+
+describe("Fußnoten sind Prosa", () => {
+  test.each([
+    [
+      "eine Zeile",
+      '[^1]: Sie dachte: "Eine Tochter." Mehr nicht - nichts.',
+      "[^1]: Sie dachte: \u201EEine Tochter.\u201C Mehr nicht \u2013 nichts.",
+    ],
+    ["Folgezeile ohne Einrückung", '[^1]: Sie\nweiter "x" - y', "[^1]: Sie\nweiter \u201Ex\u201C \u2013 y"],
+    ["eingerückte Folgezeile", '[^1]: Sie\n    weiter "x" - y', "[^1]: Sie\n    weiter \u201Ex\u201C \u2013 y"],
+    ["zweiter Absatz der Fußnote", '[^1]: Sie\n\n    weiter "x"', "[^1]: Sie\n\n    weiter \u201Ex\u201C"],
+    ["im Zitat", '> [^1]: Sie "x"', "> [^1]: Sie \u201Ex\u201C"],
+  ])("%s", (_name, getippt, erwartet) => {
+    const view = setup(DEUTSCH);
+    tippe(view, getippt);
+    expect(view.state.doc.toString()).toBe(erwartet);
+  });
+});
+
+describe("Referenzdefinitionen", () => {
+  test("direkt unter einer Überschrift bleibt sie unverändert", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, '# H\n[k]: kapitel.md "Titel"');
+    expect(view.state.doc.toString()).toBe('# H\n[k]: kapitel.md "Titel"');
+  });
+
+  test("Prosa in der Zeile nach einer Definition wird umgewandelt", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, '[k]: url\nText "c"');
+    expect(view.state.doc.toString()).toBe("[k]: url\nText \u201Ec\u201C");
+  });
+});
+
+/** Je ein Fall, der nur an einem Ausschluss hängt. */
+describe("einzelne Ausschlüsse", () => {
+  test.each([
+    // Die Regex für Referenzdefinitionen erkennt ein maskiertes `]` im Label nicht, der Parser schon.
+    ["LinkReference", '[a\\]b]: kapitel.md "Ti', "'", 'tel"'],
+    // Tilden statt Backticks: kein Auslöser im Absatz.
+    ["FencedCode", "~~~\na ", '"', "\n~~~"],
+    // `<pre>` reicht über die Leerzeile, der Absatz davor enthält kein `<`.
+    ["HTMLBlock", "<pre>\n\na ", '"', "\n</pre>"],
+  ])("%s", (_name, davor, zeichen, ende) => {
+    const view = setup(DEUTSCH, davor + ende);
+    view.dispatch({ selection: { anchor: davor.length } });
+    ensureSyntaxTree(view.state, view.state.doc.length, 1000);
+    tippe(view, zeichen);
+    expect(view.state.doc.toString()).toBe(davor + zeichen + ende);
+  });
+
+  test("Image: nach einem geschlossenen Bild wird umgewandelt", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, 'Bild ![a](x.png) "c"');
+    expect(view.state.doc.toString()).toBe("Bild ![a](x.png) \u201Ec\u201C");
+  });
+
+  test("Escape: nach einem maskierten Backtick wird umgewandelt", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, 'ein \\` Backtick "c"');
+    expect(view.state.doc.toString()).toBe("ein \\` Backtick \u201Ec\u201C");
+  });
+
+  test("ListMark: Listenzeichen nach einem Listenzeichen bleibt", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, "* - Punkt");
+    expect(view.state.doc.toString()).toBe("* - Punkt");
+  });
+});
+
+describe("eingerückter Code", () => {
+  test.each([
+    ["ohne Leerzeile davor ist es Prosa", "Text\n    ", "Text\n    \u201Ea\u201C"],
+    ["drei Leerzeichen sind keine Code-Einrückung", "Text\n\n   ", "Text\n\n   \u201Ea\u201C"],
+  ])("%s", (_name, davor, erwartet) => {
+    const view = setup(DEUTSCH);
+    tippe(view, davor);
+    tippe(view, '"a"');
+    expect(view.state.doc.toString()).toBe(erwartet);
+  });
+
+  test.each([
+    ["in der ersten Zeile", '    "a"'],
+    ["nach einer Leerzeile", 'Text\n\n    "a"'],
+    ["mit Tab", 'Text\n\n\t"a"'],
+    ["als Fortsetzung eines Codeblocks ohne Leerzeile", 'Text\n\n    code\n    "a"'],
+  ])("bleibt %s", (_name, text) => {
+    const view = setup(DEUTSCH);
+    tippe(view, text);
+    expect(view.state.doc.toString()).toBe(text);
+  });
+});
+

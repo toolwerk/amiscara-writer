@@ -75,7 +75,7 @@ pub fn read_series(text: &str) -> Read<Series> {
     let language = f.text("sprache", &mut d).unwrap_or_else(|| "de".to_owned());
     let calendar = f
         .text("kalender", &mut d)
-        .filter(|path| inside_series(&f, path, &mut d));
+        .and_then(|path| inside_series(&f, &path, &mut d));
     let typography = f
         .table("typografie", &mut d)
         .map(|t| typography(&t, &mut d))
@@ -92,26 +92,29 @@ pub fn read_series(text: &str) -> Read<Series> {
     }
 }
 
-/// Whether `path` stays in the series folder; if not, an error.
-fn inside_series(f: &Fields<'_>, path: &str, d: &mut Vec<Diagnostic>) -> bool {
+/// The trimmed `path` if it stays in the series folder; if not, an error and `None`.
+fn inside_series(f: &Fields<'_>, path: &str, d: &mut Vec<Diagnostic>) -> Option<String> {
     let p = path.trim();
-    let inside = !p.starts_with('/')
-        && !p.contains('\\')
-        && !p.contains(':')
+    let inside = !p.starts_with(['/', '~'])
+        && !p.contains(['\\', ':'])
+        && !p.chars().any(yaml::invisible)
         && !p.split('/').any(|part| part == "..");
-    if !inside {
-        let node = f.map.get("kalender");
-        push(
-            d,
-            Diagnostic::error(
-                node.map_or(f.line, |n| n.line),
-                node.map(|n| n.column),
-                Some("kalender"),
-                "Der Kalender muss im Reihenordner liegen: Pfad relativ zu ihm, ohne `..`. Das Feld bleibt leer.",
-            ),
-        );
+    if inside {
+        return Some(p.to_owned());
     }
-    inside
+    let node = f.map.get("kalender");
+    push(
+        d,
+        Diagnostic::error(
+            node.map_or(f.line, |n| n.line),
+            node.map(|n| n.column),
+            Some("kalender"),
+            "Der Kalender muss im Reihenordner liegen. Erlaubt ist ein Pfad relativ zum \
+             Reihenordner wie `almanach/zeit/kalender.md`: ohne `/` oder `~` am Anfang, \
+             ohne `..`, `\\` und `:` und ohne unsichtbare Zeichen. Das Feld bleibt leer.",
+        ),
+    );
+    None
 }
 
 /// One of `options`; missing or unknown gives the default (`aus`).
@@ -272,13 +275,18 @@ mod tests {
     #[test]
     fn calendar_must_stay_in_the_series() {
         for path in [
+            "~/kalender.md",
+            "zeit/kal\\0ender.md",
+            "zeit/\\u202Edm.kalender",
+            "zeit/kal\\u200Bender.md",
             "/etc/kalender.md",
             "../andere/kalender.md",
             "zeit/../../k.md",
             "C:/k.md",
-            "zeit\\k.md",
+            "zeit\\\\k.md",
         ] {
-            let read = read_series(&format!("titel: Reihe\nkalender: '{path}'\n"));
+            // Written as a double-quoted YAML value, with YAML escapes.
+            let read = read_series(&format!("titel: Reihe\nkalender: \"{path}\"\n"));
             assert_eq!(
                 read.value.as_ref().expect("series").calendar,
                 None,
@@ -291,8 +299,12 @@ mod tests {
                 (Severity::Error, 2, Some("kalender"))
             );
         }
-        let read = read_series("titel: Reihe\nkalender: almanach/zeit/kalender.md\n");
+        let read = read_series("titel: Reihe\nkalender: \"  almanach/zeit/kalender.md \"\n");
         assert!(read.diagnostics.is_empty());
+        assert_eq!(
+            read.value.expect("series").calendar.as_deref(),
+            Some("almanach/zeit/kalender.md")
+        );
     }
 
     #[test]

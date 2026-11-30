@@ -192,13 +192,14 @@ Das Werkzeug glättet nichts; die Daten stehen wie in den Quellen.
 - Daten mit Genauigkeit: Tag, Monat, Jahr, Vorsatz `um`; dazu `Band <n>` und `Ende Band <n>` als Anker.
 - Eine Aussage gilt bis zum nächsten Eintrag derselben Aussage oder bis `bis`.
 - `Quelle` als Verweis (Datei und Abschnitt oder Band und Kapitel), optional.
-- Writer meldet: unlesbare Zeilen, gleiche Aussage mit gleichem Beginn, Altersangaben, die nicht zur Geburt passen.
+- Writer meldet: unlesbare Zeilen, gleiche Aussage mit gleichem Beginn (verglichen nach aufgelöstem Datum, also auch `Band 2` gegen `April 2027`), Altersangaben, die nicht zur Geburt passen oder vor ihr liegen.
+- `um` bei einem Monat reicht bis in den Nachbarmonat; Zusatztage dazwischen zählen mit.
 
 **Kalender:** die Definitionsform dieses Spikes im Front Matter einer Kalenderdatei, wie in `daten/`. Ergänzen: Feiertage ohne festen Tag (Regel oder Liste je Jahr), mehrtägige Feiertage und Umrechnung zwischen Zählungen.
 
 ## Folgen
 
-- **#31 (Weltkalender):** Definitionsform, Tageszahl-Modell, Zeitraum mit Genauigkeit und Anker, Fehler statt Absturz übernehmen. Der Prototyp summiert Jahreslängen in einer Schleife und begrenzt Jahre deshalb auf 100.000, damit ein Tippfehler wie `20260101` nicht endlos rechnet; für den Kern eine Tabelle oder Formel und eine bewusst gewählte Grenze. Fällt ein Stichtag in die Unschärfe der Geburt, beginnt die Altersspanne bei 0.
+- **#31 (Weltkalender):** Definitionsform, Tageszahl-Modell, Zeitraum mit Genauigkeit und Anker, Fehler statt Absturz übernehmen. Der Prototyp summiert Jahreslängen in einer Schleife und begrenzt deshalb Jahre auf 100.000 sowie Monate und Zusatztage-Blöcke auf je 1.000, damit ein Tippfehler wie `20260101` oder eine überladene Definition nicht minutenlang rechnet; für den Kern eine Tabelle oder Formel und eine bewusst gewählte Grenze. Fällt ein Stichtag in die Unschärfe der Geburt, beginnt die Altersspanne bei 0.
 - **#32 (Verlauf):** Variante A mit der Form `am`. Regel für den Stand wie im Prototyp, Markierung "unsicher" samt Vorgänger, Abgleich der Altersangaben. Offen: Aussagen mit mehreren gleichzeitigen Werten (Wissen, Besitz).
 - **#8 (Schema):** `band.yml` braucht Beginn und Ende des Erzählzeitraums, `reihe.yml` einen Verweis auf den Kalender. Die Zuordnung in `daten/reihe.md` ist ein Vorschlag dafür.
 - **#4 (Import):** leitet dieselben Figuren ab. Weichen beide Ableitungen ab, führt #8 sie zusammen; die Altersangaben ohne Bezug brauchen dort dieselbe Annahme oder eine Rückfrage.

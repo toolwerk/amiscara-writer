@@ -34,7 +34,7 @@ cargo run -- pruefen --figuren daten/figuren/b
 
 Quellen, nur gelesen: Vault `03 Bereiche/HFR Buchreihe/` (Figuren, Figuren-CSV, Lexikon, Reichsgeschichte und Zeitlinie, Alltag und Mode, Religion, Projektübersicht, Szenenraster, Buchprogramm, Konsistenz-Check Buch 1 zu Buch 2) und die Manuskripte im Buch-Repo.
 
-- **Figuren:** Von 49 Figuren der Figuren-CSV hat genau eine ein volles Geburtsdatum (Bernadette). Bei 17 steht im Feld Alter irgendeine Jahreszahl, 15 haben nur eine Zahl ohne Bezugsjahr, 13 gar kein Alter. Hildegunde hat Lebensjahre nur in der Überschrift in Figuren.md. Die Figurendateien enthalten keine Verlauf-Zeilen.
+- **Figuren:** Von 49 Figuren der Figuren-CSV hat genau eine ein volles Geburtsdatum (Bernadette). Bei 17 steht im Feld Alter irgendeine Jahreszahl, 19 haben eine Zahl ohne Bezugsjahr (15 nur die Zahl, 4 mit erläuterndem Text), 13 gar kein Alter. Hildegunde hat Lebensjahre nur in der Überschrift in Figuren.md. Die Figurendateien enthalten keine Verlauf-Zeilen.
 - **Abgeleitet:** acht Figuren in `daten/figuren/a` und `daten/figuren/b`, gemischt nach Genauigkeit: voller Tag (Bernadette), Jahr (Zinnober, Hildegunde), Monat (Tod Hildegunde), "um" (Finn, Adalbert, Fafnir), nur Alter ohne Bezug (Finn, Simplicius, Adalbert, Fafnir, Brunhilde). Je Zeile nur Datum, Aussage, kurzer Wert und Quellenverweis. Wo die Quelle keinen Bezug für ein Alter nennt, ist der erste Auftritt angenommen und als Kommentar vermerkt.
 - **Erzählzeiträume:** Kein Band hat einen maschinenlesbaren Zeitraum; `buch.yml` kennt nur Band, Titel, Status und Gestaltung. `daten/reihe.md` legt Beginn und Ende aus der Planung fest (Bände 1 bis 7, ohne V9 mit seinen drei Zeitebenen).
 
@@ -198,7 +198,7 @@ Das Werkzeug glättet nichts; die Daten stehen wie in den Quellen.
 
 ## Folgen
 
-- **#31 (Weltkalender):** Definitionsform, Tageszahl-Modell, Zeitraum mit Genauigkeit und Anker, Fehler statt Absturz übernehmen. Der Prototyp summiert Jahreslängen in einer Schleife; für den Kern eine Tabelle oder Formel.
+- **#31 (Weltkalender):** Definitionsform, Tageszahl-Modell, Zeitraum mit Genauigkeit und Anker, Fehler statt Absturz übernehmen. Der Prototyp summiert Jahreslängen in einer Schleife und begrenzt Jahre deshalb auf 100.000, damit ein Tippfehler wie `20260101` nicht endlos rechnet; für den Kern eine Tabelle oder Formel und eine bewusst gewählte Grenze. Fällt ein Stichtag in die Unschärfe der Geburt, beginnt die Altersspanne bei 0.
 - **#32 (Verlauf):** Variante A mit der Form `am`. Regel für den Stand wie im Prototyp, Markierung "unsicher" samt Vorgänger, Abgleich der Altersangaben. Offen: Aussagen mit mehreren gleichzeitigen Werten (Wissen, Besitz).
 - **#8 (Schema):** `band.yml` braucht Beginn und Ende des Erzählzeitraums, `reihe.yml` einen Verweis auf den Kalender. Die Zuordnung in `daten/reihe.md` ist ein Vorschlag dafür.
 - **#4 (Import):** leitet dieselben Figuren ab. Weichen beide Ableitungen ab, führt #8 sie zusammen; die Altersangaben ohne Bezug brauchen dort dieselbe Annahme oder eine Rückfrage.

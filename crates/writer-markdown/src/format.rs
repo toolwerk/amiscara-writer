@@ -406,8 +406,7 @@ fn headings<'a>(root: &'a AstNode<'a>, lines: &Lines<'_>, edits: &mut Vec<Edit>)
     }
 }
 
-/// East Asian wide ranges counted as 2, the same as the table editor of the
-/// editor surface (`editor/src/table/model.ts`, `cellWidth`).
+/// East Asian wide ranges, counted as 2.
 const WIDE: [(u32, u32); 8] = [
     (0x1100, 0x115f),
     (0x2e80, 0xa4cf),
@@ -420,8 +419,7 @@ const WIDE: [(u32, u32); 8] = [
 ];
 
 /// Width of a cell in columns of a fixed-width font: each grapheme counts
-/// 1, emoji in picture form and East Asian wide characters count 2 (rules
-/// of the table editor, `editor/README.md`, section Tabellen).
+/// 1, emoji in picture form and East Asian wide characters count 2.
 fn width(text: &str) -> usize {
     text.graphemes(true)
         .map(|g| {

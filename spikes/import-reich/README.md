@@ -15,7 +15,7 @@ cargo run -- --quelle <Worldbuilding-Ordner> \
 - `--quelle`: Ordner mit `Figuren.md`, `HFR-Figuren.csv` und `Lexikon.md`. Fehlt eine Datei, endet der Lauf mit Fehler, ohne etwas zu schreiben.
 - `--vergleich`: weitere Markdown-Dateien, die nur nach Name, Alter und Geburt durchsucht werden.
 - `--aus`: Zielordner, ohne Angabe `ausgabe/` in diesem Spike. Er muss im Ordner des Spikes oder im temporären Ordner des Systems (`TMPDIR`) liegen und darf kein `..` enthalten.
-- `--ersetzen`: leert einen nicht leeren Zielordner. Das geht nur bei einem Ordner, den das Werkzeug selbst angelegt hat (Datei `.import-reich`).
+- `--ersetzen`: leert einen nicht leeren Zielordner. Das geht nur bei einem Ordner, den das Werkzeug selbst angelegt hat (Datei `.import-reich`), und entfernt dort auch alles, was später dazugelegt wurde. Ein schon vorhandener leerer Ordner wird beschrieben, bekommt aber keine Marke und wird nie geleert.
 
 Die Quellen werden nur gelesen. Zielordner und Quellordner dürfen sich nicht überschneiden. Für Wiki-Links liest das Werkzeug zusätzlich die Namen (nicht den Inhalt) der Markdown-Dateien im Ordner über der Quelle. Es läuft auf macOS und Linux.
 

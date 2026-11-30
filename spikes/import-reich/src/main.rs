@@ -20,8 +20,8 @@ use eintrag::{Eintrag, Typ};
 const FIGUREN: &str = "Figuren.md";
 const CSV: &str = "HFR-Figuren.csv";
 const LEXIKON: &str = "Lexikon.md";
-/// Liegt in jedem Zielordner des Werkzeugs. Nur solche Ordner leert
-/// `--ersetzen`.
+/// Liegt in jedem Ordner, den das Werkzeug selbst angelegt hat. Nur solche
+/// Ordner leert `--ersetzen`.
 const MARKE: &str = ".import-reich";
 
 const HILFE: &str = "Aufruf: import-reich --quelle <Ordner> [--vergleich <Datei>]... \
@@ -124,6 +124,9 @@ fn bereite_ziel(aufruf: &Aufruf) -> Result<PathBuf, String> {
         }
     }
     let fehler = |e: std::io::Error| format!("{}: {e}", aus.display());
+    // Die Marke bekommt nur ein Ordner, den dieses oder ein früherer Lauf
+    // angelegt hat. Ein vorhandener leerer Ordner gehört nicht dem Werkzeug.
+    let eigener = !aus.exists() || aus.join(MARKE).is_file();
     fs::create_dir_all(&aus).map_err(fehler)?;
     let inhalt: Vec<fs::DirEntry> = fs::read_dir(&aus)
         .map_err(fehler)?
@@ -151,7 +154,9 @@ fn bereite_ziel(aufruf: &Aufruf) -> Result<PathBuf, String> {
             }
         }
     }
-    fs::write(aus.join(MARKE), "Ausgabe von import-reich\n").map_err(fehler)?;
+    if eigener {
+        fs::write(aus.join(MARKE), "Ausgabe von import-reich\n").map_err(fehler)?;
+    }
     // Die Ausgabe enthält Volltexte und darf in keinem Repo auftauchen.
     fs::write(aus.join(".gitignore"), "*\n").map_err(fehler)?;
     Ok(aus)
@@ -450,6 +455,21 @@ mod tests {
         }
         assert!(!aufruf.quelle.join("neu").exists());
         assert!(aufruf.quelle.join(FIGUREN).is_file());
+        let _ = fs::remove_dir_all(wurzel);
+    }
+
+    #[test]
+    fn vorhandener_leerer_ordner_wird_nie_geleert() {
+        let (wurzel, mut aufruf) = probe("leer");
+        fs::create_dir_all(&aufruf.aus).expect("Ordner");
+        assert_eq!(laufe(&aufruf), Ok(true));
+        assert!(!aufruf.aus.join(MARKE).exists());
+        assert!(aufruf.aus.join(".gitignore").is_file());
+        let eigene = aufruf.aus.join("notiz.md");
+        fs::write(&eigene, "bleibt").expect("Datei");
+        aufruf.ersetzen = true;
+        assert!(laufe(&aufruf).is_err());
+        assert!(eigene.is_file());
         let _ = fs::remove_dir_all(wurzel);
     }
 

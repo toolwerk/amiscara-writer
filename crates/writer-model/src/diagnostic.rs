@@ -63,12 +63,22 @@ impl Diagnostic {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Zeile {}", self.line)?;
-        if let Some(field) = &self.field {
-            write!(f, ", Feld `{field}`")?;
-        }
-        write!(f, ": {}", self.message)
+        write_located(f, self.line, self.field.as_deref(), &self.message)
     }
+}
+
+/// `Zeile 3, Feld `titel`: text`, the form of every message that names a line.
+pub(crate) fn write_located(
+    f: &mut fmt::Formatter<'_>,
+    line: usize,
+    field: Option<&str>,
+    message: &str,
+) -> fmt::Result {
+    write!(f, "Zeile {line}")?;
+    if let Some(field) = field {
+        write!(f, ", Feld `{field}`")?;
+    }
+    write!(f, ": {message}")
 }
 
 /// More messages about one file are left out, so that a hostile file cannot fill the

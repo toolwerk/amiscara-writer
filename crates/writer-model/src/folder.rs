@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::book::{Book, read_book};
 use crate::chapter::{Chapter, read_chapter};
-use crate::diagnostic::{Diagnostic, OMITTED, Severity};
+use crate::diagnostic::{Diagnostic, OMITTED, Severity, write_located};
 use crate::entry::{Entry, EntryKind, read_entry};
 use crate::series::{Series, read_series};
 use crate::yaml::{self, MAX_YAML_BYTES};
@@ -100,14 +100,10 @@ impl fmt::Display for Message {
             .map(|c| if yaml::invisible(c) { ' ' } else { c })
             .collect();
         write!(f, "{path}: ")?;
-        if let Some(line) = self.line {
-            write!(f, "Zeile {line}")?;
-            if let Some(field) = &self.field {
-                write!(f, ", Feld `{field}`")?;
-            }
-            write!(f, ": ")?;
+        match self.line {
+            Some(line) => write_located(f, line, self.field.as_deref(), &self.message),
+            None => f.write_str(&self.message),
         }
-        f.write_str(&self.message)
     }
 }
 

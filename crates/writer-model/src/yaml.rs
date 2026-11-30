@@ -1,0 +1,680 @@
+//! A small YAML tree with the line and column of every key and value, and the helpers
+//! that read fields from it.
+//!
+//! `yaml-rust2` 0.13 keeps no positions in its tree, so this module builds its own from
+//! the events of the parser.
+
+use std::str::Chars;
+
+use yaml_rust2::parser::{Event, Parser};
+use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
+
+use crate::diagnostic::Diagnostic;
+
+/// Deeper nesting is refused, so that a hostile file cannot exhaust the stack.
+const MAX_DEPTH: usize = 64;
+
+/// Start of the message for YAML that cannot be read.
+pub(crate) const UNREADABLE: &str = "YAML ist nicht lesbar";
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Value {
+    /// A quoted or block scalar, or a plain one that is neither number, truth value nor empty.
+    Text(String),
+    /// A plain scalar that reads as a number, as written (`4.5`, `012`).
+    Number(String),
+    /// Only plain `true` or `false`.
+    Bool(bool),
+    List(Vec<Node>),
+    Map(Map),
+    /// Nothing, `~` or `null`.
+    Empty,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Node {
+    pub value: Value,
+    /// 1-based line in the whole file.
+    pub line: usize,
+    /// 1-based column.
+    pub column: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Key {
+    pub name: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+/// A table in the order of the file. Of two equal keys only the first is kept.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Map {
+    pub entries: Vec<(Key, Node)>,
+}
+
+impl Map {
+    pub(crate) fn get(&self, key: &str) -> Option<&Node> {
+        self.entries
+            .iter()
+            .find(|(k, _)| k.name == key)
+            .map(|(_, n)| n)
+    }
+}
+
+/// Reads a whole YAML text whose first line is line `line_offset + 1` of the file.
+///
+/// The top level must be a table; an empty text is an empty table. `Err` holds the
+/// messages if there is no table to read fields from.
+pub(crate) fn document(
+    text: &str,
+    line_offset: usize,
+) -> Result<(Map, usize, Vec<Diagnostic>), Vec<Diagnostic>> {
+    let (root, mut diagnostics) = load(text, line_offset).map_err(|d| vec![d])?;
+    match root.value {
+        Value::Map(map) => Ok((map, root.line, diagnostics)),
+        Value::Empty => Ok((Map::default(), root.line, diagnostics)),
+        _ => {
+            diagnostics.push(Diagnostic::error(
+                root.line,
+                Some(root.column),
+                None,
+                "Die oberste Ebene muss aus Feldern der Form `name: wert` bestehen.",
+            ));
+            Err(diagnostics)
+        }
+    }
+}
+
+/// Builds the tree of the first document.
+fn load(text: &str, line_offset: usize) -> Result<(Node, Vec<Diagnostic>), Diagnostic> {
+    let mut b = Builder {
+        parser: Parser::new_from_str(text),
+        offset: line_offset,
+        diagnostics: Vec::new(),
+    };
+    let empty = Node {
+        value: Value::Empty,
+        line: line_offset + 1,
+        column: 1,
+    };
+    let (event, _) = b.next()?;
+    if event != Event::StreamStart {
+        return Ok((empty, b.diagnostics));
+    }
+    let (event, _) = b.next()?;
+    if event != Event::DocumentStart {
+        return Ok((empty, b.diagnostics));
+    }
+    let (event, mark) = b.next()?;
+    let root = b.node(event, mark, "", 0)?;
+    let (_, _) = b.next()?; // DocumentEnd
+    if let Ok((Event::DocumentStart, mark)) = b.parser.next_token() {
+        let (line, column) = b.pos(mark);
+        b.diagnostics.push(Diagnostic::hint(
+            line,
+            Some(column),
+            None,
+            "Nur das erste YAML-Dokument wird gelesen, der Rest nach `---` nicht.",
+        ));
+    }
+    Ok((root, b.diagnostics))
+}
+
+struct Builder<'a> {
+    parser: Parser<Chars<'a>>,
+    offset: usize,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl Builder<'_> {
+    fn pos(&self, mark: Marker) -> (usize, usize) {
+        (mark.line() + self.offset, mark.col() + 1)
+    }
+
+    fn next(&mut self) -> Result<(Event, Marker), Diagnostic> {
+        self.parser
+            .next_token()
+            .map_err(|e| unreadable(&e, self.offset))
+    }
+
+    fn node(
+        &mut self,
+        event: Event,
+        mark: Marker,
+        path: &str,
+        depth: usize,
+    ) -> Result<Node, Diagnostic> {
+        let (line, column) = self.pos(mark);
+        let field = (!path.is_empty()).then_some(path);
+        if depth > MAX_DEPTH {
+            return Err(Diagnostic::error(
+                line,
+                Some(column),
+                field,
+                format!("{UNREADABLE}: zu tief verschachtelt."),
+            ));
+        }
+        let value = match event {
+            Event::Scalar(text, style, _, _) => scalar(text, style),
+            Event::SequenceStart(_, _) => {
+                let mut items = Vec::new();
+                loop {
+                    let (event, mark) = self.next()?;
+                    if event == Event::SequenceEnd {
+                        break;
+                    }
+                    items.push(self.node(event, mark, path, depth + 1)?);
+                }
+                Value::List(items)
+            }
+            Event::MappingStart(_, _) => Value::Map(self.map(path, depth)?),
+            Event::Alias(_) => {
+                self.diagnostics.push(Diagnostic::error(
+                    line,
+                    Some(column),
+                    field,
+                    "Verweise mit `*` werden nicht unterstützt, der Wert bleibt leer.",
+                ));
+                Value::Empty
+            }
+            _ => {
+                return Err(Diagnostic::error(
+                    line,
+                    Some(column),
+                    field,
+                    format!("{UNREADABLE}: unerwarteter Aufbau."),
+                ));
+            }
+        };
+        Ok(Node {
+            value,
+            line,
+            column,
+        })
+    }
+
+    fn map(&mut self, path: &str, depth: usize) -> Result<Map, Diagnostic> {
+        let mut map = Map::default();
+        loop {
+            let (event, mark) = self.next()?;
+            if event == Event::MappingEnd {
+                break;
+            }
+            let (line, column) = self.pos(mark);
+            let name = match event {
+                Event::Scalar(name, _, _, _) => Some(name),
+                other => {
+                    self.diagnostics.push(Diagnostic::error(
+                        line,
+                        Some(column),
+                        (!path.is_empty()).then_some(path),
+                        "Ein Feldname muss Text sein, das Feld wird übergangen.",
+                    ));
+                    self.node(other, mark, path, depth + 1)?;
+                    None
+                }
+            };
+            let child = match &name {
+                Some(name) if !path.is_empty() => format!("{path}.{name}"),
+                Some(name) => name.clone(),
+                None => path.to_owned(),
+            };
+            let (event, mark) = self.next()?;
+            let value = self.node(event, mark, &child, depth + 1)?;
+            let Some(name) = name else { continue };
+            if map.get(&name).is_some() {
+                self.diagnostics.push(Diagnostic::error(
+                    line,
+                    Some(column),
+                    Some(&child),
+                    "Das Feld steht doppelt, es gilt das erste.",
+                ));
+                continue;
+            }
+            map.entries.push((Key { name, line, column }, value));
+        }
+        Ok(map)
+    }
+}
+
+fn scalar(text: String, style: TScalarStyle) -> Value {
+    if style != TScalarStyle::Plain {
+        return Value::Text(text);
+    }
+    match text.as_str() {
+        "" | "~" | "null" | "Null" | "NULL" => Value::Empty,
+        "true" => Value::Bool(true),
+        "false" => Value::Bool(false),
+        t if is_number(t) => Value::Number(text),
+        _ => Value::Text(text),
+    }
+}
+
+fn is_number(text: &str) -> bool {
+    text.bytes().any(|b| b.is_ascii_digit())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E'))
+        && text.parse::<f64>().is_ok()
+}
+
+fn unreadable(e: &ScanError, offset: usize) -> Diagnostic {
+    let mark = e.marker();
+    Diagnostic::error(
+        mark.line() + offset,
+        Some(mark.col() + 1),
+        None,
+        format!("{UNREADABLE}: {}", explain(e.info())),
+    )
+}
+
+/// The parser's English reason as a German hint for the author.
+fn explain(info: &str) -> &'static str {
+    let has = |s: &str| info.contains(s);
+    if has("mapping values are not allowed") {
+        "Doppelpunkt mit Leerzeichen in einem Wert ohne Anführungszeichen. Den Wert in Anführungszeichen setzen."
+    } else if has("tab") && !has("tag") {
+        "Tabulator in der Einrückung. Mit Leerzeichen einrücken."
+    } else if has("quoted scalar") && (has("end of stream") || has("document indicator")) {
+        "Anführungszeichen nicht geschlossen."
+    } else if has("quoted scalar") {
+        "Fehler in einem Wert in Anführungszeichen."
+    } else if has("flow sequence") {
+        "Liste in eckigen Klammern nicht richtig getrennt oder geschlossen."
+    } else if has("flow mapping") {
+        "Felder in geschweiften Klammern nicht richtig getrennt oder geschlossen."
+    } else if has("anchor") || has("alias") {
+        "Fehler bei einem Verweis mit `&` oder `*`."
+    } else if has("tag") || has("directive") || has("TAG") {
+        "Fehler bei einer Angabe mit `!` oder `%`."
+    } else if has("recursion limit") {
+        "zu tief verschachtelt."
+    } else if has("indentation") || has("block mapping") || has("block collection") || has("key") {
+        "Einrückung oder Feldname passt nicht."
+    } else {
+        "Aufbau ungültig."
+    }
+}
+
+/// Fields of one table, with the path of the table for messages.
+pub(crate) struct Fields<'a> {
+    pub map: &'a Map,
+    /// 1-based line of the table, for missing fields.
+    pub line: usize,
+    pub prefix: String,
+}
+
+impl<'a> Fields<'a> {
+    pub(crate) fn new(map: &'a Map, line: usize) -> Self {
+        Self {
+            map,
+            line,
+            prefix: String::new(),
+        }
+    }
+
+    pub(crate) fn path(&self, key: &str) -> String {
+        if self.prefix.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{}.{key}", self.prefix)
+        }
+    }
+
+    fn wrong(&self, node: &Node, key: &str, expected: &str, d: &mut Vec<Diagnostic>) {
+        let found = match node.value {
+            Value::Text(_) => "Text",
+            Value::Number(_) => "eine Zahl",
+            Value::Bool(_) => "ein Wahrheitswert",
+            Value::List(_) => "eine Liste",
+            Value::Map(_) => "Felder",
+            Value::Empty => "nichts",
+        };
+        d.push(Diagnostic::error(
+            node.line,
+            Some(node.column),
+            Some(&self.path(key)),
+            format!("{expected} erwartet, gefunden {found}. Das Feld bleibt leer."),
+        ));
+    }
+
+    /// Text, a number or truth value as written; `None` if missing, empty or blank.
+    pub(crate) fn text(&self, key: &str, d: &mut Vec<Diagnostic>) -> Option<String> {
+        let node = self.map.get(key)?;
+        let text = match &node.value {
+            Value::Text(t) | Value::Number(t) => t.clone(),
+            Value::Bool(b) => b.to_string(),
+            Value::Empty => return None,
+            Value::List(_) | Value::Map(_) => {
+                self.wrong(node, key, "Text", d);
+                return None;
+            }
+        };
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// A list of texts; a single text is a list with one element.
+    pub(crate) fn list(&self, key: &str, d: &mut Vec<Diagnostic>) -> Vec<String> {
+        let Some(node) = self.map.get(key) else {
+            return Vec::new();
+        };
+        match &node.value {
+            Value::Text(t) | Value::Number(t) => vec![t.clone()],
+            Value::Bool(b) => vec![b.to_string()],
+            Value::Empty => Vec::new(),
+            Value::Map(_) => {
+                self.wrong(node, key, "Eine Liste", d);
+                Vec::new()
+            }
+            Value::List(items) => items
+                .iter()
+                .filter_map(|item| match &item.value {
+                    Value::Text(t) | Value::Number(t) => Some(t.clone()),
+                    Value::Bool(b) => Some(b.to_string()),
+                    Value::Empty => None,
+                    Value::List(_) | Value::Map(_) => {
+                        self.wrong(item, key, "Text als Listeneintrag", d);
+                        None
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// `true` or `false`.
+    pub(crate) fn boolean(&self, key: &str, d: &mut Vec<Diagnostic>) -> Option<bool> {
+        let node = self.map.get(key)?;
+        match node.value {
+            Value::Bool(b) => Some(b),
+            Value::Empty => None,
+            _ => {
+                self.wrong(node, key, "`true` oder `false`", d);
+                None
+            }
+        }
+    }
+
+    /// A whole number not below zero.
+    pub(crate) fn count(&self, key: &str, d: &mut Vec<Diagnostic>) -> Option<u64> {
+        let node = self.map.get(key)?;
+        match &node.value {
+            Value::Number(t) => {
+                if let Ok(n) = t.parse::<u64>() {
+                    return Some(n);
+                }
+            }
+            Value::Empty => return None,
+            _ => {}
+        }
+        self.wrong(node, key, "Eine ganze Zahl ab 0", d);
+        None
+    }
+
+    /// The fields of a nested table.
+    pub(crate) fn table(&self, key: &str, d: &mut Vec<Diagnostic>) -> Option<Fields<'a>> {
+        let node = self.map.get(key)?;
+        match &node.value {
+            Value::Map(map) => Some(Fields {
+                map,
+                line: node.line,
+                prefix: self.path(key),
+            }),
+            Value::Empty => None,
+            _ => {
+                self.wrong(node, key, "Felder der Form `name: wert`", d);
+                None
+            }
+        }
+    }
+
+    /// The error for a missing mandatory field.
+    pub(crate) fn missing(&self, key: &str, d: &mut Vec<Diagnostic>) {
+        let (line, column) = self
+            .map
+            .entries
+            .iter()
+            .find(|(k, _)| k.name == key)
+            .map_or((self.line, None), |(k, _)| (k.line, Some(k.column)));
+        d.push(Diagnostic::error(
+            line,
+            column,
+            Some(&self.path(key)),
+            "Pflichtfeld fehlt oder ist leer.",
+        ));
+    }
+
+    /// A hint for every key not in `known`.
+    pub(crate) fn unknown(&self, known: &[&str], d: &mut Vec<Diagnostic>) {
+        for (key, _) in &self.map.entries {
+            if !known.contains(&key.name.as_str()) {
+                d.push(Diagnostic::hint(
+                    key.line,
+                    Some(key.column),
+                    Some(&self.path(&key.name)),
+                    "Unbekanntes Feld, Writer wertet es nicht aus.",
+                ));
+            }
+        }
+    }
+}
+
+/// The front matter of a Markdown file and the number of lines before it.
+pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
+    let front = writer_markdown::parse(markdown).front_matter?;
+    let before = markdown
+        .get(..front.content.bytes.start)
+        .unwrap_or_default();
+    Some((front.text, line_breaks(before)))
+}
+
+/// Line breaks of any kind (`\n`, `\r\n`, `\r`).
+fn line_breaks(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|&(i, &b)| b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n')))
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fields, Map, UNREADABLE, Value, document, front_matter, load};
+    use crate::diagnostic::Severity;
+
+    fn map(text: &str) -> Map {
+        document(text, 0).expect("readable").0
+    }
+
+    #[test]
+    fn scalars_get_their_kind() {
+        let m = map(
+            "a: x\nb: 4.5\nc: true\nd:\ne: \"12\"\nf: yes\ng: ~\nh: 2026-05-25\ni: ca. 5.500\n",
+        );
+        assert_eq!(m.get("a").map(|n| &n.value), Some(&Value::Text("x".into())));
+        assert_eq!(
+            m.get("b").map(|n| &n.value),
+            Some(&Value::Number("4.5".into()))
+        );
+        assert_eq!(m.get("c").map(|n| &n.value), Some(&Value::Bool(true)));
+        assert_eq!(m.get("d").map(|n| &n.value), Some(&Value::Empty));
+        assert_eq!(
+            m.get("e").map(|n| &n.value),
+            Some(&Value::Text("12".into()))
+        );
+        assert_eq!(
+            m.get("f").map(|n| &n.value),
+            Some(&Value::Text("yes".into()))
+        );
+        assert_eq!(m.get("g").map(|n| &n.value), Some(&Value::Empty));
+        assert_eq!(
+            m.get("h").map(|n| &n.value),
+            Some(&Value::Text("2026-05-25".into()))
+        );
+        assert_eq!(
+            m.get("i").map(|n| &n.value),
+            Some(&Value::Text("ca. 5.500".into()))
+        );
+    }
+
+    #[test]
+    fn positions_are_one_based_with_offset() {
+        let (m, line, _) = document("a: 1\nliste:\n  - x\n", 1).expect("readable");
+        assert_eq!(line, 2);
+        let a = m.get("a").expect("a");
+        assert_eq!((a.line, a.column), (2, 4));
+        let Value::List(items) = &m.get("liste").expect("liste").value else {
+            panic!("list expected");
+        };
+        assert_eq!((items[0].line, items[0].column), (4, 5));
+        assert_eq!((m.entries[1].0.line, m.entries[1].0.column), (3, 1));
+    }
+
+    #[test]
+    fn empty_text_is_an_empty_table() {
+        let (m, line, d) = document("", 0).expect("readable");
+        assert!(m.entries.is_empty());
+        assert_eq!(line, 1);
+        assert!(d.is_empty());
+        assert!(
+            document("# nur Kommentar\n", 0)
+                .expect("readable")
+                .0
+                .entries
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unreadable_yaml_has_line_and_german_text() {
+        let d = document("a: 1\nb: eins: zwei\n", 0).expect_err("unreadable");
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].severity, Severity::Error);
+        assert_eq!(d[0].line, 2);
+        assert!(d[0].message.starts_with(UNREADABLE), "{}", d[0].message);
+        assert!(
+            d[0].message.contains("Anführungszeichen"),
+            "{}",
+            d[0].message
+        );
+
+        let d = document("a: \"offen\n", 3).expect_err("unreadable");
+        assert!(d[0].line >= 4, "{}", d[0]);
+        assert!(
+            d[0].message.contains("nicht geschlossen"),
+            "{}",
+            d[0].message
+        );
+    }
+
+    #[test]
+    fn top_level_must_be_a_table() {
+        let d = document("- a\n- b\n", 0).expect_err("no table");
+        assert_eq!(d[0].line, 1);
+        assert!(d[0].message.contains("oberste Ebene"));
+        assert!(document("nur Text\n", 0).is_err());
+    }
+
+    #[test]
+    fn duplicate_key_keeps_the_first() {
+        let (m, _, d) = document("a: 1\nb: 2\na: 3\n", 0).expect("readable");
+        assert_eq!(
+            m.get("a").map(|n| &n.value),
+            Some(&Value::Number("1".into()))
+        );
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].severity, Severity::Error);
+        assert_eq!(d[0].line, 3);
+        assert_eq!(d[0].field.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn aliases_are_refused_and_nesting_is_limited() {
+        let (m, _, d) = document("a: &x 1\nb: *x\n", 0).expect("readable");
+        assert_eq!(m.get("b").map(|n| &n.value), Some(&Value::Empty));
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].field.as_deref(), Some("b"));
+
+        let deep = format!("a: {}{}\n", "[".repeat(100), "]".repeat(100));
+        let d = load(&deep, 0).expect_err("too deep");
+        assert!(d.message.starts_with(UNREADABLE));
+    }
+
+    #[test]
+    fn second_document_is_a_hint() {
+        let (m, _, d) = document("a: 1\n---\nb: 2\n", 0).expect("readable");
+        assert!(m.get("b").is_none());
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].severity, Severity::Hint);
+        assert_eq!(d[0].line, 2);
+    }
+
+    #[test]
+    fn field_helpers() {
+        let m = map(
+            "t: 4.5\nl: [a, 2]\neins: x\nb: true\nbt: ja\nz: 12\nzn: -3\nzt: zwölf\nleer: \"  \"\nwrong: [x]\nnested: [[x], y]\ntab:\n  k: v\n",
+        );
+        let f = Fields::new(&m, 1);
+        let mut d = Vec::new();
+        assert_eq!(f.text("t", &mut d).as_deref(), Some("4.5"));
+        assert_eq!(f.text("b", &mut d).as_deref(), Some("true"));
+        assert_eq!(f.text("leer", &mut d), None);
+        assert_eq!(f.text("fehlt", &mut d), None);
+        assert_eq!(f.list("l", &mut d), vec!["a", "2"]);
+        assert_eq!(f.list("eins", &mut d), vec!["x"]);
+        assert_eq!(f.boolean("b", &mut d), Some(true));
+        assert_eq!(f.count("z", &mut d), Some(12));
+        let tab = f.table("tab", &mut d).expect("table");
+        assert_eq!(tab.text("k", &mut d).as_deref(), Some("v"));
+        assert_eq!(tab.path("k"), "tab.k");
+        assert!(d.is_empty(), "{d:?}");
+
+        assert_eq!(f.text("wrong", &mut d), None);
+        assert_eq!(f.boolean("bt", &mut d), None);
+        assert_eq!(f.count("zn", &mut d), None);
+        assert_eq!(f.count("zt", &mut d), None);
+        assert_eq!(f.list("nested", &mut d), vec!["y"]);
+        assert!(f.table("t", &mut d).is_none());
+        assert_eq!(d.len(), 6, "{d:?}");
+        assert!(d.iter().all(|x| x.severity == Severity::Error));
+        assert_eq!(d[0].field.as_deref(), Some("wrong"));
+        assert_eq!(d[0].line, 10);
+        assert!(
+            d[0].message
+                .starts_with("Text erwartet, gefunden eine Liste"),
+            "{}",
+            d[0].message
+        );
+    }
+
+    #[test]
+    fn missing_and_unknown() {
+        let m = map("a: 1\nname: \"\"\n");
+        let f = Fields::new(&m, 1);
+        let mut d = Vec::new();
+        f.missing("titel", &mut d);
+        f.missing("name", &mut d);
+        f.unknown(&["name"], &mut d);
+        assert_eq!(d.len(), 3);
+        assert_eq!((d[0].line, d[0].column), (1, None));
+        assert_eq!((d[1].line, d[1].field.as_deref()), (2, Some("name")));
+        assert_eq!(
+            (d[2].severity, d[2].field.as_deref()),
+            (Severity::Hint, Some("a"))
+        );
+    }
+
+    #[test]
+    fn front_matter_with_lines_before() {
+        assert_eq!(
+            front_matter("---\na: 1\n---\n# T\n"),
+            Some(("a: 1".into(), 1))
+        );
+        assert_eq!(
+            front_matter("---\r\na: 1\r\n---\r\n"),
+            Some(("a: 1".into(), 1))
+        );
+        assert_eq!(front_matter("# Ohne\n"), None);
+    }
+}

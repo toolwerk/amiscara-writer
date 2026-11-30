@@ -1,0 +1,126 @@
+//! Messages about a file of the series and the result of reading one.
+
+use std::fmt;
+
+/// How bad a message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    /// The file or a field is wrong; the field is left empty.
+    Error,
+    /// Something is missing or unknown; reading goes on as if it were not there.
+    Hint,
+}
+
+/// A message about a place in a file, in German for the author.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    /// 1-based line in the whole file (for a chapter or entry including the front matter
+    /// delimiter).
+    pub line: usize,
+    /// 1-based column in characters, if the message points at a value or key.
+    pub column: Option<usize>,
+    /// Path of the field, for example `typografie.anfuehrungszeichen`.
+    pub field: Option<String>,
+    pub message: String,
+}
+
+impl Diagnostic {
+    pub(crate) fn error(
+        line: usize,
+        column: Option<usize>,
+        field: Option<&str>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(Severity::Error, line, column, field, message)
+    }
+
+    pub(crate) fn hint(
+        line: usize,
+        column: Option<usize>,
+        field: Option<&str>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(Severity::Hint, line, column, field, message)
+    }
+
+    fn new(
+        severity: Severity,
+        line: usize,
+        column: Option<usize>,
+        field: Option<&str>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            severity,
+            line,
+            column,
+            field: field.map(str::to_owned),
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Zeile {}", self.line)?;
+        if let Some(field) = &self.field {
+            write!(f, ", Feld `{field}`")?;
+        }
+        write!(f, ": {}", self.message)
+    }
+}
+
+/// The result of reading a file: the value and every message about it.
+///
+/// `value` is `None` only if the YAML cannot be read, its top level is not a table or a
+/// mandatory field is missing. A chapter always has a value, so that it stays open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read<T> {
+    pub value: Option<T>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl<T> Read<T> {
+    /// Whether any message is an error.
+    #[must_use]
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    }
+
+    /// The errors only.
+    pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Diagnostic, Read, Severity};
+
+    #[test]
+    fn display_with_and_without_field() {
+        let d = Diagnostic::error(3, Some(1), Some("titel"), "Pflichtfeld fehlt.");
+        assert_eq!(d.to_string(), "Zeile 3, Feld `titel`: Pflichtfeld fehlt.");
+        let d = Diagnostic::hint(1, None, None, "Leer.");
+        assert_eq!(d.severity, Severity::Hint);
+        assert_eq!(d.to_string(), "Zeile 1: Leer.");
+    }
+
+    #[test]
+    fn errors_are_filtered() {
+        let read: Read<()> = Read {
+            value: None,
+            diagnostics: vec![
+                Diagnostic::hint(1, None, None, "a"),
+                Diagnostic::error(2, None, None, "b"),
+            ],
+        };
+        assert!(read.has_errors());
+        assert_eq!(read.errors().count(), 1);
+    }
+}

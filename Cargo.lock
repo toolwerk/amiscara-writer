@@ -2638,6 +2638,10 @@ dependencies = [
 [[package]]
 name = "writer-model"
 version = "0.1.0"
+dependencies = [
+ "writer-markdown",
+ "yaml-rust2",
+]
 
 [[package]]
 name = "writer-suggest"

@@ -1,1 +1,26 @@
 //! Types and front matter schema of Amiscara Writer.
+//!
+//! Reads the text of `reihe.yml`, `band.yml`, chapters and almanac entries into typed
+//! values with messages that name line and field. No function here reads files; the
+//! fields are described for authors in `docs/format.md`.
+//!
+//! Identifiers are English, YAML keys and messages German.
+
+pub mod book;
+pub mod chapter;
+pub mod diagnostic;
+pub mod entry;
+pub mod series;
+mod yaml;
+
+pub use book::{Book, BookStatus, StoryTime, read_book};
+pub use chapter::{Chapter, ChapterStage, read_chapter};
+pub use diagnostic::{Diagnostic, Read, Severity};
+pub use entry::{Entry, EntryDetails, EntryKind, EntryStage, read_entry};
+pub use series::{Dash, Quotes, Series, Typography, read_series};
+
+/// Whether `diagnostic` says that the YAML of the file cannot be read at all.
+#[must_use]
+pub fn is_unreadable(diagnostic: &Diagnostic) -> bool {
+    diagnostic.severity == Severity::Error && diagnostic.message.starts_with(yaml::UNREADABLE)
+}

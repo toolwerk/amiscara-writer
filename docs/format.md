@@ -31,7 +31,7 @@ Bände liegen nur unter `baende/`, jeder mit einer `band.yml`. Die Reihenfolge d
 
 ## Meldungen
 
-Writer meldet Probleme mit Zeile und Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang.
+Writer meldet Probleme mit Zeile und Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang. Bei unlesbarem YAML nennt die Meldung das Feld, wenn der Fehler in der Zeile eines Feldes liegt. Werte aus der Datei zeigt eine Meldung höchstens 40 Zeichen lang.
 
 - **Fehler**: Die Datei oder ein Feld ist falsch. Ein falsches Feld bleibt leer. Fehlt ein Pflichtfeld oder ist das YAML nicht lesbar, lädt Writer die Datei nicht. Ausnahme sind Kapitel: Sie bleiben immer offen, auch mit unlesbarem Front Matter.
 - **Hinweis**: Etwas fehlt oder ist unbekannt. Writer lädt die Datei trotzdem und rechnet so, als stünde das Feld nicht da.
@@ -69,7 +69,7 @@ typografie:
 |---|---|---|---|
 | `titel` | ja | Titel der Reihe | Fehler |
 | `sprache` | nein | Sprachkennung, zum Beispiel `de` oder `de-AT` | `de` |
-| `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner | gregorianischer Kalender |
+| `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner und in ihm (kein absoluter Pfad, kein `..`) | gregorianischer Kalender |
 | `typografie` | nein | Regeln des Editors, siehe unten | alles `aus` |
 
 `typografie` hat zwei Felder. Ein unbekannter Wert ergibt einen Hinweis, dann gilt `aus`.

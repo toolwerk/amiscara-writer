@@ -8,7 +8,7 @@ Abgrenzung: Amiscara Edit ist ein Markdown-Editor für Entwickler. Writer baut a
 
 ## Editor-Fläche
 
-Die Schreibfläche für Kapitel ist eine Webkomponente in `editor/`. Sie braucht Node 22.12 oder neuer:
+Die Schreibfläche für Kapitel ist eine Webkomponente in `editor/`. Sie braucht Node 22 ab 22.12, Node 24 oder Node ab 26:
 
 ```sh
 cd editor && npm ci && npm run build && npm test

@@ -13,7 +13,7 @@ npm run build     # Typprüfung und Bau nach dist/
 npm test          # Tests von Protokoll, Brücke, Editor und Start
 ```
 
-Node 22.12 oder neuer (genau: `engines` in `package.json`). Der Bau legt die Seite mit relativen Pfaden in `dist/` ab (`index.html` und `assets/`), `dist/` wird nicht eingecheckt.
+Gebraucht wird Node 22 ab 22.12, Node 24 oder Node ab 26 (genau: `engines` in `package.json`). Der Bau legt die Seite mit relativen Pfaden in `dist/` ab (`index.html` und `assets/`), `dist/` wird nicht eingecheckt.
 
 Ohne Hülle schreibt die Seite ihre Nachrichten mit `console.debug` in die Konsole (je nach Browser erst mit der Stufe „Verbose“ bzw. „Debug“ sichtbar). Nachrichten an die Fläche lassen sich dort von Hand schicken:
 

@@ -1,0 +1,111 @@
+import { redo, undo } from "@codemirror/commands";
+import { EditorView } from "@codemirror/view";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { createEditor } from "./editor";
+
+function setup() {
+  const parent = document.body.appendChild(document.createElement("div"));
+  const editor = createEditor(parent);
+  const view = EditorView.findFromDOM(parent.querySelector<HTMLElement>(".cm-editor")!)!;
+  const changed = vi.fn();
+  editor.onChange(changed);
+  const type = (insert: string) => {
+    const from = view.state.doc.length;
+    view.dispatch({
+      changes: { from, insert },
+      selection: { anchor: from + insert.length },
+      userEvent: "input.type",
+    });
+  };
+  return { parent, editor, view, changed, type };
+}
+
+afterEach(() => void document.body.replaceChildren());
+
+describe("createEditor", () => {
+  test("setText meldet keine Änderung und leert den Verlauf", () => {
+    const { editor, view, changed, type } = setup();
+    type("alt");
+    changed.mockClear();
+    editor.setText("neu");
+    expect(changed).not.toHaveBeenCalled();
+    expect(undo(view)).toBe(false);
+    expect(editor.getText()).toBe("neu");
+  });
+
+  test("meldet auch nach setText jede Änderung", () => {
+    const { editor, changed, type } = setup();
+    editor.setText("a");
+    type("b");
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  test("replaceText ist ein eigener Schritt für Rückgängig", () => {
+    const { editor, view, changed, type } = setup();
+    editor.setText("Der Saal");
+    type(" war leer.");
+    editor.replaceText("Der Flur war voll.");
+    type(" Sehr.");
+    expect(changed).toHaveBeenCalledTimes(3);
+
+    undo(view);
+    expect(editor.getText()).toBe("Der Flur war voll.");
+    undo(view);
+    expect(editor.getText()).toBe("Der Saal war leer.");
+    redo(view);
+    expect(editor.getText()).toBe("Der Flur war voll.");
+  });
+
+  test("replaceText lässt den Cursor neben der Änderung stehen", () => {
+    const { editor } = setup();
+    editor.setText("eins zwei drei");
+    editor.setCursor(14);
+    editor.replaceText("eins 2 drei");
+    expect(editor.getSelection()).toEqual({ cursor: 11, anchor: 11 });
+  });
+
+  test("replaceText mit gleichem Text meldet nichts", () => {
+    const { editor, changed } = setup();
+    editor.setText("a\nb");
+    editor.replaceText("a\r\nb");
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  test("rechnet Zeilenenden in \\n um, ohne Zeilen zu verdoppeln", () => {
+    const { editor } = setup();
+    editor.setText("a\r\nb\rc");
+    expect(editor.getText()).toBe("a\nb\nc");
+    editor.replaceText("a\r\nb\r\nc\r\nd");
+    expect(editor.getText()).toBe("a\nb\nc\nd");
+  });
+
+  test("replaceText teilt kein Zeichen aus zwei UTF-16-Einheiten", () => {
+    const { editor, view } = setup();
+    // Beide Zeichen haben dieselbe erste UTF-16-Einheit.
+    editor.setText("a😀b");
+    const dispatch = vi.spyOn(view, "dispatch");
+    editor.replaceText("a😁b");
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ changes: { from: 1, to: 3, insert: "😁" } }),
+    );
+    expect(editor.getText()).toBe("a😁b");
+  });
+
+  test("hebt Markdown mit eigenen Klassen hervor, die Zeichen bleiben sichtbar", () => {
+    const { parent, editor } = setup();
+    editor.setText("# Titel\n\n*kursiv* und **fett**");
+    const content = parent.querySelector(".cm-content")!;
+    expect(content.textContent).toContain("# Titel");
+    expect(content.textContent).toContain("*kursiv* und **fett**");
+    expect(content.querySelector(".tok-h1")).not.toBeNull();
+    expect(content.querySelector(".tok-emphasis")).not.toBeNull();
+    expect(content.querySelector(".tok-strong")).not.toBeNull();
+    expect(content.querySelector(".tok-mark")).not.toBeNull();
+  });
+
+  test("bricht Zeilen weich um und zeigt keine Zeilennummern", () => {
+    const { parent } = setup();
+    expect(parent.querySelector(".cm-content.cm-lineWrapping")).not.toBeNull();
+    expect(parent.querySelector(".cm-gutters")).toBeNull();
+  });
+});

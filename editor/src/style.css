@@ -1,0 +1,131 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fcfbf8;
+  --text: #22201c;
+  --selection: #cbdcf2;
+  --panel-bg: #f0eee8;
+  --panel-border: #d6d2c8;
+  --tok-heading: #14130f;
+  --tok-mark: #8c867a;
+  --tok-link: #1f5f99;
+  --tok-url: #6a7f93;
+  --tok-quote: #5b5648;
+  --tok-code: #7a3e1d;
+  --tok-code-bg: #f0ece2;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1b19;
+    --text: #dcd8ce;
+    --selection: #2f4663;
+    --panel-bg: #282623;
+    --panel-border: #45413a;
+    --tok-heading: #f2eee4;
+    --tok-mark: #807a6e;
+    --tok-link: #84b8e8;
+    --tok-url: #8fa3b8;
+    --tok-quote: #b3ad9d;
+    --tok-code: #e0a880;
+    --tok-code-bg: #2a2723;
+  }
+}
+
+html,
+body,
+#editor {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+#editor .cm-editor {
+  height: 100%;
+}
+
+#editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+#editor .cm-scroller {
+  font-family: ui-serif, "New York", Georgia, serif;
+  font-size: 1.125rem;
+  line-height: 1.65;
+}
+
+/*
+ * Mittige Spalte von höchstens 40em. Der Rand gehört zum Inhalt, damit ein
+ * Klick daneben den Cursor in die Zeile setzt.
+ */
+#editor .cm-content {
+  padding: 3rem max(1.5rem, calc((100% - 40em) / 2));
+}
+
+/* Cursor und Auswahl zeichnet der Editor selbst, auch ihre Farben folgen dem System. */
+#editor .cm-cursor,
+#editor .cm-dropCursor {
+  border-left-color: var(--text);
+}
+
+#editor .cm-selectionBackground,
+#editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--selection);
+}
+
+/* Suchleiste (⌘F) */
+#editor .cm-panels {
+  background: var(--panel-bg);
+  color: var(--text);
+  border-color: var(--panel-border);
+}
+
+#editor .cm-button,
+#editor .cm-textfield {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+}
+
+/* Markdown. Die Zeichen bleiben sichtbar, nur zurückgenommen. */
+.tok-heading {
+  font-weight: 700;
+  color: var(--tok-heading);
+}
+.tok-h1 {
+  font-size: 1.4em;
+}
+.tok-h2 {
+  font-size: 1.2em;
+}
+.tok-emphasis {
+  font-style: italic;
+}
+.tok-strong {
+  font-weight: 700;
+}
+.tok-link {
+  color: var(--tok-link);
+}
+.tok-url,
+.tok-labelName,
+.tok-string {
+  color: var(--tok-url);
+}
+.tok-quote {
+  color: var(--tok-quote);
+}
+.tok-monospace {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  color: var(--tok-code);
+  background: var(--tok-code-bg);
+}
+.tok-mark,
+.tok-hr,
+.tok-comment {
+  color: var(--tok-mark);
+}

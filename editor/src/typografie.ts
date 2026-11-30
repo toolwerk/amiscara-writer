@@ -33,8 +33,8 @@ const STRICH: Record<Exclude<Typografie["gedankenstrich"], "aus">, string> = {
 /** Bindestrich, Halbgeviert- und Geviertstrich. */
 const STRICHE = "-–—";
 
-/** Knoten, in denen nichts umgewandelt wird. Blöcke zählen bis einschließlich ihres Endes. */
-const AUSGENOMMEN = new Set([
+/** Blöcke, in denen nichts umgewandelt wird, bis einschließlich ihres Endes. */
+const BLOECKE = new Set([
   "FencedCode",
   "CodeBlock",
   "LinkReference",
@@ -43,11 +43,23 @@ const AUSGENOMMEN = new Set([
   "ProcessingInstructionBlock",
 ]);
 
-/** Inline-Knoten zählen nur, wenn das Zeichen in ihnen steht, nicht direkt dahinter. */
-const AUSGENOMMEN_INLINE = new Set(["InlineCode", "CodeText", "Link", "Image", "Autolink", "URL", "HTMLTag", "Comment"]);
+/** Inline-Knoten, in denen nichts umgewandelt wird; direkt dahinter schon. */
+const INLINE = new Set([
+  "InlineCode",
+  "Link",
+  "Image",
+  "Autolink",
+  "URL",
+  "HTMLTag",
+  "Comment",
+  "ProcessingInstruction",
+]);
 
 /** Dazu für Striche: Listenzeichen und Trenner. Ein `*"` am Zeilenanfang ist dagegen Kursiv, keine Liste. */
-const AUSGENOMMEN_STRICH = new Set([...AUSGENOMMEN, "ListMark", "HorizontalRule"]);
+const STRUKTUR = new Set(["ListMark", "HorizontalRule"]);
+
+/** Knoten, in denen ein Auslöser wie `` ` `` oder `<` schon erledigt (geschlossen oder maskiert) ist. */
+const ERLEDIGT = new Set([...BLOECKE, ...INLINE, "Escape"]);
 
 /** Die letzte Umwandlung: `from`-`to` ist der neue Text, `getippt` das, was dort stand bzw. getippt wurde. */
 type Umwandlung = { from: number; to: number; getippt: string };
@@ -76,37 +88,84 @@ export function frontMatterEnde(doc: Text): number {
   return -1;
 }
 
-/** Ob an `pos` (Zeichen davor) nichts umgewandelt werden darf. */
-function ausgenommen(state: EditorState, pos: number, namen: Set<string>): boolean {
-  if (pos <= frontMatterEnde(state.doc)) return true;
+/**
+ * Ob `pos` im Front Matter liegt. Ohne Schlusszeile gilt es als offen, solange
+ * nach dem `---` der ersten Zeile keine Leerzeile kam: Wer es gerade tippt,
+ * schreibt dort noch keine Prosa.
+ */
+function imFrontMatter(state: EditorState, pos: number): boolean {
+  const { doc } = state;
+  const ende = frontMatterEnde(doc);
+  if (ende >= 0) return pos <= ende;
+  if (doc.line(1).text !== "---") return false;
+  const zeile = doc.lineAt(pos).number;
+  if (zeile === 1) return false;
+  for (let n = 2; n < zeile; n++) if (doc.line(n).text.trim() === "") return false;
+  return true;
+}
+
+/** Ob der Knoten an `pos` (Zeichen davor) oder einer seiner Vorfahren die Umwandlung sperrt. */
+function imMarkup(state: EditorState, pos: number, strich: boolean): boolean {
   let node = syntaxTree(state).resolveInner(pos, -1);
   for (;;) {
-    if (namen.has(node.name) || (AUSGENOMMEN_INLINE.has(node.name) && node.to > pos)) return true;
+    if (BLOECKE.has(node.name) || (INLINE.has(node.name) && node.to > pos)) return true;
+    if (strich && STRUKTUR.has(node.name)) return true;
     if (!node.parent) return false;
     node = node.parent;
   }
 }
 
-/**
- * Ob `pos` in Code, einem Tag, Kommentar, Link-Ziel oder Front Matter liegt,
- * die gerade erst getippt werden und für den Parser noch nicht geschlossen sind.
- */
-function offenesKonstrukt(state: EditorState, pos: number): boolean {
-  const line = state.doc.lineAt(pos);
-  const zeile = state.doc.sliceString(line.from, pos);
-  // Inline-Code: ungerade viele Backticks davor auf der Zeile.
-  if ((zeile.match(/`/g)?.length ?? 0) % 2 === 1) return true;
-  // Link-Ziel samt Titel: `](` ohne schließende Klammer.
-  if (zeile.lastIndexOf("](") > zeile.lastIndexOf(")")) return true;
-  // Tag, Autolink oder Kommentar: `<` gefolgt von Buchstabe, `/` oder `!`, noch ohne `>`.
-  const absatz = state.doc.sliceString(absatzAnfang(state, pos), pos);
-  const tag = absatz.lastIndexOf("<");
-  if (tag >= 0 && tag > absatz.lastIndexOf(">") && /^<[A-Za-z/!]/.test(absatz.slice(tag))) return true;
-  // Front Matter ohne Schlusszeile: Zeilen der Form `schluessel:` nach einem `---` am Anfang.
-  if (line.number > 1 && frontMatterEnde(state.doc) < 0 && state.doc.line(1).text === "---") {
-    return /^[\w-]+:/.test(zeile);
+/** Ob das Zeichen an `pos` in einem Knoten liegt, der es erledigt. */
+function erledigt(state: EditorState, pos: number): boolean {
+  for (let node: { name: string; parent: unknown } | null = syntaxTree(state).resolveInner(pos, 1); node; ) {
+    if (ERLEDIGT.has(node.name)) return true;
+    node = node.parent as typeof node;
   }
   return false;
+}
+
+/**
+ * Ob im Absatz vor `pos` Code, ein Tag, Kommentar oder Link begonnen, aber für
+ * den Parser noch nicht geschlossen ist. Auslöser sind `` ` ``, ein `<` vor
+ * Buchstabe, `!`, `/` oder `?` (am Anfang oder nach Leerraum), `](` und `![`; jeder
+ * zählt, solange ihn kein Knoten erledigt. Im Zweifel wird nicht umgewandelt.
+ */
+function offenesMarkup(state: EditorState, pos: number): boolean {
+  const anfang = absatzAnfang(state, pos);
+  const absatz = state.doc.sliceString(anfang, pos);
+  // Referenzdefinition `[k]: ziel "Titel"`, auch mit Titel auf der Folgezeile.
+  if (/^ {0,3}(> ?)*\[[^\]]*\]:/.test(absatz)) return true;
+  const ausloeser = /`|(?:^|(?<=[\s(]))<[A-Za-z!/?]|\]\(|!\[/g;
+  for (const treffer of absatz.matchAll(ausloeser)) {
+    // Bei `](` zählt die Klammer: `[a]` allein ist schon ein Link-Knoten.
+    const stelle = anfang + treffer.index + (treffer[0] === "](" ? 1 : 0);
+    if (!erledigt(state, stelle)) return true;
+  }
+  return false;
+}
+
+/** Ob die Zeile bis `pos` nur aus Einrückung für einen Codeblock besteht (vier Spalten nach einer Leerzeile). */
+function codeEinrueckung(state: EditorState, pos: number): boolean {
+  const line = state.doc.lineAt(pos);
+  const davor = state.doc.sliceString(line.from, pos);
+  if (!/^\s*$/.test(davor) || davor.replace(/\t/g, "    ").length < 4) return false;
+  return line.number === 1 || state.doc.line(line.number - 1).text.trim() === "" || imMarkup(state, line.from - 1, false);
+}
+
+/** Das Wort vor `pos` sieht aus wie eine Adresse (`https://…`, `www.…`, `mailto:`). */
+function adresse(state: EditorState, pos: number): boolean {
+  const line = state.doc.lineAt(pos);
+  const wort = /\S*$/.exec(state.doc.sliceString(line.from, pos))![0];
+  return /:\/\/|^<?www\.|^<?mailto:/i.test(wort);
+}
+
+/** Ob an `pos` nichts umgewandelt werden darf. */
+function ausgenommen(state: EditorState, pos: number, text: string): boolean {
+  const strich = text === "-" || text === " ";
+  if (state.doc.sliceString(pos - 1, pos) === "\\") return true;
+  if (imFrontMatter(state, pos) || imMarkup(state, pos, strich) || offenesMarkup(state, pos)) return true;
+  if (codeEinrueckung(state, pos)) return true;
+  return text !== '"' && adresse(state, pos);
 }
 
 /** Ob vor dem Bindestrich auf der Zeile Text steht, nicht nur Einrückung, `>` und weitere Striche. */
@@ -137,6 +196,12 @@ function absatzAnfang(state: EditorState, pos: number): number {
   return line.from;
 }
 
+/** Ob ein Anführungszeichen nach `davor` öffnet. */
+function oeffnet(davor: string, z: Zeichen): boolean {
+  return davor === "" || /\s/.test(davor) || "([{/".includes(davor) || STRICHE.includes(davor) ||
+    davor === z.doppeltAuf || davor === z.einfachAuf;
+}
+
 /** Ersatz für die Eingabe `text` an `pos` oder `null`, wenn sie bleibt, wie sie ist. */
 function umwandlung(state: EditorState, pos: number, text: string): Umwandlung & { insert: string } | null {
   const regeln = state.facet(typografieConfig);
@@ -146,11 +211,8 @@ function umwandlung(state: EditorState, pos: number, text: string): Umwandlung &
     const davor = zeichenDavor(state, pos);
     let insert: string;
     if (text === '"') {
-      const oeffnend = davor === "" || /\s/.test(davor) || "([{/".includes(davor) || STRICHE.includes(davor) ||
-        davor === z.doppeltAuf || davor === z.einfachAuf;
-      insert = oeffnend ? z.doppeltAuf : z.doppeltZu;
-    } else if (davor === "" || /\s/.test(davor) || "([{/".includes(davor) || STRICHE.includes(davor) ||
-      davor === z.doppeltAuf || davor === z.einfachAuf) {
+      insert = oeffnet(davor, z) ? z.doppeltAuf : z.doppeltZu;
+    } else if (oeffnet(davor, z)) {
       insert = z.einfachAuf;
     } else {
       // Nach Buchstabe, Ziffer oder Satzzeichen: schließend, wenn im Absatz ein einfaches offen ist.
@@ -178,16 +240,34 @@ function umwandlung(state: EditorState, pos: number, text: string): Umwandlung &
   return null;
 }
 
+/**
+ * Ein gerade zum Schlusszeichen gewordenes einfaches Anführungszeichen, auf das
+ * direkt ein Buchstabe folgt, war ein Apostroph (`geht's` in einem Zitat).
+ */
+function nachkorrektur(view: EditorView, pos: number, text: string): boolean {
+  if (!/^\p{L}$/u.test(text)) return false;
+  const u = view.state.field(letzteUmwandlung, false);
+  const regeln = view.state.facet(typografieConfig);
+  if (!u || u.getippt !== "'" || u.to !== pos || regeln.anfuehrungszeichen === "aus") return false;
+  if (view.state.sliceDoc(pos - 1, pos) !== ZEICHEN[regeln.anfuehrungszeichen].einfachZu) return false;
+  view.dispatch({
+    changes: { from: pos - 1, to: pos, insert: APOSTROPH + text },
+    selection: { anchor: pos + text.length },
+    userEvent: "input.type",
+    scrollIntoView: true,
+  });
+  return true;
+}
+
 const eingabe = EditorView.inputHandler.of((view, from, to, text) => {
-  if (view.composing || from !== to || !['"', "'", "-", " "].includes(text)) return false;
+  if (view.composing || from !== to) return false;
   const { ranges, main } = view.state.selection;
   if (ranges.length !== 1 || !main.empty || main.head !== from) return false;
+  if (nachkorrektur(view, from, text)) return true;
+  if (!['"', "'", "-", " "].includes(text)) return false;
   const u = umwandlung(view.state, from, text);
   // Der Knoten vor dem Cursor enthält auch den Bindestrich davor.
-  const namen = text === '"' || text === "'" ? AUSGENOMMEN : AUSGENOMMEN_STRICH;
-  if (!u || ausgenommen(view.state, from, namen) || offenesKonstrukt(view.state, from)) {
-    return false;
-  }
+  if (!u || ausgenommen(view.state, from, text)) return false;
   view.dispatch({
     changes: { from: u.from, to: from, insert: u.insert },
     selection: { anchor: u.to },

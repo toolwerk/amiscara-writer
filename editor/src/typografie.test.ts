@@ -187,6 +187,8 @@ describe("Ausnahmen", () => {
     ["HTML-Tag", "<span title=", '"', "a>"],
     ["HTML-Block", "<div>\na ", '"', "\n</div>"],
     ["Kommentar", "<!-- a ", '"', " -->"],
+    ["Bild-Text", "![a ", '"', "](x.png)"],
+    ["Referenzdefinition", '[k]: url "a', "'", ' b"'],
   ])("%s bleibt unverändert", (_name, davor, zeichen, ende) => {
     const view = setup(DEUTSCH, davor + ende);
     view.dispatch({ selection: { anchor: davor.length } });
@@ -275,5 +277,93 @@ describe("Ausnahmen", () => {
       h(view, 0, 4, '"', () => view.state.update({ changes: { from: 0, to: 4, insert: '"' } })),
     );
     expect(handled).toBe(false);
+  });
+});
+
+describe("beim Tippen offenes Markup", () => {
+  test.each([
+    ["Kommentar mit Pfeil", 'a <!-- Anna -> "Berta" - x -->'],
+    ["Kommentar über zwei Zeilen", 'a <!-- Notiz\n"x" - y -->'],
+    ["Tag mit > im Attribut", '<span title="a>b" data-x="c">'],
+    ["Link mit Klammern in der Adresse", '[a](https://de.wikipedia.org/wiki/X_(Y) "Titel")'],
+    ["Link-Titel auf der Folgezeile", '[a](url\n"Titel")'],
+    ["Bild", '![Anna "B"](a.png "Titel")'],
+    ["Kommentar-Block bis zum Zeilenende", '<!-- x --> "c"'],
+    ["Referenzdefinition", '[k]: kapitel.md "Titel"'],
+    ["Referenzdefinition mit Titel auf der Folgezeile", '[k]: kapitel.md\n"Titel"'],
+    ["Adresse mit --", "https://xn--bcher-kva.de"],
+    ["Adresse mit - und Apostroph", "Siehe www.a--b.de/x'y"],
+    ["doppelte Backticks", '`` a "b" ` c ``'],
+    ["Inline-Code über zwei Zeilen", 'x `a\n"b" - c`'],
+    ["maskiertes Anführungszeichen", 'ein \\"a\\" b'],
+  ])("%s bleibt unverändert", (_name, text) => {
+    const view = setup(DEUTSCH);
+    tippe(view, text);
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
+  test("Front Matter ohne Schlusszeile: alle Zeilen bis zur ersten Leerzeile", () => {
+    const view = setup(DEUTSCH);
+    const fm = '---\nschlüssel: "x"\nliste:\n  - "a" - b\neltern:\n  kind: \'y\'\n---';
+    tippe(view, fm);
+    tippe(view, '\n\n"b"');
+    expect(view.state.doc.toString()).toBe(`${fm}\n\n\u201Eb\u201C`);
+  });
+
+  test("eingerückte Codezeile bleibt ab dem ersten Zeichen", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, 'Text\n\n    "a" - b');
+    expect(view.state.doc.toString()).toBe('Text\n\n    "a" - b');
+  });
+
+  test.each([
+    ["nach geschlossenem Code mit <", "x `a<b` ", "x `a<b` \u201Ec\u201C"],
+    ["nach < ohne Leerraum davor", "a<b und ", "a<b und \u201Ec\u201C"],
+    ["nach < mit Leerzeichen", "a < b ", "a < b \u201Ec\u201C"],
+    ["nach geschlossenem Kommentar", "a <!-- x --> ", "a <!-- x --> \u201Ec\u201C"],
+    ["nach geschlossenem Tag", "<b>x</b> ", "<b>x</b> \u201Ec\u201C"],
+    ["nach geschlossenem Link", "[a](b) ", "[a](b) \u201Ec\u201C"],
+    ["nach Kurz-Link", "[sic] ", "[sic] \u201Ec\u201C"],
+    ["nach Doppelpunkt", "Er sagte: ", "Er sagte: \u201Ec\u201C"],
+    ["nach Trenner und Leerzeile am Kapitelanfang", "---\n\nBetreff: ", "---\n\nBetreff: \u201Ec\u201C"],
+    ["nach Adresse in Anführungszeichen", "\u201Ehttps://x.de", "\u201Ehttps://x.de\u201C"],
+  ])("Prosa %s wird umgewandelt", (_name, davor, erwartet) => {
+    const view = setup(DEUTSCH);
+    tippe(view, davor);
+    tippe(view, erwartet.endsWith("\u201Ec\u201C") ? '"c"' : '"');
+    expect(view.state.doc.toString()).toBe(erwartet);
+  });
+});
+
+describe("Apostroph im einfachen Zitat", () => {
+  test.each([
+    ["deutsch", "\u201AWie geht\u2019s dir?\u2018"],
+    ["franzoesisch", "\u203AWie geht\u2019s dir?\u2039"],
+    ["schweizerisch", "\u2039Wie geht\u2019s dir?\u203A"],
+  ] as const)("%s: Schlusszeichen vor Buchstabe wird Apostroph", (stil, erwartet) => {
+    const view = setup({ anfuehrungszeichen: stil });
+    tippe(view, "'Wie geht's dir?'");
+    expect(view.state.doc.toString()).toBe(erwartet);
+  });
+
+  test("Schlusszeichen vor Satzzeichen oder Leerzeichen bleibt", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, "'so' und 'da'.");
+    expect(view.state.doc.toString()).toBe("\u201Aso\u2018 und \u201Ada\u2018.");
+  });
+
+  test("vorhandenes Schlusszeichen wird beim Weitertippen nicht geändert", () => {
+    const view = setup(DEUTSCH, "\u201Aso\u2018");
+    tippe(view, "s");
+    expect(view.state.doc.toString()).toBe("\u201Aso\u2018s");
+  });
+
+  test("'ne am Wortanfang bekommt das öffnende Zeichen, die Rücktaste stellt es her", () => {
+    const view = setup(DEUTSCH, "so ");
+    tippe(view, "'");
+    expect(view.state.doc.toString()).toBe("so \u201A");
+    expect(ruecktaste(view)).toBe(true);
+    tippe(view, "ne");
+    expect(view.state.doc.toString()).toBe("so 'ne");
   });
 });

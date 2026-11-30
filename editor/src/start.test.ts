@@ -98,6 +98,20 @@ describe("start", () => {
     expect(sent.at(-1)).toMatchObject({ type: "text", text: "Er sagte \u201EJa\u201C \u2013 geht\u2019s" });
   });
 
+  test("load und replace bleiben bei eingeschalteter Typografie unverändert", () => {
+    page();
+    const sent = host();
+    const api = start(win);
+    api.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch", gedankenstrich: "geviert" } });
+    const text = `"Bestand" - alt -- 'so'`;
+    api.receive({ type: "load", text });
+    api.receive({ type: "getText" });
+    expect(sent.at(-1)).toMatchObject({ type: "text", text });
+    const neu = `"Neu" - von 'außen'`;
+    api.receive({ type: "replace", text: neu, version: 0 });
+    expect(sent.at(-1)).toMatchObject({ type: "text", text: neu });
+  });
+
   test("beantwortet Ungültiges mit error", () => {
     page();
     const sent = host();

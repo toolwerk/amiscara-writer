@@ -67,6 +67,10 @@ describe("absatzsatz", () => {
     ]);
   });
 
+  test("Absätze im Front Matter bekommen keinen Einzug", () => {
+    expect(klassen("---\na: 1\n\nb: 2\n\n---\n\nText")).toEqual(["-", "-", "-", "-", "-", "-", "-", "-"]);
+  });
+
   test("passt die Klassen beim Tippen an", () => {
     const parent = document.body.appendChild(document.createElement("div"));
     const view = new EditorView({

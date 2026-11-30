@@ -183,4 +183,27 @@ describe("createEditor", () => {
     expect(parent.querySelector(".cm-zitat")!.textContent).toBe("> Zitat");
     expect(editor.getText()).toBe(text);
   });
+
+  test("* mit Auswahl umschließt sie, die Rücktaste nach einer Umwandlung stellt das Getippte her", () => {
+    const { editor, view } = setup();
+    editor.setText("ein Wort");
+    view.dispatch({ selection: { anchor: 4, head: 8 } });
+    const tippe = (zeichen: string) => {
+      const { from, to } = view.state.selection.main;
+      const insert = () => view.state.update({ changes: { from, to, insert: zeichen } });
+      if (!view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, zeichen, insert))) {
+        view.dispatch({ changes: { from, to, insert: zeichen }, selection: { anchor: from + 1 }, userEvent: "input.type" });
+      }
+    };
+    tippe("*");
+    expect(editor.getText()).toBe("ein *Wort*");
+
+    editor.setTypografie({ anfuehrungszeichen: "deutsch", gedankenstrich: "aus" });
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    tippe('"');
+    expect(editor.getText()).toBe("ein *Wort*\u201C");
+    // Echter Tastendruck: Die eigene Rücktaste muss vor der des Standards laufen.
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", bubbles: true }));
+    expect(editor.getText()).toBe('ein *Wort*"');
+  });
 });

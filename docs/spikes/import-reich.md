@@ -64,7 +64,7 @@ Die drei Dateien lassen sich vollständig in feste Formulare überführen. Der B
 | Feld Beruf | `beruf` | 63 |
 | Feld Wohnort | `wohnort` | 46 |
 | Feld Herkunft | `herkunft` | 2 |
-| Feld Alter (51) oder Alter in der Überschrift (4) | `alter_angabe` im Wortlaut, daraus `geburt` | 55 |
+| Feld Alter (51) oder Alter in der Überschrift (4); steht beides da, zusätzlich `alter_ueberschrift` | `alter_angabe` im Wortlaut, daraus `geburt` | 55 |
 | Feld "Rolle in Buch N" | Zeile unter `## Verlauf`, Zeitpunkt `Buch N` | 50 Zeilen bei 42 Figuren |
 | Fetter Name im Sammelabsatz | eigene Figur, Absatzteil als Freitext | 16 |
 | alle übrigen Felder und Fließtext | Freitext, wortgleich | alle |
@@ -169,6 +169,7 @@ Füllgrad nach dem Import. "Pflicht" ist der Vorschlag für #8.
 - 6 Figuren aus Sammelabsätzen haben keinen Eigennamen, nur eine Beschreibung.
 - 1 Überschrift fasst zwei Figuren zusammen.
 - 5 Punkte der Figuren-Schnellreferenz treffen keine Figur. 4 davon haben kein Profil (3 Personen und 1 Adelshaus) und gingen bei einem reinen Import verloren. 1 meint eine vorhandene Figur unter anderem Namen.
+- Die Beschreibungen unter den Unterüberschriften der Schnellreferenz werden nicht übernommen, auch die zu vorhandenen Figuren. Ob sie mehr enthalten als die Figurendatei, ist vor einem echten Import zu prüfen.
 - Gegenstände und weitere Orte führt die Datenbank-Ausfuhr in eigenen Listen (laut ihrem Kopf 14 Gegenstände und 26 Orte). Sie wurden nicht importiert.
 
 ## Widersprüche
@@ -189,6 +190,7 @@ Den alten Wert zu Bernadette nennt außerhalb der gelesenen Dateien auch ein Kon
 | Brunhilde | 53 Jahre | Figuren-Schnellreferenz: 52 | prüfen |
 | Brunhilde | 53 Jahre | Planungsdokument, späteres Buch: 54 | vermutlich Zeitverlauf |
 | Adalbert | 88 Jahre | Figuren-Schnellreferenz: 67 | Widerspruch wahrscheinlich |
+| Reinmar | 65 Jahre, Stand Buch 7 | Figuren-Schnellreferenz: 47 | vermutlich Zeitverlauf |
 
 Dazu führt ein Verweis der Schnellreferenz auf eine Überschrift, die es nicht gibt.
 
@@ -204,7 +206,7 @@ Das ist die Grenze eines Imports ohne Prüflauf. Solche Brüche gehören zu V1.1
 | Art | Anzahl |
 |---|---|
 | Widersprüche entscheiden | 2 |
-| Abweichungen und von Hand gefundene Brüche prüfen | 5 |
+| Abweichungen und von Hand gefundene Brüche prüfen | 6 |
 | Geburtsdatum festlegen | 70 Figuren |
 | `art` nachtragen | 26 Figuren |
 | `beruf` nachtragen | 28 Figuren |

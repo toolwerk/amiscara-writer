@@ -1,4 +1,4 @@
-import { type EditorMessage, parseHostMessage } from "./protocol";
+import { type EditorMessage, parseHostMessage, type Typografie, TYPOGRAFIE_AUS } from "./protocol";
 
 /** Teil des Editors, den die Brücke braucht. Stellen zählen in UTF-16-Einheiten. */
 export interface BridgeEditor {
@@ -12,6 +12,8 @@ export interface BridgeEditor {
   /** Setzt den Cursor; `position` liegt zwischen 0 und der Länge des Textes. */
   setCursor(position: number): void;
   focus(): void;
+  /** Setzt die Typografie-Regeln; sie gelten auch nach `setText`. */
+  setTypografie(typografie: Typografie): void;
   /** Ruft `listener` nach jeder Änderung des Textes auf, außer durch `setText`. */
   onChange(listener: () => void): void;
 }
@@ -32,6 +34,7 @@ export function createBridge(
   { debounceMs = 300 }: BridgeOptions = {},
 ): Bridge {
   let version = 0;
+  let typografie: Typografie = TYPOGRAFIE_AUS;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const cancelTimer = () => {
@@ -81,6 +84,11 @@ export function createBridge(
           break;
         case "focus":
           editor.focus();
+          break;
+        case "settings":
+          // Fehlende Felder behalten ihren Stand, auch über `load` hinweg.
+          typografie = { ...typografie, ...message.typografie };
+          editor.setTypografie(typografie);
           break;
       }
     },

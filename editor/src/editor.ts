@@ -2,10 +2,14 @@ import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirr
 import { markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
+import { absatzsatz } from "./absatz";
+import { auszeichnungEingabe, fett, kursiv } from "./auszeichnung";
 import type { BridgeEditor } from "./bridge";
+import { type Typografie, TYPOGRAFIE_AUS } from "./protocol";
+import { typografie, typografieConfig } from "./typografie";
 
 /**
  * Hervorhebung im Quelltext: jedes Token bekommt eine Klasse `tok-<name>`,
@@ -34,12 +38,25 @@ const markdownHighlight = HighlightStyle.define([
 
 export function createEditor(parent: HTMLElement): BridgeEditor {
   let onDocChange = () => {};
+  // Die Regeln der Reihe gelten auch nach `setText`, das einen neuen State baut.
+  let typografieStand: Typografie = TYPOGRAFIE_AUS;
+  const typografieFach = new Compartment();
 
   const extensions: Extension[] = [
     history(),
     drawSelection(),
-    keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+    // Vor `defaultKeymap`: Dort ist Mod-i die Auswahl des umgebenden Knotens.
+    keymap.of([
+      { key: "Mod-i", run: kursiv },
+      { key: "Mod-b", run: fett },
+      ...defaultKeymap,
+      ...historyKeymap,
+      ...searchKeymap,
+    ]),
     markdown(),
+    typografie(),
+    auszeichnungEingabe,
+    absatzsatz(),
     EditorView.lineWrapping,
     syntaxHighlighting(markdownHighlight),
     EditorView.updateListener.of((update) => {
@@ -47,7 +64,8 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     }),
   ];
 
-  const createState = (doc: string) => EditorState.create({ doc, extensions });
+  const createState = (doc: string) =>
+    EditorState.create({ doc, extensions: [extensions, typografieFach.of(typografieConfig.of(typografieStand))] });
   const view = new EditorView({ state: createState(""), parent });
 
   return {
@@ -71,6 +89,10 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     },
     setCursor(position) {
       view.dispatch({ selection: { anchor: position }, scrollIntoView: true });
+    },
+    setTypografie(regeln) {
+      typografieStand = regeln;
+      view.dispatch({ effects: typografieFach.reconfigure(typografieConfig.of(regeln)) });
     },
     focus: () => view.focus(),
     onChange(listener) {

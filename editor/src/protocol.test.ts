@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { parseHostMessage, PROTOCOL_VERSION } from "./protocol";
 
 describe("parseHostMessage", () => {
-  test("kennt Protokollversion 1", () => {
-    expect(PROTOCOL_VERSION).toBe(1);
+  test("kennt Protokollversion 2", () => {
+    expect(PROTOCOL_VERSION).toBe(2);
   });
 
   test.each([
@@ -13,6 +13,12 @@ describe("parseHostMessage", () => {
     { type: "replace", text: "Neu", version: 4 },
     { type: "getText" },
     { type: "focus" },
+    { type: "settings" },
+    { type: "settings", typografie: {} },
+    { type: "settings", typografie: { anfuehrungszeichen: "deutsch", gedankenstrich: "halbgeviert" } },
+    { type: "settings", typografie: { anfuehrungszeichen: "franzoesisch" } },
+    { type: "settings", typografie: { anfuehrungszeichen: "schweizerisch", gedankenstrich: "geviert" } },
+    { type: "settings", typografie: { anfuehrungszeichen: "aus", gedankenstrich: "aus" } },
   ])("liest $type als Objekt und als JSON-String", (message) => {
     expect(parseHostMessage(message)).toEqual({ message });
     expect(parseHostMessage(JSON.stringify(message))).toEqual({ message });
@@ -23,6 +29,9 @@ describe("parseHostMessage", () => {
     expect(parseHostMessage({ type: "load", text: "a", extra: 1 })).toEqual({
       message: { type: "load", text: "a" },
     });
+    expect(
+      parseHostMessage({ type: "settings", typografie: { gedankenstrich: "geviert", silbentrennung: true }, extra: 1 }),
+    ).toEqual({ message: { type: "settings", typografie: { gedankenstrich: "geviert" } } });
   });
 
   test.each([
@@ -49,6 +58,29 @@ describe("parseHostMessage", () => {
     ["replace ohne version", { type: "replace", text: "a" }, "replace braucht version als ganze Zahl"],
     ["replace mit version als String", { type: "replace", text: "a", version: "0" }, "replace braucht version als ganze Zahl"],
     ["replace mit halber version", { type: "replace", text: "a", version: 1.5 }, "replace braucht version als ganze Zahl"],
+    ["settings mit typografie als String", { type: "settings", typografie: "deutsch" }, "settings braucht typografie als Objekt"],
+    ["settings mit typografie null", { type: "settings", typografie: null }, "settings braucht typografie als Objekt"],
+    ["settings mit typografie als Liste", { type: "settings", typografie: [] }, "settings braucht typografie als Objekt"],
+    [
+      "unbekannte Anführungszeichen",
+      { type: "settings", typografie: { anfuehrungszeichen: "schweiz" } },
+      "typografie.anfuehrungszeichen muss einer dieser Werte sein: aus, deutsch, franzoesisch, schweizerisch",
+    ],
+    [
+      "Anführungszeichen als Zahl",
+      { type: "settings", typografie: { anfuehrungszeichen: 1 } },
+      "typografie.anfuehrungszeichen muss einer dieser Werte sein: aus, deutsch, franzoesisch, schweizerisch",
+    ],
+    [
+      "unbekannter Gedankenstrich",
+      { type: "settings", typografie: { anfuehrungszeichen: "deutsch", gedankenstrich: "lang" } },
+      "typografie.gedankenstrich muss einer dieser Werte sein: aus, halbgeviert, geviert",
+    ],
+    [
+      "geerbter Name als Wert",
+      { type: "settings", typografie: { gedankenstrich: "toString" } },
+      "typografie.gedankenstrich muss einer dieser Werte sein: aus, halbgeviert, geviert",
+    ],
   ])("meldet einen Fehler: %s", (_name, raw, error) => {
     expect(parseHostMessage(raw)).toEqual({ error });
   });

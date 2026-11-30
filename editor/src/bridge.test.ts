@@ -23,6 +23,7 @@ function fakeEditor() {
       selection = { cursor: position, anchor: position };
     }),
     focus: vi.fn(),
+    setTypografie: vi.fn(),
     onChange: (next: () => void) => {
       listener = next;
     },
@@ -177,6 +178,39 @@ describe("getText und focus", () => {
     bridge.receive({ type: "focus" });
     expect(editor.focus).toHaveBeenCalledOnce();
     expect(sent).toEqual([]);
+  });
+});
+
+describe("settings", () => {
+  test("setzt die Typografie ohne Antwort und mischt fehlende Felder aus dem Stand", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" } });
+    expect(editor.setTypografie).toHaveBeenLastCalledWith({ anfuehrungszeichen: "deutsch", gedankenstrich: "aus" });
+    bridge.receive({ type: "settings", typografie: { gedankenstrich: "geviert" } });
+    expect(editor.setTypografie).toHaveBeenLastCalledWith({ anfuehrungszeichen: "deutsch", gedankenstrich: "geviert" });
+    bridge.receive({ type: "settings" });
+    expect(editor.setTypografie).toHaveBeenLastCalledWith({ anfuehrungszeichen: "deutsch", gedankenstrich: "geviert" });
+    vi.runAllTimers();
+    expect(sent).toEqual([]);
+  });
+
+  test("der Stand gilt über load hinweg", () => {
+    const { editor, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "franzoesisch" } });
+    bridge.receive({ type: "load", text: "Neu" });
+    expect(editor.setTypografie).toHaveBeenCalledOnce();
+    bridge.receive({ type: "settings", typografie: { gedankenstrich: "halbgeviert" } });
+    expect(editor.setTypografie).toHaveBeenLastCalledWith({
+      anfuehrungszeichen: "franzoesisch",
+      gedankenstrich: "halbgeviert",
+    });
+  });
+
+  test("ungültige settings ändern den Stand nicht", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "schweiz" } });
+    expect(editor.setTypografie).not.toHaveBeenCalled();
+    expect(sent.map((m) => m.type)).toEqual(["error"]);
   });
 });
 

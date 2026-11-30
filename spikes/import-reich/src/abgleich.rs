@@ -1119,6 +1119,63 @@ mod tests {
     }
 
     #[test]
+    fn abweichender_text_der_csv_ist_ein_widerspruch() {
+        let mut f =
+            figuren("### Mia Probe\n\n**Eigenarten**: summt.\n\nSie malt.\n\n### Otto Alt\n");
+        let csv = lies_csv(
+            "Namen,Eigenschaften,Geschichte\nMia Probe,pfeift.,Sie webt.\nOtto Alt,,Er webt.\n",
+        )
+        .expect("CSV");
+        let vorher = f[0].eintrag.freitext.clone();
+        let mut p = Protokoll::default();
+        csv_einarbeiten(&mut f, &csv, "C", "F", &mut p);
+        let felder: Vec<&str> = p.widersprueche.iter().map(|b| b.feld.as_str()).collect();
+        assert_eq!(felder, ["Eigenschaften", "Geschichte"]);
+        assert_eq!(p.widersprueche[0].rechts, ("C#1".into(), "pfeift.".into()));
+        assert_eq!(f[0].eintrag.freitext, vorher);
+        // Ohne Gegenstück in der Figurendatei wird der Text ergänzt.
+        assert_eq!(
+            f[1].eintrag.freitext,
+            "**Geschichte** (aus der CSV): Er webt."
+        );
+        assert_eq!(p.anzahl("CSV-Text in den Freitext erg\u{e4}nzt"), 1);
+        assert_eq!(p.anzahl("CSV-Text steht schon in der Figurendatei"), 0);
+    }
+
+    #[test]
+    fn leere_felder_werden_aus_der_csv_gefuellt() {
+        let mut f = figuren("### Mia Probe\n");
+        let csv = lies_csv("Namen,Typ,Alter,Konflikt\nMia Probe,Mensch,21 - geboren 1479,Gast\n")
+            .expect("CSV");
+        let mut p = Protokoll::default();
+        csv_einarbeiten(&mut f, &csv, "C", "F", &mut p);
+        let e = &f[0].eintrag;
+        assert_eq!(e.feld("art"), Some("Mensch"));
+        assert_eq!(e.feld("alter_angabe"), Some("21 - geboren 1479"));
+        assert_eq!(e.feld("geburt"), Some("1479"));
+        assert_eq!(e.feld("rolle"), Some("Gast"));
+        assert_eq!(e.quellen, ["F#L1", "C#1"]);
+        assert_eq!(p.anzahl("Leeres Feld aus der CSV gef\u{fc}llt"), 4);
+        assert!(p.widersprueche.is_empty());
+    }
+
+    #[test]
+    fn namensabweichung_und_doppelte_zeile_werden_gemeldet() {
+        let mut f = figuren("### Magistra Mia Probe\n");
+        let csv = lies_csv("Namen\nMia Probe\nMagistra Mia Probe\n").expect("CSV");
+        let mut p = Protokoll::default();
+        csv_einarbeiten(&mut f, &csv, "C", "F", &mut p);
+        assert_eq!(f.len(), 1);
+        assert_eq!(
+            p.anzahl("Namensabweichung zwischen CSV und Figurendatei"),
+            1
+        );
+        assert_eq!(p.anzahl("Mehrere CSV-Zeilen zu einer Figur"), 1);
+        assert_eq!(p.anzahl("CSV-Zeile ohne Figur"), 0);
+        assert_eq!(p.anzahl("Figur ohne CSV-Zeile"), 0);
+    }
+
+    #[test]
     fn angehaengter_text_in_der_alterszelle_ist_kein_widerspruch() {
         let mut f = figuren("### Mia Probe\n\n**Alter**: 30\n");
         let csv = lies_csv("Namen,Alter\nMia Probe,\"30\n\nLanger Text.\"\n").expect("CSV");

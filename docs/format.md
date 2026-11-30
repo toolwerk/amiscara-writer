@@ -79,7 +79,7 @@ baende/01-erster-band/band.yml: Zeile 2, Feld `titel`: Pflichtfeld fehlt oder is
 baende/02-zweiter-band/band.yml: Die Datei `band.yml` fehlt, der Band erscheint nur mit seinem Ordnernamen.
 ```
 
-Die Meldungen sind nach Pfad und dann nach Zeile geordnet.
+Die Meldungen sind nach Pfad und dann nach Zeile geordnet. Der Hinweis, dass weitere Meldungen zu einer Datei ausgelassen sind, steht am Ende dieser Datei.
 
 Gar nicht lädt Writer einen Ordner in drei Fällen:
 

@@ -75,17 +75,15 @@ impl fmt::Display for Diagnostic {
 /// memory with them.
 pub(crate) const MAX_MESSAGES: usize = 100;
 
+/// The hint that stands for the messages left out.
+pub(crate) const OMITTED: &str = "Weitere Meldungen zu dieser Datei werden ausgelassen.";
+
 /// Adds `d` to `list` unless it holds [`MAX_MESSAGES`] already; the first message too many
 /// becomes a hint that the rest is left out.
 pub(crate) fn push(list: &mut Vec<Diagnostic>, d: Diagnostic) {
     match list.len() {
         n if n < MAX_MESSAGES => list.push(d),
-        MAX_MESSAGES => list.push(Diagnostic::hint(
-            d.line,
-            None,
-            None,
-            "Weitere Meldungen zu dieser Datei werden ausgelassen.",
-        )),
+        MAX_MESSAGES => list.push(Diagnostic::hint(d.line, None, None, OMITTED)),
         _ => {}
     }
 }

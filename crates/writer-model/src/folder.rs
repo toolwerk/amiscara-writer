@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::book::{Book, read_book};
 use crate::chapter::{Chapter, read_chapter};
-use crate::diagnostic::{Diagnostic, Severity};
+use crate::diagnostic::{Diagnostic, OMITTED, Severity};
 use crate::entry::{Entry, EntryKind, read_entry};
 use crate::series::{Series, read_series};
 use crate::yaml::{self, MAX_YAML_BYTES};
@@ -44,7 +44,8 @@ pub struct SeriesFolder {
     /// The entries of the almanac, by kind in the order of [`EntryKind::ALL`] and within a
     /// kind in the order of the file names.
     pub entries: Vec<Entry>,
-    /// Every message about the folder, by path and line.
+    /// Every message about the folder, by path and line; the hint that further messages
+    /// about a file are left out comes last for that file.
     pub messages: Vec<Message>,
 }
 
@@ -167,7 +168,10 @@ pub fn load_series(root: &Path) -> Result<SeriesFolder, LoadError> {
     let entries = loader.entries();
     let mut messages = loader.messages;
     // Stable: messages about the same line keep the order of the reader.
-    messages.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+    messages.sort_by(|a, b| {
+        let place = |m: &Message| (m.message == OMITTED, m.line);
+        a.path.cmp(&b.path).then_with(|| place(a).cmp(&place(b)))
+    });
     Ok(SeriesFolder {
         root: root.to_owned(),
         series,
@@ -772,6 +776,24 @@ mod tests {
         );
         let lines: Vec<_> = load(&dir).messages.iter().map(|m| m.line).collect();
         assert_eq!(lines, vec![Some(2), Some(3), Some(4)]);
+    }
+
+    #[test]
+    fn the_hint_on_left_out_messages_comes_last_for_its_file() {
+        let dir = series();
+        let unknown: String = (0..150).map(|i| format!("feld{i}: 1\n")).collect();
+        write(
+            dir.path(),
+            "reihe.yml",
+            format!("titel: M\n{unknown}sprache: [de]\n"),
+        );
+        write(dir.path(), "baende/ohne/manuskript/a.md", "Text.\n");
+        let messages = load(&dir).messages;
+        assert_eq!(messages.len(), 102);
+        // The error of the last line was read before the many hints.
+        assert_eq!(messages[100].line, Some(152));
+        assert_eq!(messages[101].path, Path::new("reihe.yml"));
+        assert!(messages[101].message.starts_with("Weitere Meldungen"));
     }
 
     #[test]

@@ -4,3 +4,4 @@ CLAUDE.local.md
 .env
 .tbd/
 target/
+/.worktrees/

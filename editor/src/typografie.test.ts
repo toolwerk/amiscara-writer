@@ -1,0 +1,233 @@
+import { markdown } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree } from "@codemirror/language";
+import { EditorState } from "@codemirror/state";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
+import { afterEach, describe, expect, test } from "vitest";
+import type { Typografie } from "./protocol";
+import { frontMatterEnde, typografie, typografieConfig } from "./typografie";
+
+const DEUTSCH: Typografie = { anfuehrungszeichen: "deutsch", gedankenstrich: "halbgeviert" };
+
+function setup(regeln?: Partial<Typografie>, doc = "") {
+  const extensions = [markdown(), typografie()];
+  if (regeln) extensions.push(typografieConfig.of({ anfuehrungszeichen: "aus", gedankenstrich: "aus", ...regeln }));
+  const view = new EditorView({
+    state: EditorState.create({ doc, extensions, selection: { anchor: doc.length } }),
+    parent: document.body.appendChild(document.createElement("div")),
+  });
+  return view;
+}
+
+/** Tippt `text` Zeichen für Zeichen wie die Tastatur: erst die Input-Handler, sonst einfügen. */
+function tippe(view: EditorView, text: string) {
+  for (const zeichen of text) {
+    const { from, to } = view.state.selection.main;
+    const insert = () => view.state.update({ changes: { from, to, insert: zeichen } });
+    const handled = view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, zeichen, insert));
+    if (!handled) {
+      view.dispatch({
+        changes: { from, to, insert: zeichen },
+        selection: { anchor: from + zeichen.length },
+        userEvent: "input.type",
+      });
+    }
+    ensureSyntaxTree(view.state, view.state.doc.length, 1000);
+  }
+}
+
+function ruecktaste(view: EditorView) {
+  const event = new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace" });
+  return runScopeHandlers(view, event, "editor");
+}
+
+afterEach(() => void document.body.replaceChildren());
+
+describe("Standard", () => {
+  test.each([[undefined], [{}]])("wandelt ohne Einstellung nichts um (%s)", (regeln) => {
+    const view = setup(regeln);
+    tippe(view, `"Ja", sagte sie - geht's? Und -- 'so'.`);
+    expect(view.state.doc.toString()).toBe(`"Ja", sagte sie - geht's? Und -- 'so'.`);
+  });
+
+  test("Gedankenstrich allein lässt Anführungszeichen und Apostroph gerade", () => {
+    const view = setup({ gedankenstrich: "halbgeviert" });
+    tippe(view, `"Ja" - geht's`);
+    expect(view.state.doc.toString()).toBe(`"Ja" – geht's`);
+  });
+
+  test("Anführungszeichen allein lassen den Strich", () => {
+    const view = setup({ anfuehrungszeichen: "deutsch" });
+    tippe(view, `"Ja" - so -- da`);
+    expect(view.state.doc.toString()).toBe(`„Ja“ - so -- da`);
+  });
+});
+
+describe("Anführungszeichen", () => {
+  test.each([
+    ["deutsch", `„Ja“, sagte sie – geht’s? „Sie sagte ‚a‘.“`],
+    ["franzoesisch", `»Ja«, sagte sie – geht’s? »Sie sagte ›a‹.«`],
+    ["schweizerisch", `«Ja», sagte sie – geht’s? «Sie sagte ‹a›.»`],
+  ] as const)("%s", (stil, erwartet) => {
+    const view = setup({ anfuehrungszeichen: stil, gedankenstrich: "halbgeviert" });
+    tippe(view, `"Ja", sagte sie - geht's? "Sie sagte 'a'."`);
+    expect(view.state.doc.toString()).toBe(erwartet);
+  });
+
+  test.each([
+    ["Zeilenanfang", "", "„"],
+    ["Leerzeichen", "a ", "„"],
+    ["Klammer", "(", "„"],
+    ["eckige Klammer", "[", "„"],
+    ["geschweifte Klammer", "{", "„"],
+    ["Schrägstrich", "/", "„"],
+    ["Bindestrich", "a-", "„"],
+    ["Halbgeviertstrich", "a–", "„"],
+    ["Geviertstrich", "a—", "„"],
+    ["öffnendes doppeltes", "„", "„"],
+    ["öffnendes einfaches", "‚", "„"],
+    ["Kursiv am Zeilenanfang", "*", "„"],
+    ["Kursiv nach Leerzeichen", "a _", "„"],
+    ["Buchstabe", "Wort", "“"],
+    ["Punkt", "Wort.", "“"],
+    ["Kursiv nach Buchstabe", "*Wort*", "“"],
+  ])("doppelt nach %s", (_name, davor, erwartet) => {
+    const view = setup(DEUTSCH, davor);
+    tippe(view, '"');
+    expect(view.state.doc.toString()).toBe(davor + erwartet);
+  });
+
+  test.each([
+    ["Apostroph nach Buchstabe", "geht", "’"],
+    ["Apostroph nach Ziffer", "die 90", "’"],
+    ["schließend bei offenem einfachen", "‚so", "‘"],
+    ["Apostroph nach geschlossenem einfachen", "‚so‘ und geht", "’"],
+    ["öffnend nach Leerzeichen", "er sagte ", "‚"],
+    ["öffnend am Zeilenanfang", "", "‚"],
+    ["öffnend nach doppeltem", "„", "‚"],
+    ["offenes einfaches aus einem früheren Absatz zählt nicht", "‚so\n\ngeht", "’"],
+  ])("einfach: %s", (_name, davor, erwartet) => {
+    const view = setup(DEUTSCH, davor);
+    tippe(view, "'");
+    expect(view.state.doc.toString()).toBe(davor + erwartet);
+  });
+});
+
+describe("Gedankenstrich", () => {
+  test.each([
+    ["halbgeviert", "–"],
+    ["geviert", "—"],
+  ] as const)("%s aus ' - ' und '--'", (stil, strich) => {
+    const view = setup({ gedankenstrich: stil });
+    tippe(view, "sie - geht");
+    expect(view.state.doc.toString()).toBe(`sie ${strich} geht`);
+    tippe(view, "\n\nsie--geht");
+    expect(view.state.doc.toString()).toBe(`sie ${strich} geht\n\nsie${strich}geht`);
+  });
+
+  test.each([
+    ["Listenzeichen", "- Punkt"],
+    ["eingerücktes Listenzeichen", "  - Punkt"],
+    ["Listenzeichen im Zitat", "> - Punkt"],
+    ["Trenner", "---"],
+    ["Trenner mit Leerzeichen", "- - -"],
+    ["Trenner im Zitat", "> ---"],
+    ["Bindestrich im Wort", "Reichs-Dienst"],
+    ["Bindestrich am Wortende", "Haus- und Hof"],
+  ])("lässt %s", (_name, text) => {
+    const view = setup(DEUTSCH);
+    tippe(view, text);
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
+  test("Strich im Zitat nach Text", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, "> sie - geht");
+    expect(view.state.doc.toString()).toBe("> sie – geht");
+  });
+});
+
+describe("Rücktaste", () => {
+  test.each([
+    ['Wort"', 'Wort"'],
+    ["geht'", "geht'"],
+    ["a - ", "a - "],
+    ["a--", "a--"],
+  ])("direkt nach der Umwandlung stellt %s wieder her", (getippt, erwartet) => {
+    const view = setup(DEUTSCH);
+    tippe(view, getippt);
+    expect(view.state.doc.toString()).not.toBe(erwartet);
+    expect(ruecktaste(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(erwartet);
+    expect(view.state.selection.main.head).toBe(erwartet.length);
+  });
+
+  test("löscht normal, wenn danach etwas anderes geschah", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, 'Wort"a');
+    expect(ruecktaste(view)).toBe(false);
+    tippe(view, 'Wort"');
+    view.dispatch({ selection: { anchor: 0 } });
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    expect(ruecktaste(view)).toBe(false);
+  });
+});
+
+describe("Ausnahmen", () => {
+  // Der Knoten ist schon geschlossen: Text davor, Ende danach, Cursor dazwischen.
+  test.each([
+    ["Inline-Code", "`a ", '"', "`"],
+    ["Codeblock", "```\na ", '"', "\n```"],
+    ["Codeblock mit Strich", "```\na -", " ", "\n```"],
+    ["eingerückter Code", "    a ", '"', ""],
+    ["Link-Text", "[a ", '"', "](x)"],
+    ["Link-Adresse", "[a](x", "'", ")"],
+    ["spitze Adresse", "<https://x.de/a", "'", ">"],
+    ["HTML-Tag", "<span title=", '"', "a>"],
+    ["HTML-Block", "<div>\na ", '"', "\n</div>"],
+    ["Kommentar", "<!-- a ", '"', " -->"],
+  ])("%s bleibt unverändert", (_name, davor, zeichen, ende) => {
+    const view = setup(DEUTSCH, davor + ende);
+    view.dispatch({ selection: { anchor: davor.length } });
+    ensureSyntaxTree(view.state, view.state.doc.length, 1000);
+    tippe(view, zeichen);
+    expect(view.state.doc.toString()).toBe(davor + zeichen + ende);
+  });
+
+  test("Front Matter bleibt, Text danach wird umgewandelt", () => {
+    const view = setup(DEUTSCH, "---\ntitel: \n---\n\n");
+    view.dispatch({ selection: { anchor: 11 } });
+    tippe(view, `"a" - b`);
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    tippe(view, `"b"`);
+    expect(view.state.doc.toString()).toBe(`---\ntitel: "a" - b\n---\n\n„b“`);
+  });
+
+  test("ohne Schlusszeile gibt es kein Front Matter", () => {
+    const view = setup(DEUTSCH);
+    expect(frontMatterEnde(view.state.doc)).toBe(-1);
+    view.dispatch({ changes: { from: 0, insert: "---\na: 1\n---\nText" } });
+    expect(frontMatterEnde(view.state.doc)).toBe(12);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "---\na: 1" } });
+    expect(frontMatterEnde(view.state.doc)).toBe(-1);
+  });
+
+  test("Eingefügtes und vorhandener Text bleiben", () => {
+    const view = setup(DEUTSCH, `"Bestand" - alt`);
+    const { from } = view.state.selection.main;
+    const insert = () => view.state.update({ changes: { from, insert: `"neu" - x` } });
+    // Einfügen geht nicht über den Input-Handler mit einem Zeichen.
+    const handled = view.state.facet(EditorView.inputHandler).some((h) => h(view, from, from, `"neu" - x`, insert));
+    expect(handled).toBe(false);
+    view.dispatch({ changes: { from, insert: `"neu" - x` }, userEvent: "input.paste" });
+    expect(view.state.doc.toString()).toBe(`"Bestand" - alt"neu" - x`);
+  });
+
+  test("mit Auswahl wird nicht umgewandelt", () => {
+    const view = setup(DEUTSCH, "Wort");
+    view.dispatch({ selection: { anchor: 0, head: 4 } });
+    const handled = view.state.facet(EditorView.inputHandler).some((h) =>
+      h(view, 0, 4, '"', () => view.state.update({ changes: { from: 0, to: 4, insert: '"' } })),
+    );
+    expect(handled).toBe(false);
+  });
+});

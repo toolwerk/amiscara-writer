@@ -1,5 +1,18 @@
 /** Version der Brücke zwischen Editor-Fläche und Hülle. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
+
+/** Zulässige Werte der Typografie-Regeln einer Reihe. */
+export const ANFUEHRUNGSZEICHEN = ["aus", "deutsch", "franzoesisch", "schweizerisch"] as const;
+export const GEDANKENSTRICH = ["aus", "halbgeviert", "geviert"] as const;
+
+/** Wie getippte Anführungszeichen, Apostrophe und Striche umgewandelt werden. */
+export type Typografie = {
+  anfuehrungszeichen: (typeof ANFUEHRUNGSZEICHEN)[number];
+  gedankenstrich: (typeof GEDANKENSTRICH)[number];
+};
+
+/** Standard, solange die Reihe nichts festlegt: Es wird nichts umgewandelt. */
+export const TYPOGRAFIE_AUS: Typografie = Object.freeze({ anfuehrungszeichen: "aus", gedankenstrich: "aus" });
 
 /** Nachrichten der Hülle an die Editor-Fläche. */
 export type HostMessage =
@@ -8,7 +21,9 @@ export type HostMessage =
   /** Ersetzt den Text, nur wenn `version` noch die aktuelle ist. */
   | { type: "replace"; text: string; version: number }
   | { type: "getText" }
-  | { type: "focus" };
+  | { type: "focus" }
+  /** Einstellungen der Reihe. Vorhandene Felder ersetzen den bisherigen Stand, fehlende bleiben. */
+  | { type: "settings"; typografie?: Partial<Typografie> };
 
 /** Nachrichten der Editor-Fläche an die Hülle. */
 export type EditorMessage =
@@ -33,7 +48,7 @@ export function parseHostMessage(raw: unknown): ParseResult {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { error: "Nachricht ist kein Objekt" };
   }
-  const { type, text, cursor, version } = value as Record<string, unknown>;
+  const { type, text, cursor, version, typografie } = value as Record<string, unknown>;
   if (typeof type !== "string") {
     return { error: "Nachricht braucht das Feld type als String" };
   }
@@ -58,9 +73,40 @@ export function parseHostMessage(raw: unknown): ParseResult {
     case "getText":
     case "focus":
       return { message: { type } };
+    case "settings": {
+      if (typografie === undefined) return { message: { type } };
+      const parsed = parseTypografie(typografie);
+      if ("error" in parsed) return parsed;
+      return { message: { type, typografie: parsed.typografie } };
+    }
     default:
       return { error: `Unbekannter Typ: ${type}` };
   }
+}
+
+function parseTypografie(value: unknown): { typografie: Partial<Typografie> } | { error: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { error: "settings braucht typografie als Objekt" };
+  }
+  const { anfuehrungszeichen, gedankenstrich } = value as Record<string, unknown>;
+  const typografie: Partial<Typografie> = {};
+  if (anfuehrungszeichen !== undefined) {
+    if (!isOneOf(anfuehrungszeichen, ANFUEHRUNGSZEICHEN)) {
+      return { error: `typografie.anfuehrungszeichen muss einer dieser Werte sein: ${ANFUEHRUNGSZEICHEN.join(", ")}` };
+    }
+    typografie.anfuehrungszeichen = anfuehrungszeichen;
+  }
+  if (gedankenstrich !== undefined) {
+    if (!isOneOf(gedankenstrich, GEDANKENSTRICH)) {
+      return { error: `typografie.gedankenstrich muss einer dieser Werte sein: ${GEDANKENSTRICH.join(", ")}` };
+    }
+    typografie.gedankenstrich = gedankenstrich;
+  }
+  return { typografie };
+}
+
+function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value);
 }
 
 function isInteger(value: unknown): value is number {

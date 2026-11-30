@@ -70,6 +70,28 @@ body {
   padding: 0 max(1.5rem, calc((100% - 40em) / 2));
 }
 
+/*
+ * Absatzsatz: Ab dem zweiten Absatz ist die erste Zeile eingezogen, die
+ * Leerzeile davor schmal. Flattersatz ohne Silbentrennung, damit beim Tippen
+ * nichts springt.
+ */
+#editor .cm-line.cm-absatz-einzug {
+  text-indent: 1.5em;
+}
+
+#editor .cm-line.cm-absatz-luecke {
+  line-height: 0.8;
+}
+
+/*
+ * Blockzitat: links und rechts 2em mehr als die Spalte, etwas kleiner. Die
+ * Spalte ist in rem gerechnet (40em bei 1.125rem), weil em hier kleiner ist.
+ */
+#editor .cm-line.cm-zitat {
+  font-size: 0.95em;
+  padding: 0 calc(max(1.5rem, calc((100% - 45rem) / 2)) + 2.25rem);
+}
+
 /* Cursor und Auswahl zeichnet der Editor selbst, auch ihre Farben folgen dem System. */
 #editor .cm-cursor,
 #editor .cm-dropCursor {

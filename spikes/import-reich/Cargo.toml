@@ -1,0 +1,20 @@
+[package]
+name = "import-reich"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Own workspace: the spike stays outside of any future root workspace.
+[workspace]
+
+[dependencies]
+csv = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+dbg_macro = "deny"
+todo = "deny"

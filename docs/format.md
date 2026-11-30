@@ -31,7 +31,7 @@ Bände liegen nur unter `baende/`, jeder mit einer `band.yml`. Die Reihenfolge d
 
 ## Meldungen
 
-Writer meldet Probleme mit Zeile und Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang. Bei unlesbarem YAML nennt die Meldung das Feld, wenn der Fehler in der Zeile eines Feldes liegt. Werte aus der Datei zeigt eine Meldung höchstens 40 Zeichen lang.
+Writer meldet Probleme mit Zeile und Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang. Bei unlesbarem YAML nennt die Meldung das Feld, wenn der Fehler in der Zeile eines Feldes liegt. Werte und Feldnamen aus der Datei zeigt eine Meldung höchstens 40 Zeichen lang und ohne Zeilenumbrüche. Zum Aufbau einer Datei meldet Writer höchstens 100 Fehler.
 
 - **Fehler**: Die Datei oder ein Feld ist falsch. Ein falsches Feld bleibt leer. Fehlt ein Pflichtfeld oder ist das YAML nicht lesbar, lädt Writer die Datei nicht. Ausnahme sind Kapitel: Sie bleiben immer offen, auch mit unlesbarem Front Matter.
 - **Hinweis**: Etwas fehlt oder ist unbekannt. Writer lädt die Datei trotzdem und rechnet so, als stünde das Feld nicht da.
@@ -44,6 +44,7 @@ Fehler sind:
 - ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder Text, wo eine ganze Zahl stehen soll,
 - ein Feld, das doppelt steht (es gilt das erste),
 - ein Verweis mit `&` und `*` (wird nicht unterstützt),
+- ein `kalender` außerhalb des Reihenordners (absoluter Pfad, `..`, Laufwerk oder `\`),
 - bei Almanach-Einträgen ein `typ`, der nicht zum Ordner passt (es gilt der Ordner).
 
 Hinweise sind:

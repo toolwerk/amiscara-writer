@@ -10,8 +10,8 @@ pub struct Series {
     pub title: String,
     /// `sprache`, `de` if missing.
     pub language: String,
-    /// `kalender`: path of the calendar relative to the series folder; without it the
-    /// Gregorian calendar applies.
+    /// `kalender`: path of the calendar relative to the series folder and inside it
+    /// (an absolute path or `..` is an error); without it the Gregorian calendar applies.
     pub calendar: Option<String>,
     /// `typografie`.
     pub typography: Typography,
@@ -73,7 +73,9 @@ pub fn read_series(text: &str) -> Read<Series> {
         f.missing("titel", &mut d);
     }
     let language = f.text("sprache", &mut d).unwrap_or_else(|| "de".to_owned());
-    let calendar = f.text("kalender", &mut d);
+    let calendar = f
+        .text("kalender", &mut d)
+        .filter(|path| inside_series(&f, path, &mut d));
     let typography = f
         .table("typografie", &mut d)
         .map(|t| typography(&t, &mut d))
@@ -88,6 +90,25 @@ pub fn read_series(text: &str) -> Read<Series> {
         }),
         diagnostics: d,
     }
+}
+
+/// Whether `path` stays in the series folder; if not, an error.
+fn inside_series(f: &Fields<'_>, path: &str, d: &mut Vec<Diagnostic>) -> bool {
+    let p = path.trim();
+    let inside = !p.starts_with('/')
+        && !p.contains('\\')
+        && !p.contains(':')
+        && !p.split('/').any(|part| part == "..");
+    if !inside {
+        let node = f.map.get("kalender");
+        d.push(Diagnostic::error(
+            node.map_or(f.line, |n| n.line),
+            node.map(|n| n.column),
+            Some("kalender"),
+            "Der Kalender muss im Reihenordner liegen: Pfad relativ zu ihm, ohne `..`. Das Feld bleibt leer.",
+        ));
+    }
+    inside
 }
 
 fn typography(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Typography {
@@ -262,6 +283,32 @@ mod tests {
             read.diagnostics[0].field.as_deref(),
             Some("typografie.farbe")
         );
+    }
+
+    #[test]
+    fn calendar_must_stay_in_the_series() {
+        for path in [
+            "/etc/kalender.md",
+            "../andere/kalender.md",
+            "zeit/../../k.md",
+            "C:/k.md",
+            "zeit\\k.md",
+        ] {
+            let read = read_series(&format!("titel: Reihe\nkalender: '{path}'\n"));
+            assert_eq!(
+                read.value.as_ref().expect("series").calendar,
+                None,
+                "{path}"
+            );
+            assert_eq!(read.diagnostics.len(), 1, "{path}");
+            let d = &read.diagnostics[0];
+            assert_eq!(
+                (d.severity, d.line, d.field.as_deref()),
+                (Severity::Error, 2, Some("kalender"))
+            );
+        }
+        let read = read_series("titel: Reihe\nkalender: almanach/zeit/kalender.md\n");
+        assert!(read.diagnostics.is_empty());
     }
 
     #[test]

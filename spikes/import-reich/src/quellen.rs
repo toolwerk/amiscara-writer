@@ -542,6 +542,8 @@ pub struct Referenz {
     pub text: String,
     /// `true` bei einer eigenen Unterüberschrift mit Beschreibung.
     pub ueberschrift: bool,
+    /// Beschreibung unter einer Unterüberschrift.
+    pub rumpf: Vec<Zeile>,
 }
 
 #[derive(Debug)]
@@ -561,7 +563,8 @@ pub struct Lexikon {
     pub unbekannte_kategorien: Vec<String>,
     /// Anzahl der Zeilen mit `### ` oder `#### ` in der Quelle (Prüfsumme).
     pub ueberschriften: usize,
-    /// Überschriften, die nur gliedern (Sammler und Gruppen).
+    /// Überschriften ohne eigene Einheit: Sammler, Gruppen und
+    /// Unterüberschriften innerhalb eines Eintrags.
     pub gliederung: usize,
     pub offen: Vec<usize>,
 }
@@ -635,6 +638,7 @@ pub fn lies_lexikon(text: &str) -> Lexikon {
                         zeile: z.nr,
                         text: titel.to_string(),
                         ueberschrift: true,
+                        rumpf: Vec::new(),
                     });
                     ziel = Ziel::Referenz;
                     continue;
@@ -650,7 +654,11 @@ pub fn lies_lexikon(text: &str) -> Lexikon {
                     continue;
                 }
                 // Tiefere Überschriften gehören zum laufenden Eintrag.
-                Some(_) => {}
+                Some(_) => {
+                    if ebene <= 4 {
+                        lex.gliederung += 1;
+                    }
+                }
             }
         }
         // Fette Absätze in einem Sammler sind eigene Einträge.
@@ -685,6 +693,7 @@ pub fn lies_lexikon(text: &str) -> Lexikon {
                 zeile: z.nr,
                 text: punkt.to_string(),
                 ueberschrift: false,
+                rumpf: Vec::new(),
             });
             continue;
         }
@@ -693,7 +702,14 @@ pub fn lies_lexikon(text: &str) -> Lexikon {
                 lex.eintraege[i].rumpf.push(z.clone());
                 abdeckung.vergib(z.nr);
             }
-            Ziel::Referenz => abdeckung.vergib(z.nr),
+            Ziel::Referenz => {
+                abdeckung.vergib(z.nr);
+                if let Some(r) = lex.referenzen.last_mut()
+                    && ist_inhalt(&z.text)
+                {
+                    r.rumpf.push(z.clone());
+                }
+            }
             Ziel::Nirgends if !ist_inhalt(&z.text) => {}
             Ziel::Nirgends => {
                 abdeckung.vergib(z.nr);
@@ -875,6 +891,15 @@ mod tests {
         assert_eq!(lex.nicht_uebernommen.len(), 1);
         assert_eq!(lex.textbloecke.len(), 1);
         assert_eq!((lex.ueberschriften, lex.gliederung), (4, 2));
+        assert!(lex.offen.is_empty());
+        assert_eq!(lex.referenzen[1].rumpf[0].text, "Beschreibung.");
+    }
+
+    #[test]
+    fn unterueberschrift_gehoert_zum_eintrag() {
+        let lex = lies_lexikon("## 1. Magie\n\n### Eins\n\n#### Unterpunkt\nText.\n");
+        assert_eq!(lex.eintraege.len(), 1);
+        assert_eq!((lex.ueberschriften, lex.gliederung), (2, 1));
         assert!(lex.offen.is_empty());
     }
 }

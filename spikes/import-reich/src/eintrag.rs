@@ -495,6 +495,10 @@ pub fn figur_aus(roh: &FigurRoh, datei: &str) -> Figur {
         eintrag.setze("geburt_ungefaehr", "ja");
     }
     eintrag.setze("tod", kopf.tod.as_deref().unwrap_or(""));
+    // Steht ein Alter in Überschrift und Feld, bleiben beide erhalten.
+    if alter_feld.is_some() {
+        eintrag.setze("alter_ueberschrift", kopf.alter.as_deref().unwrap_or(""));
+    }
     let alter = alter_feld
         .or_else(|| kopf.alter.clone())
         .unwrap_or_default();

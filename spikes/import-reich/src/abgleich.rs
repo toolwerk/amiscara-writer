@@ -266,7 +266,19 @@ fn zeile_einarbeiten(
         gefuellt(prot, "art");
     }
 
-    let alter = zeile.wert("Alter");
+    // Die erste Zeile ist die Altersangabe, weiterer Text ist angehängt.
+    let zelle = zeile.wert("Alter");
+    let (alter, anhang) = zelle.split_once('\n').unwrap_or((zelle, ""));
+    let (alter, anhang) = (alter.trim(), anhang.trim());
+    if !anhang.is_empty() {
+        prot.merke(
+            "CSV: Alter-Zelle mit angeh\u{e4}ngtem Flie\u{df}text",
+            format!("{name} ({quelle})"),
+        );
+        if !enthalten(&figur.quelltext, anhang) {
+            ergaenze(figur, "Alter", anhang, prot);
+        }
+    }
     let alt = figur.eintrag.feld("alter_angabe").map(str::to_string);
     match alt {
         None if !alter.is_empty() => {
@@ -274,17 +286,7 @@ fn zeile_einarbeiten(
             gefuellt(prot, "alter_angabe");
         }
         Some(alt) if !alter.is_empty() && vereinheitlicht(&alt) != vereinheitlicht(alter) => {
-            let (erste, rest) = alter.split_once('\n').unwrap_or((alter, ""));
-            let rest = rest.trim();
-            if !rest.is_empty() && vereinheitlicht(erste) == vereinheitlicht(&alt) {
-                prot.merke(
-                    "CSV: Alter-Zelle mit angeh\u{e4}ngtem Flie\u{df}text",
-                    format!("{name} ({quelle})"),
-                );
-                if !enthalten(&figur.quelltext, rest) {
-                    ergaenze(figur, "Alter", rest, prot);
-                }
-            } else if !alter_passt(&alt, alter) {
+            if !alter_passt(&alt, alter) {
                 prot.widerspruch(&name, "Alter", (figurendatei, &alt), (quelle, alter));
             } else {
                 prot.merke("CSV: Alter anders formuliert", format!("{name} ({quelle})"));
@@ -393,6 +395,16 @@ pub fn figuren_pruefen(figuren: &[Figur], figurendatei: &str, prot: &mut Protoko
                 None => name.clone(),
             },
         );
+        if let (Some(kopf), Some(angabe)) = (e.feld("alter_ueberschrift"), angabe)
+            && !alter_passt(angabe, kopf)
+        {
+            prot.widerspruch(
+                &name,
+                "Alter",
+                ("\u{dc}berschrift", kopf),
+                ("Feld Alter", angabe),
+            );
+        }
         if let (Some(g), Some(angabe)) = (geburt, angabe) {
             if let Some(feld) = geburt_aus(angabe)
                 && geburt_widerspricht(g, &feld.iso)
@@ -567,10 +579,36 @@ pub fn referenzen_pruefen(
 ) {
     for r in referenzen {
         let quelle = format!("{datei}#L{}", r.zeile);
+        let mut text = format!("{quelle}: {}", r.text);
+        for z in &r.rumpf {
+            text.push(' ');
+            text.push_str(&z.text);
+        }
         prot.merke(
             "Nicht \u{fc}bernommen (Schnellreferenz, nur Abgleich)",
-            format!("{quelle}: {}", r.text),
+            text,
         );
+        for z in &r.rumpf {
+            for (i, angabe) in nennungen(figuren, &z.text) {
+                let figur = &figuren[i];
+                let bekannt = alterswerte(figur);
+                if !bekannt.is_empty()
+                    && alter_aus(&angabe)
+                        .iter()
+                        .any(|a| !bekannt.contains(&a.wert))
+                {
+                    prot.abweichung(
+                        &figur.eintrag.name,
+                        "Alter",
+                        (
+                            figurendatei,
+                            figur.eintrag.feld("alter_angabe").unwrap_or(""),
+                        ),
+                        (&format!("{datei}#L{}", z.nr), &angabe),
+                    );
+                }
+            }
+        }
         let (anker, titel, rest) = match erster_link(&r.text) {
             Some((ziel, titel, rest)) if !r.ueberschrift => {
                 (ziel.split_once('#').map(|(_, a)| a), titel, rest)
@@ -637,7 +675,28 @@ fn angabe_hinter(rest: &str) -> Option<&str> {
     }
     let nach = rest.strip_prefix(", ")?;
     let ziffern = nach.chars().take_while(char::is_ascii_digit).count();
-    (ziffern > 0 && nach[ziffern..].starts_with(" Jahre alt")).then(|| &nach[..ziffern])
+    let danach = &nach[ziffern..];
+    ((1..4).contains(&ziffern) && (danach.starts_with(" Jahre alt") || danach.starts_with(',')))
+        .then(|| &nach[..ziffern])
+}
+
+/// Figuren, hinter deren Namen in der Zeile eine Angabe steht.
+fn nennungen(figuren: &[Figur], zeile: &str) -> Vec<(usize, String)> {
+    let mut aus = Vec::new();
+    for (i, figur) in figuren.iter().enumerate() {
+        for name in suchnamen(&figur.eintrag.name) {
+            for (ab, _) in zeile.match_indices(name) {
+                let davor = zeile[..ab].chars().next_back();
+                if davor.is_some_and(char::is_alphanumeric) {
+                    continue;
+                }
+                if let Some(a) = angabe_hinter(&zeile[ab + name.len()..]) {
+                    aus.push((i, a.to_string()));
+                }
+            }
+        }
+    }
+    aus
 }
 
 /// Durchsucht eine Vergleichsdatei nach Alter und Geburt der Figuren: Felder
@@ -674,19 +733,7 @@ pub fn vergleich_pruefen(
                 None => {}
             }
         }
-        for (i, figur) in figuren.iter().enumerate() {
-            for name in suchnamen(&figur.eintrag.name) {
-                for (ab, _) in z.text.match_indices(name) {
-                    let davor = z.text[..ab].chars().next_back();
-                    if davor.is_some_and(char::is_alphanumeric) {
-                        continue;
-                    }
-                    if let Some(a) = angabe_hinter(&z.text[ab + name.len()..]) {
-                        angaben.push((i, a.to_string()));
-                    }
-                }
-            }
-        }
+        angaben.extend(nennungen(figuren, &z.text));
         for (i, angabe) in angaben {
             let geburt = geburt_aus(&angabe);
             let alter: Vec<u32> = alter_aus(&angabe).iter().map(|a| a.wert).collect();
@@ -1108,6 +1155,41 @@ mod tests {
         );
         assert_eq!(p.pruefen.len(), 1);
         assert_eq!(p.widersprueche.len(), 1);
+    }
+
+    #[test]
+    fn angehaengter_text_bleibt_auch_bei_anders_formuliertem_alter() {
+        let mut f = figuren("### Mia Probe\n\n**Alter**: 40\n");
+        let csv = lies_csv("Namen,Alter\nMia Probe,\"40 Jahre\n\nNur hier.\"\n").expect("CSV");
+        let mut p = Protokoll::default();
+        csv_einarbeiten(&mut f, &csv, "C", "F", &mut p);
+        assert!(p.widersprueche.is_empty());
+        assert!(f[0].eintrag.freitext.ends_with("(aus der CSV): Nur hier."));
+        assert_eq!(p.anzahl("CSV: Alter anders formuliert"), 1);
+    }
+
+    #[test]
+    fn alter_aus_ueberschrift_und_feld_wird_verglichen() {
+        let f = figuren("### Mia Probe (17)\n\n**Alter**: 30\n");
+        assert_eq!(f[0].eintrag.feld("alter_angabe"), Some("30"));
+        assert_eq!(f[0].eintrag.feld("alter_ueberschrift"), Some("17"));
+        let mut p = Protokoll::default();
+        figuren_pruefen(&f, "F", &mut p);
+        assert_eq!(p.widersprueche.len(), 1);
+    }
+
+    #[test]
+    fn beschreibung_der_schnellreferenz_wird_gelistet_und_verglichen() {
+        let f = figuren("### Mia Probe\n\n**Alter**: 30\n");
+        let lex = lies_lexikon(
+            "## 9. Figuren - Kurz\n#### Verein Probe\nKasse: Mia Probe, 21, allein.\n",
+        );
+        let mut p = Protokoll::default();
+        referenzen_pruefen(&f, &lex.referenzen, "L", "F", &mut p);
+        assert_eq!(p.pruefen.len(), 1);
+        assert_eq!(p.pruefen[0].rechts, ("L#L3".into(), "21".into()));
+        let liste = &p.listen["Nicht \u{fc}bernommen (Schnellreferenz, nur Abgleich)"];
+        assert!(liste[0].contains("Kasse"));
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub use chapter::{Chapter, ChapterStage, read_chapter};
 pub use diagnostic::{Diagnostic, Read, Severity};
 pub use entry::{Entry, EntryDetails, EntryKind, EntryStage, read_entry};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
+pub use yaml::MAX_YAML_BYTES;
 
 /// Whether `diagnostic` says that the YAML of the file cannot be read at all.
 #[must_use]

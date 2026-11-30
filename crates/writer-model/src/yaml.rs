@@ -12,6 +12,9 @@ use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
 
 use crate::diagnostic::{Diagnostic, push};
 
+/// Longer YAML (`reihe.yml`, `band.yml`, front matter) is refused, in bytes.
+pub const MAX_YAML_BYTES: usize = 64 * 1024;
+
 /// Deeper nesting is refused, so that a hostile file cannot exhaust the stack.
 const MAX_DEPTH: usize = 64;
 
@@ -72,6 +75,17 @@ pub(crate) fn document(
     line_offset: usize,
 ) -> Result<(Map, usize, Vec<Diagnostic>), Vec<Diagnostic>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.len() > MAX_YAML_BYTES {
+        return Err(vec![Diagnostic::error(
+            line_offset + 1,
+            None,
+            None,
+            format!(
+                "{UNREADABLE}: Die Angaben sind größer als {} KB.",
+                MAX_YAML_BYTES / 1024
+            ),
+        )]);
+    }
     if let Some(i) = text.lines().position(|l| l.starts_with('%')) {
         return Err(vec![Diagnostic::error(
             line_offset + i + 1,
@@ -680,7 +694,7 @@ fn line_breaks(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fields, Map, UNREADABLE, Value, document, front_matter, load};
+    use super::{Fields, MAX_YAML_BYTES, Map, UNREADABLE, Value, document, front_matter, load};
     use crate::diagnostic::Severity;
 
     fn map(text: &str) -> Map {
@@ -918,9 +932,9 @@ mod tests {
 
     #[test]
     fn many_keys_and_long_values() {
-        let text: String = (0..20_000).map(|i| format!("k{i}: 1\n")).collect();
+        let text: String = (0..5_000).map(|i| format!("k{i}: 1\n")).collect();
         let (m, _, d) = document(&text, 0).expect("readable");
-        assert_eq!(m.entries.len(), 20_000);
+        assert_eq!(m.entries.len(), 5_000);
         assert!(d.is_empty());
         assert_eq!(super::shown(" kurz "), "kurz");
         assert_eq!(
@@ -975,6 +989,39 @@ mod tests {
         assert_eq!(d[100].severity, Severity::Hint);
         assert_eq!(super::shown("a\nb\u{1b}c"), "a b c");
         assert_eq!(super::shown("a\u{2028}b\u{202e}c\u{200b}d"), "a b c d");
+    }
+
+    #[test]
+    fn yaml_above_the_limit_is_refused() {
+        let filled = |length: usize| format!("a: 1\n#{}", "x".repeat(length - 6));
+        assert!(document(&filled(MAX_YAML_BYTES), 0).is_ok());
+        // A byte order mark does not count.
+        assert!(document(&format!("\u{feff}{}", filled(MAX_YAML_BYTES)), 0).is_ok());
+        let d = document(&filled(MAX_YAML_BYTES + 1), 2).expect_err("too long");
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            (d[0].line, d[0].column, d[0].field.as_deref()),
+            (3, None, None)
+        );
+        assert_eq!(d[0].severity, Severity::Error);
+        assert!(d[0].message.starts_with(UNREADABLE), "{}", d[0].message);
+        assert!(d[0].message.contains("64 KB"), "{}", d[0].message);
+
+        let long = filled(MAX_YAML_BYTES + 1);
+        assert!(crate::read_series(&long).value.is_none());
+        assert!(crate::read_book(&long).value.is_none());
+        let markdown = format!("---\n{long}\n---\nText.\n");
+        let chapter = crate::read_chapter(&markdown);
+        assert_eq!(chapter.value, Some(crate::Chapter::default()));
+        assert_eq!(
+            (chapter.diagnostics.len(), chapter.diagnostics[0].line),
+            (1, 2)
+        );
+        assert!(
+            crate::read_entry(crate::EntryKind::Place, "x", &markdown)
+                .value
+                .is_none()
+        );
     }
 
     #[test]

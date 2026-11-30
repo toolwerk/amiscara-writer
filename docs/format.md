@@ -72,6 +72,31 @@ Writer meldet Probleme mit Zeile und, wo es um ein Feld geht, mit dem Feld, zum 
 
 Ein Byte Order Mark am Anfang einer Datei überliest Writer.
 
+- **Fehler**: Die Datei oder ein Feld ist falsch. Ein falsches Feld bleibt leer. Fehlt ein Pflichtfeld oder ist das YAML nicht lesbar, lädt Writer die Datei nicht. Ausnahme sind Kapitel: Sie bleiben immer offen, auch mit unlesbarem Front Matter.
+- **Hinweis**: Etwas fehlt, ist unbekannt oder wird nicht geladen. Fehlt ein Feld oder ist es unbekannt, lädt Writer die Datei trotzdem und rechnet so, als stünde das Feld nicht da.
+
+Fehler sind:
+
+- YAML-Angaben über 64 KB ("YAML ist nicht lesbar: Die Angaben sind größer als 64 KB."),
+- unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`randnotiz: Kielwasser: tief` statt `randnotiz: "Kielwasser: tief"`), ein Tabulator in der Einrückung, ein nicht geschlossenes Anführungszeichen oder eine Zeile, die mit `%` beginnt (YAML-Angaben wie `%TAG` werden nicht unterstützt),
+- eine oberste Ebene, die nicht aus Feldern der Form `name: wert` besteht,
+- ein fehlendes oder leeres Pflichtfeld,
+- ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder `90.000` oder `-3`, wo eine ganze Zahl ab 0 ohne Punkt, Komma und Vorzeichen stehen soll (`90000`); ein Pflichtfeld oder empfohlenes Feld mit Wert der falschen Art meldet nur diesen Fehler, nicht zusätzlich "fehlt",
+- ein Feld, das doppelt steht (es gilt das erste),
+- ein Verweis mit `*` auf einen Anker (wird nicht unterstützt, der Wert bleibt leer); ein Anker mit `&` allein ist erlaubt und wird übergangen,
+- ein `kalender`, der aus dem Reihenordner führen könnte: `/` oder `~` am Anfang, `..`, `\`, `:` oder unsichtbare Zeichen (der Wert bleibt leer),
+- bei Almanach-Einträgen ein `typ`, der nicht zum Ordner passt (es gilt der Ordner).
+
+Hinweise sind:
+
+- ein unbekanntes Feld in `reihe.yml` und `band.yml` (in Kapiteln und Einträgen bleiben eigene Felder ohne Meldung erhalten),
+- ein unbekannter Wert in Feldern mit fester Auswahl,
+- eine Lücke: ein empfohlenes Feld fehlt.
+
+Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
+
+### Meldungen beim Laden des Reihenordners
+
 Beim Laden des Reihenordners steht vor jeder Meldung der Pfad ab dem Reihenordner, mit `/`. Meldungen zu einer ganzen Datei oder zu einem Ordner nennen keine Zeile:
 
 ```
@@ -89,22 +114,7 @@ Gar nicht lädt Writer einen Ordner in drei Fällen:
 | "Kein Reihenordner: Die Datei `reihe.yml` fehlt." | Direkt im Ordner liegt keine Datei `reihe.yml`. |
 | "Der Reihenordner ist nicht lesbar: ..." | Der Ordner lässt sich nicht öffnen, die Meldung nennt den Grund. |
 
-- **Fehler**: Die Datei oder ein Feld ist falsch. Ein falsches Feld bleibt leer. Fehlt ein Pflichtfeld oder ist das YAML nicht lesbar, lädt Writer die Datei nicht. Ausnahme sind Kapitel: Sie bleiben immer offen, auch mit unlesbarem Front Matter.
-- **Hinweis**: Etwas fehlt, ist unbekannt oder wird nicht geladen. Fehlt ein Feld oder ist es unbekannt, lädt Writer die Datei trotzdem und rechnet so, als stünde das Feld nicht da.
-
-Fehler sind:
-
-- YAML-Angaben über 64 KB ("YAML ist nicht lesbar: Die Angaben sind größer als 64 KB."),
-- unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`randnotiz: Kielwasser: tief` statt `randnotiz: "Kielwasser: tief"`), ein Tabulator in der Einrückung, ein nicht geschlossenes Anführungszeichen oder eine Zeile, die mit `%` beginnt (YAML-Angaben wie `%TAG` werden nicht unterstützt),
-- eine oberste Ebene, die nicht aus Feldern der Form `name: wert` besteht,
-- ein fehlendes oder leeres Pflichtfeld,
-- ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder `90.000` oder `-3`, wo eine ganze Zahl ab 0 ohne Punkt, Komma und Vorzeichen stehen soll (`90000`); ein Pflichtfeld oder empfohlenes Feld mit Wert der falschen Art meldet nur diesen Fehler, nicht zusätzlich "fehlt",
-- ein Feld, das doppelt steht (es gilt das erste),
-- ein Verweis mit `*` auf einen Anker (wird nicht unterstützt, der Wert bleibt leer); ein Anker mit `&` allein ist erlaubt und wird übergangen,
-- ein `kalender`, der aus dem Reihenordner führen könnte: `/` oder `~` am Anfang, `..`, `\`, `:` oder unsichtbare Zeichen (der Wert bleibt leer),
-- bei Almanach-Einträgen ein `typ`, der nicht zum Ordner passt (es gilt der Ordner).
-
-Beim Laden des Reihenordners kommen diese Fehler dazu:
+Fehler beim Laden sind außerdem:
 
 | Meldung | Ursache |
 |---|---|
@@ -121,13 +131,7 @@ Beim Laden des Reihenordners kommen diese Fehler dazu:
 
 Ein Kapitel, dessen Datei Writer nicht liest, bleibt in der Gliederung, ohne Angaben aus dem Front Matter. Ein Band ohne lesbare `band.yml` bleibt mit seinem Ordnernamen und seinen Kapiteln in der Gliederung. Ein Eintrag, dessen Datei Writer nicht liest, fehlt. Ist `reihe.yml` nicht lesbar, lädt Writer Bände und Einträge trotzdem.
 
-Hinweise sind:
-
-- ein unbekanntes Feld in `reihe.yml` und `band.yml` (in Kapiteln und Einträgen bleiben eigene Felder ohne Meldung erhalten),
-- ein unbekannter Wert in Feldern mit fester Auswahl,
-- eine Lücke: ein empfohlenes Feld fehlt.
-
-Beim Laden des Reihenordners kommen diese Hinweise dazu:
+Hinweise beim Laden sind außerdem:
 
 | Meldung | Ursache |
 |---|---|
@@ -136,8 +140,6 @@ Beim Laden des Reihenordners kommen diese Hinweise dazu:
 | "Die Datei liegt in keinem Typ-Ordner und wird nicht geladen." | Eine Markdown-Datei liegt direkt in `almanach/`. |
 | "Unterordner, sein Inhalt wird nicht geladen." | In einem Typ-Ordner oder in `manuskript/` liegt ein Ordner. |
 | "Der Name ist kein gültiges UTF-8, wird nicht geladen." | Der Datei- oder Ordnername ist in einer anderen Zeichenkodierung gespeichert. |
-
-Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
 
 ## reihe.yml
 

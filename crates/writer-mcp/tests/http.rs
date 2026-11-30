@@ -123,6 +123,13 @@ async fn a_client_lists_the_tools_and_reads_a_document() {
     .await
     .expect("connect");
 
+    // The name the server gives itself.
+    let info = client.peer_info().expect("server info");
+    assert_eq!(
+        info.server_info.as_ref().map(|s| s.name.as_str()),
+        Some("amiscara-writer")
+    );
+
     let mut names: Vec<String> = client
         .list_all_tools()
         .await

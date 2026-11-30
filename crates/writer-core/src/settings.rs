@@ -2830,6 +2830,8 @@ pub(crate) mod tests {
     #[test]
     fn mcp_port_defaults_and_reads() {
         let dir = TempDir::new("mcp-port");
+        // Writer's own port, so another app on this computer keeps its own.
+        assert_eq!(DEFAULT_MCP_PORT, 47322);
         assert_eq!(load_mcp_port(&dir.0), Ok(DEFAULT_MCP_PORT));
         fs::write(dir.0.join(SETTINGS_FILE), "[appearance]\n").expect("write");
         assert_eq!(load_mcp_port(&dir.0), Ok(DEFAULT_MCP_PORT));

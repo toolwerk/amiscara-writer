@@ -158,3 +158,14 @@ impl SecretStore for MemoryStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SERVICE;
+
+    /// Compares the name only; no entry of the keychain is opened.
+    #[test]
+    fn the_keychain_service_is_writers_own() {
+        assert_eq!(SERVICE, "net.staude.amiscara.writer");
+    }
+}

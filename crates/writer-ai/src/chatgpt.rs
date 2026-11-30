@@ -550,7 +550,7 @@ mod tests {
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
 
-    use super::oauth::{AGENT_NAME, CALLBACK, DYNAMIC_CLIENT, SCOPE, SUCCESS, SignIn};
+    use super::oauth::{CALLBACK, DYNAMIC_CLIENT, SCOPE, SUCCESS, SignIn};
     use super::{
         ChatGpt, Endpoints, MemoryStore, NOT_SIGNED_IN, Record, SecretStore, account, disconnect,
         lock, now, sign_out,
@@ -725,9 +725,10 @@ mod tests {
         assert_eq!(result, Ok(Some("a@b.de".into())));
         assert_eq!(page.0, 200);
         assert!(page.1.contains(SUCCESS));
+        assert!(page.1.contains("<title>Amiscara Writer</title>"));
 
         assert_eq!(query["client_id"], DYNAMIC_CLIENT);
-        assert_eq!(query["agent_name_hint"], AGENT_NAME);
+        assert_eq!(query["agent_name_hint"], "Amiscara Writer");
         assert_eq!(query["response_type"], "code");
         assert_eq!(query["scope"], SCOPE);
         assert_eq!(query["resource"], "https://api.openai.com/v1");

@@ -255,6 +255,7 @@ mod tests {
         let claude = issue(&data, "  Claude Code ").expect("issue");
         assert_eq!(claude.client.name, "Claude Code");
         assert!(claude.token.starts_with(TOKEN_PREFIX));
+        assert!(claude.token.starts_with("amw_"));
         assert_eq!(claude.token.len(), TOKEN_PREFIX.len() + 64);
         assert_eq!(claude.client.id.len(), 16);
         let script = issue(&data, "Skript").expect("issue");

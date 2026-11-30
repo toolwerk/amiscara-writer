@@ -139,7 +139,8 @@ fn choice<T: Copy + Default>(
         node.map(|n| n.column),
         Some(&f.path(key)),
         format!(
-            "Unbekannter Wert `{value}`, erlaubt sind {}. Es gilt `aus`.",
+            "Unbekannter Wert `{}`, erlaubt sind {}. Es gilt `aus`.",
+            yaml::shown(&value),
             names.join(", ")
         ),
     ));

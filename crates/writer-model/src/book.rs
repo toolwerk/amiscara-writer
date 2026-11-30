@@ -101,7 +101,8 @@ fn book_status(f: &Fields<'_>, value: String, d: &mut Vec<Diagnostic>) -> BookSt
         node.map(|n| n.column),
         Some("status"),
         format!(
-            "Unbekannter Status `{value}`, bekannt sind {}.",
+            "Unbekannter Status `{}`, bekannt sind {}.",
+            yaml::shown(&value),
             names.join(", ")
         ),
     ));

@@ -88,7 +88,8 @@ fn stage(f: &Fields<'_>, value: &str, d: &mut Vec<Diagnostic>) -> Option<Chapter
         node.map(|n| n.column),
         Some("stand"),
         format!(
-            "Unbekannter Stand `{value}`, bekannt sind {}.",
+            "Unbekannter Stand `{}`, bekannt sind {}.",
+            yaml::shown(value),
             names.join(", ")
         ),
     ));

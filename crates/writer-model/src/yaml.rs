@@ -4,6 +4,7 @@
 //! `yaml-rust2` 0.13 keeps no positions in its tree, so this module builds its own from
 //! the events of the parser.
 
+use std::collections::HashSet;
 use std::str::Chars;
 
 use yaml_rust2::parser::{Event, Parser};
@@ -92,6 +93,7 @@ fn load(text: &str, line_offset: usize) -> Result<(Node, Vec<Diagnostic>), Diagn
         parser: Parser::new_from_str(text),
         offset: line_offset,
         diagnostics: Vec::new(),
+        last_key: None,
     };
     let empty = Node {
         value: Value::Empty,
@@ -125,6 +127,8 @@ struct Builder<'a> {
     parser: Parser<Chars<'a>>,
     offset: usize,
     diagnostics: Vec<Diagnostic>,
+    /// Line and path of the last key read, to name the field of a syntax error.
+    last_key: Option<(usize, String)>,
 }
 
 impl Builder<'_> {
@@ -133,9 +137,16 @@ impl Builder<'_> {
     }
 
     fn next(&mut self) -> Result<(Event, Marker), Diagnostic> {
-        self.parser
-            .next_token()
-            .map_err(|e| unreadable(&e, self.offset))
+        let result = self.parser.next_token();
+        result.map_err(|e| {
+            let mut d = unreadable(&e, self.offset);
+            if let Some((line, path)) = &self.last_key
+                && *line == d.line
+            {
+                d.field = Some(path.clone());
+            }
+            d
+        })
     }
 
     fn node(
@@ -196,6 +207,7 @@ impl Builder<'_> {
 
     fn map(&mut self, path: &str, depth: usize) -> Result<Map, Diagnostic> {
         let mut map = Map::default();
+        let mut names = HashSet::new();
         loop {
             let (event, mark) = self.next()?;
             if event == Event::MappingEnd {
@@ -220,10 +232,13 @@ impl Builder<'_> {
                 Some(name) => name.clone(),
                 None => path.to_owned(),
             };
+            if name.is_some() {
+                self.last_key = Some((line, child.clone()));
+            }
             let (event, mark) = self.next()?;
             let value = self.node(event, mark, &child, depth + 1)?;
             let Some(name) = name else { continue };
-            if map.get(&name).is_some() {
+            if !names.insert(name.clone()) {
                 self.diagnostics.push(Diagnostic::error(
                     line,
                     Some(column),
@@ -267,6 +282,15 @@ fn unreadable(e: &ScanError, offset: usize) -> Diagnostic {
         None,
         format!("{UNREADABLE}: {}", explain(e.info())),
     )
+}
+
+/// A value of the file as shown in a message, cut after 40 characters.
+pub(crate) fn shown(value: &str) -> String {
+    let value = value.trim();
+    match value.char_indices().nth(40) {
+        Some((end, _)) => format!("{}…", &value[..end]),
+        None => value.to_owned(),
+    }
 }
 
 /// The parser's English reason as a German hint for the author.
@@ -558,6 +582,9 @@ mod tests {
             "{}",
             d[0].message
         );
+        assert_eq!(d[0].field.as_deref(), Some("b"));
+        let d = document("t:\n  k: 1\n  b: eins: zwei\n", 1).expect_err("unreadable");
+        assert_eq!((d[0].line, d[0].field.as_deref()), (4, Some("t.b")));
 
         let d = document("a: \"offen\n", 3).expect_err("unreadable");
         assert!(d[0].line >= 4, "{}", d[0]);
@@ -676,5 +703,18 @@ mod tests {
             Some(("a: 1".into(), 1))
         );
         assert_eq!(front_matter("# Ohne\n"), None);
+    }
+
+    #[test]
+    fn many_keys_and_long_values() {
+        let text: String = (0..20_000).map(|i| format!("k{i}: 1\n")).collect();
+        let (m, _, d) = document(&text, 0).expect("readable");
+        assert_eq!(m.entries.len(), 20_000);
+        assert!(d.is_empty());
+        assert_eq!(super::shown(" kurz "), "kurz");
+        assert_eq!(
+            super::shown(&"ä".repeat(50)),
+            format!("{}…", "ä".repeat(40))
+        );
     }
 }

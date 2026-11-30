@@ -213,7 +213,7 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
             Some("typ"),
             format!(
                 "Der Typ `{}` passt nicht zum Ordner `{}`, es gilt der Ordner (`{}`).",
-                typ.trim(),
+                yaml::shown(&typ),
                 kind.folder(),
                 kind.type_name()
             ),
@@ -254,7 +254,8 @@ fn stage(f: &Fields<'_>, value: &str, d: &mut Vec<Diagnostic>) -> Option<EntrySt
         node.map(|n| n.column),
         Some("stand"),
         format!(
-            "Unbekannter Stand `{value}`, bekannt sind {}.",
+            "Unbekannter Stand `{}`, bekannt sind {}.",
+            yaml::shown(value),
             names.join(", ")
         ),
     ));

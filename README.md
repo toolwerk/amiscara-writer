@@ -25,3 +25,5 @@ Entwickeln, Einbinden und die Brücke zur Mac-App beschreibt [`editor/README.md`
 ## Lizenz
 
 [MIT](LICENSE), © 2026 Frank Neumann-Staude
+
+Von der MIT-Lizenz ausgenommen sind die Testdaten in `testdaten/reich/` ([Rechte-Notiz](testdaten/reich/RECHTE.md)) und `spikes/zustaende-kalender/daten/` ([Rechte-Notiz](spikes/zustaende-kalender/daten/RECHTE.md)).

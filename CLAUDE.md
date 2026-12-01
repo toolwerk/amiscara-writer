@@ -17,7 +17,7 @@ Kern aus Amiscara Edit als `writer-*`-Crates übernommen, noch ohne Mac-App. Edi
 
 ## Bauen und Testen
 
-- Einrichtung: `./setup.sh` (prüft die Werkzeuge, auch Node, auf dem Mac zusätzlich Xcode und das Rust-Ziel für Apple Silicon, installiert die Editor-Abhängigkeiten, baut und testet den Kern; `--git-identitaet` setzt Name und E-Mail des Maintainers im Repo, nur für ihn).
+- Einrichtung: `./setup.sh` (prüft die Werkzeuge, auch Node, auf Macs mit Apple Silicon zusätzlich Xcode und das Rust-Ziel, installiert die Editor-Abhängigkeiten, baut und testet den Kern; `--git-identitaet` setzt Name und E-Mail des Maintainers im Repo, nur für ihn).
 - Vor jedem PR Pflicht: `scripts/check.sh`. Es prüft nacheinander Workflows, Format, Clippy und Tests des Rust-Kerns (Clippy und Tests auch mit `--all-features`), auf Macs mit Apple Silicon die Swift-Anbindung (Bau und Probelauf, braucht das volle Xcode) und die Editor-Fläche und bricht beim ersten Fehler ab.
 - Teststrategie: Tests liegen im Crate oder unter `crates/<crate>/tests/`, gezielt mit `cargo test -p <crate>`. Swift-Anbindung: `scripts/build-ffi.sh debug && scripts/ffi-smoke.sh`. Editor-Fläche: `npm --prefix editor test`.
 - Arbeitsbereiche: `apps/`, `crates/`, `editor/`, `scripts/`, `docs/`, `testdaten/`, `design/` (Logo und Icon, erzeugt mit `scripts/icon.sh`), `spikes/` (eigener Cargo-Workspace je Spike, eigener Testlauf im Spike-Ordner, nicht Teil von `scripts/check.sh`).

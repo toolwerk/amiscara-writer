@@ -53,6 +53,7 @@ const INLINE = new Set([
   "HTMLTag",
   "Comment",
   "ProcessingInstruction",
+  "FootnoteReference",
 ]);
 
 /** Dazu für Striche: Listenzeichen und Trenner. Ein `*"` am Zeilenanfang ist dagegen Kursiv, keine Liste. */
@@ -104,34 +105,13 @@ function imFrontMatter(state: EditorState, pos: number): boolean {
   return true;
 }
 
-/** Anfang einer Fußnote `[^k]:`; anders als eine Referenzdefinition ist ihr Text Prosa. */
-const FUSSNOTE = /^ {0,3}(?:> ?)*\[\^[^\]]*\]:/;
-
 /** Anfang einer Referenzdefinition `[k]:`, ohne Fußnoten. */
 const REFERENZ = /^ {0,3}(?:> ?)*\[(?!\^)[^\]]*\]:/;
-
-/**
- * Ob Zeile `n` zu einer Fußnote gehört: Über Leerzeilen und eingerückte Zeilen
- * hinweg nach oben ist die erste andere Zeile ein Fußnotenanfang. Der Parser
- * liest eingerückte Folgezeilen einer Fußnote sonst als Codeblock.
- */
-function inFussnote(state: EditorState, n: number): boolean {
-  for (let i = n; i >= 1; i--) {
-    const text = state.doc.line(i).text;
-    if (FUSSNOTE.test(text)) return true;
-    if (i < n && text.trim() !== "" && !/^( {4}|\t)/.test(text)) return false;
-  }
-  return false;
-}
 
 /** Ob der Knoten an `pos` (Zeichen davor) oder einer seiner Vorfahren die Umwandlung sperrt. */
 function imMarkup(state: EditorState, pos: number, strich: boolean): boolean {
   let node = syntaxTree(state).resolveInner(pos, -1);
   for (;;) {
-    // Fußnoten liest der Parser als Referenzdefinition bzw. ihre Folgezeilen als Code.
-    if ((node.name === "LinkReference" || node.name === "CodeBlock") && inFussnote(state, state.doc.lineAt(node.from).number)) {
-      return false;
-    }
     if (BLOECKE.has(node.name) || (INLINE.has(node.name) && node.to > pos)) return true;
     if (strich && STRUKTUR.has(node.name)) return true;
     if (!node.parent) return false;
@@ -157,11 +137,7 @@ function erledigt(state: EditorState, pos: number): boolean {
 function offenesMarkup(state: EditorState, pos: number): boolean {
   const anfang = absatzAnfang(state, pos);
   const absatz = state.doc.sliceString(anfang, pos);
-  // Referenzdefinition `[k]: ziel "Titel"`, auch mit Titel auf der Folgezeile.
-  const zeilen = absatz.split("\n");
-  const letzte = zeilen[zeilen.length - 1];
-  if (REFERENZ.test(letzte)) return true;
-  if (zeilen.length > 1 && /^\s*(?:> ?)*(?:["'(]|$)/.test(letzte) && REFERENZ.test(zeilen[zeilen.length - 2])) return true;
+  if (inReferenz(absatz)) return true;
   const ausloeser = /`|(?:^|(?<=[\s(]))<[A-Za-z!/?]|\]\(|!\[/g;
   for (const treffer of absatz.matchAll(ausloeser)) {
     // Bei `](` zählt die Klammer: `[a]` allein ist schon ein Link-Knoten.
@@ -171,12 +147,79 @@ function offenesMarkup(state: EditorState, pos: number): boolean {
   return false;
 }
 
+/**
+ * Ob `absatz` (Text bis zum Cursor) in einer Referenzdefinition
+ * `[k]: ziel "Titel"` endet. Ziel und Titel dürfen je auf der nächsten Zeile
+ * stehen, der Titel über mehrere Zeilen gehen. Nach dem Titel gehört nur der
+ * Rest seiner Zeile dazu.
+ */
+function inReferenz(absatz: string): boolean {
+  const zeilen = absatz.split("\n");
+  let start = -1;
+  for (let i = zeilen.length - 1; i >= 0 && start < 0; i--) if (REFERENZ.test(zeilen[i])) start = i;
+  if (start < 0) return false;
+  // Ab dem Label: Einzug und `>` jeder Zeile zählen nicht.
+  const erste = zeilen[start].replace(REFERENZ, "");
+  const text = [erste, ...zeilen.slice(start + 1).map((z) => z.replace(/^\s*(?:> ?)*/, ""))].join("\n");
+  let i = 0;
+  /** Leerraum mit höchstens einem Umbruch; `false`, wenn ein zweiter folgt. */
+  const leerraum = () => {
+    let umbrueche = 0;
+    while (i < text.length && /\s/.test(text[i])) {
+      if (text[i] === "\n" && ++umbrueche > 1) return false;
+      i++;
+    }
+    return true;
+  };
+  if (!leerraum()) return false;
+  if (i >= text.length) return true;
+  // Ziel: `<…>` oder Zeichen ohne Leerraum.
+  if (text[i] === "<") {
+    const zu = text.indexOf(">", i);
+    if (zu < 0) return true;
+    i = zu + 1;
+  } else {
+    while (i < text.length && !/\s/.test(text[i])) i++;
+  }
+  if (i >= text.length) return true;
+  if (!leerraum()) return false;
+  if (i >= text.length) return true;
+  const auf = text[i];
+  if (auf !== '"' && auf !== "'" && auf !== "(") return false;
+  const zu = auf === "(" ? ")" : auf;
+  for (i++; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === zu) return !text.slice(i + 1).includes("\n");
+  }
+  return true;
+}
+
 /** Ob die Zeile bis `pos` nur aus Einrückung für einen Codeblock besteht (vier Spalten nach einer Leerzeile). */
 function codeEinrueckung(state: EditorState, pos: number): boolean {
   const line = state.doc.lineAt(pos);
   const davor = state.doc.sliceString(line.from, pos);
-  if (!/^\s*$/.test(davor) || davor.replace(/\t/g, "    ").length < 4 || inFussnote(state, line.number)) return false;
+  // Nach einer Fußnote setzen vier Spalten sie fort, Code beginnt erst bei acht.
+  const basis = nachFussnote(state, line.number) ? 8 : 4;
+  if (!/^\s*$/.test(davor) || davor.replace(/\t/g, "    ").length < basis) return false;
   return line.number === 1 || state.doc.line(line.number - 1).text.trim() === "" || imMarkup(state, line.from - 1, false);
+}
+
+/**
+ * Ob die letzte nicht leere Zeile vor Zeile `n` zu einer Fußnotendefinition
+ * gehört: Dann setzt eine um vier Spalten eingerückte Zeile die Fußnote fort.
+ */
+function nachFussnote(state: EditorState, n: number): boolean {
+  for (let i = n - 1; i >= 1; i--) {
+    const line = state.doc.line(i);
+    if (line.text.trim() === "") continue;
+    let node = syntaxTree(state).resolveInner(line.to, -1);
+    for (;;) {
+      if (node.name === "FootnoteDefinition") return true;
+      if (!node.parent) return false;
+      node = node.parent;
+    }
+  }
+  return false;
 }
 
 /** Das Wort vor `pos` sieht aus wie eine Adresse (`https://…`, `www.…`, `mailto:`). */
@@ -213,10 +256,13 @@ function zeichenDavor(state: EditorState, pos: number): string {
   return i > line.from ? state.doc.sliceString(i - 1, i) : "";
 }
 
-/** Anfang des Absatzes um `pos`: nach der letzten Leerzeile davor. */
+/** Anfang einer Fußnotendefinition `[^k]:`; sie beginnt auch direkt nach Text einen neuen Block. */
+const FUSSNOTE = /^ {0,3}(?:> ?)*\[\^[^\]\s[]+\]:/;
+
+/** Anfang des Absatzes um `pos`: nach der letzten Leerzeile davor oder am Anfang einer Fußnote. */
 function absatzAnfang(state: EditorState, pos: number): number {
   let line = state.doc.lineAt(pos);
-  while (line.number > 1) {
+  while (line.number > 1 && !FUSSNOTE.test(line.text)) {
     const davor = state.doc.line(line.number - 1);
     if (davor.text.trim() === "") break;
     line = davor;

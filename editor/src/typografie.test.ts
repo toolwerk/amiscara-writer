@@ -1,15 +1,15 @@
-import { markdown } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, describe, expect, test } from "vitest";
+import { fussnotenMarkdown } from "./fussnoten";
 import type { Typografie } from "./protocol";
 import { frontMatterEnde, typografie, typografieConfig } from "./typografie";
 
 const DEUTSCH: Typografie = { anfuehrungszeichen: "deutsch", gedankenstrich: "halbgeviert" };
 
 function setup(regeln?: Partial<Typografie>, doc = "") {
-  const extensions = [markdown(), typografie()];
+  const extensions = [fussnotenMarkdown(), typografie()];
   if (regeln) extensions.push(typografieConfig.of({ anfuehrungszeichen: "aus", gedankenstrich: "aus", ...regeln }));
   const view = new EditorView({
     state: EditorState.create({ doc, extensions, selection: { anchor: doc.length } }),
@@ -386,11 +386,89 @@ describe("Fußnoten sind Prosa", () => {
   });
 });
 
+describe("Markup in Fußnoten", () => {
+  test.each([
+    ["Inline-Code", "[^1]: Mit `a ", '"', "` b"],
+    ["Inline-Code in eingerückter Folgezeile", "[^1]: Eins\n    mit `a ", '"', "` b"],
+    ["Inline-Code im zweiten Absatz", "[^1]: Eins\n\n    mit `a ", '"', "` b"],
+    ["Link-Text", "[^1]: Siehe [a ", '"', "](k.md)"],
+    ["Link-Adresse in eingerückter Folgezeile", "[^1]: Eins\n    [a](k", "'", ".md)"],
+    ["Kommentar", "[^1]: Text <!-- a ", '"', " -->"],
+    ["Kommentar in eingerückter Folgezeile", "[^1]: Eins\n    <!-- a ", "-", " -->"],
+  ])("%s bleibt unverändert", (_name, davor, zeichen, ende) => {
+    const view = setup(DEUTSCH, davor + ende);
+    view.dispatch({ selection: { anchor: davor.length } });
+    ensureSyntaxTree(view.state, view.state.doc.length, 1000);
+    tippe(view, zeichen);
+    tippe(view, zeichen === "-" ? " " : "");
+    expect(view.state.doc.toString()).toBe(davor + zeichen + (zeichen === "-" ? " " : "") + ende);
+  });
+
+  test.each([
+    ["Inline-Code", '[^1]: Befehl `ls "a" - b`'],
+    ["Inline-Code in eingerückter Folgezeile", '[^1]: Eins\n    Befehl `ls "a" - b`'],
+    ["Link", '[^1]: Siehe [a](k.md "Titel")'],
+    ["Kommentar in eingerückter Folgezeile", '[^1]: Eins\n    <!-- "a" - b -->'],
+  ])("%s von links nach rechts getippt bleibt", (_name, text) => {
+    const view = setup(DEUTSCH);
+    tippe(view, text);
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
+  test("eingerückter Code im zweiten Absatz der Fußnote bleibt ab dem ersten Zeichen", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, '[^1]: Eins\n\n        "a" - b');
+    expect(view.state.doc.toString()).toBe('[^1]: Eins\n\n        "a" - b');
+  });
+
+  test("eine Fußnote direkt nach Text beginnt einen eigenen Absatz", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, 'Er sagte `x.\n[^1]: "Ja" - so');
+    expect(view.state.doc.toString()).toBe("Er sagte `x.\n[^1]: \u201EJa\u201C \u2013 so");
+  });
+
+  test("Prosa nach Code in der Fußnote wird umgewandelt", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, '[^1]: Mit `ls` "a" - b');
+    expect(view.state.doc.toString()).toBe("[^1]: Mit `ls` \u201Ea\u201C \u2013 b");
+  });
+
+  test("direkt hinter einem Verweis wird umgewandelt", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, 'Er ging.[^1] "Ja"');
+    expect(view.state.doc.toString()).toBe("Er ging.[^1] \u201EJa\u201C");
+  });
+});
+
 describe("Referenzdefinitionen", () => {
   test("direkt unter einer Überschrift bleibt sie unverändert", () => {
     const view = setup(DEUTSCH);
     tippe(view, '# H\n[k]: kapitel.md "Titel"');
     expect(view.state.doc.toString()).toBe('# H\n[k]: kapitel.md "Titel"');
+  });
+
+  test.each([
+    ["Ziel auf der Folgezeile", '[k]:\nkapitel.md "Titel"'],
+    ["Ziel und Titel je auf eigener Zeile", '[k]:\n<kapitel.md>\n"Titel"'],
+    ["Titel auf der Folgezeile in Klammern", "[k]: kapitel.md\n(Titel 'x' - y)"],
+    ["Titel über zwei Zeilen", '[k]: kapitel.md "Titel\nüber \'zwei\' - Zeilen"'],
+    ["Titel mit maskiertem Zeichen", '[k]: kapitel.md "a \\" b" - c'],
+    ["im Zitat", '> [k]:\n> kapitel.md\n> "Titel"'],
+    ["eingerückt", '[k]:\n   kapitel.md\n   "Titel"'],
+  ])("%s bleibt unverändert", (_name, text) => {
+    const view = setup(DEUTSCH);
+    tippe(view, text);
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
+  test.each([
+    ["nach Titel auf der Folgezeile", '[k]: kapitel.md\n"Titel"\nText "c"', '[k]: kapitel.md\n"Titel"\nText \u201Ec\u201C'],
+    ["nach Titel über zwei Zeilen", '[k]: url "a\nb"\nText "c"', '[k]: url "a\nb"\nText \u201Ec\u201C'],
+    ["nach Ziel auf der Folgezeile", "[k]:\nurl\nText \"c\"", "[k]:\nurl\nText \u201Ec\u201C"],
+  ])("Prosa %s wird umgewandelt", (_name, getippt, erwartet) => {
+    const view = setup(DEUTSCH);
+    tippe(view, getippt);
+    expect(view.state.doc.toString()).toBe(erwartet);
   });
 
   test("Prosa in der Zeile nach einer Definition wird umgewandelt", () => {

@@ -6,18 +6,22 @@ import { frontMatterEnde } from "./typografie";
 /**
  * Absatzsatz: Ab dem zweiten von aufeinanderfolgenden Absätzen ist die erste
  * Zeile eingezogen, die Leerzeile dazwischen wird schmal gezeichnet.
- * Blockzitate stehen abgesetzt. Nur Klassen an den Zeilen, der Text bleibt.
+ * Blockzitate stehen abgesetzt, Fußnotendefinitionen kleiner und ohne
+ * Einzug; der Absatz danach zählt, als stünde die Definition nicht da. Nur
+ * Klassen an den Zeilen, der Text bleibt.
  */
 
 const einzug = Decoration.line({ class: "cm-absatz-einzug" });
 const luecke = Decoration.line({ class: "cm-absatz-luecke" });
 const zitat = Decoration.line({ class: "cm-zitat" });
+const fussnote = Decoration.line({ class: "cm-fussnote" });
 
 function dekorationen(state: EditorState): DecorationSet {
   const { doc } = state;
   const fmEnde = frontMatterEnde(doc);
   const ranges: Range<Decoration>[] = [];
   let vorher: { name: string; to: number } | null = null;
+  const fussnotenZeilen = new Set<number>();
   const cursor = syntaxTree(state).topNode.cursor();
   if (cursor.firstChild()) {
     do {
@@ -26,13 +30,23 @@ function dekorationen(state: EditorState): DecorationSet {
       if (to <= fmEnde) continue;
       if (name === "Paragraph" && vorher?.name === "Paragraph") {
         const erste = doc.lineAt(from);
+        // Dazwischen können Fußnotendefinitionen stehen, schmal werden nur die Leerzeilen.
         for (let n = doc.lineAt(vorher.to).number + 1; n < erste.number; n++) {
-          ranges.push(luecke.range(doc.line(n).from));
+          const zeile = doc.line(n);
+          if (zeile.text.trim() === "" && !fussnotenZeilen.has(n)) ranges.push(luecke.range(zeile.from));
         }
         ranges.push(einzug.range(erste.from));
       } else if (name === "Blockquote") {
         const letzte = doc.lineAt(to).number;
         for (let n = doc.lineAt(from).number; n <= letzte; n++) ranges.push(zitat.range(doc.line(n).from));
+      } else if (name === "FootnoteDefinition") {
+        const letzte = doc.lineAt(to).number;
+        for (let n = doc.lineAt(from).number; n <= letzte; n++) {
+          fussnotenZeilen.add(n);
+          ranges.push(fussnote.range(doc.line(n).from));
+        }
+        // Die Definition unterbricht die Folge der Absätze nicht.
+        continue;
       }
       vorher = { name, to };
     } while (cursor.nextSibling());

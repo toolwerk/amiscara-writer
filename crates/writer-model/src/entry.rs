@@ -1,4 +1,4 @@
-//! Front matter of an entry in the almanac.
+//! An entry of the almanac: its front matter and the text under it.
 //!
 //! Every entry has a name; the other fields are optional. Unknown fields are passed over
 //! without a message. Dates stay text until the calendar reads them. [`crate::form`]
@@ -92,6 +92,23 @@ pub struct Entry {
     /// `typ_pruefen`: the kind still has to be checked, for example after an import.
     pub check_kind: bool,
     pub details: EntryDetails,
+    /// The text under the front matter without the sections in `sections`, without blank
+    /// lines at its edges.
+    pub prose: String,
+    /// The sections the form of the kind knows, in the order of the file.
+    pub sections: Vec<EntrySection>,
+}
+
+/// A section `## Name` of the text that the form of the kind knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntrySection {
+    /// Name of the section as the form spells it.
+    pub title: &'static str,
+    /// 1-based line of the heading in the whole file.
+    pub line: usize,
+    /// The text below the heading up to the next heading `#` or `##`, without blank
+    /// lines at its edges.
+    pub text: String,
 }
 
 /// How far an entry is.
@@ -187,7 +204,8 @@ pub struct Rule {
     pub valid_from: Option<String>,
 }
 
-/// Reads the front matter of an entry of `kind` with the file name `id` (without extension).
+/// Reads an entry of `kind` with the file name `id` (without extension): the front matter
+/// and the text under it.
 #[must_use]
 pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     let (text, offset) = yaml::front_matter(markdown).unwrap_or_default();
@@ -234,6 +252,8 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     let check_kind = f.boolean("typ_pruefen", &mut d).unwrap_or(false);
     let details = details(kind, &f, &mut d);
     gaps(kind, &f, &mut d);
+    let (body, first_line) = yaml::body(markdown);
+    let (prose, sections) = split_text(body, first_line, kind.form().sections, &mut d);
     Read {
         value: name.map(|name| Entry {
             kind,
@@ -246,6 +266,8 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
             module,
             check_kind,
             details,
+            prose,
+            sections,
         }),
         diagnostics: d,
     }
@@ -307,12 +329,152 @@ fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDet
     }
 }
 
+/// Splits the text under the front matter, which starts in line `first_line` of the file,
+/// into the prose and the sections named in `known`. A section reaches up to the next
+/// heading `#` or `##`; headings in code fences do not count. A known section that comes
+/// again stays in the prose and gets a hint.
+fn split_text(
+    body: &str,
+    first_line: usize,
+    known: &'static [&'static str],
+    d: &mut Vec<Diagnostic>,
+) -> (String, Vec<EntrySection>) {
+    let mut prose = String::new();
+    let mut sections: Vec<EntrySection> = Vec::new();
+    // Whether the lines belong to the last section.
+    let mut in_section = false;
+    let mut fence = None;
+    for (number, line) in (first_line..).zip(lines(body)) {
+        let content = line.trim_end_matches(['\r', '\n']);
+        if let Some(open) = fence {
+            if closes_fence(content, open) {
+                fence = None;
+            }
+        } else if let Some(open) = opens_fence(content) {
+            fence = Some(open);
+        } else if let Some((level, title)) = heading(content) {
+            in_section = false;
+            let name = known
+                .iter()
+                .find(|name| level == 2 && name.eq_ignore_ascii_case(title));
+            if let Some(&name) = name {
+                if sections.iter().any(|s| s.title == name) {
+                    push(
+                        d,
+                        Diagnostic::hint(
+                            number,
+                            None,
+                            None,
+                            format!(
+                                "Der Abschnitt `{name}` steht doppelt, der zweite bleibt im Freitext."
+                            ),
+                        ),
+                    );
+                } else {
+                    sections.push(EntrySection {
+                        title: name,
+                        line: number,
+                        text: String::new(),
+                    });
+                    in_section = true;
+                    continue;
+                }
+            }
+        }
+        match sections.last_mut() {
+            Some(section) if in_section => section.text.push_str(line),
+            _ => prose.push_str(line),
+        }
+    }
+    for section in &mut sections {
+        section.text = without_blank_edges(&section.text).to_owned();
+    }
+    (without_blank_edges(&prose).to_owned(), sections)
+}
+
+/// The lines of `text`, each with its line break (`\n`, `\r\n` or `\r`).
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = match rest.find(['\n', '\r']) {
+            Some(i) if rest[i..].starts_with("\r\n") => i + 2,
+            Some(i) => i + 1,
+            None => rest.len(),
+        };
+        let (line, tail) = rest.split_at(end);
+        rest = tail;
+        Some(line)
+    })
+}
+
+/// `text` from its first to its last line that is not blank, without the line break behind
+/// the last one.
+fn without_blank_edges(text: &str) -> &str {
+    let mut start = None;
+    let mut end = 0;
+    let mut at = 0;
+    for line in lines(text) {
+        if !line.trim().is_empty() {
+            start.get_or_insert(at);
+            end = at + line.trim_end_matches(['\r', '\n']).len();
+        }
+        at += line.len();
+    }
+    start.map_or("", |start| &text[start..end])
+}
+
+/// `line` without its indentation, if that is at most three blanks.
+fn indented(line: &str) -> Option<&str> {
+    let text = line.trim_start_matches(' ');
+    (line.len() - text.len() <= 3).then_some(text)
+}
+
+/// Level (1 or 2) and text of a heading written with `#`, without a closing run of `#`.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let text = indented(line)?;
+    let rest = text.trim_start_matches('#');
+    let level = text.len() - rest.len();
+    if !(1..=2).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return None;
+    }
+    let title = rest.trim();
+    // A closing run counts only behind a blank, `C#` keeps its sign.
+    let open = title.trim_end_matches('#');
+    let title = if open.is_empty() || open.ends_with([' ', '\t']) {
+        open.trim_end()
+    } else {
+        title
+    };
+    Some((level, title))
+}
+
+/// Mark and length of the code fence that `line` opens.
+fn opens_fence(line: &str) -> Option<(char, usize)> {
+    let text = indented(line)?;
+    let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let rest = text.trim_start_matches(mark);
+    let length = text.len() - rest.len();
+    // Behind backticks, another one makes it inline code.
+    (length >= 3 && !(mark == '`' && rest.contains('`'))).then_some((mark, length))
+}
+
+/// Whether `line` closes the code fence of `length` times `mark`.
+fn closes_fence(line: &str, (mark, length): (char, usize)) -> bool {
+    indented(line).is_some_and(|text| {
+        let rest = text.trim_start_matches(mark);
+        text.len() - rest.len() >= length && rest.trim().is_empty()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         EntryDetails, EntryKind, EntryStage, Event, Figure, Group, Item, Place, Rule, read_entry,
     };
-    use crate::diagnostic::Severity;
+    use crate::diagnostic::{Diagnostic, Severity};
     use crate::yaml::UNREADABLE;
 
     #[test]
@@ -610,6 +772,172 @@ mod tests {
                 "strang"
             ]
         );
+    }
+
+    /// Prose, sections as `(title, line, text)` and messages of an entry with `body`
+    /// under a front matter of three lines.
+    fn text_of(kind: EntryKind, body: &str) -> (String, Vec<Found>, Vec<Diagnostic>) {
+        let read = read_entry(kind, "x", &format!("---\nname: N\n---\n{body}"));
+        let entry = read.value.expect("entry");
+        let sections = entry.sections.into_iter();
+        let diagnostics = read.diagnostics.into_iter();
+        (
+            entry.prose,
+            sections.map(|s| (s.title, s.line, s.text)).collect(),
+            diagnostics
+                .filter(|d| !d.message.starts_with("Lücke"))
+                .collect(),
+        )
+    }
+
+    type Found = (&'static str, usize, String);
+
+    fn section(title: &'static str, line: usize, text: &str) -> Found {
+        (title, line, text.to_owned())
+    }
+
+    #[test]
+    fn prose_and_known_sections() {
+        let (prose, sections, messages) = text_of(
+            EntryKind::Figure,
+            "\nMerle hütet das Feuer.\n\n## Aussehen\n\nGraues Fell.\n\n### Narben\n\nEine.\n\n##  stimme ##\nRau.\n\n## EIGENARTEN\nZählt Wellen.\n## Verlauf\n- ab 1488 | Beruf | Lotsin\n\n",
+        );
+        assert_eq!(prose, "Merle hütet das Feuer.");
+        assert_eq!(
+            sections,
+            vec![
+                section("Aussehen", 7, "Graues Fell.\n\n### Narben\n\nEine."),
+                section("Stimme", 15, "Rau."),
+                section("Eigenarten", 18, "Zählt Wellen."),
+                section("Verlauf", 20, "- ab 1488 | Beruf | Lotsin"),
+            ]
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    #[test]
+    fn other_headings_stay_in_the_prose() {
+        let (prose, sections, messages) = text_of(
+            EntryKind::Place,
+            "Vorweg.\n\n## Verlauf\nAlt.\n# Verlauf\nOben.\n\n## Aussehen\nKahl.\n### Verlauf\nTief.\n## Sagen\nViele.\n",
+        );
+        assert_eq!(
+            prose,
+            "Vorweg.\n\n# Verlauf\nOben.\n\n## Aussehen\nKahl.\n### Verlauf\nTief.\n## Sagen\nViele."
+        );
+        assert_eq!(sections, vec![section("Verlauf", 6, "Alt.")]);
+        assert!(messages.is_empty(), "{messages:?}");
+
+        let (prose, sections, _) = text_of(
+            EntryKind::Figure,
+            "##Verlauf\n    ## Verlauf\n\t## Verlauf\n## Verlauf#\n\\## Verlauf\n> ## Verlauf\n",
+        );
+        assert!(sections.is_empty(), "{sections:?}");
+        assert_eq!(prose.lines().count(), 6);
+
+        let (_, sections, _) = text_of(EntryKind::Figure, "   ## Verlauf  ## \nA.\n##\nB.\n");
+        assert_eq!(sections, vec![section("Verlauf", 4, "A.")]);
+    }
+
+    #[test]
+    fn headings_in_code_fences_do_not_count() {
+        for (open, close) in [
+            ("```", "```"),
+            ("~~~ text", "~~~~"),
+            ("````", "````"),
+            ("  ```", "   ```  "),
+        ] {
+            let body = format!("{open}\n## Verlauf\n``\n{close}\n## Verlauf\nA.\n");
+            let (prose, sections, messages) = text_of(EntryKind::Item, &body);
+            assert_eq!(
+                prose,
+                format!("{open}\n## Verlauf\n``\n{close}").trim_end_matches('\n'),
+                "{open}"
+            );
+            assert_eq!(sections, vec![section("Verlauf", 8, "A.")], "{open}");
+            assert!(messages.is_empty(), "{messages:?}");
+        }
+        // A fence closes only with its own mark and at least its length, without text.
+        let (_, sections, _) = text_of(
+            EntryKind::Item,
+            "## Verlauf\n````\n```\n~~~~\n```` x\n## Sagen\n",
+        );
+        assert_eq!(
+            sections,
+            vec![section("Verlauf", 4, "````\n```\n~~~~\n```` x\n## Sagen")]
+        );
+        // Inline code is no fence.
+        let (_, sections, _) = text_of(EntryKind::Item, "``` a ```\n## Verlauf\n");
+        assert_eq!(sections, vec![section("Verlauf", 5, "")]);
+    }
+
+    #[test]
+    fn a_second_section_of_a_name_stays_in_the_prose() {
+        let (prose, sections, messages) = text_of(
+            EntryKind::Figure,
+            "## Stimme\nRau.\n## stimme\nHell.\n## Aussehen\nGroß.\n",
+        );
+        assert_eq!(prose, "## stimme\nHell.");
+        assert_eq!(
+            sections,
+            vec![
+                section("Stimme", 4, "Rau."),
+                section("Aussehen", 8, "Groß.")
+            ]
+        );
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        let d = &messages[0];
+        assert_eq!(
+            (d.severity, d.line, d.column, d.field.as_deref()),
+            (Severity::Hint, 6, None, None)
+        );
+        assert_eq!(
+            d.message,
+            "Der Abschnitt `Stimme` steht doppelt, der zweite bleibt im Freitext."
+        );
+
+        let read = read_entry(
+            EntryKind::Thread,
+            "x",
+            &format!("---\nname: N\n---\n{}", "## Verlauf\n".repeat(200)),
+        );
+        assert_eq!(read.diagnostics.len(), 101);
+        assert_eq!(read.value.expect("entry").sections.len(), 1);
+    }
+
+    #[test]
+    fn line_breaks_and_empty_text() {
+        let read = read_entry(
+            EntryKind::Figure,
+            "x",
+            "\u{feff}---\r\nname: N\r\n---\r\n\r\n  Eins.\r\nZwei.\r\n\r\n## Stimme\r\n\r\nRau.\r\nTief.\r\n\r\n",
+        );
+        let entry = read.value.expect("entry");
+        assert_eq!(entry.prose, "  Eins.\r\nZwei.");
+        let found: Vec<_> = entry.sections.iter().map(|s| (s.line, &*s.text)).collect();
+        assert_eq!(found, vec![(8, "Rau.\r\nTief.")]);
+
+        for text in ["---\nname: N\n---", "---\nname: N\n---\n\n  \n"] {
+            let read = read_entry(EntryKind::Figure, "x", text);
+            let entry = read.value.expect("entry");
+            assert_eq!((entry.prose.as_str(), entry.sections.len()), ("", 0));
+        }
+
+        // A rule in the text is not the end of the front matter.
+        let (prose, _, _) = text_of(EntryKind::Term, "Oben.\n\n---\n\nUnten.\n");
+        assert_eq!(prose, "Oben.\n\n---\n\nUnten.");
+    }
+
+    #[test]
+    fn text_without_front_matter_is_split_whole() {
+        let (body, first_line) = crate::yaml::body("Nur Text.\n## Verlauf\nA.\n");
+        let mut d = Vec::new();
+        let (prose, sections) =
+            super::split_text(body, first_line, EntryKind::Term.form().sections, &mut d);
+        assert_eq!(prose, "Nur Text.");
+        assert_eq!(sections.len(), 1);
+        assert_eq!((sections[0].line, sections[0].text.as_str()), (2, "A."));
+        assert!(d.is_empty());
     }
 
     #[test]

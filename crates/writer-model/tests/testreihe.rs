@@ -98,6 +98,18 @@ fn every_file_matches_the_schema() {
 }
 
 #[test]
+fn an_entry_has_prose_and_its_history() {
+    let file = "almanach/figuren/bernadette.md";
+    let read = read_entry(EntryKind::Figure, "bernadette", &text(&reihe_pfad(), file));
+    let entry = read.value.expect("bernadette");
+    assert!(!entry.prose.is_empty());
+    assert!(!entry.prose.contains("## Verlauf"), "{}", entry.prose);
+    let titles: Vec<_> = entry.sections.iter().map(|s| s.title).collect();
+    assert_eq!(titles, ["Verlauf"]);
+    assert!(entry.sections[0].text.starts_with("- "));
+}
+
+#[test]
 fn has_every_kind_of_entry() {
     let (_, found) = series_files();
     let kinds: HashSet<_> = found

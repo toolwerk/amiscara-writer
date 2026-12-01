@@ -653,6 +653,16 @@ pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
     Some((front.text, line_breaks(before)))
 }
 
+/// The text of a Markdown file behind its front matter and the number of its first line
+/// in the file; without front matter the whole text.
+pub(crate) fn body(markdown: &str) -> (&str, usize) {
+    let front = front_matter(markdown).and_then(|_| front_part(markdown));
+    match front.and_then(|f| Some((f, markdown.get(f.len()..)?))) {
+        Some((front, rest)) => (rest, line_breaks(front) + 1),
+        None => (markdown, 1),
+    }
+}
+
 /// The start of `markdown` up to the end of its front matter, found as the Markdown
 /// parser finds it. The parser gets only this part, because its time grows with the
 /// square of the length of a line full of links.

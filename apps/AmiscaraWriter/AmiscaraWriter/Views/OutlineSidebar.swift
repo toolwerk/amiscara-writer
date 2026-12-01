@@ -1,0 +1,142 @@
+import SwiftUI
+
+/// The outline of a series as a tree: the series, its books (open at
+/// first) and their chapters, with stage and status in German. Below, the
+/// count of errors and hints of the core; a click shows them.
+struct OutlineSidebar: View {
+    @Bindable var session: SeriesSession
+    let outline: SeriesOutline
+    @State private var seriesExpanded = true
+    @State private var collapsedBooks: Set<String> = []
+    @State private var showsMessages = false
+
+    var body: some View {
+        List(selection: $session.selection) {
+            DisclosureGroup(isExpanded: $seriesExpanded) {
+                ForEach(outline.books, id: \.folder) { book in
+                    DisclosureGroup(isExpanded: expanded(book.folder)) {
+                        ForEach(book.chapters, id: \.file) { chapter in
+                            row(chapter.label, detail: chapter.stage?.label)
+                                .tag(ChapterRef(bookFolder: book.folder, file: chapter.file))
+                        }
+                    } label: {
+                        row(book.label, detail: book.status?.label)
+                    }
+                }
+            } label: {
+                Text(session.title)
+                    .fontWeight(.semibold)
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            footer
+        }
+    }
+
+    private func expanded(_ folder: String) -> Binding<Bool> {
+        Binding(
+            get: { !collapsedBooks.contains(folder) },
+            set: { isExpanded in
+                if isExpanded {
+                    collapsedBooks.remove(folder)
+                } else {
+                    collapsedBooks.insert(folder)
+                }
+            })
+    }
+
+    private func row(_ label: String, detail: String?) -> some View {
+        HStack {
+            Text(label)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            if let detail {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var errorCount: Int {
+        outline.messages.filter { $0.severity == .error }.count
+    }
+
+    private var hintCount: Int {
+        outline.messages.count - errorCount
+    }
+
+    private var summary: String {
+        let errors = String(localized: "\(errorCount) Fehler")
+        let hints = hintCount == 1
+            ? String(localized: "1 Hinweis")
+            : String(localized: "\(hintCount) Hinweise")
+        return "\(errors), \(hints)"
+    }
+
+    @ViewBuilder private var footer: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Group {
+                if outline.messages.isEmpty {
+                    Text("Keine Meldungen")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Button {
+                        showsMessages.toggle()
+                    } label: {
+                        HStack {
+                            Text(summary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showsMessages, arrowEdge: .trailing) {
+                        MessageList(messages: outline.messages)
+                    }
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+        .background(.bar)
+    }
+}
+
+/// The messages of the core: path, line and text, errors in red.
+private struct MessageList: View {
+    let messages: [SeriesMessage]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(messages.enumerated()), id: \.offset) { _, message in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(place(of: message))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(message.text)
+                            .foregroundStyle(message.severity == .error ? Color.red : Color.primary)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: 420)
+        .frame(maxHeight: 400)
+    }
+
+    private func place(of message: SeriesMessage) -> String {
+        guard let line = message.line else { return message.path }
+        return String(localized: "\(message.path), Zeile \(line)")
+    }
+}

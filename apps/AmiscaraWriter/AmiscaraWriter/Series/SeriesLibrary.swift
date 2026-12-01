@@ -1,0 +1,187 @@
+import AppKit
+import Observation
+
+/// The series of the app: opens series folders, one window each, and keeps
+/// "Zuletzt geöffnet" (`recentSeries`, newest first, at most 10) and the
+/// series open at the last quit (`openSeries`) in the user defaults, so the
+/// next start opens them again (`restore`).
+///
+/// A folder opens only if the core loads it; otherwise an alert shows the
+/// text of the core and nothing is remembered.
+@MainActor
+@Observable
+final class SeriesLibrary {
+    static let maxRecent = 10
+    private static let recentKey = "recentSeries"
+    private static let openKey = "openSeries"
+
+    /// Paths of series folders, newest first.
+    private(set) var recentSeries: [String]
+    /// Paths with an open window in this run, in the order they opened.
+    private(set) var openSeries: [String] = []
+
+    /// Opens the window of a series; set by the first window that appears.
+    /// Paths that arrive before (an `amiscara-writer://` URL at launch) wait.
+    var openWindowAction: ((String) -> Void)? {
+        didSet { flushPending() }
+    }
+
+    /// Set by `AppDelegate.applicationShouldTerminate`: windows closing
+    /// while the app quits stay in `openSeries` for the next start.
+    var isTerminating = false
+
+    @ObservationIgnored private let defaults: UserDefaults
+    /// The series open at the last quit, until `restore` opens them.
+    @ObservationIgnored private var toRestore: [String]
+    @ObservationIgnored private var restored = false
+    @ObservationIgnored private var pending: [String] = []
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        recentSeries = defaults.stringArray(forKey: Self.recentKey) ?? []
+        toRestore = defaults.stringArray(forKey: Self.openKey) ?? []
+    }
+
+    /// Loads the series folder at `path` in the background and opens its
+    /// window, or brings an open one to the front.
+    func open(path: String) {
+        open(path: path, remember: true)
+    }
+
+    /// Asks for a series folder and opens it.
+    func panelOpen() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Öffnen")
+        panel.message = String(localized: "Ordner einer Reihe wählen, darin liegt die reihe.yml.")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        open(path: url.path)
+    }
+
+    /// Opens the series open at the last quit, once per start. Paths
+    /// without a folder leave both lists without a message.
+    func restore() {
+        guard !restored else { return }
+        restored = true
+        let paths = toRestore
+        toRestore = []
+        var gone: [String] = []
+        for path in paths {
+            if Self.isFolder(path) {
+                open(path: path, remember: false)
+            } else {
+                gone.append(path)
+            }
+        }
+        guard !gone.isEmpty else { return }
+        recentSeries.removeAll { gone.contains($0) }
+        defaults.set(recentSeries, forKey: Self.recentKey)
+        let stillOpen = (defaults.stringArray(forKey: Self.openKey) ?? []).filter { !gone.contains($0) }
+        defaults.set(stillOpen, forKey: Self.openKey)
+    }
+
+    func clearRecent() {
+        recentSeries = []
+        defaults.set(recentSeries, forKey: Self.recentKey)
+    }
+
+    func windowOpened(path: String) {
+        guard !openSeries.contains(path) else { return }
+        openSeries.append(path)
+        saveOpen()
+    }
+
+    func windowClosed(path: String) {
+        guard !isTerminating else { return }
+        openSeries.removeAll { $0 == path }
+        saveOpen()
+    }
+
+    /// The series folder of `amiscara-writer://open?path=<folder>`; `nil`
+    /// for any other address. Further values are passed over: jumps to a
+    /// place follow with #59.
+    nonisolated static func seriesPath(fromOpenURL url: URL) -> String? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "amiscara-writer",
+              components.host?.lowercased() == "open",
+              let path = components.queryItems?.first(where: { $0.name == "path" })?.value,
+              !path.isEmpty
+        else { return nil }
+        return path
+    }
+
+    /// Tilde expanded, `.` and `..` resolved, no slash at the end.
+    nonisolated static func normalized(_ path: String) -> String {
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+    }
+
+    private func open(path rawPath: String, remember: Bool) {
+        let path = Self.normalized(rawPath)
+        Task {
+            let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
+            switch result {
+            case .success:
+                if remember { self.remember(path) }
+                self.showWindow(path)
+            case .failure(let error):
+                Self.showError(error)
+            }
+        }
+    }
+
+    private func remember(_ path: String) {
+        recentSeries.removeAll { $0 == path }
+        recentSeries.insert(path, at: 0)
+        if recentSeries.count > Self.maxRecent {
+            recentSeries.removeLast(recentSeries.count - Self.maxRecent)
+        }
+        defaults.set(recentSeries, forKey: Self.recentKey)
+    }
+
+    private func showWindow(_ path: String) {
+        if let openWindowAction {
+            openWindowAction(path)
+        } else {
+            pending.append(path)
+        }
+    }
+
+    private func flushPending() {
+        guard let openWindowAction, !pending.isEmpty else { return }
+        let paths = pending
+        pending = []
+        paths.forEach(openWindowAction)
+    }
+
+    private func saveOpen() {
+        defaults.set(openSeries, forKey: Self.openKey)
+    }
+
+    private static func isFolder(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    static func showError(_ error: Error) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Reihe nicht geöffnet")
+        alert.informativeText = seriesErrorText(error)
+        alert.runModal()
+    }
+}
+
+/// The German text of the core for a `SeriesError`; never the
+/// `localizedDescription`, which shows the Swift case.
+func seriesErrorText(_ error: Error) -> String {
+    switch error {
+    case SeriesError.NotAFolder(let message),
+         SeriesError.NoSeriesFile(let message),
+         SeriesError.Read(let message):
+        return message
+    default:
+        return String(localized: "Unerwarteter Fehler im Kern.")
+    }
+}

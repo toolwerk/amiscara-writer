@@ -1,0 +1,33 @@
+import AppKit
+
+/// Owns the series library, keeps the open series for the next start and
+/// takes folders and `amiscara-writer://open?path=<folder>` URLs from the
+/// system (`open`, other apps). The system hands them to the running app,
+/// so there is only ever one.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let library = SeriesLibrary()
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if url.isFileURL {
+                library.open(path: url.path)
+            } else if let path = SeriesLibrary.seriesPath(fromOpenURL: url) {
+                library.open(path: path)
+            } else {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = String(localized: "Adresse nicht verstanden")
+                alert.informativeText = url.absoluteString
+                alert.runModal()
+            }
+        }
+        NSApp.activate()
+    }
+
+    /// Windows that close from here on stay in the list for the next start.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        library.isTerminating = true
+        return .terminateNow
+    }
+}

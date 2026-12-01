@@ -1,0 +1,36 @@
+import SwiftUI
+
+/// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
+/// names and "Liste leeren", "Neu laden" (⌘R) for the series in front.
+struct SeriesCommands: Commands {
+    let library: SeriesLibrary
+    @FocusedValue(SeriesSession.self) private var session
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Reihe öffnen …") { library.panelOpen() }
+                .keyboardShortcut("o")
+            Menu("Zuletzt geöffnet") {
+                if library.recentSeries.isEmpty {
+                    Button("Keine") {}
+                        .disabled(true)
+                } else {
+                    ForEach(library.recentSeries, id: \.self) { path in
+                        Button(URL(fileURLWithPath: path).lastPathComponent) {
+                            library.open(path: path)
+                        }
+                    }
+                    Divider()
+                    Button("Liste leeren") { library.clearRecent() }
+                }
+            }
+            Divider()
+            Button("Neu laden") {
+                guard let session else { return }
+                Task { await session.reload() }
+            }
+            .keyboardShortcut("r")
+            .disabled(session == nil)
+        }
+    }
+}

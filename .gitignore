@@ -12,3 +12,6 @@ node_modules/
 
 # Erzeugt von scripts/build-ffi.sh
 apps/AmiscaraWriter/Generated/
+
+# Erzeugt von xcodegen aus apps/AmiscaraWriter/project.yml
+apps/AmiscaraWriter/AmiscaraWriter.xcodeproj/

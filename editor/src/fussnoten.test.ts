@@ -172,6 +172,11 @@ describe("Neue Fußnote ⌘⌥N", () => {
     expect(mitCursor(state)).toBe("A[^1][^7] B[^8].\n\n[^1]: Notiz\n\n[^8]: |");
   });
 
+  test("direkt hinter einem Kommentar im Absatz", () => {
+    const state = fuehreAus(zustand("Text <!-- x -->| weiter"), fuegeFussnoteEin)!;
+    expect(mitCursor(state)).toBe("Text <!-- x -->[^1] weiter\n\n[^1]: |");
+  });
+
   test("im Verweis kommt der neue dahinter", () => {
     const state = fuehreAus(zustand("A[^|1].\n\n[^1]: Notiz"), fuegeFussnoteEin)!;
     expect(mitCursor(state)).toBe("A[^1][^2].\n\n[^1]: Notiz\n\n[^2]: |");
@@ -200,6 +205,10 @@ describe("Neue Fußnote ⌘⌥N", () => {
     ["Kommentar", "<!--\nno|tiz\n-->"],
     ["Fußnotendefinition", "A[^1].\n\n[^1]: No|tiz"],
     ["einer Leerzeile zwischen Absätzen", "Eins.\n|\nZwei.\n\n## Anmerkungen"],
+    ["einer Leerzeile in einer Liste", "- a\n|\n- b"],
+    ["einer Leerzeile in einem Listenpunkt", "- a\n|\n  b"],
+    ["einem Kommentar im Absatz", "Text <!-- no|tiz --> weiter"],
+    ["einem Absatz vor eingerücktem Code", "Sa|tz eins.\n\n    code\n\nWeiter"],
   ])("in %s: nichts", (_name, text) => {
     const state = zustand(text);
     expect(fuehreAus(state, fuegeFussnoteEin)).toBeNull();

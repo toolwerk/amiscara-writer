@@ -145,14 +145,18 @@ export const springeZuFussnote: StateCommand = ({ state, dispatch }) => {
   return true;
 };
 
-/** Knoten, in denen keine Fußnote angelegt wird; Inline-Code nur innen. */
+/** Knoten, in denen keine Fußnote angelegt wird. */
 const GESPERRT = new Set(["FencedCode", "CodeBlock", "HTMLBlock", "CommentBlock", "FootnoteDefinition"]);
+
+/** Inline-Knoten, in denen keine Fußnote angelegt wird; direkt davor und dahinter schon. */
+const GESPERRT_INNEN = new Set(["InlineCode", "Comment"]);
 
 /**
  * Neue Fußnote: Verweis mit der nächsten Nummer am Cursor, Definition unter
  * dem Absatz hinter den dort schon stehenden Definitionen, Cursor in deren
  * Text. Ein Schritt für Rückgängig. In Code, Front Matter, HTML, Kommentaren,
- * Definitionen und auf Leerzeilen passiert nichts.
+ * Definitionen und auf Leerzeilen passiert nichts, ebenso vor eingerücktem
+ * Code, den die neue Definition sonst als ihren Text läse.
  */
 export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
   const tree = baum(state);
@@ -161,6 +165,8 @@ export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
   const verweis = verweise.find((v) => v.from < pos && pos < v.to);
   if (verweis) pos = verweis.to;
   if (pos <= frontMatterEnde(state.doc)) return false;
+  // Auf einer Leerzeile verbände der Verweis zwei Absätze, auch in Listen.
+  if (state.doc.lineAt(pos).text.trim() === "") return false;
 
   let gesperrt = false;
   tree.iterate({
@@ -168,7 +174,7 @@ export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
     to: pos,
     enter(node) {
       if (node.from > pos || node.to < pos) return;
-      if (GESPERRT.has(node.name) || (node.name === "InlineCode" && node.from < pos && pos < node.to)) gesperrt = true;
+      if (GESPERRT.has(node.name) || (GESPERRT_INNEN.has(node.name) && node.from < pos && pos < node.to)) gesperrt = true;
     },
   });
   if (gesperrt) return false;
@@ -176,12 +182,13 @@ export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
   const nummern = [...verweise, ...definitionen].map((f) => f.label).filter((l) => /^\d+$/.test(l)).map(Number);
   const n = nummern.length ? Math.max(...nummern) + 1 : 1;
 
-  // Oberster Block um den Cursor; auf einer Leerzeile gibt es keinen, der Verweis verbände dort zwei Absätze.
+  // Oberster Block um den Cursor, dahinter schon stehende Definitionen überspringen.
   let block = tree.topNode.firstChild;
   while (block && !(block.from <= pos && pos <= block.to)) block = block.nextSibling;
   if (!block) return false;
-  // Dahinter schon stehende Definitionen überspringen.
   while (block.nextSibling?.name === "FootnoteDefinition") block = block.nextSibling;
+  // Eingerückter Code direkt danach würde zum Text der neuen Definition.
+  if (block.nextSibling?.name === "CodeBlock") return false;
   const einfuegen = block.to;
 
   const marke = `[^${n}]`;

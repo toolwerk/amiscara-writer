@@ -17,11 +17,14 @@ import { frontMatterEnde } from "./typografie";
 /** Tag für Verweise, die Klasse vergibt die Hervorhebung in `editor.ts`. */
 export const fussnoteTag = Tag.define();
 
-/** Anfang einer Definition ab der ersten Spalte nach dem Einzug: `[^label]:`. */
-const DEFINITION = /^\[\^([^\]\s]+)\]:/;
+/**
+ * Anfang einer Definition ab der ersten Spalte nach dem Einzug: `[^label]:`.
+ * Ohne `[` im Label, sonst liefe die Suche in `[^[^[^…` quadratisch.
+ */
+const DEFINITION = /^\[\^([^\]\s[]+)\]:/;
 
-/** Verweis ab `[`: `[^label]`. */
-const VERWEIS = /^\[\^([^\]\s]+)\]/;
+/** Verweis ab `[`: `[^label]`; mit `lastIndex` an der Stelle im Text des Abschnitts. */
+const VERWEIS = /\[\^([^\]\s[]+)\]/y;
 
 export const fussnotenSyntax: MarkdownConfig = {
   defineNodes: [
@@ -65,7 +68,8 @@ export const fussnotenSyntax: MarkdownConfig = {
       before: "Link",
       parse(cx, next, pos) {
         if (next !== 91 /* [ */ || cx.char(pos + 1) !== 94 /* ^ */) return -1;
-        const treffer = VERWEIS.exec(cx.slice(pos, cx.end));
+        VERWEIS.lastIndex = pos - cx.offset;
+        const treffer = VERWEIS.exec(cx.text);
         if (!treffer) return -1;
         const ende = pos + treffer[0].length;
         // `[^1](x)` und `[^1][x]` bleiben Links, `[^1][^2]` sind zwei Verweise.
@@ -147,8 +151,8 @@ const GESPERRT = new Set(["FencedCode", "CodeBlock", "HTMLBlock", "CommentBlock"
 /**
  * Neue Fußnote: Verweis mit der nächsten Nummer am Cursor, Definition unter
  * dem Absatz hinter den dort schon stehenden Definitionen, Cursor in deren
- * Text. Ein Schritt für Rückgängig. In Code, Front Matter, HTML, Kommentaren
- * und Definitionen passiert nichts.
+ * Text. Ein Schritt für Rückgängig. In Code, Front Matter, HTML, Kommentaren,
+ * Definitionen und auf Leerzeilen passiert nichts.
  */
 export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
   const tree = baum(state);
@@ -172,14 +176,13 @@ export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
   const nummern = [...verweise, ...definitionen].map((f) => f.label).filter((l) => /^\d+$/.test(l)).map(Number);
   const n = nummern.length ? Math.max(...nummern) + 1 : 1;
 
-  // Oberster Block um den Cursor, dahinter schon stehende Definitionen überspringen.
-  let einfuegen = state.doc.length;
+  // Oberster Block um den Cursor; auf einer Leerzeile gibt es keinen, der Verweis verbände dort zwei Absätze.
   let block = tree.topNode.firstChild;
   while (block && !(block.from <= pos && pos <= block.to)) block = block.nextSibling;
-  if (block) {
-    while (block.nextSibling?.name === "FootnoteDefinition") block = block.nextSibling;
-    einfuegen = block.to;
-  }
+  if (!block) return false;
+  // Dahinter schon stehende Definitionen überspringen.
+  while (block.nextSibling?.name === "FootnoteDefinition") block = block.nextSibling;
+  const einfuegen = block.to;
 
   const marke = `[^${n}]`;
   const definition = `\n\n${marke}: `;

@@ -83,8 +83,17 @@ describe("Verweise", () => {
     ["mit eckiger Klammer danach ist es ein Link", "Text[^1][x]\n\n[x]: y", []],
     ["mit Leerzeichen im Label nicht", "Text[^a b]", []],
     ["in Inline-Code nicht", "Text `[^1]`", []],
+    ["mit [ im Label nicht", "Text[^a[^1]", ["[^1]"]],
   ])("%s", (_name, text, erwartet) => {
     expect(knoten(text, "FootnoteReference")).toEqual(erwartet);
+  });
+
+  test("ein langer Absatz aus `[^` ohne Schluss parst in linearer Zeit", () => {
+    const text = "[^".repeat(100_000);
+    const start = performance.now();
+    expect(knoten(text, "FootnoteReference")).toEqual([]);
+    // Quadratisch wären es viele Sekunden.
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 
   test("findeFussnoten liefert Labels und den Anfang des Fußnotentexts", () => {
@@ -190,6 +199,7 @@ describe("Neue Fußnote ⌘⌥N", () => {
     ["HTML", "<div>\nx|y\n</div>"],
     ["Kommentar", "<!--\nno|tiz\n-->"],
     ["Fußnotendefinition", "A[^1].\n\n[^1]: No|tiz"],
+    ["einer Leerzeile zwischen Absätzen", "Eins.\n|\nZwei.\n\n## Anmerkungen"],
   ])("in %s: nichts", (_name, text) => {
     const state = zustand(text);
     expect(fuehreAus(state, fuegeFussnoteEin)).toBeNull();

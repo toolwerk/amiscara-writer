@@ -1,0 +1,57 @@
+import SwiftUI
+
+/// The window of one series: outline on the left, the chosen chapter on
+/// the right. The title is the title of the series, else the folder name.
+struct SeriesWindow: View {
+    let library: SeriesLibrary
+    @State private var session: SeriesSession
+    @Environment(\.openWindow) private var openWindow
+
+    init(path: String, library: SeriesLibrary) {
+        self.library = library
+        _session = State(initialValue: SeriesSession(path: path))
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            if let outline = session.outline {
+                OutlineSidebar(session: session, outline: outline)
+                    .navigationSplitViewColumnWidth(min: 240, ideal: 300)
+            } else {
+                Color.clear
+                    .navigationSplitViewColumnWidth(min: 240, ideal: 300)
+            }
+        } detail: {
+            if let loadError = session.loadError {
+                VStack(spacing: 12) {
+                    Text("Reihe nicht geladen")
+                        .font(.title2)
+                    Text(loadError)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                    Button("Erneut laden") {
+                        Task { await session.reload() }
+                    }
+                }
+                .padding(32)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if session.outline == nil {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ChapterPlaceholder(session: session)
+            }
+        }
+        .navigationTitle(session.title)
+        .focusedSceneValue(session)
+        .task { await session.reload() }
+        .onAppear {
+            library.openWindowAction = { openWindow(value: $0) }
+            library.windowOpened(path: session.path)
+        }
+        // Not onDisappear: that also fires for a tab moving to the back.
+        .background(WindowCloseObserver { [library, path = session.path] in
+            library.windowClosed(path: path)
+        })
+    }
+}

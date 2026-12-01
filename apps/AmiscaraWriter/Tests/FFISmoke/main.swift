@@ -1,5 +1,5 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
-// Argument ist, und prüft Gliederung und Fehler. Aufruf über scripts/ffi-smoke.sh.
+// Argument ist, und prüft Gliederung, Typografie und Fehler. Aufruf über scripts/ffi-smoke.sh.
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -36,6 +36,9 @@ for book in outline.books {
     guard let bookTitle = book.title, !bookTitle.isEmpty else {
         fail("Band \(book.folder) ohne Titel")
     }
+}
+guard outline.typography == SeriesTypography(quotes: .german, dash: .enDash) else {
+    fail("Typografie weicht ab: \(outline.typography)")
 }
 if let error = outline.messages.first(where: { $0.severity == .error }) {
     fail("Fehler in der Testreihe: \(error.text)")

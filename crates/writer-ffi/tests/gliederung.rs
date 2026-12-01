@@ -1,6 +1,6 @@
 //! The outline of the wrapper matches what the core loads.
 
-use writer_ffi::{SeriesError, Severity, load_series};
+use writer_ffi::{DashStyle, QuoteStyle, SeriesError, SeriesTypography, Severity, load_series};
 use writer_model::testdaten::reihe_pfad;
 
 fn path_string(path: &std::path::Path) -> String {
@@ -65,6 +65,63 @@ fn the_outline_matches_the_core() {
             .iter()
             .all(|m| m.severity != Severity::Error)
     );
+}
+
+#[test]
+fn the_outline_carries_the_typography_of_the_series() {
+    let outline = load_series(path_string(&reihe_pfad())).expect("wrapper");
+    assert_eq!(
+        outline.typography,
+        SeriesTypography {
+            quotes: QuoteStyle::German,
+            dash: DashStyle::EnDash,
+        }
+    );
+}
+
+#[test]
+fn a_series_file_with_errors_turns_typography_off() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(dir.path().join("reihe.yml"), "titel: [kaputt\n").expect("write");
+    let outline = load_series(path_string(dir.path())).expect("wrapper");
+    assert_eq!(outline.title, None);
+    assert_eq!(
+        outline.typography,
+        SeriesTypography {
+            quotes: QuoteStyle::Off,
+            dash: DashStyle::Off,
+        }
+    );
+}
+
+#[test]
+fn every_typography_value_is_passed_on() {
+    use writer_model::{Dash, Quotes, Typography};
+    let cases = [
+        (Quotes::Off, QuoteStyle::Off, Dash::Off, DashStyle::Off),
+        (
+            Quotes::German,
+            QuoteStyle::German,
+            Dash::EnDash,
+            DashStyle::EnDash,
+        ),
+        (
+            Quotes::French,
+            QuoteStyle::French,
+            Dash::EmDash,
+            DashStyle::EmDash,
+        ),
+        (Quotes::Swiss, QuoteStyle::Swiss, Dash::Off, DashStyle::Off),
+    ];
+    for (quotes, quote_style, dash, dash_style) in cases {
+        assert_eq!(
+            SeriesTypography::from(Typography { quotes, dash }),
+            SeriesTypography {
+                quotes: quote_style,
+                dash: dash_style,
+            }
+        );
+    }
 }
 
 #[test]

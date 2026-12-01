@@ -2,17 +2,29 @@
 
 **Schreibwerkzeug für Autoren von Büchern und Buchreihen.** Intern reines Markdown, mit gemeinsamer Almanach für die ganze Reihe (Figuren, Orte, Zeit, Handlungsstränge), Konsistenzprüfung über alle Bände, KI-Vorschlägen und MCP-Schnittstelle.
 
-> Stand: Kern aus Amiscara Edit als `writer-*`-Crates übernommen, noch ohne Mac-App. Editor-Fläche in [`editor/`](editor/README.md). Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
+> Stand: Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Die Mac-App öffnet eine Reihe und zeigt die Gliederung. Editor-Fläche in [`editor/`](editor/README.md). Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
 
 Abgrenzung: Amiscara Edit ist ein Markdown-Editor für Entwickler. Writer baut auf demselben Kern auf, denkt aber in Reihe, Band, Kapitel und Szene.
 
 ## Entwickeln
 
-`./setup.sh` prüft auf einem neuen Rechner die Werkzeuge, auf Macs mit Apple Silicon auch Xcode und das passende Rust-Ziel, installiert die Abhängigkeiten der Editor-Fläche und baut und testet den Rust-Kern.
+`./setup.sh` prüft auf einem neuen Rechner die Werkzeuge, auf Macs mit Apple Silicon auch Xcode, xcodegen und das passende Rust-Ziel, installiert die Abhängigkeiten der Editor-Fläche und baut und testet den Rust-Kern.
 
-Vor jedem PR prüft `scripts/check.sh` Workflows, Format, Clippy, Tests, auf Macs mit Apple Silicon die Swift-Anbindung (Bau und Probelauf, braucht das volle Xcode) und die Editor-Fläche und bricht beim ersten Fehler ab.
+Vor jedem PR prüft `scripts/check.sh` Workflows, Format, Clippy, Tests, auf Macs mit Apple Silicon die Swift-Anbindung (Bau und Probelauf, braucht das volle Xcode) und die Mac-App (Projekt mit xcodegen erzeugen, Bau mit xcodebuild) und die Editor-Fläche und bricht beim ersten Fehler ab.
 
 Die Swift-Anbindung der Mac-App baut `scripts/build-ffi.sh [debug|release]` aus `crates/writer-ffi` als XCFramework samt Swift-Bindings nach `apps/AmiscaraWriter/Generated/` (nicht eingecheckt). `scripts/ffi-smoke.sh` lädt danach die Testreihe aus Swift.
+
+## Mac-App
+
+Die Mac-App liegt in `apps/AmiscaraWriter/` (SwiftUI, macOS 27, Apple Silicon). Das Xcode-Projekt entsteht mit xcodegen aus `project.yml` und wird nicht eingecheckt; fehlt die Swift-Anbindung, baut xcodegen sie beim Erzeugen mit:
+
+```sh
+(cd apps/AmiscaraWriter && xcodegen generate)
+xcodebuild -project apps/AmiscaraWriter/AmiscaraWriter.xcodeproj -scheme AmiscaraWriter -derivedDataPath target/xcode build
+open target/xcode/Build/Products/Debug/AmiscaraWriter.app
+```
+
+Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffnen …" in einem eigenen Fenster und zeigt Reihe, Bände und Kapitel als Baum. Die Adresse `amiscara-writer://open?path=<Reihenordner>` öffnet eine Reihe von außen, etwa `open "amiscara-writer://open?path=$PWD/testdaten/reich"`. Signiert wird bisher nur lokal.
 
 ## Editor-Fläche
 

@@ -1,5 +1,4 @@
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
@@ -8,6 +7,7 @@ import { tags as t } from "@lezer/highlight";
 import { absatzsatz } from "./absatz";
 import { auszeichnungEingabe, fett, kursiv } from "./auszeichnung";
 import type { BridgeEditor } from "./bridge";
+import { fuegeFussnoteEin, fussnotenMarkdown, fussnoteTag, springeZuFussnote } from "./fussnoten";
 import { type Typografie, TYPOGRAFIE_AUS } from "./protocol";
 import { typografie, typografieConfig } from "./typografie";
 
@@ -34,6 +34,7 @@ const markdownHighlight = HighlightStyle.define([
   { tag: t.labelName, class: "tok-labelName" },
   { tag: t.string, class: "tok-string" },
   { tag: t.comment, class: "tok-comment" },
+  { tag: fussnoteTag, class: "tok-fussnote" },
 ]);
 
 export function createEditor(parent: HTMLElement): BridgeEditor {
@@ -49,11 +50,13 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     keymap.of([
       { key: "Mod-i", run: kursiv },
       { key: "Mod-b", run: fett },
+      { key: "Mod-Alt-n", run: fuegeFussnoteEin },
+      { key: "Mod-Alt-j", run: springeZuFussnote },
       ...defaultKeymap,
       ...historyKeymap,
       ...searchKeymap,
     ]),
-    markdown(),
+    fussnotenMarkdown(),
     typografie(),
     auszeichnungEingabe,
     absatzsatz(),

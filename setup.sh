@@ -6,8 +6,8 @@ nutzung() {
     cat <<'EOF'
 Nutzung: ./setup.sh [--git-identitaet] [-h|--help]
 
-Prüft die Werkzeuge (auf dem Mac auch Xcode und das Rust-Ziel für Apple
-Silicon), baut und testet den Rust-Kern.
+Prüft die Werkzeuge (auf Macs mit Apple Silicon auch Xcode und das Rust-Ziel
+aarch64-apple-darwin), baut und testet den Rust-Kern.
 
   --git-identitaet  setzt user.name und user.email des Maintainers nur in diesem Repo
   -h, --help        zeigt diese Hilfe

@@ -208,7 +208,7 @@ pub struct Rule {
 /// and the text under it.
 #[must_use]
 pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
-    let (text, offset) = yaml::front_matter(markdown).unwrap_or_default();
+    let (text, offset) = yaml::fields_before_body(markdown).unwrap_or_default();
     let (map, line, mut d) = match yaml::document(&text, offset) {
         Ok(doc) => doc,
         Err(diagnostics) => {
@@ -550,7 +550,7 @@ mod tests {
         EntryDetails, EntryKind, EntryStage, Event, Figure, Group, Item, Place, Rule, read_entry,
     };
     use crate::diagnostic::{Diagnostic, Severity};
-    use crate::yaml::UNREADABLE;
+    use crate::yaml::{MAX_YAML_BYTES, UNREADABLE};
 
     #[test]
     fn folders_round_trip() {
@@ -995,18 +995,57 @@ mod tests {
 
     #[test]
     fn the_text_begins_behind_the_first_closing_line() {
+        // Text that is no YAML and more than the YAML may be long.
+        let long = format!(
+            "---\nname: N\n--- \nEins.\n\n## Aussehen\nGrau.\n## Sagen\n\"offen: [\n{}\n---\nEnde.\n",
+            "x".repeat(MAX_YAML_BYTES)
+        );
         for text in [
             // Blanks behind the closing line and a rule further down.
             "---\nname: N\n--- \nEins.\n\n## Aussehen\nGrau.\n## Sagen\n---\nEnde.\n",
             // A closing line `\n` and a rule `\r\n`.
             "---\nname: N\n---\nEins.\n\n## Aussehen\nGrau.\n## Sagen\n---\r\nEnde.\n",
+            // A byte order mark, a tab and two rules.
+            "\u{feff}---\nname: N\n---\t\nEins.\n\n## Aussehen\nGrau.\n## Sagen\n--- \n---\nEnde.\n",
+            &long,
         ] {
             let read = read_entry(EntryKind::Figure, "x", text);
+            // Nothing is said to be left unread.
+            assert!(
+                read.diagnostics
+                    .iter()
+                    .all(|d| d.message.starts_with("Lücke")),
+                "{:?}",
+                read.diagnostics
+            );
             let entry = read.value.expect("entry");
             assert!(entry.prose.starts_with("Eins."), "{:?}", entry.prose);
             assert!(entry.prose.ends_with("Ende."), "{:?}", entry.prose);
             let found: Vec<_> = entry.sections.iter().map(|s| (s.line, &*s.text)).collect();
             assert_eq!(found, vec![(6, "Grau.")], "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_second_document_in_the_front_matter_stays_a_hint() {
+        let read = read_entry(
+            EntryKind::Term,
+            "x",
+            "---\nname: N\n--- x\nmodul: M\n---\nText.\n",
+        );
+        let found: Vec<_> = read.diagnostics.iter().map(|d| d.line).collect();
+        assert_eq!(found, vec![3]);
+        assert!(read.diagnostics[0].message.starts_with("Nur das erste"));
+        assert_eq!(read.value.expect("entry").prose, "Text.");
+
+        // A `---` in front of the fields starts their document and ends nothing.
+        for text in [
+            "---\n---\nname: N\n---\nText.\n",
+            "---\n# Notiz\n\n--- \nname: N\n---\nText.\n",
+        ] {
+            let read = read_entry(EntryKind::Term, "x", text);
+            assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+            assert_eq!(read.value.expect("entry").prose, "Text.", "{text:?}");
         }
     }
 

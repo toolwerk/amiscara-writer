@@ -8,9 +8,11 @@ Abgrenzung: Amiscara Edit ist ein Markdown-Editor für Entwickler. Writer baut a
 
 ## Entwickeln
 
-`./setup.sh` prüft auf einem neuen Rechner die Werkzeuge, installiert die Abhängigkeiten der Editor-Fläche und baut und testet den Rust-Kern.
+`./setup.sh` prüft auf einem neuen Rechner die Werkzeuge, auf dem Mac auch Xcode und das Rust-Ziel für Apple Silicon, installiert die Abhängigkeiten der Editor-Fläche und baut und testet den Rust-Kern.
 
-Vor jedem PR prüft `scripts/check.sh` Workflows, Format, Clippy, Tests und die Editor-Fläche und bricht beim ersten Fehler ab.
+Vor jedem PR prüft `scripts/check.sh` Workflows, Format, Clippy, Tests, auf Macs mit Apple Silicon die Swift-Anbindung (Bau und Probelauf, braucht das volle Xcode) und die Editor-Fläche und bricht beim ersten Fehler ab.
+
+Die Swift-Anbindung der Mac-App baut `scripts/build-ffi.sh [debug|release]` aus `crates/writer-ffi` als XCFramework samt Swift-Bindings nach `apps/AmiscaraWriter/Generated/` (nicht eingecheckt). `scripts/ffi-smoke.sh` lädt danach die Testreihe aus Swift.
 
 ## Editor-Fläche
 

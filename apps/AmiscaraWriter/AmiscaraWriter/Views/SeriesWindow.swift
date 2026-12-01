@@ -39,7 +39,7 @@ struct SeriesWindow: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ChapterPlaceholder(session: session)
+                ChapterPane(session: session)
             }
         }
         .navigationTitle(session.title)

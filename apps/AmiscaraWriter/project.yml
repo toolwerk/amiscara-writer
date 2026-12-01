@@ -32,6 +32,15 @@ aggregateTargets:
         outputFiles:
           - $(SRCROOT)/Generated/WriterFFI.xcframework
           - $(SRCROOT)/Generated/writer_ffi.swift
+  EditorSurface:
+    buildScripts:
+      # Needs Node; the script says which version is missing.
+      - name: Build editor surface
+        script: |
+          "$SRCROOT/../../scripts/build-editor.sh"
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/../../editor/dist/index.html
 targets:
   AmiscaraWriter:
     type: application
@@ -46,6 +55,7 @@ targets:
         optional: true
     dependencies:
       - target: WriterFFI
+      - target: EditorSurface
       - framework: Generated/WriterFFI.xcframework
         embed: false
     settings:
@@ -56,6 +66,19 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    postBuildScripts:
+      # The editor surface goes to Contents/Resources/Editor, loaded by EditorSchemeHandler.
+      - name: Copy editor surface
+        script: |
+          src="$SRCROOT/../../editor/dist"
+          if [ ! -f "$src/index.html" ]; then
+            echo "error: Editor-Fläche fehlt ($src/index.html). scripts/build-editor.sh ausführen."
+            exit 1
+          fi
+          dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Editor"
+          mkdir -p "$dest"
+          rsync -a --delete "$src/" "$dest/"
+        basedOnDependencyAnalysis: false
     entitlements:
       path: AmiscaraWriter/AmiscaraWriter.entitlements
       properties:

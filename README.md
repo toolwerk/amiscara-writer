@@ -22,6 +22,10 @@ cd editor && npm ci && npm run build && npm test
 
 Entwickeln, Einbinden und die Brücke zur Mac-App beschreibt [`editor/README.md`](editor/README.md).
 
+## Logo und App-Icon
+
+Vorlage, Icon-Dateien und Farben liegen in [`design/icon/`](design/icon/README.md). `scripts/icon.sh` baut sie auf dem Mac neu.
+
 ## Lizenz
 
 [MIT](LICENSE), © 2026 Frank Neumann-Staude

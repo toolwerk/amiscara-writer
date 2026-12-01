@@ -68,6 +68,7 @@ Je ein Issue, Label `spike`, Bericht in `docs/spikes/`.
 - UniFFI-Hülle und Mac-App-Gerüst (xcodegen), Hauptfenster mit Gliederung.
 - Editor-Fläche (CodeMirror 6) als Webkomponente, Brücke zur Hülle.
 - Testreihe aus dem Reich (bereinigter Ausschnitt) im Repo.
+- Logo und Mac-App-Icon mit Erzeuger (`design/icon/`, `scripts/icon.sh`).
 
 **Fertig, wenn** die Mac-App eine Reihe öffnet und die Gliederung aus Band und Kapiteln zeigt.
 

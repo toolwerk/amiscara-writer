@@ -6,7 +6,7 @@ Schreibwerkzeug für Autoren von Büchern und Buchreihen, siehe `docs/konzept.md
 
 ## Stand
 
-Kern aus Amiscara Edit als `writer-*`-Crates übernommen, noch ohne Mac-App. Editor-Fläche in `editor/` (`cd editor && npm ci && npm run build && npm test`). Das Repo `toolwerk/amiscara-writer` ist privat und steht unter MIT, ausgenommen die Testdaten aus dem Reich (siehe `RECHTE.md` in den Datenordnern). Konzept: `docs/konzept.md`. Erstfall und Testdaten: das Heilige Formularische Reich (Repo `~/dev/Bücher/heiliges-formularisches-reich`, Vault `03 Bereiche/HFR Buchreihe`).
+Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Mac-App in `apps/AmiscaraWriter/` (SwiftUI, macOS 27, Projekt über xcodegen) öffnet eine Reihe und zeigt die Gliederung. Editor-Fläche in `editor/` (`cd editor && npm ci && npm run build && npm test`). Das Repo `toolwerk/amiscara-writer` ist privat und steht unter MIT, ausgenommen die Testdaten aus dem Reich (siehe `RECHTE.md` in den Datenordnern). Konzept: `docs/konzept.md`. Erstfall und Testdaten: das Heilige Formularische Reich (Repo `~/dev/Bücher/heiliges-formularisches-reich`, Vault `03 Bereiche/HFR Buchreihe`).
 
 ## Regeln
 
@@ -17,9 +17,10 @@ Kern aus Amiscara Edit als `writer-*`-Crates übernommen, noch ohne Mac-App. Edi
 
 ## Bauen und Testen
 
-- Einrichtung: `./setup.sh` (prüft die Werkzeuge, auch Node, auf Macs mit Apple Silicon zusätzlich Xcode und das Rust-Ziel, installiert die Editor-Abhängigkeiten, baut und testet den Kern; `--git-identitaet` setzt Name und E-Mail des Maintainers im Repo, nur für ihn).
-- Vor jedem PR Pflicht: `scripts/check.sh`. Es prüft nacheinander Workflows, Format, Clippy und Tests des Rust-Kerns (Clippy und Tests auch mit `--all-features`), auf Macs mit Apple Silicon die Swift-Anbindung (Bau und Probelauf, braucht das volle Xcode) und die Editor-Fläche und bricht beim ersten Fehler ab.
+- Einrichtung: `./setup.sh` (prüft die Werkzeuge, auch Node, auf Macs mit Apple Silicon zusätzlich Xcode, xcodegen und das Rust-Ziel, installiert die Editor-Abhängigkeiten, baut und testet den Kern; `--git-identitaet` setzt Name und E-Mail des Maintainers im Repo, nur für ihn).
+- Vor jedem PR Pflicht: `scripts/check.sh`. Es prüft nacheinander Workflows, Format, Clippy und Tests des Rust-Kerns (Clippy und Tests auch mit `--all-features`), auf Macs mit Apple Silicon die Swift-Anbindung (Bau und Probelauf, braucht das volle Xcode) und die Mac-App (Projekt mit xcodegen erzeugen, Bau mit xcodebuild) und die Editor-Fläche und bricht beim ersten Fehler ab.
 - Teststrategie: Tests liegen im Crate oder unter `crates/<crate>/tests/`, gezielt mit `cargo test -p <crate>`. Swift-Anbindung: `scripts/build-ffi.sh debug && scripts/ffi-smoke.sh`. Editor-Fläche: `npm --prefix editor test`.
+- Mac-App: `(cd apps/AmiscaraWriter && xcodegen generate)`, dann `xcodebuild -project apps/AmiscaraWriter/AmiscaraWriter.xcodeproj -scheme AmiscaraWriter -derivedDataPath target/xcode build`. Xcode-Projekt nur über xcodegen (`project.yml`), `.xcodeproj` wird nicht eingecheckt.
 - Arbeitsbereiche: `apps/`, `crates/`, `editor/`, `scripts/`, `docs/`, `testdaten/`, `design/` (Logo und Icon, erzeugt mit `scripts/icon.sh`), `spikes/` (eigener Cargo-Workspace je Spike, eigener Testlauf im Spike-Ordner, nicht Teil von `scripts/check.sh`).
 - Workflows starten nur von Hand (`workflow_dispatch`); jeden anderen Auslöser lehnt `scripts/check.sh` ab.
 

@@ -1,3 +1,237 @@
 //! UniFFI wrapper of Amiscara Writer for the Mac app.
 //!
-//! UniFFI itself is added with issue #10.
+//! Passes on the outline of a series folder: series, books and chapters with title,
+//! number and stage, and every message about the folder as German text. The logic stays
+//! in `writer-model`; this crate only converts its values. The almanac follows with M3.
+
+use std::path::Path;
+
+uniffi::setup_scaffolding!();
+
+/// Why a folder cannot be loaded as a series, mirrors `writer_model::LoadError`.
+///
+/// Flat: in Swift every case carries `message`, the German text of the core
+/// (`Display`), ready to show to the author.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum SeriesError {
+    /// There is no folder at the path.
+    NotAFolder,
+    /// The folder has no `reihe.yml`.
+    NoSeriesFile,
+    /// The folder cannot be read.
+    Read { reason: String },
+}
+
+impl SeriesError {
+    fn to_core(&self) -> writer_model::LoadError {
+        match self {
+            Self::NotAFolder => writer_model::LoadError::NotAFolder,
+            Self::NoSeriesFile => writer_model::LoadError::NoSeriesFile,
+            Self::Read { reason } => writer_model::LoadError::Read(reason.clone()),
+        }
+    }
+}
+
+impl std::fmt::Display for SeriesError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.to_core().fmt(f)
+    }
+}
+
+impl std::error::Error for SeriesError {}
+
+impl From<writer_model::LoadError> for SeriesError {
+    fn from(err: writer_model::LoadError) -> Self {
+        match err {
+            writer_model::LoadError::NotAFolder => Self::NotAFolder,
+            writer_model::LoadError::NoSeriesFile => Self::NoSeriesFile,
+            writer_model::LoadError::Read(reason) => Self::Read { reason },
+        }
+    }
+}
+
+/// The outline of a series folder.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SeriesOutline {
+    /// `titel` from `reihe.yml`; `None` if the file has errors that keep it from loading.
+    pub title: Option<String>,
+    /// The books under `baende/`, in the order of their folder names.
+    pub books: Vec<BookOutline>,
+    /// Every message about the folder, in the order of the core.
+    pub messages: Vec<SeriesMessage>,
+}
+
+/// A book folder under `baende/`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BookOutline {
+    /// Name of the folder under `baende/`.
+    pub folder: String,
+    /// `band` from `band.yml`, as written; `None` without `band.yml`.
+    pub number: Option<String>,
+    /// `titel` from `band.yml`; `None` without `band.yml`.
+    pub title: Option<String>,
+    /// `status` from `band.yml`.
+    pub status: Option<BookStatus>,
+    /// The chapters in `manuskript/`, in the order of their file names.
+    pub chapters: Vec<ChapterOutline>,
+}
+
+/// A chapter file in `manuskript/`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChapterOutline {
+    /// File name with extension.
+    pub file: String,
+    /// `nummer` from the front matter, as written.
+    pub number: Option<String>,
+    /// `titel` from the front matter.
+    pub title: Option<String>,
+    /// `stand` from the front matter.
+    pub stage: Option<ChapterStage>,
+}
+
+/// A message about a file or folder of the series.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SeriesMessage {
+    /// Relative to the series folder, parts joined with `/`. Parts that are no valid
+    /// UTF-8 are converted lossily.
+    pub path: String,
+    pub severity: Severity,
+    /// 1-based line in the file; `None` if the message is about the file as a whole.
+    pub line: Option<u64>,
+    /// The whole message in German, with path, line and field, as the core writes it.
+    pub text: String,
+}
+
+/// How far a chapter is, mirrors `writer_model::ChapterStage`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChapterStage {
+    Sketch,
+    Draft,
+    Revised,
+    Final,
+}
+
+impl From<writer_model::ChapterStage> for ChapterStage {
+    fn from(stage: writer_model::ChapterStage) -> Self {
+        match stage {
+            writer_model::ChapterStage::Sketch => Self::Sketch,
+            writer_model::ChapterStage::Draft => Self::Draft,
+            writer_model::ChapterStage::Revised => Self::Revised,
+            writer_model::ChapterStage::Final => Self::Final,
+        }
+    }
+}
+
+/// Where a book stands, mirrors `writer_model::BookStatus`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum BookStatus {
+    Idea,
+    Planning,
+    Writing,
+    Draft,
+    Revision,
+    Finished,
+    /// Any other value, as written.
+    Other {
+        value: String,
+    },
+}
+
+impl From<writer_model::BookStatus> for BookStatus {
+    fn from(status: writer_model::BookStatus) -> Self {
+        match status {
+            writer_model::BookStatus::Idea => Self::Idea,
+            writer_model::BookStatus::Planning => Self::Planning,
+            writer_model::BookStatus::Writing => Self::Writing,
+            writer_model::BookStatus::Draft => Self::Draft,
+            writer_model::BookStatus::Revision => Self::Revision,
+            writer_model::BookStatus::Finished => Self::Finished,
+            writer_model::BookStatus::Other(value) => Self::Other { value },
+        }
+    }
+}
+
+/// How bad a message is, mirrors `writer_model::Severity`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Severity {
+    Error,
+    Hint,
+}
+
+impl From<writer_model::Severity> for Severity {
+    fn from(severity: writer_model::Severity) -> Self {
+        match severity {
+            writer_model::Severity::Error => Self::Error,
+            writer_model::Severity::Hint => Self::Hint,
+        }
+    }
+}
+
+impl From<writer_model::SeriesFolder> for SeriesOutline {
+    fn from(folder: writer_model::SeriesFolder) -> Self {
+        Self {
+            title: folder.series.map(|series| series.title),
+            books: folder.books.into_iter().map(BookOutline::from).collect(),
+            messages: folder.messages.iter().map(SeriesMessage::from).collect(),
+        }
+    }
+}
+
+impl From<writer_model::BookFolder> for BookOutline {
+    fn from(folder: writer_model::BookFolder) -> Self {
+        let (number, title, status) = match folder.book {
+            Some(book) => (book.number, Some(book.title), book.status.map(Into::into)),
+            None => (None, None, None),
+        };
+        Self {
+            folder: folder.folder,
+            number,
+            title,
+            status,
+            chapters: folder
+                .chapters
+                .into_iter()
+                .map(ChapterOutline::from)
+                .collect(),
+        }
+    }
+}
+
+impl From<writer_model::ChapterFile> for ChapterOutline {
+    fn from(file: writer_model::ChapterFile) -> Self {
+        Self {
+            file: file.file,
+            number: file.chapter.number,
+            title: file.chapter.title,
+            stage: file.chapter.stage.map(Into::into),
+        }
+    }
+}
+
+impl From<&writer_model::Message> for SeriesMessage {
+    fn from(message: &writer_model::Message) -> Self {
+        let path = message
+            .path
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        Self {
+            path,
+            severity: message.severity.into(),
+            line: message.line.map(|line| line as u64),
+            text: message.to_string(),
+        }
+    }
+}
+
+/// Loads the series folder at `path` and returns its outline. Writes nothing.
+///
+/// # Errors
+///
+/// If `path` is not a folder, cannot be read or has no `reihe.yml`.
+#[uniffi::export]
+pub fn load_series(path: String) -> Result<SeriesOutline, SeriesError> {
+    Ok(writer_model::load_series(Path::new(&path))?.into())
+}

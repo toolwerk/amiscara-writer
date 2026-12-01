@@ -75,6 +75,8 @@ reihe/
 - **Strang**: ein Handlungsfaden über mehrere Bände, mit Aufhängern, Hinweisen und Auflösung.
 - **Szene**: Kapitel, POV-Figur, Ort, Erzählzeit, Beteiligte, Funktion, Stand (Skizze, Rohfassung, überarbeitet, final).
 
+Jeder Almanach-Eintrag hat unter dem Front Matter einen Freitext. Aussehen, Stimme und Eigenarten einer Figur und bei allen Typen der Verlauf stehen darin als benannte Abschnitte.
+
 ### Der Kernbegriff: Zustand über Zeit
 
 Eine Figur "ist" nicht 35. Sie hat in einem Weltkalender ein Geburtsdatum, und das Alter ergibt sich aus dem Datum einer Szene. Ebenso Beruf, Besitz, Wohnort, Beziehung, Wissen: jede Aussage über eine Figur gilt ab einem Zeitpunkt (oder in einem Band) und kann sich ändern. Dadurch kann Writer beantworten: "Was weiß Brunhilde am Ende von Band 3 über die Aktenlöschung?" und "Wie alt ist Bernadette in Kapitel 8?".

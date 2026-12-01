@@ -675,7 +675,7 @@ mod tests {
                 write(
                     root,
                     &format!("almanach/{}/{id}.md", kind.folder()),
-                    format!("---\nname: {id}\nart: x\nberuf: x\ngeburt: 1\n---\n"),
+                    format!("---\nname: {id}\nart: x\nberuf: x\ngeburt: 1\ndatum: 1\n---\n"),
                 );
             }
         }
@@ -765,7 +765,7 @@ mod tests {
         write(
             root,
             "almanach/orte/hafen.md",
-            "---\nname: H\ntyp: figur\n---\n",
+            "---\nname: H\ntyp: figur\nart: Kai\n---\n",
         );
 
         let folder = load(&dir);
@@ -827,7 +827,11 @@ mod tests {
     fn series_with_errors_is_still_loaded() {
         let dir = series();
         write(dir.path(), "reihe.yml", "sprache: de\n");
-        write(dir.path(), "almanach/orte/a.md", "---\nname: A\n---\n");
+        write(
+            dir.path(),
+            "almanach/orte/a.md",
+            "---\nname: A\nart: x\n---\n",
+        );
         let folder = load(&dir);
         assert_eq!(folder.series, None);
         assert_eq!(folder.entries.len(), 1);
@@ -954,7 +958,7 @@ mod tests {
         let dir = series();
         let root = dir.path();
         let filled = |length: u64| {
-            let start = "---\nname: N\ntitel: T\n---\n";
+            let start = "---\nname: N\ntitel: T\nart: x\n---\n";
             let length = usize::try_from(length).expect("length");
             format!(
                 "{start}{}",
@@ -1008,7 +1012,7 @@ mod tests {
         write(
             dir.path(),
             "almanach/orte/a.md",
-            format!("---\nname: A\n---\n{line}"),
+            format!("---\nname: A\nart: x\n---\n{line}"),
         );
         let start = std::time::Instant::now();
         let folder = load(&dir);
@@ -1099,7 +1103,7 @@ mod tests {
         write(root, "baende/01/manuskript/.entwurf.md", b"\xff");
         write(root, "baende/.papierkorb/band.yml", "x: [\n");
         write(root, "almanach/.trash/a.md", b"\xff");
-        write(root, "almanach/orte/a.md", "---\nname: A\n---\n");
+        write(root, "almanach/orte/a.md", "---\nname: A\nart: x\n---\n");
         write(root, "almanach/orte/._a.md", b"\xff");
         write(root, "almanach/orte/bild.jpg", b"\xff");
         write(root, "almanach/titel.png", b"\xff");

@@ -1,10 +1,12 @@
-//! Front matter of an entry in the almanac.
+//! An entry of the almanac: its front matter and the text under it.
 //!
 //! Every entry has a name; the other fields are optional. Unknown fields are passed over
-//! without a message. Dates stay text until the calendar reads them.
+//! without a message. Dates stay text until the calendar reads them. [`crate::form`]
+//! says which fields and sections a kind has.
 
 use crate::diagnostic::{Diagnostic, Read, push};
-use crate::yaml::{self, Fields};
+use crate::form::Need;
+use crate::yaml::{self, Fields, lines};
 
 /// The eight kinds of entries, each with its folder under `almanach/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -90,6 +92,23 @@ pub struct Entry {
     /// `typ_pruefen`: the kind still has to be checked, for example after an import.
     pub check_kind: bool,
     pub details: EntryDetails,
+    /// The text under the front matter without the sections in `sections`, without blank
+    /// lines at its edges.
+    pub prose: String,
+    /// The sections the form of the kind knows, in the order of the file.
+    pub sections: Vec<EntrySection>,
+}
+
+/// A section `## Name` of the text that the form of the kind knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntrySection {
+    /// Name of the section as the form spells it.
+    pub title: &'static str,
+    /// 1-based line of the heading in the whole file.
+    pub line: usize,
+    /// The text below the heading up to the next heading `#` or `##`, without blank
+    /// lines at its edges.
+    pub text: String,
 }
 
 /// How far an entry is.
@@ -103,10 +122,13 @@ pub enum EntryStage {
     Done,
 }
 
+/// Values of the field `stand`.
+pub(crate) const STAGE_NAMES: [&str; 3] = ["entwurf", "importiert", "fertig"];
+
 const STAGES: &[(&str, EntryStage)] = &[
-    ("entwurf", EntryStage::Draft),
-    ("importiert", EntryStage::Imported),
-    ("fertig", EntryStage::Done),
+    (STAGE_NAMES[0], EntryStage::Draft),
+    (STAGE_NAMES[1], EntryStage::Imported),
+    (STAGE_NAMES[2], EntryStage::Done),
 ];
 
 /// The fields of one kind.
@@ -182,13 +204,11 @@ pub struct Rule {
     pub valid_from: Option<String>,
 }
 
-/// Recommended fields of a figure; a missing one is a gap.
-const FIGURE_RECOMMENDED: &[&str] = &["art", "beruf", "geburt"];
-
-/// Reads the front matter of an entry of `kind` with the file name `id` (without extension).
+/// Reads an entry of `kind` with the file name `id` (without extension): the front matter
+/// and the text under it.
 #[must_use]
 pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
-    let (text, offset) = yaml::front_matter(markdown).unwrap_or_default();
+    let (text, offset) = yaml::fields_before_body(markdown).unwrap_or_default();
     let (map, line, mut d) = match yaml::document(&text, offset) {
         Ok(doc) => doc,
         Err(diagnostics) => {
@@ -231,6 +251,9 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     let module = f.text("modul", &mut d);
     let check_kind = f.boolean("typ_pruefen", &mut d).unwrap_or(false);
     let details = details(kind, &f, &mut d);
+    gaps(kind, &f, &mut d);
+    let (body, first_line) = yaml::body(markdown);
+    let (prose, sections) = split_text(body, first_line, kind.form().sections, &mut d);
     Read {
         value: name.map(|name| Entry {
             kind,
@@ -243,36 +266,45 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
             module,
             check_kind,
             details,
+            prose,
+            sections,
         }),
         diagnostics: d,
     }
 }
 
+/// A hint for every recommended field of the form that is missing.
+fn gaps(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) {
+    let recommended = kind.form().fields.iter();
+    for field in recommended.filter(|field| field.need == Need::Recommended) {
+        if f.absent(field.key) {
+            let (line, column) = f.key_position(field.key);
+            push(
+                d,
+                Diagnostic::hint(
+                    line,
+                    column,
+                    Some(field.key),
+                    "Lücke: empfohlenes Feld fehlt.",
+                ),
+            );
+        }
+    }
+}
+
 fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDetails {
     match kind {
-        EntryKind::Figure => {
-            let figure = Figure {
-                role: f.text("rolle", d),
-                species: f.text("art", d),
-                occupation: f.text("beruf", d),
-                residence: f.text("wohnort", d),
-                origin: f.text("herkunft", d),
-                birth_name: f.text("geburtsname", d),
-                birth: f.text("geburt", d),
-                death: f.text("tod", d),
-                age_note: f.text("alter_angabe", d),
-            };
-            for key in FIGURE_RECOMMENDED {
-                if f.absent(key) {
-                    let (line, column) = f.key_position(key);
-                    push(
-                        d,
-                        Diagnostic::hint(line, column, Some(key), "Lücke: empfohlenes Feld fehlt."),
-                    );
-                }
-            }
-            EntryDetails::Figure(figure)
-        }
+        EntryKind::Figure => EntryDetails::Figure(Figure {
+            role: f.text("rolle", d),
+            species: f.text("art", d),
+            occupation: f.text("beruf", d),
+            residence: f.text("wohnort", d),
+            origin: f.text("herkunft", d),
+            birth_name: f.text("geburtsname", d),
+            birth: f.text("geburt", d),
+            death: f.text("tod", d),
+            age_note: f.text("alter_angabe", d),
+        }),
         EntryKind::Place => EntryDetails::Place(Place {
             kind: f.text("art", d),
             within: f.text("liegt_in", d),
@@ -297,13 +329,228 @@ fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDet
     }
 }
 
+/// Splits the text under the front matter, which starts in line `first_line` of the file,
+/// into the prose and the sections named in `known`. A section reaches up to the next
+/// heading `#` or `##`; headings in code fences do not count. A known section that comes
+/// again stays in the prose and gets a hint.
+fn split_text(
+    body: &str,
+    first_line: usize,
+    known: &'static [&'static str],
+    d: &mut Vec<Diagnostic>,
+) -> (String, Vec<EntrySection>) {
+    let mut prose = String::new();
+    let mut sections: Vec<EntrySection> = Vec::new();
+    // Whether the lines belong to the last section.
+    let mut in_section = false;
+    let mut code = Code::default();
+    for (number, line) in (first_line..).zip(lines(body)) {
+        let content = line.trim_end_matches(['\r', '\n']);
+        if !code.holds(content)
+            && let Some((level, title)) = heading(content)
+        {
+            in_section = false;
+            let name = known
+                .iter()
+                .find(|name| level == 2 && name.eq_ignore_ascii_case(title));
+            if let Some(&name) = name {
+                if sections.iter().any(|s| s.title == name) {
+                    push(
+                        d,
+                        Diagnostic::hint(
+                            number,
+                            None,
+                            None,
+                            format!(
+                                "Der Abschnitt `{name}` steht doppelt, der zweite bleibt im Freitext."
+                            ),
+                        ),
+                    );
+                } else {
+                    sections.push(EntrySection {
+                        title: name,
+                        line: number,
+                        text: String::new(),
+                    });
+                    in_section = true;
+                    continue;
+                }
+            }
+        }
+        match sections.last_mut() {
+            Some(section) if in_section => section.text.push_str(line),
+            _ => prose.push_str(line),
+        }
+    }
+    for section in &mut sections {
+        section.text = without_blank_edges(&section.text).to_owned();
+    }
+    (without_blank_edges(&prose).to_owned(), sections)
+}
+
+/// `text` from its first to its last line that is not blank, without the line break behind
+/// the last one.
+fn without_blank_edges(text: &str) -> &str {
+    let mut start = None;
+    let mut end = 0;
+    let mut at = 0;
+    for line in lines(text) {
+        if !line.trim().is_empty() {
+            start.get_or_insert(at);
+            end = at + line.trim_end_matches(['\r', '\n']).len();
+        }
+        at += line.len();
+    }
+    start.map_or("", |start| &text[start..end])
+}
+
+/// `line` without its indentation, if that is at most three blanks.
+fn indented(line: &str) -> Option<&str> {
+    let text = line.trim_start_matches(' ');
+    (line.len() - text.len() <= 3).then_some(text)
+}
+
+/// Level (1 or 2) and text of a heading written with `#`, without a closing run of `#`.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let text = indented(line)?;
+    let rest = text.trim_start_matches('#');
+    let level = text.len() - rest.len();
+    if !(1..=2).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return None;
+    }
+    let title = rest.trim();
+    // A closing run counts only behind a blank, `C#` keeps its sign.
+    let open = title.trim_end_matches('#');
+    let title = if open.is_empty() || open.ends_with([' ', '\t']) {
+        open.trim_end()
+    } else {
+        title
+    };
+    Some((level, title))
+}
+
+/// The code fences of a text, followed line by line, with the list items they lie in.
+#[derive(Default)]
+struct Code {
+    fence: Option<Fence>,
+    /// Columns at which the text of the open list items begins, the innermost last.
+    items: Vec<usize>,
+    /// Whether the line before ended a block, as a blank line or a closing fence do.
+    ended: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Fence {
+    /// Mark and length.
+    run: (char, usize),
+    /// Column of the list item the fence lies in, 0 outside a list. A line with less
+    /// indentation ends the item and the fence with it.
+    column: usize,
+}
+
+impl Code {
+    /// Whether `line`, the next one of the text, opens a code fence or lies in one.
+    fn holds(&mut self, line: &str) -> bool {
+        let text = line.trim_start_matches([' ', '\t']);
+        let indent = column_behind(0, &line[..line.len() - text.len()]);
+        let blank = text.trim().is_empty();
+        let mut ended = std::mem::replace(&mut self.ended, blank);
+        if let Some(fence) = self.fence {
+            if blank || indent >= fence.column {
+                if indent <= fence.column + 3 && closes_fence(text, fence.run) {
+                    self.fence = None;
+                    self.ended = true;
+                }
+                return true;
+            }
+            self.fence = None;
+            ended = true;
+        }
+        if blank {
+            return false;
+        }
+        let rule = is_rule(text);
+        // A line of a paragraph continues the item, however far it is indented.
+        let goes_on =
+            !ended && !rule && opens_fence(text).is_none() && !text.starts_with(['#', '>']);
+        let marked = !rule && list_item(text).is_some();
+        if marked || !goes_on {
+            while self.items.last().is_some_and(|&column| indent < column) {
+                self.items.pop();
+            }
+        }
+        let mut column = self.items.last().copied().unwrap_or(0);
+        // Further in, the line is code of its own and opens nothing.
+        if indent > column + 3 {
+            return false;
+        }
+        let (mut text, mut at) = (text, indent);
+        while !rule && let Some(behind) = list_item(text) {
+            at = column_behind(at, &text[..text.len() - behind.len()]);
+            column = at;
+            self.items.push(column);
+            text = behind;
+        }
+        self.fence = opens_fence(text).map(|run| Fence { run, column });
+        self.fence.is_some()
+    }
+}
+
+/// The column behind `text` that begins at `column`; a tab reaches to the next fourth.
+fn column_behind(column: usize, text: &str) -> usize {
+    text.chars().fold(column, |at, c| match c {
+        '\t' => at / 4 * 4 + 4,
+        _ => at + 1,
+    })
+}
+
+/// The text behind the marker of a list item (`-`, `*`, `+`, `1.`, `1)`) that `text`
+/// begins with.
+fn list_item(text: &str) -> Option<&str> {
+    let number = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let behind = if number.len() < text.len() {
+        number.strip_prefix(['.', ')'])
+    } else {
+        text.strip_prefix(['-', '*', '+'])
+    };
+    let behind = behind.filter(|b| b.starts_with([' ', '\t']))?;
+    Some(behind.trim_start_matches([' ', '\t']))
+}
+
+/// Whether `text` is a rule like `---` or `* * *`.
+fn is_rule(text: &str) -> bool {
+    let mut marks = text.chars().filter(|c| !c.is_whitespace());
+    marks.next().is_some_and(|first| {
+        matches!(first, '-' | '*' | '_')
+            && marks.try_fold(1, |count, c| (c == first).then_some(count + 1)) >= Some(3)
+    })
+}
+
+/// Mark and length of the code fence that `line` opens.
+fn opens_fence(line: &str) -> Option<(char, usize)> {
+    let text = indented(line)?;
+    let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let rest = text.trim_start_matches(mark);
+    let length = text.len() - rest.len();
+    // Behind backticks, another one makes it inline code.
+    (length >= 3 && !(mark == '`' && rest.contains('`'))).then_some((mark, length))
+}
+
+/// Whether `line` closes the code fence of `length` times `mark`.
+fn closes_fence(line: &str, (mark, length): (char, usize)) -> bool {
+    indented(line).is_some_and(|text| {
+        let rest = text.trim_start_matches(mark);
+        text.len() - rest.len() >= length && rest.trim().is_empty()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         EntryDetails, EntryKind, EntryStage, Event, Figure, Group, Item, Place, Rule, read_entry,
     };
-    use crate::diagnostic::Severity;
-    use crate::yaml::UNREADABLE;
+    use crate::diagnostic::{Diagnostic, Severity};
+    use crate::yaml::{MAX_YAML_BYTES, UNREADABLE};
 
     #[test]
     fn folders_round_trip() {
@@ -513,7 +760,11 @@ mod tests {
 
     #[test]
     fn kind_against_folder() {
-        let read = read_entry(EntryKind::Place, "x", "---\nname: N\ntyp: figur\n---\n");
+        let read = read_entry(
+            EntryKind::Place,
+            "x",
+            "---\nname: N\ntyp: figur\nart: Bucht\n---\n",
+        );
         let e = read.value.as_ref().expect("entry");
         assert_eq!(e.kind, EntryKind::Place);
         assert!(matches!(e.details, EntryDetails::Place(_)));
@@ -596,6 +847,275 @@ mod tests {
                 "strang"
             ]
         );
+    }
+
+    /// Prose, sections as `(title, line, text)` and messages of an entry with `body`
+    /// under a front matter of three lines.
+    fn text_of(kind: EntryKind, body: &str) -> (String, Vec<Found>, Vec<Diagnostic>) {
+        let read = read_entry(kind, "x", &format!("---\nname: N\n---\n{body}"));
+        let entry = read.value.expect("entry");
+        let sections = entry.sections.into_iter();
+        let diagnostics = read.diagnostics.into_iter();
+        (
+            entry.prose,
+            sections.map(|s| (s.title, s.line, s.text)).collect(),
+            diagnostics
+                .filter(|d| !d.message.starts_with("Lücke"))
+                .collect(),
+        )
+    }
+
+    type Found = (&'static str, usize, String);
+
+    fn section(title: &'static str, line: usize, text: &str) -> Found {
+        (title, line, text.to_owned())
+    }
+
+    #[test]
+    fn prose_and_known_sections() {
+        let (prose, sections, messages) = text_of(
+            EntryKind::Figure,
+            "\nMerle hütet das Feuer.\n\n## Aussehen\n\nGraues Fell.\n\n### Narben\n\nEine.\n\n##  stimme ##\nRau.\n\n## EIGENARTEN\nZählt Wellen.\n## Verlauf\n- ab 1488 | Beruf | Lotsin\n\n",
+        );
+        assert_eq!(prose, "Merle hütet das Feuer.");
+        assert_eq!(
+            sections,
+            vec![
+                section("Aussehen", 7, "Graues Fell.\n\n### Narben\n\nEine."),
+                section("Stimme", 15, "Rau."),
+                section("Eigenarten", 18, "Zählt Wellen."),
+                section("Verlauf", 20, "- ab 1488 | Beruf | Lotsin"),
+            ]
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    #[test]
+    fn other_headings_stay_in_the_prose() {
+        let (prose, sections, messages) = text_of(
+            EntryKind::Place,
+            "Vorweg.\n\n## Verlauf\nAlt.\n# Verlauf\nOben.\n\n## Aussehen\nKahl.\n### Verlauf\nTief.\n## Sagen\nViele.\n",
+        );
+        assert_eq!(
+            prose,
+            "Vorweg.\n\n# Verlauf\nOben.\n\n## Aussehen\nKahl.\n### Verlauf\nTief.\n## Sagen\nViele."
+        );
+        assert_eq!(sections, vec![section("Verlauf", 6, "Alt.")]);
+        assert!(messages.is_empty(), "{messages:?}");
+
+        let (prose, sections, _) = text_of(
+            EntryKind::Figure,
+            "##Verlauf\n    ## Verlauf\n\t## Verlauf\n## Verlauf#\n\\## Verlauf\n> ## Verlauf\n",
+        );
+        assert!(sections.is_empty(), "{sections:?}");
+        assert_eq!(prose.lines().count(), 6);
+
+        let (_, sections, _) = text_of(EntryKind::Figure, "   ## Verlauf  ## \nA.\n##\nB.\n");
+        assert_eq!(sections, vec![section("Verlauf", 4, "A.")]);
+    }
+
+    #[test]
+    fn headings_in_code_fences_do_not_count() {
+        for (open, close) in [
+            ("```", "```"),
+            ("~~~ text", "~~~~"),
+            ("````", "````"),
+            ("  ```", "   ```  "),
+        ] {
+            let body = format!("{open}\n## Verlauf\n``\n{close}\n## Verlauf\nA.\n");
+            let (prose, sections, messages) = text_of(EntryKind::Item, &body);
+            assert_eq!(
+                prose,
+                format!("{open}\n## Verlauf\n``\n{close}").trim_end_matches('\n'),
+                "{open}"
+            );
+            assert_eq!(sections, vec![section("Verlauf", 8, "A.")], "{open}");
+            assert!(messages.is_empty(), "{messages:?}");
+        }
+        // A fence closes only with its own mark and at least its length, without text.
+        let (_, sections, _) = text_of(
+            EntryKind::Item,
+            "## Verlauf\n````\n```\n~~~~\n```` x\n## Sagen\n",
+        );
+        assert_eq!(
+            sections,
+            vec![section("Verlauf", 4, "````\n```\n~~~~\n```` x\n## Sagen")]
+        );
+        // Inline code is no fence.
+        let (_, sections, _) = text_of(EntryKind::Item, "``` a ```\n## Verlauf\n");
+        assert_eq!(sections, vec![section("Verlauf", 5, "")]);
+    }
+
+    #[test]
+    fn code_fences_in_lists_end_with_the_list() {
+        for list in [
+            // Opened behind the marker.
+            "- ```\n  ## Verlauf\n  ```\n",
+            "10. ~~~\n\n    ## Verlauf\n    ~~~\n",
+            "- - ```\n    ## Verlauf\n    ```\n",
+            // Opened on a line of its own.
+            "* Punkt\n\n      ```\n      ## Verlauf\n      ```\n",
+            // Never closed.
+            "- Punkt\n\n  ```\n  code\n\n",
+            "1) ```\n   code\n",
+            // A line without indentation continues the item.
+            "- Punkt\nweiter\n\n  ```\n  code\n\n",
+            // Behind an inner item the outer one goes on.
+            "- a\n  - b\n\n  ```\n  code\n",
+            "-\ta\n\n\t```\n\t## Verlauf\n\t```\n",
+        ] {
+            let (prose, sections, _) = text_of(EntryKind::Item, &format!("{list}## Verlauf\nA.\n"));
+            assert_eq!(prose, list.trim_end(), "{list}");
+            let found: Vec<_> = sections.iter().map(|s| s.2.as_str()).collect();
+            assert_eq!(found, ["A."], "{list}");
+        }
+        // Outside a list the lines of a fence need no indentation, so it holds the
+        // heading and ends with its closing line.
+        for open in [
+            "1. Schritt:\n  ```",
+            "- Punkt\n\n ```",
+            "10. Schritt\n   ```",
+            "* * *\n  ```",
+            "- - -\n  ```",
+            // Behind a closing fence no paragraph goes on.
+            "- ```\n  ```\nText\n  ```",
+            "- ```\ncode\n  ```",
+            "- Punkt\n\nText\n  ```",
+            "- Punkt\n# Titel\n  ```",
+            "-\u{a0}x\n  ```",
+            "**fett**\n ```",
+        ] {
+            let body = format!("{open}\n## Verlauf\ncode\n```\n\n## Verlauf\nA.\n");
+            let (_, sections, messages) = text_of(EntryKind::Item, &body);
+            let found: Vec<_> = sections.iter().map(|s| s.2.as_str()).collect();
+            assert_eq!(found, ["A."], "{open}");
+            assert!(messages.is_empty(), "{open}: {messages:?}");
+        }
+    }
+
+    #[test]
+    fn the_text_begins_behind_the_first_closing_line() {
+        // Text that is no YAML and more than the YAML may be long.
+        let long = format!(
+            "---\nname: N\n--- \nEins.\n\n## Aussehen\nGrau.\n## Sagen\n\"offen: [\n{}\n---\nEnde.\n",
+            "x".repeat(MAX_YAML_BYTES)
+        );
+        for text in [
+            // Blanks behind the closing line and a rule further down.
+            "---\nname: N\n--- \nEins.\n\n## Aussehen\nGrau.\n## Sagen\n---\nEnde.\n",
+            // A closing line `\n` and a rule `\r\n`.
+            "---\nname: N\n---\nEins.\n\n## Aussehen\nGrau.\n## Sagen\n---\r\nEnde.\n",
+            // A byte order mark, a tab and two rules.
+            "\u{feff}---\nname: N\n---\t\nEins.\n\n## Aussehen\nGrau.\n## Sagen\n--- \n---\nEnde.\n",
+            &long,
+        ] {
+            let read = read_entry(EntryKind::Figure, "x", text);
+            // Nothing is said to be left unread.
+            assert!(
+                read.diagnostics
+                    .iter()
+                    .all(|d| d.message.starts_with("Lücke")),
+                "{:?}",
+                read.diagnostics
+            );
+            let entry = read.value.expect("entry");
+            assert!(entry.prose.starts_with("Eins."), "{:?}", entry.prose);
+            assert!(entry.prose.ends_with("Ende."), "{:?}", entry.prose);
+            let found: Vec<_> = entry.sections.iter().map(|s| (s.line, &*s.text)).collect();
+            assert_eq!(found, vec![(6, "Grau.")], "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_second_document_in_the_front_matter_stays_a_hint() {
+        let read = read_entry(
+            EntryKind::Term,
+            "x",
+            "---\nname: N\n--- x\nmodul: M\n---\nText.\n",
+        );
+        let found: Vec<_> = read.diagnostics.iter().map(|d| d.line).collect();
+        assert_eq!(found, vec![3]);
+        assert!(read.diagnostics[0].message.starts_with("Nur das erste"));
+        assert_eq!(read.value.expect("entry").prose, "Text.");
+
+        // A `---` in front of the fields starts their document and ends nothing.
+        for text in [
+            "---\n---\nname: N\n---\nText.\n",
+            "---\n# Notiz\n\n--- \nname: N\n---\nText.\n",
+        ] {
+            let read = read_entry(EntryKind::Term, "x", text);
+            assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+            assert_eq!(read.value.expect("entry").prose, "Text.", "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_second_section_of_a_name_stays_in_the_prose() {
+        let (prose, sections, messages) = text_of(
+            EntryKind::Figure,
+            "## Stimme\nRau.\n## stimme\nHell.\n## Aussehen\nGroß.\n",
+        );
+        assert_eq!(prose, "## stimme\nHell.");
+        assert_eq!(
+            sections,
+            vec![
+                section("Stimme", 4, "Rau."),
+                section("Aussehen", 8, "Groß.")
+            ]
+        );
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        let d = &messages[0];
+        assert_eq!(
+            (d.severity, d.line, d.column, d.field.as_deref()),
+            (Severity::Hint, 6, None, None)
+        );
+        assert_eq!(
+            d.message,
+            "Der Abschnitt `Stimme` steht doppelt, der zweite bleibt im Freitext."
+        );
+
+        let read = read_entry(
+            EntryKind::Thread,
+            "x",
+            &format!("---\nname: N\n---\n{}", "## Verlauf\n".repeat(200)),
+        );
+        assert_eq!(read.diagnostics.len(), 101);
+        assert_eq!(read.value.expect("entry").sections.len(), 1);
+    }
+
+    #[test]
+    fn line_breaks_and_empty_text() {
+        let read = read_entry(
+            EntryKind::Figure,
+            "x",
+            "\u{feff}---\r\nname: N\r\n---\r\n\r\n  Eins.\r\nZwei.\r\n\r\n## Stimme\r\n\r\nRau.\r\nTief.\r\n\r\n",
+        );
+        let entry = read.value.expect("entry");
+        assert_eq!(entry.prose, "  Eins.\r\nZwei.");
+        let found: Vec<_> = entry.sections.iter().map(|s| (s.line, &*s.text)).collect();
+        assert_eq!(found, vec![(8, "Rau.\r\nTief.")]);
+
+        for text in ["---\nname: N\n---", "---\nname: N\n---\n\n  \n"] {
+            let read = read_entry(EntryKind::Figure, "x", text);
+            let entry = read.value.expect("entry");
+            assert_eq!((entry.prose.as_str(), entry.sections.len()), ("", 0));
+        }
+
+        // A rule in the text is not the end of the front matter.
+        let (prose, _, _) = text_of(EntryKind::Term, "Oben.\n\n---\n\nUnten.\n");
+        assert_eq!(prose, "Oben.\n\n---\n\nUnten.");
+    }
+
+    #[test]
+    fn text_without_front_matter_is_split_whole() {
+        let (body, first_line) = crate::yaml::body("Nur Text.\n## Verlauf\nA.\n");
+        let mut d = Vec::new();
+        let (prose, sections) =
+            super::split_text(body, first_line, EntryKind::Term.form().sections, &mut d);
+        assert_eq!(prose, "Nur Text.");
+        assert_eq!(sections.len(), 1);
+        assert_eq!((sections[0].line, sections[0].text.as_str()), (2, "A."));
+        assert!(d.is_empty());
     }
 
     #[test]

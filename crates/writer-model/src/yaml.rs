@@ -653,6 +653,72 @@ pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
     Some((front.text, line_breaks(before)))
 }
 
+/// Like [`front_matter`], for a file whose text behind it is read by [`body`]: the front
+/// matter ends where that text begins, so nothing of the text is taken for YAML.
+pub(crate) fn fields_before_body(markdown: &str) -> Option<(String, usize)> {
+    let (mut text, offset) = front_matter(markdown)?;
+    if let Some((end, ..)) = closing_line(&text) {
+        text.truncate(end);
+    }
+    Some((text, offset))
+}
+
+/// The text of a Markdown file behind its front matter and the number of its first line
+/// in the file; without front matter the whole text.
+pub(crate) fn body(markdown: &str) -> (&str, usize) {
+    if front_matter(markdown).is_some() {
+        let open = lines(markdown).next().map_or(0, str::len);
+        let rest = &markdown[open..];
+        if let Some((_, end, number)) = closing_line(rest) {
+            // The opening line and the first of `rest` are the lines 1 and 2.
+            return (&rest[end..], number + 3);
+        }
+    }
+    (markdown, 1)
+}
+
+/// Start and end in bytes and the 0-based number of the first line `---` behind the
+/// fields in `text`, where their YAML document ends. A `---` in front of the fields only
+/// starts the document.
+///
+/// The Markdown parser may take the front matter further, to a rule in the text, if
+/// blanks follow that line or its line break differs.
+fn closing_line(text: &str) -> Option<(usize, usize, usize)> {
+    let mut at = 0;
+    let mut fields = false;
+    for (number, line) in lines(text).enumerate() {
+        let start = at;
+        at += line.len();
+        if line.trim_end() == "---" {
+            if fields {
+                return Some((start, at, number));
+            }
+        } else {
+            let content = line.trim_start();
+            fields |= !content.is_empty() && !content.starts_with('#');
+        }
+    }
+    None
+}
+
+/// The lines of `text`, each with its line break (`\n`, `\r\n` or `\r`).
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = match rest.find(['\n', '\r']) {
+            Some(i) if rest[i..].starts_with("\r\n") => i + 2,
+            Some(i) => i + 1,
+            None => rest.len(),
+        };
+        let (line, tail) = rest.split_at(end);
+        rest = tail;
+        Some(line)
+    })
+}
+
 /// The start of `markdown` up to the end of its front matter, found as the Markdown
 /// parser finds it. The parser gets only this part, because its time grows with the
 /// square of the length of a line full of links.

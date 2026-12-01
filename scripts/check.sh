@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Lokale Prüfung vor jedem PR: Workflows, Rust-Kern und Editor-Fläche.
+# Lokale Prüfung vor jedem PR: Workflows, Rust-Kern, auf Macs mit Apple Silicon
+# die Swift-Anbindung und die Editor-Fläche.
 # Bricht beim ersten Fehler ab.
 set -euo pipefail
 
@@ -153,6 +154,18 @@ schritt "Kern: Clippy (alle Features)" \
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 schritt "Kern: Tests" cargo test --workspace --locked
 schritt "Kern: Tests (alle Features)" cargo test --workspace --all-features --locked
+
+# Die Mac-App gibt es nur für Apple Silicon, gebaut wird die Hülle nur dort.
+if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+    command -v swiftc >/dev/null 2>&1 ||
+        abbruch "swiftc fehlt. Xcode aus dem App Store installieren."
+    xcodebuild -version >/dev/null 2>&1 ||
+        abbruch "Das volle Xcode fehlt oder ist nicht aktiv, die Command Line Tools reichen nicht. Nach der Installation: sudo xcode-select -s /Applications/Xcode.app"
+    schritt "Mac: Kern als XCFramework" scripts/build-ffi.sh debug
+    schritt "Mac: Probelauf Swift-Anbindung" scripts/ffi-smoke.sh
+else
+    echo "==> Swift-Anbindung: übersprungen (nur auf einem Mac mit Apple Silicon)"
+fi
 
 if [ -f editor/package.json ]; then
     if [ ! -d editor/node_modules ]; then

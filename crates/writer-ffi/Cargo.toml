@@ -10,3 +10,13 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[dependencies]
+uniffi = "0.32.2"
+writer-model = { path = "../writer-model" }
+
+[dev-dependencies]
+tempfile = "3"

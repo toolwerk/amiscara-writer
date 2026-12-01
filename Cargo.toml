@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/uniffi-bindgen",
     "crates/writer-ai",
     "crates/writer-annotate",
     "crates/writer-check",

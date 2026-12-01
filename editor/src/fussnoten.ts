@@ -145,18 +145,39 @@ export const springeZuFussnote: StateCommand = ({ state, dispatch }) => {
   return true;
 };
 
-/** Knoten, in denen keine Fußnote angelegt wird. */
-const GESPERRT = new Set(["FencedCode", "CodeBlock", "HTMLBlock", "CommentBlock", "FootnoteDefinition"]);
+/** Knoten, in denen keine Fußnote angelegt wird, bis einschließlich ihrer Ränder. */
+const GESPERRT = new Set([
+  "FencedCode",
+  "CodeBlock",
+  "HTMLBlock",
+  "CommentBlock",
+  "FootnoteDefinition",
+  "LinkReference",
+  "HorizontalRule",
+  "URL",
+  "LinkTitle",
+]);
 
 /** Inline-Knoten, in denen keine Fußnote angelegt wird; direkt davor und dahinter schon. */
 const GESPERRT_INNEN = new Set(["InlineCode", "Comment"]);
 
 /**
+ * Blockzeichen, vor (`1`) bzw. hinter (`-1`) denen kein Verweis stehen darf:
+ * `#`, `-` und `>` verlören sonst ihre Wirkung. Hinter `>` ohne Leerzeichen
+ * bleibt das Zitat.
+ */
+const BLOCKZEICHEN = {
+  [1]: new Set(["HeaderMark", "ListMark", "QuoteMark"]),
+  [-1]: new Set(["HeaderMark", "ListMark"]),
+};
+
+/**
  * Neue Fußnote: Verweis mit der nächsten Nummer am Cursor, Definition unter
  * dem Absatz hinter den dort schon stehenden Definitionen, Cursor in deren
  * Text. Ein Schritt für Rückgängig. In Code, Front Matter, HTML, Kommentaren,
- * Definitionen und auf Leerzeilen passiert nichts, ebenso vor eingerücktem
- * Code, den die neue Definition sonst als ihren Text läse.
+ * Link-Adressen, Referenzdefinitionen, Definitionen, an Blockzeichen und auf
+ * Leerzeilen (auch im Zitat) passiert nichts, ebenso vor eingerücktem Code,
+ * den die neue Definition sonst als ihren Text läse.
  */
 export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
   const tree = baum(state);
@@ -165,8 +186,11 @@ export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
   const verweis = verweise.find((v) => v.from < pos && pos < v.to);
   if (verweis) pos = verweis.to;
   if (pos <= frontMatterEnde(state.doc)) return false;
-  // Auf einer Leerzeile verbände der Verweis zwei Absätze, auch in Listen.
-  if (state.doc.lineAt(pos).text.trim() === "") return false;
+  // Auf einer Leerzeile verbände der Verweis zwei Absätze, auch in Listen und Zitaten.
+  if (/^[\s>]*$/.test(state.doc.lineAt(pos).text)) return false;
+  for (const seite of [-1, 1] as const) {
+    if (BLOCKZEICHEN[seite].has(tree.resolveInner(pos, seite).name)) return false;
+  }
 
   let gesperrt = false;
   tree.iterate({
@@ -192,7 +216,11 @@ export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
   const einfuegen = block.to;
 
   const marke = `[^${n}]`;
-  const definition = `\n\n${marke}: `;
+  const kopf = `\n\n${marke}: `;
+  // Steht direkt danach Text (etwa ein Absatz unter einer Überschrift), trennt ihn eine Leerzeile von der Definition.
+  const zeile = state.doc.lineAt(einfuegen);
+  const textDanach = zeile.number < state.doc.lines && !/^[\s>]*$/.test(state.doc.line(zeile.number + 1).text);
+  const definition = kopf + (textDanach ? "\n" : "");
   const changes =
     einfuegen === pos
       ? [{ from: pos, insert: marke + definition }]
@@ -203,7 +231,7 @@ export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
   dispatch(
     state.update({
       changes,
-      selection: { anchor: einfuegen + marke.length + definition.length },
+      selection: { anchor: einfuegen + marke.length + kopf.length },
       scrollIntoView: true,
       userEvent: "input.footnote",
       annotations: isolateHistory.of("full"),

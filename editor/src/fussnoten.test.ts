@@ -172,6 +172,25 @@ describe("Neue Fußnote ⌘⌥N", () => {
     expect(mitCursor(state)).toBe("A[^1][^7] B[^8].\n\n[^1]: Notiz\n\n[^8]: |");
   });
 
+  test("unter einer Überschrift mit Text direkt darunter: Leerzeile hinter der Definition", () => {
+    const state = fuehreAus(zustand("## Titel|\nDer Absatz darunter.\n\nWeiter."), fuegeFussnoteEin)!;
+    expect(mitCursor(state)).toBe("## Titel[^1]\n\n[^1]: |\n\nDer Absatz darunter.\n\nWeiter.");
+    // Getippter Text bleibt in der Fußnote, der Absatz darunter bleibt ein eigener Absatz.
+    const getippt = state.update({ changes: { from: state.selection.main.head, insert: "Notiz" } }).state;
+    ensureSyntaxTree(getippt, getippt.doc.length, 1000);
+    expect(findeFussnoten(getippt).definitionen.map((d) => getippt.doc.sliceString(d.textFrom, d.to))).toEqual(["Notiz"]);
+  });
+
+  test("im Zitat hinter dem Zeichen ohne Leerzeichen", () => {
+    const state = fuehreAus(zustand(">|Zitat."), fuegeFussnoteEin)!;
+    expect(mitCursor(state)).toBe(">[^1]Zitat.\n\n[^1]: |");
+  });
+
+  test("hinter einem Link", () => {
+    const state = fuehreAus(zustand("Siehe [Karte](karte.md)|."), fuegeFussnoteEin)!;
+    expect(mitCursor(state)).toBe("Siehe [Karte](karte.md)[^1].\n\n[^1]: |");
+  });
+
   test("direkt hinter einem Kommentar im Absatz", () => {
     const state = fuehreAus(zustand("Text <!-- x -->| weiter"), fuegeFussnoteEin)!;
     expect(mitCursor(state)).toBe("Text <!-- x -->[^1] weiter\n\n[^1]: |");
@@ -209,6 +228,19 @@ describe("Neue Fußnote ⌘⌥N", () => {
     ["einer Leerzeile in einem Listenpunkt", "- a\n|\n  b"],
     ["einem Kommentar im Absatz", "Text <!-- no|tiz --> weiter"],
     ["einem Absatz vor eingerücktem Code", "Sa|tz eins.\n\n    code\n\nWeiter"],
+    ["einer leeren Zitatzeile", "> Eins.\n>|\n> Zwei."],
+    ["einer leeren Zitatzeile mit Leerzeichen", "> Eins.\n> |\n> Zwei."],
+    ["einer Link-Adresse", "Siehe [Karte](ka|rte.md)."],
+    ["einer Link-Adresse an ihrem Ende", "Siehe [Karte](karte.md|)."],
+    ["einem Link-Titel", 'Siehe [Karte](karte.md "Ti|tel").'],
+    ["einer Adresse in spitzen Klammern", "Siehe <https://x.de/a|b>."],
+    ["einer Referenzdefinition", "[k]: kapitel.md|"],
+    ["einer Zeile vor dem `##` einer Überschrift", "Text.\n\n|## Titel"],
+    ["einer Überschrift direkt hinter `##`", "##| Titel"],
+    ["einer Zeile vor dem `-` eines Listenpunkts", "|- Punkt"],
+    ["einem Listenpunkt direkt hinter `-`", "-| Punkt"],
+    ["einer Zeile vor dem `>` eines Zitats", "|> Zitat"],
+    ["einem Trenner", "Text.\n\n--|-\n\nWeiter."],
   ])("in %s: nichts", (_name, text) => {
     const state = zustand(text);
     expect(fuehreAus(state, fuegeFussnoteEin)).toBeNull();

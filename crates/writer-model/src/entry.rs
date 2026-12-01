@@ -6,7 +6,7 @@
 
 use crate::diagnostic::{Diagnostic, Read, push};
 use crate::form::Need;
-use crate::yaml::{self, Fields};
+use crate::yaml::{self, Fields, lines};
 
 /// The eight kinds of entries, each with its folder under `almanach/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -390,24 +390,6 @@ fn split_text(
         section.text = without_blank_edges(&section.text).to_owned();
     }
     (without_blank_edges(&prose).to_owned(), sections)
-}
-
-/// The lines of `text`, each with its line break (`\n`, `\r\n` or `\r`).
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
-        }
-        let end = match rest.find(['\n', '\r']) {
-            Some(i) if rest[i..].starts_with("\r\n") => i + 2,
-            Some(i) => i + 1,
-            None => rest.len(),
-        };
-        let (line, tail) = rest.split_at(end);
-        rest = tail;
-        Some(line)
-    })
 }
 
 /// `text` from its first to its last line that is not blank, without the line break behind
@@ -869,6 +851,23 @@ mod tests {
         // Inline code is no fence.
         let (_, sections, _) = text_of(EntryKind::Item, "``` a ```\n## Verlauf\n");
         assert_eq!(sections, vec![section("Verlauf", 5, "")]);
+    }
+
+    #[test]
+    fn the_text_begins_behind_the_first_closing_line() {
+        for text in [
+            // Blanks behind the closing line and a rule further down.
+            "---\nname: N\n--- \nEins.\n\n## Aussehen\nGrau.\n## Sagen\n---\nEnde.\n",
+            // A closing line `\n` and a rule `\r\n`.
+            "---\nname: N\n---\nEins.\n\n## Aussehen\nGrau.\n## Sagen\n---\r\nEnde.\n",
+        ] {
+            let read = read_entry(EntryKind::Figure, "x", text);
+            let entry = read.value.expect("entry");
+            assert!(entry.prose.starts_with("Eins."), "{:?}", entry.prose);
+            assert!(entry.prose.ends_with("Ende."), "{:?}", entry.prose);
+            let found: Vec<_> = entry.sections.iter().map(|s| (s.line, &*s.text)).collect();
+            assert_eq!(found, vec![(6, "Grau.")], "{text:?}");
+        }
     }
 
     #[test]

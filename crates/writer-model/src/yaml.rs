@@ -655,12 +655,39 @@ pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
 
 /// The text of a Markdown file behind its front matter and the number of its first line
 /// in the file; without front matter the whole text.
+///
+/// The front matter ends at its first line `---`, where its first YAML document ends,
+/// too. The Markdown parser may reach further, to a rule in the text, if blanks follow
+/// that line or its line break differs.
 pub(crate) fn body(markdown: &str) -> (&str, usize) {
-    let front = front_matter(markdown).and_then(|_| front_part(markdown));
-    match front.and_then(|f| Some((f, markdown.get(f.len()..)?))) {
-        Some((front, rest)) => (rest, line_breaks(front) + 1),
-        None => (markdown, 1),
+    if front_matter(markdown).is_some() {
+        let mut at = 0;
+        for (number, line) in (1..).zip(lines(markdown)) {
+            at += line.len();
+            if number > 1 && line.trim_end() == "---" {
+                return (&markdown[at..], number + 1);
+            }
+        }
     }
+    (markdown, 1)
+}
+
+/// The lines of `text`, each with its line break (`\n`, `\r\n` or `\r`).
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = match rest.find(['\n', '\r']) {
+            Some(i) if rest[i..].starts_with("\r\n") => i + 2,
+            Some(i) => i + 1,
+            None => rest.len(),
+        };
+        let (line, tail) = rest.split_at(end);
+        rest = tail;
+        Some(line)
+    })
 }
 
 /// The start of `markdown` up to the end of its front matter, found as the Markdown

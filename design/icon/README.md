@@ -37,4 +37,4 @@ Die SVG- und JSON-Dateien sind deterministisch, ein zweiter Lauf ändert sie nic
 
 ## Ändern
 
-Die Quelle ist `build.py`, alle anderen Dateien in diesem Ordner außer dieser Beschreibung sind erzeugt. Wer das Icon in Icon Composer oder in einer SVG-Datei anpasst, zieht die Änderung in `build.py` nach, sonst überschreibt der nächste Lauf sie.
+Die Quelle ist `build.py`, alle anderen Dateien in diesem Ordner außer dieser Beschreibung sind erzeugt. Wer das Icon in Icon Composer oder in einer SVG-Datei anpasst, zieht die Änderung in `build.py` nach, sonst überschreibt der nächste Lauf sie. Die Farbtabelle oben ist von Hand gepflegt: Wer `FARBEN` in `build.py` ändert, zieht sie mit.

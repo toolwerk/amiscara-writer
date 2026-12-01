@@ -20,7 +20,7 @@ Kern aus Amiscara Edit als `writer-*`-Crates übernommen, noch ohne Mac-App. Edi
 - Einrichtung: `./setup.sh` (prüft die Werkzeuge, auch Node, installiert die Editor-Abhängigkeiten, baut und testet den Kern; `--git-identitaet` setzt Name und E-Mail des Maintainers im Repo, nur für ihn).
 - Vor jedem PR Pflicht: `scripts/check.sh`. Es prüft nacheinander Workflows, Format, Clippy und Tests des Rust-Kerns (Clippy und Tests auch mit `--all-features`) und die Editor-Fläche und bricht beim ersten Fehler ab.
 - Teststrategie: Tests liegen im Crate oder unter `crates/<crate>/tests/`, gezielt mit `cargo test -p <crate>`. Editor-Fläche: `npm --prefix editor test`.
-- Arbeitsbereiche: `crates/`, `editor/`, `scripts/`, `docs/`, `testdaten/`, `spikes/` (eigener Cargo-Workspace je Spike, eigener Testlauf im Spike-Ordner, nicht Teil von `scripts/check.sh`).
+- Arbeitsbereiche: `crates/`, `editor/`, `scripts/`, `docs/`, `testdaten/`, `design/` (Logo und Icon, erzeugt mit `scripts/icon.sh`), `spikes/` (eigener Cargo-Workspace je Spike, eigener Testlauf im Spike-Ordner, nicht Teil von `scripts/check.sh`).
 - Workflows starten nur von Hand (`workflow_dispatch`); jeden anderen Auslöser lehnt `scripts/check.sh` ab.
 
 ## Issues

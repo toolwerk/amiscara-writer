@@ -91,7 +91,8 @@ Hinweise sind:
 
 - ein unbekanntes Feld in `reihe.yml` und `band.yml` (in Kapiteln und Einträgen bleiben eigene Felder ohne Meldung erhalten),
 - ein unbekannter Wert in Feldern mit fester Auswahl,
-- eine Lücke: ein empfohlenes Feld fehlt.
+- eine Lücke: ein empfohlenes Feld fehlt,
+- ein Abschnitt eines Eintrags, der doppelt steht (der zweite bleibt im Freitext).
 
 Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
 
@@ -215,7 +216,7 @@ Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und w
 
 ## Almanach-Einträge
 
-Ein Eintrag ist eine Markdown-Datei im Ordner seines Typs. Der Dateiname ohne `.md` ist die Kennung des Eintrags und innerhalb des Typs eindeutig. Unter dem Front Matter steht die Prosa zum Eintrag.
+Ein Eintrag ist eine Markdown-Datei im Ordner seines Typs. Der Dateiname ohne `.md` ist die Kennung des Eintrags und innerhalb des Typs eindeutig. Unter dem Front Matter steht der Freitext zum Eintrag, siehe "Prosa und Abschnitte".
 
 ```markdown
 ---
@@ -246,17 +247,61 @@ Andere Felder bleiben erhalten und werden ohne Meldung übergangen.
 
 ### Typen und ihre Felder
 
-Alle Felder sind Text, außer `beteiligte` (Liste).
+Alle Felder sind Text, außer `beteiligte` (Liste). In `wohnort`, `herkunft`, `liegt_in`, `sitz`, `ort` und `beteiligte` steht der Name eines Eintrags, in `beteiligte` je Listenpunkt einer. Writer prüft noch nicht, ob es den Eintrag gibt.
 
 | Typ | `typ` | Ordner | Weitere Felder | Empfohlen |
 |---|---|---|---|---|
 | Figur | `figur` | `figuren/` | `rolle`, `art`, `beruf`, `wohnort`, `herkunft`, `geburtsname`, `geburt`, `tod`, `alter_angabe` | `art`, `beruf`, `geburt` |
-| Ort | `ort` | `orte/` | `art`, `liegt_in` | |
-| Gegenstand | `gegenstand` | `gegenstaende/` | `art` | |
+| Ort | `ort` | `orte/` | `art`, `liegt_in` | `art` |
+| Gegenstand | `gegenstand` | `gegenstaende/` | `art` | `art` |
 | Gruppe | `gruppe` | `gruppen/` | `sitz` | |
 | Begriff | `begriff` | `lexikon/` | keine | |
-| Ereignis | `ereignis` | `ereignisse/` | `datum`, `ende`, `ort`, `beteiligte` | |
+| Ereignis | `ereignis` | `ereignisse/` | `datum`, `ende`, `ort`, `beteiligte` | `datum` |
 | Regel | `regel` | `regeln/` | `gilt_ab` | |
 | Strang | `strang` | `straenge/` | keine | |
 
-Pflicht ist bei allen Typen nur `name`. Fehlt ein empfohlenes Feld, meldet Writer eine Lücke als Hinweis und lädt den Eintrag trotzdem. `alter_angabe` hält ein erzähltes Alter fest, solange es kein Geburtsdatum gibt. Zustände über die Zeit und weitere Abschnitte im Text der Einträge folgen mit dem Almanach.
+Pflicht ist bei allen Typen nur `name`. Fehlt ein empfohlenes Feld, meldet Writer eine Lücke als Hinweis und lädt den Eintrag trotzdem. `alter_angabe` hält ein erzähltes Alter fest, solange es kein Geburtsdatum gibt.
+
+### Prosa und Abschnitte
+
+Alles unter dem Front Matter ist Freitext. Einige Abschnitte mit einer Überschrift `##` gehören zum Formular des Typs, Writer führt sie getrennt vom übrigen Freitext:
+
+| Typ | Abschnitte |
+|---|---|
+| Figur | `Aussehen`, `Stimme`, `Eigenarten`, `Verlauf` |
+| alle anderen Typen | `Verlauf` |
+
+```markdown
+---
+name: Merle Fanholt
+art: Robbenvolk
+beruf: Leuchtturmwärterin
+geburt: 1170-03-01
+---
+Merle hütet das Leuchtfeuer.
+
+## Aussehen
+
+Graues Haar, die Hände rau vom Salz.
+
+## Stimme
+
+Leise, in kurzen Sätzen.
+
+## Eigenarten
+
+Zählt die Wellen, bevor sie antwortet.
+
+## Verlauf
+
+Seit dem Frühjahr 1488 fährt sie auch als Lotsin.
+```
+
+- Alle Abschnitte sind freiwillig, die Reihenfolge ist frei. Groß- und Kleinschreibung der Namen spielt keine Rolle.
+- Ein Abschnitt reicht bis zur nächsten Überschrift mit `#` oder `##`. Tiefere Überschriften (`###`) gehören dazu.
+- Eine Überschrift beginnt mit `#` oder `##` und einem Leerzeichen, davor höchstens drei Leerzeichen. Unterstrichene Überschriften zählen nicht, Zeilen in Codeblöcken (drei Backticks oder Tilden) auch nicht.
+- Ein Abschnitt, den das Formular des Typs nicht kennt, zum Beispiel `## Sagen` oder `## Aussehen` bei einem Ort, bleibt samt Überschrift im Freitext.
+- Steht ein Abschnitt doppelt, gilt der erste. Der zweite bleibt im Freitext, Writer meldet dazu einen Hinweis.
+- Leerzeilen am Anfang und Ende des Freitexts und der Abschnitte fallen weg.
+
+Den Verlauf führt Writer als Text; Zustände über die Zeit wertet er noch nicht aus.

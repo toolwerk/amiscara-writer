@@ -87,6 +87,7 @@ Je ein Issue, Label `spike`, Bericht in `docs/spikes/`.
 
 - Eintragstypen mit festen Formularen (Pflicht ist nur der Name, empfohlene Felder melden Lücken): Figur, Ort, Gegenstand, Gruppe, Begriff, Ereignis, Regel, Strang.
 - Almanach-Bildschirm mit Liste, Suche, Filter und Formular, Verknüpfungen und Rückverweise (Wiki-Links).
+- Einträge aus dem Formular anlegen und ändern.
 - Erwähnungsindex (`writer-index`): Namen und Aliase erkennen, Auftritte je Band und Kapitel.
 - Im Editor: Markierung erkannter Namen, Hover-Karteikarte, "Neu im Almanach anlegen" für unbekannte Namen.
 - Import-Assistent: vorhandene Markdown- und CSV-Dateien zuordnen (Reich als Erstfall).

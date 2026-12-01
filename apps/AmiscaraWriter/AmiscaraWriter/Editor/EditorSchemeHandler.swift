@@ -3,7 +3,8 @@ import WebKit
 
 /// Serves the built editor surface from `Contents/Resources/Editor` at
 /// `amiscara-editor://app/<path>`; an empty path is `index.html`. Files
-/// outside that folder and other addresses fail as missing files.
+/// outside that folder (also through symbolic links) and other addresses
+/// fail as missing files.
 final class EditorSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "amiscara-editor"
     static let host = "app"
@@ -13,7 +14,7 @@ final class EditorSchemeHandler: NSObject, WKURLSchemeHandler {
     let root: URL
 
     init(root: URL) {
-        self.root = root.standardizedFileURL
+        self.root = root.standardizedFileURL.resolvingSymlinksInPath()
     }
 
     /// Only pages of the surface may load in the web view.
@@ -28,7 +29,8 @@ final class EditorSchemeHandler: NSObject, WKURLSchemeHandler {
         var path = url.path(percentEncoded: false)
         while path.hasPrefix("/") { path.removeFirst() }
         if path.isEmpty { path = "index.html" }
-        let file = root.appending(path: path).standardizedFileURL
+        // Resolved links too: a link in the folder must not point outside.
+        let file = root.appending(path: path).standardizedFileURL.resolvingSymlinksInPath()
         guard file.path.hasPrefix(root.path + "/") else { return nil }
         return file
     }

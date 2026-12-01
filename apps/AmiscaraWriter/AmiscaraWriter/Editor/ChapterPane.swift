@@ -14,10 +14,7 @@ struct ChapterPane: View {
             notice
         }
         .onAppear {
-            editor.onReady = { [editor, session] in
-                Self.sendSettings(to: editor, from: session)
-                Self.sendText(to: editor, from: session)
-            }
+            editor.onReady = Self.readyAction(for: editor, session: session)
         }
         .onChange(of: session.chapterRevision) {
             Self.sendText(to: editor, from: session)
@@ -60,6 +57,15 @@ struct ChapterPane: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+        }
+    }
+
+    /// Weak: the controller keeps the closure.
+    private static func readyAction(for editor: EditorController, session: SeriesSession) -> () -> Void {
+        { [weak editor] in
+            guard let editor else { return }
+            sendSettings(to: editor, from: session)
+            sendText(to: editor, from: session)
         }
     }
 

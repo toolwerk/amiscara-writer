@@ -177,9 +177,10 @@ const BLOCKZEICHEN = {
  * Text. Ein Schritt für Rückgängig. In Code, Front Matter, HTML, Kommentaren,
  * Link-Adressen, Referenzdefinitionen, Definitionen, an Blockzeichen und auf
  * Leerzeilen (auch im Zitat) passiert nichts, ebenso vor eingerücktem Code,
- * den die neue Definition sonst als ihren Text läse.
+ * den die neue Definition sonst als ihren Text läse, und bei Schreibschutz.
  */
 export const fuegeFussnoteEin: StateCommand = ({ state, dispatch }) => {
+  if (state.readOnly) return false;
   const tree = baum(state);
   const { verweise, definitionen } = findeFussnoten(state);
   let pos = state.selection.main.to;

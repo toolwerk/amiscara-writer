@@ -334,7 +334,7 @@ function nachkorrektur(view: EditorView, pos: number, text: string): boolean {
 }
 
 const eingabe = EditorView.inputHandler.of((view, from, to, text) => {
-  if (view.composing || from !== to) return false;
+  if (view.composing || view.state.readOnly || from !== to) return false;
   const { ranges, main } = view.state.selection;
   if (ranges.length !== 1 || !main.empty || main.head !== from) return false;
   if (nachkorrektur(view, from, text)) return true;
@@ -359,7 +359,7 @@ const ruecktaste = Prec.high(
       run(view) {
         const u = view.state.field(letzteUmwandlung, false);
         const { ranges, main } = view.state.selection;
-        if (!u || ranges.length !== 1 || !main.empty || main.head !== u.to) return false;
+        if (!u || view.state.readOnly || ranges.length !== 1 || !main.empty || main.head !== u.to) return false;
         view.dispatch({
           changes: { from: u.from, to: u.to, insert: u.getippt },
           selection: { anchor: u.from + u.getippt.length },

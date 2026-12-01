@@ -207,3 +207,99 @@ describe("createEditor", () => {
     expect(editor.getText()).toBe('ein *Wort*"');
   });
 });
+
+describe("Schreibschutz", () => {
+  const mac = /Mac/.test(navigator.platform);
+  const taste = (view: EditorView, key: string, extra: KeyboardEventInit = {}) =>
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        code: key.length === 1 ? `Key${key.toUpperCase()}` : key,
+        metaKey: mac,
+        ctrlKey: !mac,
+        bubbles: true,
+        ...extra,
+      }),
+    );
+  /** Wie eine Eingabe des Nutzers: erst die Input-Handler, sonst der Standard. */
+  const tippe = (view: EditorView, zeichen: string) => {
+    const { from, to } = view.state.selection.main;
+    const insert = () => view.state.update({ changes: { from, to, insert: zeichen } });
+    if (view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, zeichen, insert))) return;
+    if (!view.state.readOnly) view.dispatch(insert());
+  };
+
+  test("gesperrt ändern Eingabe, Einfügen, Auszeichnung, Fußnote und Rückgängig nichts", () => {
+    const { editor, view, changed, type } = setup();
+    editor.setText("ein Wort");
+    type(" mehr");
+    editor.setTypografie({ anfuehrungszeichen: "deutsch", gedankenstrich: "halbgeviert" });
+    editor.setSchreibschutz(true);
+    changed.mockClear();
+    view.dispatch({ selection: { anchor: 4, head: 8 } });
+
+    tippe(view, "*");
+    tippe(view, "_");
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    tippe(view, '"');
+    tippe(view, "x");
+    taste(view, "i");
+    taste(view, "b");
+    taste(view, "n", { code: "KeyN", altKey: true });
+    taste(view, "z");
+    taste(view, "Backspace", { metaKey: false, ctrlKey: false });
+    const paste = new Event("paste", { bubbles: true }) as ClipboardEvent;
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "eingefügt" } });
+    view.contentDOM.dispatchEvent(paste);
+
+    expect(editor.getText()).toBe("ein Wort mehr");
+    expect(changed).not.toHaveBeenCalled();
+    expect(view.contentDOM.getAttribute("aria-readonly")).toBe("true");
+  });
+
+  test("die Rücktaste nimmt eine frühere Umwandlung gesperrt nicht zurück", () => {
+    const { editor, view } = setup();
+    editor.setTypografie({ anfuehrungszeichen: "deutsch", gedankenstrich: "aus" });
+    editor.setText("Wort ");
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    tippe(view, '"');
+    expect(editor.getText()).toBe("Wort „");
+    editor.setSchreibschutz(true);
+    taste(view, "Backspace", { metaKey: false, ctrlKey: false });
+    expect(editor.getText()).toBe("Wort „");
+  });
+
+  test("der Schutz übersteht setText, setText und replaceText wirken trotzdem", () => {
+    const { editor, view, changed } = setup();
+    editor.setSchreibschutz(true);
+    editor.setText("neu");
+    expect(view.state.readOnly).toBe(true);
+    expect(editor.getText()).toBe("neu");
+    editor.replaceText("ersetzt");
+    expect(editor.getText()).toBe("ersetzt");
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  test("Suche, Auswahl und Fußnotensprung bleiben", () => {
+    const { editor, view } = setup();
+    editor.setText("Text[^1] weiter\n\n[^1]: Fußnote");
+    editor.setSchreibschutz(true);
+    view.dispatch({ selection: { anchor: 6 } });
+    taste(view, "j", { code: "KeyJ", altKey: true });
+    expect(view.state.selection.main.head).toBe("Text[^1] weiter\n\n[^1]: ".length);
+    taste(view, "f");
+    expect(view.dom.querySelector(".cm-search")).not.toBeNull();
+    expect(editor.getText()).toBe("Text[^1] weiter\n\n[^1]: Fußnote");
+  });
+
+  test("entsperrt lässt sich wieder schreiben", () => {
+    const { editor, view } = setup();
+    editor.setText("ein Wort");
+    editor.setSchreibschutz(true);
+    editor.setSchreibschutz(false);
+    view.dispatch({ selection: { anchor: 4, head: 8 } });
+    taste(view, "i");
+    expect(editor.getText()).toBe("ein *Wort*");
+    expect(view.state.readOnly).toBe(false);
+  });
+});

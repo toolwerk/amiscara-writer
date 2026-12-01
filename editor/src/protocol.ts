@@ -1,5 +1,5 @@
 /** Version der Brücke zwischen Editor-Fläche und Hülle. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** Zulässige Werte der Typografie-Regeln einer Reihe. */
 export const ANFUEHRUNGSZEICHEN = ["aus", "deutsch", "franzoesisch", "schweizerisch"] as const;
@@ -22,8 +22,11 @@ export type HostMessage =
   | { type: "replace"; text: string; version: number }
   | { type: "getText" }
   | { type: "focus" }
-  /** Einstellungen der Reihe. Vorhandene Felder ersetzen den bisherigen Stand, fehlende bleiben. */
-  | { type: "settings"; typografie?: Partial<Typografie> };
+  /**
+   * Einstellungen der Reihe. Vorhandene Felder ersetzen den bisherigen Stand, fehlende bleiben.
+   * `schreibgeschuetzt`: Der Text lässt sich lesen, durchsuchen und kopieren, aber nicht ändern.
+   */
+  | { type: "settings"; typografie?: Partial<Typografie>; schreibgeschuetzt?: boolean };
 
 /** Nachrichten der Editor-Fläche an die Hülle. */
 export type EditorMessage =
@@ -48,7 +51,7 @@ export function parseHostMessage(raw: unknown): ParseResult {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { error: "Nachricht ist kein Objekt" };
   }
-  const { type, text, cursor, version, typografie } = value as Record<string, unknown>;
+  const { type, text, cursor, version, typografie, schreibgeschuetzt } = value as Record<string, unknown>;
   if (typeof type !== "string") {
     return { error: "Nachricht braucht das Feld type als String" };
   }
@@ -74,10 +77,19 @@ export function parseHostMessage(raw: unknown): ParseResult {
     case "focus":
       return { message: { type } };
     case "settings": {
-      if (typografie === undefined) return { message: { type } };
-      const parsed = parseTypografie(typografie);
-      if ("error" in parsed) return parsed;
-      return { message: { type, typografie: parsed.typografie } };
+      const message: Extract<HostMessage, { type: "settings" }> = { type };
+      if (typografie !== undefined) {
+        const parsed = parseTypografie(typografie);
+        if ("error" in parsed) return parsed;
+        message.typografie = parsed.typografie;
+      }
+      if (schreibgeschuetzt !== undefined) {
+        if (typeof schreibgeschuetzt !== "boolean") {
+          return { error: "settings braucht schreibgeschuetzt als Boolean" };
+        }
+        message.schreibgeschuetzt = schreibgeschuetzt;
+      }
+      return { message };
     }
     default:
       return { error: `Unbekannter Typ: ${type}` };

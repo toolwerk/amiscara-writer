@@ -42,6 +42,9 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
   // Die Regeln der Reihe gelten auch nach `setText`, das einen neuen State baut.
   let typografieStand: Typografie = TYPOGRAFIE_AUS;
   const typografieFach = new Compartment();
+  // Wie die Typografie: Der Schreibschutz übersteht `setText`.
+  let schreibschutz = false;
+  const schreibschutzFach = new Compartment();
 
   const extensions: Extension[] = [
     history(),
@@ -68,7 +71,14 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
   ];
 
   const createState = (doc: string) =>
-    EditorState.create({ doc, extensions: [extensions, typografieFach.of(typografieConfig.of(typografieStand))] });
+    EditorState.create({
+      doc,
+      extensions: [
+        extensions,
+        typografieFach.of(typografieConfig.of(typografieStand)),
+        schreibschutzFach.of(EditorState.readOnly.of(schreibschutz)),
+      ],
+    });
   const view = new EditorView({ state: createState(""), parent });
 
   return {
@@ -96,6 +106,10 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     setTypografie(regeln) {
       typografieStand = regeln;
       view.dispatch({ effects: typografieFach.reconfigure(typografieConfig.of(regeln)) });
+    },
+    setSchreibschutz(an) {
+      schreibschutz = an;
+      view.dispatch({ effects: schreibschutzFach.reconfigure(EditorState.readOnly.of(an)) });
     },
     focus: () => view.focus(),
     onChange(listener) {

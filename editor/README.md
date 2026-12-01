@@ -58,7 +58,7 @@ Stellen im Text (`cursor`, `anchor`) zählen in UTF-16-Einheiten. Die Fläche re
 | `replace` | `text` (String), `version` (ganze Zahl) | Ersetzt den Inhalt als ein Schritt für Rückgängig, geändert wird nur der Teil zwischen gleichem Anfang und gleichem Ende. Nur wenn `version` die aktuelle ist; sonst wurde inzwischen getippt, und der Text bleibt. Bei geändertem Text kommt `changed`, danach in beiden Fällen sofort `text`. |
 | `getText` | - | Antwortet sofort mit `text`; eine ausstehende Meldung ist damit erledigt. |
 | `focus` | - | Gibt dem Editor den Fokus. Keine Antwort. |
-| `settings` | optional `typografie` (Objekt) mit optional `anfuehrungszeichen` (`aus`, `deutsch`, `franzoesisch`, `schweizerisch`) und `gedankenstrich` (`aus`, `halbgeviert`, `geviert`) | Setzt die Regeln der Reihe für das Tippen. Vorhandene Felder ersetzen den bisherigen Stand, fehlende behalten ihn; der Anfangsstand ist bei beiden `aus`. Der Stand gilt über `load` hinweg, bis zum Neuladen der Seite. Ändert keinen Text. Keine Antwort. |
+| `settings` | optional `typografie` (Objekt) mit optional `anfuehrungszeichen` (`aus`, `deutsch`, `franzoesisch`, `schweizerisch`) und `gedankenstrich` (`aus`, `halbgeviert`, `geviert`); optional `schreibgeschuetzt` (Boolean) | Setzt die Regeln der Reihe für das Tippen. Vorhandene Felder ersetzen den bisherigen Stand, fehlende behalten ihn; der Anfangsstand ist bei beiden `aus`. `schreibgeschuetzt: true` sperrt den Text gegen Eingaben des Nutzers (Tippen, Einfügen, ⌘I, ⌘B, ⌘⌥N, Rückgängig, Typografie); Suche, Auswahl, Kopieren und ⌘⌥J bleiben, `load` und `replace` wirken weiter. Anfangsstand ist `false`. Der Stand gilt über `load` hinweg, bis zum Neuladen der Seite. Ändert keinen Text. Keine Antwort. |
 
 Fehlt ein Feld oder hat es den falschen Typ oder einen unbekannten Wert, ist `type` unbekannt oder die Nachricht kein Objekt bzw. kein gültiges JSON, antwortet die Fläche mit `error`. Es ändert sich dann nichts. Weitere Felder werden ignoriert.
 
@@ -77,7 +77,7 @@ Fehlt ein Feld oder hat es den falschen Typ oder einen unbekannten Wert, ist `ty
 
 ## Ablauf
 
-1. **Bereit:** Die Hülle lädt die Seite, wartet auf `ready`, prüft `protocol` und schickt `settings` mit den Regeln der Reihe.
+1. **Bereit:** Die Hülle lädt die Seite, wartet auf `ready`, prüft `protocol` und schickt `settings` mit den Regeln der Reihe, bei Bedarf mit `schreibgeschuetzt`.
 2. **Laden:** Sie schickt `load`. Was an `changed` und `text` eintrifft, bevor dieser Aufruf von `receive` zurückgekehrt ist (in der Webansicht: bis zum Abschluss des Aufrufs), gehört noch zum alten Text.
 3. **Änderungen:** `changed` zeigt sofort, dass etwas ungespeichert ist; `text` liefert nach der Tipp-Pause den Stand.
 4. **Speichern:** Die Hülle schickt `getText` und speichert den Text der Antwort. Die Antwort ist gesendet, bevor `receive` zurückkehrt; maßgeblich ist also das letzte `text` bis dahin, nicht das erste nach dem Senden.
@@ -88,9 +88,10 @@ Lädt die Webansicht die Seite neu (etwa nach einem Absturz ihres Prozesses), ko
 
 ## Protokollversionen
 
-`PROTOCOL_VERSION` (`src/protocol.ts`) ist `2` (#14) und zählt unabhängig von anderen Brücken. Jede Änderung an den Nachrichten erhöht die Zahl und ergänzt diesen Abschnitt und die Tabellen.
+`PROTOCOL_VERSION` (`src/protocol.ts`) ist `3` (#86) und zählt unabhängig von anderen Brücken. Jede Änderung an den Nachrichten erhöht die Zahl und ergänzt diesen Abschnitt und die Tabellen.
 
 | Version | Inhalt |
 |---|---|
 | 1 | `load`, `replace`, `getText`, `focus`; `ready`, `changed`, `text`, `error` |
 | 2 | dazu `settings` mit `typografie` |
+| 3 | dazu `schreibgeschuetzt` in `settings` |

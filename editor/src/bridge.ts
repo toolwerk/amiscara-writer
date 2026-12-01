@@ -14,6 +14,8 @@ export interface BridgeEditor {
   focus(): void;
   /** Setzt die Typografie-Regeln; sie gelten auch nach `setText`. */
   setTypografie(typografie: Typografie): void;
+  /** Schaltet den Schreibschutz; er gilt auch nach `setText`, `setText` und `replaceText` wirken trotzdem. */
+  setSchreibschutz(an: boolean): void;
   /** Ruft `listener` nach jeder Änderung des Textes auf, außer durch `setText`. */
   onChange(listener: () => void): void;
 }
@@ -89,6 +91,7 @@ export function createBridge(
           // Fehlende Felder behalten ihren Stand, auch über `load` hinweg.
           typografie = { ...typografie, ...message.typografie };
           editor.setTypografie(typografie);
+          if (message.schreibgeschuetzt !== undefined) editor.setSchreibschutz(message.schreibgeschuetzt);
           break;
       }
     },

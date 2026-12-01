@@ -49,8 +49,9 @@ struct SeriesWindow: View {
             library.openWindowAction = { openWindow(value: $0) }
             library.windowOpened(path: session.path)
         }
-        .onDisappear {
-            library.windowClosed(path: session.path)
-        }
+        // Not onDisappear: that also fires for a tab moving to the back.
+        .background(WindowCloseObserver { [library, path = session.path] in
+            library.windowClosed(path: path)
+        })
     }
 }

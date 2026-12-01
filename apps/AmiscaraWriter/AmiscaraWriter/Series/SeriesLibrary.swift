@@ -78,7 +78,12 @@ final class SeriesLibrary {
         guard !gone.isEmpty else { return }
         recentSeries.removeAll { gone.contains($0) }
         defaults.set(recentSeries, forKey: Self.recentKey)
-        let stillOpen = (defaults.stringArray(forKey: Self.openKey) ?? []).filter { !gone.contains($0) }
+        gone.forEach(forgetOpen)
+    }
+
+    /// Takes `path` out of the series to open at the next start.
+    private func forgetOpen(_ path: String) {
+        let stillOpen = (defaults.stringArray(forKey: Self.openKey) ?? []).filter { $0 != path }
         defaults.set(stillOpen, forKey: Self.openKey)
     }
 
@@ -126,6 +131,9 @@ final class SeriesLibrary {
                 if remember { self.remember(path) }
                 self.showWindow(path)
             case .failure(let error):
+                // A restored series that no longer loads is not tried again
+                // at the next start.
+                if !remember { self.forgetOpen(path) }
                 Self.showError(error)
             }
         }

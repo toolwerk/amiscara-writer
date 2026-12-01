@@ -1,9 +1,10 @@
 //! Types and front matter schema of Amiscara Writer.
 //!
 //! Reads the text of `reihe.yml`, `band.yml`, chapters and almanac entries into typed
-//! values with messages that name line and field. [`folder`] loads a whole series folder
-//! and is the only module that reads files; none writes them. Layout and fields are
-//! described for authors in `docs/format.md`.
+//! values with messages that name line and field. [`form`] describes the fixed form of
+//! every kind of entry. [`folder`] loads a whole series folder and is the only module
+//! that reads files; none writes them. Layout and fields are described for authors in
+//! `docs/format.md`.
 //!
 //! Identifiers are English, YAML keys and messages German.
 
@@ -12,6 +13,7 @@ pub mod chapter;
 pub mod diagnostic;
 pub mod entry;
 pub mod folder;
+pub mod form;
 pub mod series;
 pub mod testdaten;
 mod yaml;
@@ -23,6 +25,7 @@ pub use entry::{Entry, EntryDetails, EntryKind, EntryStage, read_entry};
 pub use folder::{
     BookFolder, ChapterFile, LoadError, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series,
 };
+pub use form::{Form, FormField, Need, ValueKind};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use yaml::MAX_YAML_BYTES;
 

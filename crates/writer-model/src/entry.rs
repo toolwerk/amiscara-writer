@@ -1,9 +1,11 @@
 //! Front matter of an entry in the almanac.
 //!
 //! Every entry has a name; the other fields are optional. Unknown fields are passed over
-//! without a message. Dates stay text until the calendar reads them.
+//! without a message. Dates stay text until the calendar reads them. [`crate::form`]
+//! says which fields and sections a kind has.
 
 use crate::diagnostic::{Diagnostic, Read, push};
+use crate::form::Need;
 use crate::yaml::{self, Fields};
 
 /// The eight kinds of entries, each with its folder under `almanach/`.
@@ -103,10 +105,13 @@ pub enum EntryStage {
     Done,
 }
 
+/// Values of the field `stand`.
+pub(crate) const STAGE_NAMES: [&str; 3] = ["entwurf", "importiert", "fertig"];
+
 const STAGES: &[(&str, EntryStage)] = &[
-    ("entwurf", EntryStage::Draft),
-    ("importiert", EntryStage::Imported),
-    ("fertig", EntryStage::Done),
+    (STAGE_NAMES[0], EntryStage::Draft),
+    (STAGE_NAMES[1], EntryStage::Imported),
+    (STAGE_NAMES[2], EntryStage::Done),
 ];
 
 /// The fields of one kind.
@@ -182,9 +187,6 @@ pub struct Rule {
     pub valid_from: Option<String>,
 }
 
-/// Recommended fields of a figure; a missing one is a gap.
-const FIGURE_RECOMMENDED: &[&str] = &["art", "beruf", "geburt"];
-
 /// Reads the front matter of an entry of `kind` with the file name `id` (without extension).
 #[must_use]
 pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
@@ -231,6 +233,7 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     let module = f.text("modul", &mut d);
     let check_kind = f.boolean("typ_pruefen", &mut d).unwrap_or(false);
     let details = details(kind, &f, &mut d);
+    gaps(kind, &f, &mut d);
     Read {
         value: name.map(|name| Entry {
             kind,
@@ -248,31 +251,38 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     }
 }
 
+/// A hint for every recommended field of the form that is missing.
+fn gaps(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) {
+    let recommended = kind.form().fields.iter();
+    for field in recommended.filter(|field| field.need == Need::Recommended) {
+        if f.absent(field.key) {
+            let (line, column) = f.key_position(field.key);
+            push(
+                d,
+                Diagnostic::hint(
+                    line,
+                    column,
+                    Some(field.key),
+                    "Lücke: empfohlenes Feld fehlt.",
+                ),
+            );
+        }
+    }
+}
+
 fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDetails {
     match kind {
-        EntryKind::Figure => {
-            let figure = Figure {
-                role: f.text("rolle", d),
-                species: f.text("art", d),
-                occupation: f.text("beruf", d),
-                residence: f.text("wohnort", d),
-                origin: f.text("herkunft", d),
-                birth_name: f.text("geburtsname", d),
-                birth: f.text("geburt", d),
-                death: f.text("tod", d),
-                age_note: f.text("alter_angabe", d),
-            };
-            for key in FIGURE_RECOMMENDED {
-                if f.absent(key) {
-                    let (line, column) = f.key_position(key);
-                    push(
-                        d,
-                        Diagnostic::hint(line, column, Some(key), "Lücke: empfohlenes Feld fehlt."),
-                    );
-                }
-            }
-            EntryDetails::Figure(figure)
-        }
+        EntryKind::Figure => EntryDetails::Figure(Figure {
+            role: f.text("rolle", d),
+            species: f.text("art", d),
+            occupation: f.text("beruf", d),
+            residence: f.text("wohnort", d),
+            origin: f.text("herkunft", d),
+            birth_name: f.text("geburtsname", d),
+            birth: f.text("geburt", d),
+            death: f.text("tod", d),
+            age_note: f.text("alter_angabe", d),
+        }),
         EntryKind::Place => EntryDetails::Place(Place {
             kind: f.text("art", d),
             within: f.text("liegt_in", d),
@@ -513,7 +523,11 @@ mod tests {
 
     #[test]
     fn kind_against_folder() {
-        let read = read_entry(EntryKind::Place, "x", "---\nname: N\ntyp: figur\n---\n");
+        let read = read_entry(
+            EntryKind::Place,
+            "x",
+            "---\nname: N\ntyp: figur\nart: Bucht\n---\n",
+        );
         let e = read.value.as_ref().expect("entry");
         assert_eq!(e.kind, EntryKind::Place);
         assert!(matches!(e.details, EntryDetails::Place(_)));

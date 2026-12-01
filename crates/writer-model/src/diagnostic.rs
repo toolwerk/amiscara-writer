@@ -63,29 +63,37 @@ impl Diagnostic {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Zeile {}", self.line)?;
-        if let Some(field) = &self.field {
-            write!(f, ", Feld `{field}`")?;
-        }
-        write!(f, ": {}", self.message)
+        write_located(f, self.line, self.field.as_deref(), &self.message)
     }
+}
+
+/// `Zeile 3, Feld `titel`: text`, the form of every message that names a line.
+pub(crate) fn write_located(
+    f: &mut fmt::Formatter<'_>,
+    line: usize,
+    field: Option<&str>,
+    message: &str,
+) -> fmt::Result {
+    write!(f, "Zeile {line}")?;
+    if let Some(field) = field {
+        write!(f, ", Feld `{field}`")?;
+    }
+    write!(f, ": {message}")
 }
 
 /// More messages about one file are left out, so that a hostile file cannot fill the
 /// memory with them.
 pub(crate) const MAX_MESSAGES: usize = 100;
 
+/// The hint that stands for the messages left out.
+pub(crate) const OMITTED: &str = "Weitere Meldungen zu dieser Datei werden ausgelassen.";
+
 /// Adds `d` to `list` unless it holds [`MAX_MESSAGES`] already; the first message too many
 /// becomes a hint that the rest is left out.
 pub(crate) fn push(list: &mut Vec<Diagnostic>, d: Diagnostic) {
     match list.len() {
         n if n < MAX_MESSAGES => list.push(d),
-        MAX_MESSAGES => list.push(Diagnostic::hint(
-            d.line,
-            None,
-            None,
-            "Weitere Meldungen zu dieser Datei werden ausgelassen.",
-        )),
+        MAX_MESSAGES => list.push(Diagnostic::hint(d.line, None, None, OMITTED)),
         _ => {}
     }
 }

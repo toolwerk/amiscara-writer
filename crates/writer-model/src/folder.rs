@@ -1,0 +1,1324 @@
+//! Loading a whole series folder: `reihe.yml`, the books with their chapters and the
+//! entries of the almanac.
+//!
+//! This is the only module that reads files. It writes nothing, follows no link inside the
+//! folder and reads no file above [`MAX_YAML_BYTES`] (`.yml`) or [`MAX_MARKDOWN_BYTES`]
+//! (`.md`). The layout is described for authors in `docs/format.md`.
+
+use std::cmp::Ordering;
+use std::collections::HashSet;
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Read as _};
+use std::path::{Path, PathBuf};
+
+use crate::book::{Book, read_book};
+use crate::chapter::{Chapter, read_chapter};
+use crate::diagnostic::{Diagnostic, OMITTED, Severity, write_located};
+use crate::entry::{Entry, EntryKind, read_entry};
+use crate::series::{Series, read_series};
+use crate::yaml::{self, MAX_YAML_BYTES};
+
+/// Larger Markdown files are not read.
+pub const MAX_MARKDOWN_BYTES: u64 = 4 * 1024 * 1024;
+
+const SERIES_FILE: &str = "reihe.yml";
+const BOOK_FILE: &str = "band.yml";
+const ALMANAC: &str = "almanach";
+const BOOKS: &str = "baende";
+const MANUSCRIPT: &str = "manuskript";
+/// Folder under `almanach/` for the calendar, which is not read here.
+const CALENDAR: &str = "zeit";
+
+const LINK: &str = "Verknüpfung, Writer folgt ihr nicht.";
+const SUBFOLDER: &str = "Unterordner, sein Inhalt wird nicht geladen.";
+
+/// Everything read from a series folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesFolder {
+    /// The folder as given to [`load_series`].
+    pub root: PathBuf,
+    /// `reihe.yml`; `None` if it has errors that keep it from loading.
+    pub series: Option<Series>,
+    /// The books under `baende/`, in the order of their folder names.
+    pub books: Vec<BookFolder>,
+    /// The entries of the almanac, by kind in the order of [`EntryKind::ALL`] and within a
+    /// kind in the order of the file names.
+    pub entries: Vec<Entry>,
+    /// Every message about the folder, by path and line; the hint that further messages
+    /// about a file are left out comes last for that file.
+    pub messages: Vec<Message>,
+}
+
+/// A folder under `baende/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookFolder {
+    /// Name of the folder under `baende/`.
+    pub folder: String,
+    /// `band.yml`; `None` if it is missing or cannot be loaded.
+    pub book: Option<Book>,
+    /// The Markdown files in `manuskript/`, in the order of their names.
+    pub chapters: Vec<ChapterFile>,
+}
+
+/// A Markdown file in `manuskript/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChapterFile {
+    /// File name with extension.
+    pub file: String,
+    /// The front matter; empty if the file was not read.
+    pub chapter: Chapter,
+}
+
+/// A message about a file or folder of the series, in German for the author.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    /// Relative to the series folder.
+    pub path: PathBuf,
+    pub severity: Severity,
+    /// 1-based line in the file; `None` if the message is about the file as a whole.
+    pub line: Option<usize>,
+    /// 1-based column in characters, if the message points at a value or key.
+    pub column: Option<usize>,
+    /// Path of the field, for example `typografie.anfuehrungszeichen`.
+    pub field: Option<String>,
+    pub message: String,
+}
+
+/// `path: Zeile 3, Feld `titel`: text`, without a line `path: text`.
+impl fmt::Display for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let parts: Vec<_> = self
+            .path
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect();
+        // A file name must not break the line or change the direction of the text.
+        let path: String = parts
+            .join("/")
+            .chars()
+            .map(|c| if yaml::invisible(c) { ' ' } else { c })
+            .collect();
+        write!(f, "{path}: ")?;
+        match self.line {
+            Some(line) => write_located(f, line, self.field.as_deref(), &self.message),
+            None => f.write_str(&self.message),
+        }
+    }
+}
+
+/// Why a folder cannot be loaded as a series at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadError {
+    /// There is no folder at the path.
+    NotAFolder,
+    /// The folder has no `reihe.yml`.
+    NoSeriesFile,
+    /// The folder cannot be read; holds the reason.
+    Read(String),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoadError::NotAFolder => f.write_str("Unter diesem Pfad liegt kein Ordner."),
+            LoadError::NoSeriesFile => {
+                f.write_str("Kein Reihenordner: Die Datei `reihe.yml` fehlt.")
+            }
+            LoadError::Read(reason) => {
+                write!(f, "Der Reihenordner ist nicht lesbar: {reason}.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// Loads the series folder `root`. Writes nothing.
+///
+/// Problems inside the folder are [`SeriesFolder::messages`]; whatever can be loaded is
+/// loaded. `root` itself may be a link, links inside the folder are not followed.
+///
+/// # Errors
+///
+/// If `root` is not a folder, cannot be read or has no `reihe.yml`.
+pub fn load_series(root: &Path) -> Result<SeriesFolder, LoadError> {
+    match fs::metadata(root) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(LoadError::NotAFolder),
+        Err(e) if is_missing(&e) => return Err(LoadError::NotAFolder),
+        Err(e) => return Err(LoadError::Read(reason(&e))),
+    }
+    fs::read_dir(root).map_err(|e| LoadError::Read(reason(&e)))?;
+    let series_kind = match probe(&root.join(SERIES_FILE)) {
+        Ok(None | Some(Kind::Folder)) => return Err(LoadError::NoSeriesFile),
+        Ok(Some(kind)) => kind,
+        Err(e) => return Err(LoadError::Read(reason(&e))),
+    };
+
+    let mut loader = Loader {
+        root,
+        messages: Vec::new(),
+    };
+    let series = loader.series(series_kind);
+    let books = loader.books();
+    let entries = loader.entries();
+    let mut messages = loader.messages;
+    // Stable: messages about the same line keep the order of the reader.
+    messages.sort_by(|a, b| {
+        let place = |m: &Message| (m.message == OMITTED, m.line);
+        a.path.cmp(&b.path).then_with(|| place(a).cmp(&place(b)))
+    });
+    Ok(SeriesFolder {
+        root: root.to_owned(),
+        series,
+        books,
+        entries,
+        messages,
+    })
+}
+
+/// What lies at a path, without following a link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    File,
+    Folder,
+    Link,
+    /// A pipe, socket or device.
+    Other,
+}
+
+impl Kind {
+    fn of(t: fs::FileType) -> Kind {
+        if t.is_symlink() {
+            Kind::Link
+        } else if t.is_dir() {
+            Kind::Folder
+        } else if t.is_file() {
+            Kind::File
+        } else {
+            Kind::Other
+        }
+    }
+}
+
+/// What lies at `path`; `None` if nothing does.
+fn probe(path: &Path) -> io::Result<Option<Kind>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(Kind::of(meta.file_type()))),
+        Err(e) if is_missing(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// A name in a folder that does not start with a dot.
+struct Child {
+    name: String,
+    kind: Kind,
+}
+
+impl Child {
+    /// The name without extension, if the extension is `md` in any case.
+    fn markdown_stem(&self) -> Option<&str> {
+        let (stem, extension) = self.name.rsplit_once('.')?;
+        extension.eq_ignore_ascii_case("md").then_some(stem)
+    }
+}
+
+struct Loader<'a> {
+    root: &'a Path,
+    messages: Vec<Message>,
+}
+
+impl Loader<'_> {
+    fn report(&mut self, severity: Severity, path: &Path, message: impl Into<String>) {
+        self.messages.push(Message {
+            path: path.to_owned(),
+            severity,
+            line: None,
+            column: None,
+            field: None,
+            message: message.into(),
+        });
+    }
+
+    fn error(&mut self, path: &Path, message: impl Into<String>) {
+        self.report(Severity::Error, path, message);
+    }
+
+    fn hint(&mut self, path: &Path, message: impl Into<String>) {
+        self.report(Severity::Hint, path, message);
+    }
+
+    fn diagnostics(&mut self, path: &Path, diagnostics: Vec<Diagnostic>) {
+        self.messages
+            .extend(diagnostics.into_iter().map(|d| Message {
+                path: path.to_owned(),
+                severity: d.severity,
+                line: Some(d.line),
+                column: d.column,
+                field: d.field,
+                message: d.message,
+            }));
+    }
+
+    fn not_readable(&mut self, path: &Path, e: &io::Error) {
+        self.error(path, format!("Nicht lesbar: {}.", reason(e)));
+    }
+
+    /// Whether `path` is a folder to read; a link is a hint, anything else counts as
+    /// missing.
+    fn folder(&mut self, path: &Path) -> bool {
+        match probe(&self.root.join(path)) {
+            Ok(Some(Kind::Folder)) => return true,
+            Ok(Some(Kind::Link)) => self.hint(path, LINK),
+            Ok(_) => {}
+            Err(e) => self.not_readable(path, &e),
+        }
+        false
+    }
+
+    /// The names in the folder `path` that do not start with a dot, in the order of
+    /// [`natural`].
+    fn children(&mut self, path: &Path) -> Vec<Child> {
+        let mut children = Vec::new();
+        let listing = match fs::read_dir(self.root.join(path)) {
+            Ok(listing) => listing,
+            Err(e) => {
+                self.unreadable_folder(path, &e);
+                return children;
+            }
+        };
+        for item in listing {
+            let item = match item {
+                Ok(item) => item,
+                Err(e) => {
+                    self.unreadable_folder(path, &e);
+                    continue;
+                }
+            };
+            let name = item.file_name();
+            if name.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let child = path.join(&name);
+            let kind = match item.file_type() {
+                Ok(t) => Kind::of(t),
+                Err(e) => {
+                    self.not_readable(&child, &e);
+                    continue;
+                }
+            };
+            match name.into_string() {
+                Ok(name) => children.push(Child { name, kind }),
+                // Other files are passed over whatever their name is.
+                Err(_) if kind == Kind::File && !is_markdown(&child) => {}
+                Err(_) => self.hint(
+                    &child,
+                    "Der Name ist kein gültiges UTF-8, wird nicht geladen.",
+                ),
+            }
+        }
+        children.sort_by(|a, b| natural(&a.name, &b.name));
+        children
+    }
+
+    fn unreadable_folder(&mut self, path: &Path, e: &io::Error) {
+        self.error(path, format!("Der Ordner ist nicht lesbar: {}.", reason(e)));
+    }
+
+    /// The text of the file at `path`; `None` and an error if it is not read.
+    fn text(&mut self, path: &Path, kind: Kind, limit: u64) -> Option<String> {
+        // Opening a pipe would wait for someone to write into it.
+        let text = if kind == Kind::File {
+            read_text(&self.root.join(path), limit)
+        } else {
+            Err("Keine gewöhnliche Datei, Writer liest sie nicht.".to_owned())
+        };
+        text.map_err(|message| self.error(path, message)).ok()
+    }
+
+    /// The text of a `reihe.yml` or `band.yml`. A link is an error here, because the file
+    /// is mandatory.
+    fn yml(&mut self, path: &Path, kind: Kind) -> Option<String> {
+        if kind == Kind::Link {
+            self.error(path, LINK);
+            return None;
+        }
+        self.text(path, kind, MAX_YAML_BYTES as u64)
+    }
+
+    fn series(&mut self, kind: Kind) -> Option<Series> {
+        let path = Path::new(SERIES_FILE);
+        let read = read_series(&self.yml(path, kind)?);
+        self.diagnostics(path, read.diagnostics);
+        read.value
+    }
+
+    fn books(&mut self) -> Vec<BookFolder> {
+        let books = Path::new(BOOKS);
+        let mut found = Vec::new();
+        if !self.folder(books) {
+            return found;
+        }
+        for child in self.children(books) {
+            let path = books.join(&child.name);
+            match child.kind {
+                Kind::Folder => {
+                    let book = self.book(&path);
+                    let chapters = self.chapters(&path.join(MANUSCRIPT));
+                    found.push(BookFolder {
+                        folder: child.name,
+                        book,
+                        chapters,
+                    });
+                }
+                Kind::Link => self.hint(&path, LINK),
+                Kind::File | Kind::Other => {}
+            }
+        }
+        found
+    }
+
+    fn book(&mut self, folder: &Path) -> Option<Book> {
+        let path = folder.join(BOOK_FILE);
+        let kind = match probe(&self.root.join(&path)) {
+            Ok(Some(kind)) => kind,
+            Ok(None) => {
+                self.error(
+                    &path,
+                    "Die Datei `band.yml` fehlt, der Band erscheint nur mit seinem Ordnernamen.",
+                );
+                return None;
+            }
+            Err(e) => {
+                self.not_readable(&path, &e);
+                return None;
+            }
+        };
+        let read = read_book(&self.yml(&path, kind)?);
+        self.diagnostics(&path, read.diagnostics);
+        read.value
+    }
+
+    /// The Markdown files directly in `folder`, each with its name and kind. Links and
+    /// folders get a hint.
+    fn markdown_files(&mut self, folder: &Path) -> Vec<Child> {
+        let mut files = Vec::new();
+        if !self.folder(folder) {
+            return files;
+        }
+        for child in self.children(folder) {
+            let path = folder.join(&child.name);
+            match child.kind {
+                Kind::Link => self.hint(&path, LINK),
+                Kind::Folder => self.hint(&path, SUBFOLDER),
+                Kind::File | Kind::Other => {
+                    if child.markdown_stem().is_some() {
+                        files.push(child);
+                    }
+                }
+            }
+        }
+        files
+    }
+
+    fn chapters(&mut self, manuscript: &Path) -> Vec<ChapterFile> {
+        let mut chapters = Vec::new();
+        for child in self.markdown_files(manuscript) {
+            let path = manuscript.join(&child.name);
+            // A chapter stays in the list even if its file is not read.
+            let chapter = match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
+                Some(text) => {
+                    let read = read_chapter(&text);
+                    self.diagnostics(&path, read.diagnostics);
+                    read.value.unwrap_or_default()
+                }
+                None => Chapter::default(),
+            };
+            chapters.push(ChapterFile {
+                file: child.name,
+                chapter,
+            });
+        }
+        chapters
+    }
+
+    fn entries(&mut self) -> Vec<Entry> {
+        let almanac = Path::new(ALMANAC);
+        let mut entries = Vec::new();
+        if !self.folder(almanac) {
+            return entries;
+        }
+        let mut kinds = Vec::new();
+        for child in self.children(almanac) {
+            if child.name == CALENDAR {
+                continue;
+            }
+            let path = almanac.join(&child.name);
+            match child.kind {
+                Kind::Link => self.hint(&path, LINK),
+                Kind::Folder => match EntryKind::from_folder(&child.name) {
+                    Some(kind) => kinds.push(kind),
+                    None => self.hint(&path, "Unbekannter Ordner, sein Inhalt wird nicht geladen."),
+                },
+                Kind::File | Kind::Other => {
+                    if child.markdown_stem().is_some() {
+                        self.hint(
+                            &path,
+                            "Die Datei liegt in keinem Typ-Ordner und wird nicht geladen.",
+                        );
+                    }
+                }
+            }
+        }
+        for kind in EntryKind::ALL.into_iter().filter(|k| kinds.contains(k)) {
+            let folder = almanac.join(kind.folder());
+            let mut ids = HashSet::new();
+            for child in self.markdown_files(&folder) {
+                let path = folder.join(&child.name);
+                let Some(id) = child.markdown_stem() else {
+                    continue;
+                };
+                let Some(text) = self.text(&path, child.kind, MAX_MARKDOWN_BYTES) else {
+                    continue;
+                };
+                let read = read_entry(kind, id, &text);
+                self.diagnostics(&path, read.diagnostics);
+                entries.extend(read.value.filter(|e| self.new_id(&mut ids, &path, e)));
+            }
+        }
+        entries
+    }
+
+    /// Whether no other entry of the kind has the id of `entry`, else an error. Two files
+    /// can share an id if they differ in the case of the extension only.
+    fn new_id(&mut self, ids: &mut HashSet<String>, path: &Path, entry: &Entry) -> bool {
+        let new = ids.insert(entry.id.clone());
+        if !new {
+            self.error(
+                path,
+                "Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen.",
+            );
+        }
+        new
+    }
+}
+
+/// Whether the extension of `path` is `md` in any case.
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+}
+
+/// The text of the file if it is at most `limit` bytes of UTF-8; else the message.
+fn read_text(path: &Path, limit: u64) -> Result<String, String> {
+    let unreadable = |e: io::Error| format!("Die Datei ist nicht lesbar: {}.", reason(&e));
+    let mut bytes = Vec::new();
+    // Reads one byte more than allowed, so that the size cannot change between check and
+    // read.
+    File::open(path)
+        .map_err(unreadable)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > limit {
+        return Err(format!(
+            "Die Datei ist größer als {}, Writer liest sie nicht.",
+            size(limit)
+        ));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.".to_owned())
+}
+
+/// A limit as shown in a message.
+fn size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    if bytes >= KB * KB {
+        format!("{} MB", bytes / (KB * KB))
+    } else {
+        format!("{} KB", bytes / KB)
+    }
+}
+
+/// Whether the error says that there is nothing at the path.
+fn is_missing(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+/// The reason of a failed read, in German where it is a common one.
+fn reason(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::PermissionDenied => "keine Berechtigung".to_owned(),
+        io::ErrorKind::NotFound => "nicht gefunden".to_owned(),
+        _ => e.to_string(),
+    }
+}
+
+/// Compares character by character without case, but runs of digits as numbers (`2-a`
+/// before `10-a`). Names that are equal that way (`01` and `1`, `A` and `a`) are ordered
+/// by their bytes. The same rule orders the file tree (`natural_cmp` in
+/// `writer-workspace`).
+fn natural(a: &str, b: &str) -> Ordering {
+    let (mut x, mut y) = (a, b);
+    loop {
+        let (Some(c), Some(d)) = (x.chars().next(), y.chars().next()) else {
+            return x.len().cmp(&y.len()).then_with(|| a.cmp(b));
+        };
+        let order = if c.is_ascii_digit() && d.is_ascii_digit() {
+            let (m, rest_x) = digits(x);
+            let (n, rest_y) = digits(y);
+            (x, y) = (rest_x, rest_y);
+            // Without leading zeros the longer number is the larger one.
+            let (m, n) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
+            m.len().cmp(&n.len()).then_with(|| m.cmp(n))
+        } else {
+            x = &x[c.len_utf8()..];
+            y = &y[d.len_utf8()..];
+            c.to_lowercase().cmp(d.to_lowercase())
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
+/// The digits at the start of `text` and what follows them.
+fn digits(text: &str) -> (&str, &str) {
+    let end = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    text.split_at(end)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cmp::Ordering;
+    use std::collections::{BTreeMap, HashSet};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::SystemTime;
+
+    use tempfile::TempDir;
+
+    use super::{
+        LoadError, Loader, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, natural,
+    };
+    use crate::chapter::Chapter;
+    use crate::diagnostic::Severity;
+    use crate::entry::{EntryKind, read_entry};
+    use crate::yaml::MAX_YAML_BYTES;
+
+    fn write(root: &Path, path: &str, content: impl AsRef<[u8]>) {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+        fs::write(path, content).expect("file");
+    }
+
+    /// A series with nothing but `reihe.yml`.
+    fn series() -> TempDir {
+        let dir = TempDir::new().expect("temp folder");
+        write(dir.path(), "reihe.yml", "titel: Muschelhafen\n");
+        dir
+    }
+
+    fn load(dir: &TempDir) -> SeriesFolder {
+        load_series(dir.path()).expect("series")
+    }
+
+    /// Path, severity and line of every message.
+    fn found(folder: &SeriesFolder) -> Vec<(String, Severity, Option<usize>)> {
+        folder
+            .messages
+            .iter()
+            .map(|m| {
+                let path = m.path.to_str().expect("utf-8").replace('\\', "/");
+                (path, m.severity, m.line)
+            })
+            .collect()
+    }
+
+    fn error(path: &str) -> (String, Severity, Option<usize>) {
+        (path.to_owned(), Severity::Error, None)
+    }
+
+    fn hint(path: &str) -> (String, Severity, Option<usize>) {
+        (path.to_owned(), Severity::Hint, None)
+    }
+
+    #[test]
+    fn loads_books_chapters_and_every_kind_of_entry_in_order() {
+        let dir = series();
+        let root = dir.path();
+        for (book, title) in [("10-zehnter", "Zehn"), ("2-zweiter", "Zwei")] {
+            write(
+                root,
+                &format!("baende/{book}/band.yml"),
+                format!("titel: {title}\n"),
+            );
+        }
+        for file in ["10-ende.md", "2-mitte.MD", "00-prolog.md"] {
+            write(
+                root,
+                &format!("baende/2-zweiter/manuskript/{file}"),
+                format!("---\ntitel: {file}\n---\nText.\n"),
+            );
+        }
+        write(root, "baende/10-zehnter/manuskript/ohne.md", "Nur Text.\n");
+        // Written in another order than the one expected.
+        for kind in EntryKind::ALL.iter().rev() {
+            for id in ["b-10", "b-2", "a"] {
+                write(
+                    root,
+                    &format!("almanach/{}/{id}.md", kind.folder()),
+                    format!("---\nname: {id}\nart: x\nberuf: x\ngeburt: 1\n---\n"),
+                );
+            }
+        }
+
+        let folder = load(&dir);
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        assert_eq!(folder.root, root);
+        assert_eq!(folder.series.expect("series").title, "Muschelhafen");
+        let books: Vec<_> = folder
+            .books
+            .iter()
+            .map(|b| {
+                let chapters: Vec<_> = b.chapters.iter().map(|c| c.file.as_str()).collect();
+                let title = b.book.as_ref().map(|b| b.title.as_str());
+                (b.folder.as_str(), title, chapters)
+            })
+            .collect();
+        assert_eq!(
+            books,
+            vec![
+                (
+                    "2-zweiter",
+                    Some("Zwei"),
+                    vec!["00-prolog.md", "2-mitte.MD", "10-ende.md"]
+                ),
+                ("10-zehnter", Some("Zehn"), vec!["ohne.md"]),
+            ]
+        );
+        assert_eq!(
+            folder.books[0].chapters[0].chapter.title.as_deref(),
+            Some("00-prolog.md")
+        );
+        let entries: Vec<_> = folder
+            .entries
+            .iter()
+            .map(|e| (e.kind, e.id.as_str()))
+            .collect();
+        let expected: Vec<_> = EntryKind::ALL
+            .iter()
+            .flat_map(|&kind| ["a", "b-2", "b-10"].map(|id| (kind, id)))
+            .collect();
+        assert_eq!(entries, expected);
+    }
+
+    #[test]
+    fn only_a_series_file_is_enough() {
+        let folder = load(&series());
+        assert!(folder.series.is_some());
+        assert!(folder.books.is_empty() && folder.entries.is_empty());
+        assert!(folder.messages.is_empty());
+    }
+
+    /// Not every file system can hold `mole.md` and `mole.MD` side by side, so the
+    /// check is tested on its own.
+    #[test]
+    fn a_second_entry_with_the_same_id_is_refused() {
+        let entry = read_entry(EntryKind::Place, "mole", "---\nname: Mole\n---\n")
+            .value
+            .expect("entry");
+        let mut loader = Loader {
+            root: Path::new("."),
+            messages: Vec::new(),
+        };
+        let mut ids = HashSet::new();
+        assert!(loader.new_id(&mut ids, Path::new("almanach/orte/mole.MD"), &entry));
+        assert!(loader.messages.is_empty());
+        assert!(!loader.new_id(&mut ids, Path::new("almanach/orte/mole.md"), &entry));
+        assert_eq!(
+            loader.messages[0].to_string(),
+            "almanach/orte/mole.md: Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen."
+        );
+        assert_eq!(loader.messages[0].severity, Severity::Error);
+    }
+
+    #[test]
+    fn violations_name_file_line_and_field() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "reihe.yml", "titel: M\nfarbe: blau\n");
+        write(
+            root,
+            "baende/01/band.yml",
+            "titel: B\nziel_woerter: viele\n",
+        );
+        write(root, "baende/01/manuskript/01.md", "---\ntitel: [a]\n---\n");
+        write(root, "almanach/orte/mole.md", "---\nart: Steg\n---\n");
+        write(
+            root,
+            "almanach/orte/hafen.md",
+            "---\nname: H\ntyp: figur\n---\n",
+        );
+
+        let folder = load(&dir);
+        let all: Vec<_> = folder
+            .messages
+            .iter()
+            .map(|m| (m.to_string(), m.severity, m.column.is_some()))
+            .collect();
+        let starts = [
+            "almanach/orte/hafen.md: Zeile 3, Feld `typ`: Der Typ",
+            "almanach/orte/mole.md: Zeile 2, Feld `name`: Pflichtfeld",
+            "baende/01/band.yml: Zeile 2, Feld `ziel_woerter`: Eine ganze Zahl",
+            "baende/01/manuskript/01.md: Zeile 2, Feld `titel`: Text erwartet",
+            "reihe.yml: Zeile 2, Feld `farbe`: Unbekanntes Feld",
+        ];
+        assert_eq!(all.len(), starts.len(), "{all:?}");
+        for ((text, ..), start) in all.iter().zip(starts) {
+            assert!(text.starts_with(start), "{text}");
+        }
+        assert_eq!(all[4].1, Severity::Hint);
+        assert!(all[0].2);
+        // The entry without a name falls away, the other one stays.
+        assert_eq!(folder.entries.len(), 1);
+        assert_eq!(folder.entries[0].id, "hafen");
+        assert_eq!(folder.books[0].chapters.len(), 1);
+    }
+
+    #[test]
+    fn messages_are_ordered_by_path_and_line() {
+        let dir = series();
+        write(
+            dir.path(),
+            "almanach/figuren/a.md",
+            "---\nname: A\nberuf: [x]\nart: [y]\n---\n",
+        );
+        let lines: Vec<_> = load(&dir).messages.iter().map(|m| m.line).collect();
+        assert_eq!(lines, vec![Some(2), Some(3), Some(4)]);
+    }
+
+    #[test]
+    fn the_hint_on_left_out_messages_comes_last_for_its_file() {
+        let dir = series();
+        let unknown: String = (0..150).map(|i| format!("feld{i}: 1\n")).collect();
+        write(
+            dir.path(),
+            "reihe.yml",
+            format!("titel: M\n{unknown}sprache: [de]\n"),
+        );
+        write(dir.path(), "baende/ohne/manuskript/a.md", "Text.\n");
+        let messages = load(&dir).messages;
+        assert_eq!(messages.len(), 102);
+        // The error of the last line was read before the many hints.
+        assert_eq!(messages[100].line, Some(152));
+        assert_eq!(messages[101].path, Path::new("reihe.yml"));
+        assert!(messages[101].message.starts_with("Weitere Meldungen"));
+    }
+
+    #[test]
+    fn series_with_errors_is_still_loaded() {
+        let dir = series();
+        write(dir.path(), "reihe.yml", "sprache: de\n");
+        write(dir.path(), "almanach/orte/a.md", "---\nname: A\n---\n");
+        let folder = load(&dir);
+        assert_eq!(folder.series, None);
+        assert_eq!(folder.entries.len(), 1);
+        assert_eq!(
+            found(&folder),
+            vec![("reihe.yml".into(), Severity::Error, Some(1))]
+        );
+    }
+
+    #[test]
+    fn book_without_readable_band_yml_keeps_its_chapters() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01-ohne/manuskript/a.md", "Text.\n");
+        write(root, "baende/02-kaputt/band.yml", "titel: a: b\n");
+        write(root, "baende/02-kaputt/manuskript/a.md", "Text.\n");
+        fs::create_dir_all(root.join("baende/03-ordner/band.yml")).expect("folder");
+        write(root, "baende/notiz.md", "Notiz.\n");
+        let folder = load(&dir);
+        let books: Vec<_> = folder
+            .books
+            .iter()
+            .map(|b| (b.folder.as_str(), b.book.is_some(), b.chapters.len()))
+            .collect();
+        assert_eq!(
+            books,
+            vec![
+                ("01-ohne", false, 1),
+                ("02-kaputt", false, 1),
+                ("03-ordner", false, 0)
+            ]
+        );
+        assert_eq!(
+            found(&folder),
+            vec![
+                error("baende/01-ohne/band.yml"),
+                ("baende/02-kaputt/band.yml".into(), Severity::Error, Some(1)),
+                error("baende/03-ordner/band.yml"),
+            ]
+        );
+        assert_eq!(
+            folder.messages[0].to_string(),
+            "baende/01-ohne/band.yml: Die Datei `band.yml` fehlt, der Band erscheint nur mit seinem Ordnernamen."
+        );
+    }
+
+    #[test]
+    fn every_load_error() {
+        let dir = TempDir::new().expect("temp folder");
+        let root = dir.path();
+        assert_eq!(load_series(root), Err(LoadError::NoSeriesFile));
+        fs::create_dir(root.join("reihe.yml")).expect("folder");
+        assert_eq!(load_series(root), Err(LoadError::NoSeriesFile));
+        assert_eq!(load_series(&root.join("fehlt")), Err(LoadError::NotAFolder));
+        write(root, "datei", "x");
+        assert_eq!(load_series(&root.join("datei")), Err(LoadError::NotAFolder));
+        assert_eq!(
+            load_series(&root.join("datei/unter")),
+            Err(LoadError::NotAFolder)
+        );
+        assert!(LoadError::NoSeriesFile.to_string().contains("`reihe.yml`"));
+        assert!(LoadError::NotAFolder.to_string().contains("kein Ordner"));
+        assert_eq!(
+            LoadError::Read("keine Berechtigung".into()).to_string(),
+            "Der Reihenordner ist nicht lesbar: keine Berechtigung."
+        );
+    }
+
+    #[test]
+    fn large_yml_files_are_refused() {
+        let dir = series();
+        let root = dir.path();
+        let filled = |length: usize| {
+            let start = "titel: M\n#";
+            format!("{start}{}", "x".repeat(length - start.len()))
+        };
+        write(root, "reihe.yml", filled(MAX_YAML_BYTES));
+        write(root, "baende/01/band.yml", filled(MAX_YAML_BYTES));
+        let folder = load(&dir);
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        assert!(folder.series.is_some() && folder.books[0].book.is_some());
+
+        write(root, "reihe.yml", filled(MAX_YAML_BYTES + 1));
+        write(root, "baende/01/band.yml", filled(MAX_YAML_BYTES + 1));
+        let folder = load(&dir);
+        assert_eq!(folder.series, None);
+        assert_eq!(folder.books[0].book, None);
+        assert_eq!(
+            found(&folder),
+            vec![error("baende/01/band.yml"), error("reihe.yml")]
+        );
+        assert_eq!(
+            folder.messages[1].message,
+            "Die Datei ist größer als 64 KB, Writer liest sie nicht."
+        );
+    }
+
+    #[test]
+    fn large_front_matter_is_refused() {
+        let dir = series();
+        let large = format!(
+            "---\nname: N\ntitel: T\n#{}\n---\nText.\n",
+            "x".repeat(MAX_YAML_BYTES)
+        );
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(dir.path(), "baende/01/manuskript/a.md", &large);
+        write(dir.path(), "almanach/orte/a.md", &large);
+        let folder = load(&dir);
+        assert!(folder.entries.is_empty());
+        assert_eq!(folder.books[0].chapters[0].chapter, Chapter::default());
+        assert_eq!(
+            found(&folder),
+            vec![
+                ("almanach/orte/a.md".into(), Severity::Error, Some(2)),
+                ("baende/01/manuskript/a.md".into(), Severity::Error, Some(2)),
+            ]
+        );
+        assert!(folder.messages[0].message.contains("64 KB"));
+        assert_eq!(folder.messages[0].field, None);
+    }
+
+    #[test]
+    fn large_markdown_files_are_refused() {
+        let dir = series();
+        let root = dir.path();
+        let filled = |length: u64| {
+            let start = "---\nname: N\ntitel: T\n---\n";
+            let length = usize::try_from(length).expect("length");
+            format!(
+                "{start}{}",
+                "x\n"
+                    .repeat(length)
+                    .get(..length - start.len())
+                    .expect("fill")
+            )
+        };
+        write(root, "baende/01/band.yml", "titel: B\n");
+        write(
+            root,
+            "baende/01/manuskript/a.md",
+            filled(MAX_MARKDOWN_BYTES),
+        );
+        write(root, "almanach/orte/a.md", filled(MAX_MARKDOWN_BYTES));
+        let folder = load(&dir);
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        assert_eq!(folder.entries.len(), 1);
+
+        write(
+            root,
+            "baende/01/manuskript/a.md",
+            filled(MAX_MARKDOWN_BYTES + 1),
+        );
+        write(root, "almanach/orte/a.md", filled(MAX_MARKDOWN_BYTES + 1));
+        let folder = load(&dir);
+        assert!(folder.entries.is_empty());
+        assert_eq!(folder.books[0].chapters[0].file, "a.md");
+        assert_eq!(folder.books[0].chapters[0].chapter, Chapter::default());
+        assert_eq!(
+            found(&folder),
+            vec![
+                error("almanach/orte/a.md"),
+                error("baende/01/manuskript/a.md")
+            ]
+        );
+        assert_eq!(
+            folder.messages[0].message,
+            "Die Datei ist größer als 4 MB, Writer liest sie nicht."
+        );
+    }
+
+    /// The Markdown parser would need many minutes for such a line.
+    #[test]
+    fn a_long_line_of_links_does_not_slow_down_loading() {
+        let dir = series();
+        let line = "[[a]] ".repeat(600_000);
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(dir.path(), "baende/01/manuskript/a.md", &line);
+        write(
+            dir.path(),
+            "almanach/orte/a.md",
+            format!("---\nname: A\n---\n{line}"),
+        );
+        let start = std::time::Instant::now();
+        let folder = load(&dir);
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        assert_eq!(folder.entries.len(), 1);
+    }
+
+    #[test]
+    fn text_that_is_not_utf8_is_refused() {
+        let dir = series();
+        write(dir.path(), "reihe.yml", b"titel: \xff\n");
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(dir.path(), "baende/01/manuskript/a.md", b"\xff");
+        write(dir.path(), "almanach/orte/a.md", b"\xff");
+        let folder = load(&dir);
+        assert_eq!(folder.series, None);
+        assert_eq!(folder.books[0].chapters.len(), 1);
+        assert!(folder.entries.is_empty());
+        assert_eq!(
+            found(&folder),
+            vec![
+                error("almanach/orte/a.md"),
+                error("baende/01/manuskript/a.md"),
+                error("reihe.yml")
+            ]
+        );
+        assert!(folder.messages.iter().all(|m| m.message.contains("UTF-8")));
+    }
+
+    #[test]
+    fn what_is_not_loaded_gets_a_hint() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "almanach/lose.md", "---\nname: L\n---\n");
+        write(root, "almanach/tiere/a.md", "---\nname: A\n---\n");
+        write(root, "almanach/orte/alt/a.md", "---\nname: A\n---\n");
+        write(root, "baende/01/band.yml", "titel: B\n");
+        write(root, "baende/01/manuskript/teil/a.md", "Text.\n");
+        let folder = load(&dir);
+        assert!(folder.entries.is_empty());
+        assert!(folder.books[0].chapters.is_empty());
+        assert_eq!(
+            found(&folder),
+            vec![
+                hint("almanach/lose.md"),
+                hint("almanach/orte/alt"),
+                hint("almanach/tiere"),
+                hint("baende/01/manuskript/teil"),
+            ]
+        );
+        assert!(
+            folder
+                .messages
+                .iter()
+                .all(|m| m.message.contains("nicht geladen"))
+        );
+    }
+
+    /// Path of every file and folder below `root` with modification time and content.
+    fn snapshot(root: &Path) -> BTreeMap<PathBuf, (SystemTime, Option<Vec<u8>>)> {
+        let mut all = BTreeMap::new();
+        let mut folders = vec![root.to_owned()];
+        while let Some(folder) = folders.pop() {
+            let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).expect("time");
+            all.insert(folder.clone(), (modified(&folder), None));
+            for item in fs::read_dir(&folder).expect("list") {
+                let path = item.expect("item").path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let content = fs::read(&path).expect("content");
+                    all.insert(path.clone(), (modified(&path), Some(content)));
+                }
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn writes_nothing_and_passes_over_a_vault() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/band.yml", "titel: B\n");
+        write(root, "baende/01/notizen.md", "---\ntitel: [a]\n---\n");
+        write(root, "baende/01/manuskript/a.md", "---\ntitel: A\n---\n");
+        write(root, "baende/01/manuskript/karte.png", b"\x89PNG");
+        write(root, "baende/01/manuskript/.entwurf.md", b"\xff");
+        write(root, "baende/.papierkorb/band.yml", "x: [\n");
+        write(root, "almanach/.trash/a.md", b"\xff");
+        write(root, "almanach/orte/a.md", "---\nname: A\n---\n");
+        write(root, "almanach/orte/._a.md", b"\xff");
+        write(root, "almanach/orte/bild.jpg", b"\xff");
+        write(root, "almanach/titel.png", b"\xff");
+        write(root, "almanach/zeit/kalender.md", b"\xff");
+        write(root, ".obsidian/app.json", "{}");
+        write(root, ".obsidian/workspace.md", b"\xff");
+        write(root, "ausgabe/band.md", b"\xff");
+        write(root, "LIESMICH.md", "Notiz.\n");
+        let before = snapshot(root);
+        let folder = load(&dir);
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        assert_eq!(folder.books.len(), 1);
+        assert_eq!(folder.books[0].chapters.len(), 1);
+        assert_eq!(folder.entries.len(), 1);
+        assert_eq!(snapshot(root), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_not_followed() {
+        use std::os::unix::fs::symlink;
+
+        let outside = series();
+        write(outside.path(), "a.md", "---\nname: A\ntitel: A\n---\n");
+        write(outside.path(), "band/band.yml", "titel: Fremd\n");
+        let away = outside.path();
+
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/manuskript/echt.md", "Text.\n");
+        fs::create_dir_all(root.join("baende/03")).expect("folder");
+        fs::create_dir_all(root.join("almanach/orte")).expect("folder");
+        let link = |from: &Path, to: &str| symlink(from, root.join(to)).expect("link");
+        link(&away.join("band/band.yml"), "baende/01/band.yml");
+        link(&away.join("a.md"), "baende/01/manuskript/fern.md");
+        link(&away.join("band"), "baende/02");
+        link(away, "baende/03/manuskript");
+        link(&away.join("a.md"), "almanach/orte/fern.md");
+        link(away, "almanach/figuren");
+        fs::remove_file(root.join("reihe.yml")).expect("remove");
+        link(&away.join("reihe.yml"), "reihe.yml");
+        write(root, "baende/03/band.yml", "titel: Drei\n");
+
+        let folder = load(&dir);
+        assert_eq!(folder.series, None);
+        assert!(folder.entries.is_empty());
+        let books: Vec<_> = folder
+            .books
+            .iter()
+            .map(|b| (b.folder.as_str(), b.book.is_some(), b.chapters.len()))
+            .collect();
+        assert_eq!(books, vec![("01", false, 1), ("03", true, 0)]);
+        assert_eq!(
+            found(&folder),
+            vec![
+                hint("almanach/figuren"),
+                hint("almanach/orte/fern.md"),
+                error("baende/01/band.yml"),
+                hint("baende/01/manuskript/fern.md"),
+                hint("baende/02"),
+                hint("baende/03/manuskript"),
+                error("reihe.yml"),
+            ]
+        );
+        assert!(
+            folder
+                .messages
+                .iter()
+                .all(|m| m.message.starts_with("Verknüpfung"))
+        );
+
+        // Folders of the layout as links, and the series folder itself.
+        let other = series();
+        symlink(away, other.path().join("almanach")).expect("link");
+        symlink(away, other.path().join("baende")).expect("link");
+        assert_eq!(found(&load(&other)), vec![hint("almanach"), hint("baende")]);
+        symlink(other.path(), root.join("verweis")).expect("link");
+        assert!(load_series(&root.join("verweis")).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipes_are_not_opened() {
+        let dir = series();
+        fs::create_dir_all(dir.path().join("almanach/orte")).expect("folder");
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.path().join("almanach/orte/a.md"))
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        let folder = load(&dir);
+        assert_eq!(found(&folder), vec![error("almanach/orte/a.md")]);
+        assert!(folder.messages[0].message.starts_with("Keine gewöhnliche"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_read_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = series();
+        let root = dir.path();
+        write(root, "almanach/orte/a.md", "---\nname: A\n---\n");
+        write(root, "baende/01/band.yml", "titel: B\n");
+        write(root, "baende/01/manuskript/a.md", "Text.\n");
+        let mode = |path: &str, mode: u32| {
+            fs::set_permissions(root.join(path), fs::Permissions::from_mode(mode))
+                .expect("permissions");
+        };
+        mode("almanach/orte", 0o000);
+        mode("baende/01/manuskript/a.md", 0o000);
+        // Nothing can be locked away from the superuser.
+        if fs::read_dir(root.join("almanach/orte")).is_ok() {
+            mode("almanach/orte", 0o755);
+            return;
+        }
+        let folder = load(&dir);
+        mode("almanach/orte", 0o755);
+        assert_eq!(
+            found(&folder),
+            vec![error("almanach/orte"), error("baende/01/manuskript/a.md")]
+        );
+        assert_eq!(
+            folder.messages[0].message,
+            "Der Ordner ist nicht lesbar: keine Berechtigung."
+        );
+        assert_eq!(folder.books[0].chapters[0].chapter, Chapter::default());
+
+        mode("", 0o000);
+        let locked = load_series(root);
+        mode("", 0o755);
+        assert_eq!(locked, Err(LoadError::Read("keine Berechtigung".into())));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn name_that_is_not_utf8_gets_a_hint() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = series();
+        let folder = dir.path().join("almanach/orte");
+        fs::create_dir_all(&folder).expect("folder");
+        fs::write(folder.join(OsStr::from_bytes(b"\xff.md")), "x").expect("file");
+        let loaded = load(&dir);
+        assert_eq!(loaded.messages.len(), 1);
+        assert_eq!(loaded.messages[0].severity, Severity::Hint);
+        assert!(loaded.messages[0].message.contains("UTF-8"));
+    }
+
+    #[test]
+    fn message_shows_the_path_with_slashes_and_without_breaks() {
+        let mut message = Message {
+            path: ["baende", "a\nb\u{202e}", "band.yml"].iter().collect(),
+            severity: Severity::Error,
+            line: None,
+            column: None,
+            field: None,
+            message: "Text.".into(),
+        };
+        assert_eq!(message.to_string(), "baende/a b /band.yml: Text.");
+        message.line = Some(3);
+        assert_eq!(message.to_string(), "baende/a b /band.yml: Zeile 3: Text.");
+        message.field = Some("titel".into());
+        assert_eq!(
+            message.to_string(),
+            "baende/a b /band.yml: Zeile 3, Feld `titel`: Text."
+        );
+    }
+
+    #[test]
+    fn digits_are_compared_as_numbers() {
+        let long = "9".repeat(40);
+        let longer = format!("1{}", "0".repeat(40));
+        for (a, b) in [
+            ("2-a", "10-a"),
+            ("a", "a-2"),
+            ("a-2", "a-10"),
+            ("a2b", "a2c"),
+            ("1", "01x"),
+            ("01", "1"),
+            ("9", "a"),
+            ("a", "B"),
+            ("anhang", "Prolog"),
+            ("Anhang", "anhang"),
+            ("a1", "A2"),
+            ("Kapitel 9", "kapitel 10"),
+            ("x007", "x7"),
+            ("Z", "ä"),
+            (long.as_str(), longer.as_str()),
+        ] {
+            assert_eq!(natural(a, b), Ordering::Less, "{a} {b}");
+            assert_eq!(natural(b, a), Ordering::Greater, "{b} {a}");
+        }
+        assert_eq!(natural("a1", "a1"), Ordering::Equal);
+    }
+
+    #[test]
+    fn names_are_ordered_whole_and_without_case() {
+        let dir = series();
+        for file in ["Prolog.md", "kapitel.md", "anhang.md", "kapitel-2.md"] {
+            write(dir.path(), &format!("baende/01/manuskript/{file}"), "x");
+        }
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(dir.path(), "baende/teil.b/band.yml", "titel: Z\n");
+        write(dir.path(), "baende/Teil-c/band.yml", "titel: Y\n");
+        write(dir.path(), "baende/teil-a/band.yml", "titel: Y\n");
+        let folder = load(&dir);
+        let books: Vec<_> = folder.books.iter().map(|b| b.folder.as_str()).collect();
+        assert_eq!(books, vec!["01", "teil-a", "Teil-c", "teil.b"]);
+        let files: Vec<_> = folder.books[0]
+            .chapters
+            .iter()
+            .map(|c| c.file.as_str())
+            .collect();
+        // As in the file tree, `-` comes before the `.` of the extension.
+        assert_eq!(
+            files,
+            vec!["anhang.md", "kapitel-2.md", "kapitel.md", "Prolog.md"]
+        );
+    }
+}

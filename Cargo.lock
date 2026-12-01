@@ -2639,6 +2639,7 @@ dependencies = [
 name = "writer-model"
 version = "0.1.0"
 dependencies = [
+ "tempfile",
  "writer-markdown",
  "yaml-rust2",
 ]

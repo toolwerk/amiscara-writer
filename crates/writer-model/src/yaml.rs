@@ -12,6 +12,9 @@ use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
 
 use crate::diagnostic::{Diagnostic, push};
 
+/// Longer YAML (`reihe.yml`, `band.yml`, front matter) is refused, in bytes.
+pub const MAX_YAML_BYTES: usize = 64 * 1024;
+
 /// Deeper nesting is refused, so that a hostile file cannot exhaust the stack.
 const MAX_DEPTH: usize = 64;
 
@@ -72,6 +75,17 @@ pub(crate) fn document(
     line_offset: usize,
 ) -> Result<(Map, usize, Vec<Diagnostic>), Vec<Diagnostic>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.len() > MAX_YAML_BYTES {
+        return Err(vec![Diagnostic::error(
+            line_offset + 1,
+            None,
+            None,
+            format!(
+                "{UNREADABLE}: Die Angaben sind größer als {} KB.",
+                MAX_YAML_BYTES / 1024
+            ),
+        )]);
+    }
     if let Some(i) = text.lines().position(|l| l.starts_with('%')) {
         return Err(vec![Diagnostic::error(
             line_offset + i + 1,
@@ -632,11 +646,40 @@ impl<'a> Fields<'a> {
 
 /// The front matter of a Markdown file and the number of lines before it.
 pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
-    let front = writer_markdown::parse(markdown).front_matter?;
+    let front = writer_markdown::parse(front_part(markdown)?).front_matter?;
     let before = markdown
         .get(..front.content.bytes.start)
         .unwrap_or_default();
     Some((front.text, line_breaks(before)))
+}
+
+/// The start of `markdown` up to the end of its front matter, found as the Markdown
+/// parser finds it. The parser gets only this part, because its time grows with the
+/// square of the length of a line full of links.
+fn front_part(markdown: &str) -> Option<&str> {
+    let line_break = |text: &str| {
+        ["\n", "\r\n"]
+            .into_iter()
+            .find(|b| text.starts_with(b))
+            .map(str::len)
+    };
+    // The Markdown model and its parser each pass over one byte order mark.
+    let skip = |text: &'_ str| text.len() - text.strip_prefix('\u{feff}').unwrap_or(text).len();
+    let first = skip(markdown);
+    let text = markdown.get(first + skip(markdown.get(first..)?)..)?;
+    let after_open = text.strip_prefix("---")?;
+    let open = 3 + line_break(after_open)?;
+    let rest = text.get(open..)?;
+    let close = ["\n---\r\n", "\n---\n", "\n---"]
+        .into_iter()
+        .find_map(|end| rest.find(end))?;
+    let mut end = open + close + "\n---".len();
+    // The break of the closing line is needed, one empty line behind it belongs to it.
+    if end < text.len() {
+        end += line_break(text.get(end..)?)?;
+        end += text.get(end..).and_then(line_break).unwrap_or(0);
+    }
+    markdown.get(..markdown.len() - text.len() + end)
 }
 
 /// Line breaks of any kind (`\n`, `\r\n`, `\r`).
@@ -651,7 +694,7 @@ fn line_breaks(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fields, Map, UNREADABLE, Value, document, front_matter, load};
+    use super::{Fields, MAX_YAML_BYTES, Map, UNREADABLE, Value, document, front_matter, load};
     use crate::diagnostic::Severity;
 
     fn map(text: &str) -> Map {
@@ -853,10 +896,45 @@ mod tests {
     }
 
     #[test]
+    fn front_matter_is_the_one_of_the_whole_document() {
+        for text in [
+            "",
+            "---",
+            "---\n",
+            "---\n---",
+            "---\n---\n",
+            "---\n\n---\n",
+            "---\na: 1\n---",
+            "---\na: 1\n---\n",
+            "---\na: 1\n---\n\n\nText\n",
+            "---\na: 1\n---\nText\n---\n",
+            "---\r\na: 1\r\n---\r\n\r\nText\r\n",
+            "---\na: 1\n---\r\nText\n",
+            "---\na: 1\n---\nText\n---\r\nMehr\n",
+            "---\na: 1\n----\n---\nText\n",
+            "---\na: 1\n----\nText\n",
+            "---\na: 1\n--- x\nText\n",
+            "---\na: 1\n---\rText\n",
+            "---\ra: 1\r---\r",
+            "--- \na: 1\n---\n",
+            "----\na: 1\n---\n",
+            "\n---\na: 1\n---\n",
+            "\u{feff}---\na: 1\n---\nText\n",
+            "\u{feff}\u{feff}---\na: 1\n---\n",
+            "---\nä: ö\n---\nü\n",
+        ] {
+            let whole = writer_markdown::parse(text)
+                .front_matter
+                .map(|f| (f.text, super::line_breaks(&text[..f.content.bytes.start])));
+            assert_eq!(front_matter(text), whole, "{text:?}");
+        }
+    }
+
+    #[test]
     fn many_keys_and_long_values() {
-        let text: String = (0..20_000).map(|i| format!("k{i}: 1\n")).collect();
+        let text: String = (0..5_000).map(|i| format!("k{i}: 1\n")).collect();
         let (m, _, d) = document(&text, 0).expect("readable");
-        assert_eq!(m.entries.len(), 20_000);
+        assert_eq!(m.entries.len(), 5_000);
         assert!(d.is_empty());
         assert_eq!(super::shown(" kurz "), "kurz");
         assert_eq!(
@@ -911,6 +989,39 @@ mod tests {
         assert_eq!(d[100].severity, Severity::Hint);
         assert_eq!(super::shown("a\nb\u{1b}c"), "a b c");
         assert_eq!(super::shown("a\u{2028}b\u{202e}c\u{200b}d"), "a b c d");
+    }
+
+    #[test]
+    fn yaml_above_the_limit_is_refused() {
+        let filled = |length: usize| format!("a: 1\n#{}", "x".repeat(length - 6));
+        assert!(document(&filled(MAX_YAML_BYTES), 0).is_ok());
+        // A byte order mark does not count.
+        assert!(document(&format!("\u{feff}{}", filled(MAX_YAML_BYTES)), 0).is_ok());
+        let d = document(&filled(MAX_YAML_BYTES + 1), 2).expect_err("too long");
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            (d[0].line, d[0].column, d[0].field.as_deref()),
+            (3, None, None)
+        );
+        assert_eq!(d[0].severity, Severity::Error);
+        assert!(d[0].message.starts_with(UNREADABLE), "{}", d[0].message);
+        assert!(d[0].message.contains("64 KB"), "{}", d[0].message);
+
+        let long = filled(MAX_YAML_BYTES + 1);
+        assert!(crate::read_series(&long).value.is_none());
+        assert!(crate::read_book(&long).value.is_none());
+        let markdown = format!("---\n{long}\n---\nText.\n");
+        let chapter = crate::read_chapter(&markdown);
+        assert_eq!(chapter.value, Some(crate::Chapter::default()));
+        assert_eq!(
+            (chapter.diagnostics.len(), chapter.diagnostics[0].line),
+            (1, 2)
+        );
+        assert!(
+            crate::read_entry(crate::EntryKind::Place, "x", &markdown)
+                .value
+                .is_none()
+        );
     }
 
     #[test]

@@ -29,6 +29,43 @@ meine-reihe/
 
 Bände liegen nur unter `baende/`, jeder mit einer `band.yml`. Die Reihenfolge der Bände und Kapitel ergibt sich aus den Ordner- und Dateinamen.
 
+### Was Writer lädt
+
+Beim Laden liest Writer den Reihenordner und schreibt nichts hinein: Er legt keine Datei an und ändert keine. So bleibt ein Reihenordner, der zugleich ein Obsidian-Vault ist, unverändert.
+
+Geladen werden:
+
+- `reihe.yml`,
+- jeder Unterordner von `baende/` als Band, mit seiner `band.yml` und den Markdown-Dateien direkt in `manuskript/` als Kapitel,
+- die Markdown-Dateien direkt in den Typ-Ordnern unter `almanach/` als Einträge.
+
+Eine Markdown-Datei ist eine Datei mit der Endung `.md`, Groß- oder Kleinschreibung egal. Alle Ordner dürfen fehlen. Pflicht ist nur `reihe.yml`.
+
+Ohne Meldung übergeht Writer:
+
+- Dateien und Ordner, deren Name mit einem Punkt beginnt, zum Beispiel `.obsidian`,
+- in den Typ-Ordnern und in `manuskript/` Dateien ohne die Endung `.md`, zum Beispiel Bilder,
+- alles Weitere direkt im Reihenordner, zum Beispiel `ausgabe/`,
+- im Ordner eines Bandes alles außer `band.yml` und `manuskript/`,
+- Dateien direkt in `baende/` und Dateien ohne die Endung `.md` direkt in `almanach/`,
+- `almanach/zeit/`: Den Kalender liest Writer an dieser Stelle noch nicht und prüft auch nicht, ob die Datei aus `kalender` da ist.
+
+Verknüpfungen (symbolischen Links) innerhalb des Reihenordners folgt Writer nicht, er meldet sie an den Stellen, die er sonst lesen würde. Der Reihenordner selbst darf eine Verknüpfung sein.
+
+### Reihenfolge
+
+Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge ihrer Dateinamen. Einträge stehen nach Typ in der Reihenfolge der Tabelle unter "Typen und ihre Felder", je Typ nach Dateinamen. Es ist dieselbe Reihenfolge wie im Dateibaum: Ziffern im Namen zählen als Zahl (`2-ankunft` vor `10-abschied`), Groß- und Kleinschreibung spielt keine Rolle (`anhang` vor `Prolog`). Alles andere wird Zeichen für Zeichen nach dem Zeichencode verglichen. Verglichen wird der ganze Name samt Endung, deshalb steht `kapitel-2.md` vor `kapitel.md`. Sind zwei Namen so gleich, entscheidet die Schreibweise: `01` steht vor `1`, `Anhang` vor `anhang`.
+
+### Größengrenzen
+
+| Was | Höchstens | Wenn größer |
+|---|---|---|
+| `reihe.yml` und `band.yml` | 64 KB | Fehler, Writer liest die Datei nicht |
+| Front Matter eines Kapitels oder Eintrags | 64 KB | Fehler, das Front Matter gilt als nicht lesbar |
+| Markdown-Datei eines Kapitels oder Eintrags | 4 MB | Fehler, Writer liest die Datei nicht |
+
+Ein KB sind 1024 Byte.
+
 ## Meldungen
 
 Writer meldet Probleme mit Zeile und, wo es um ein Feld geht, mit dem Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang. Bei unlesbarem YAML nennt die Meldung die Zeile des Fehlers; das Feld nennt sie nur, wenn der Fehler im Wert eines Feldes liegt, etwa bei einem Doppelpunkt ohne Anführungszeichen. Ein Tabulator wird in seiner eigenen Zeile gemeldet, ohne Feld. Werte und Feldnamen aus der Datei zeigt eine Meldung höchstens 40 Zeichen lang, ohne Zeilenumbrüche und ohne unsichtbare Zeichen. Zu einer Datei meldet Writer höchstens 100 Fehler und Hinweise, danach einen Hinweis, dass weitere ausgelassen sind.
@@ -36,10 +73,11 @@ Writer meldet Probleme mit Zeile und, wo es um ein Feld geht, mit dem Feld, zum 
 Ein Byte Order Mark am Anfang einer Datei überliest Writer.
 
 - **Fehler**: Die Datei oder ein Feld ist falsch. Ein falsches Feld bleibt leer. Fehlt ein Pflichtfeld oder ist das YAML nicht lesbar, lädt Writer die Datei nicht. Ausnahme sind Kapitel: Sie bleiben immer offen, auch mit unlesbarem Front Matter.
-- **Hinweis**: Etwas fehlt oder ist unbekannt. Writer lädt die Datei trotzdem und rechnet so, als stünde das Feld nicht da.
+- **Hinweis**: Etwas fehlt, ist unbekannt oder wird nicht geladen. Fehlt ein Feld oder ist es unbekannt, lädt Writer die Datei trotzdem und rechnet so, als stünde das Feld nicht da.
 
 Fehler sind:
 
+- YAML-Angaben über 64 KB ("YAML ist nicht lesbar: Die Angaben sind größer als 64 KB."),
 - unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`randnotiz: Kielwasser: tief` statt `randnotiz: "Kielwasser: tief"`), ein Tabulator in der Einrückung, ein nicht geschlossenes Anführungszeichen oder eine Zeile, die mit `%` beginnt (YAML-Angaben wie `%TAG` werden nicht unterstützt),
 - eine oberste Ebene, die nicht aus Feldern der Form `name: wert` besteht,
 - ein fehlendes oder leeres Pflichtfeld,
@@ -56,6 +94,52 @@ Hinweise sind:
 - eine Lücke: ein empfohlenes Feld fehlt.
 
 Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
+
+### Meldungen beim Laden des Reihenordners
+
+Beim Laden des Reihenordners steht vor jeder Meldung der Pfad ab dem Reihenordner, mit `/`. Meldungen zu einer ganzen Datei oder zu einem Ordner nennen keine Zeile:
+
+```
+baende/01-erster-band/band.yml: Zeile 2, Feld `titel`: Pflichtfeld fehlt oder ist leer.
+baende/02-zweiter-band/band.yml: Die Datei `band.yml` fehlt, der Band erscheint nur mit seinem Ordnernamen.
+```
+
+Die Meldungen sind nach Pfad und dann nach Zeile geordnet. Der Hinweis, dass weitere Meldungen zu einer Datei ausgelassen sind, steht am Ende dieser Datei.
+
+Gar nicht lädt Writer einen Ordner in drei Fällen:
+
+| Meldung | Ursache |
+|---|---|
+| "Unter diesem Pfad liegt kein Ordner." | Den Ordner gibt es nicht, oder der Pfad zeigt auf eine Datei. |
+| "Kein Reihenordner: Die Datei `reihe.yml` fehlt." | Direkt im Ordner liegt keine Datei `reihe.yml`. |
+| "Der Reihenordner ist nicht lesbar: ..." | Der Ordner lässt sich nicht öffnen, die Meldung nennt den Grund. |
+
+Fehler beim Laden sind außerdem:
+
+| Meldung | Ursache |
+|---|---|
+| "Die Datei `band.yml` fehlt, der Band erscheint nur mit seinem Ordnernamen." | Ein Ordner unter `baende/` hat keine `band.yml`. |
+| "Die Datei ist größer als 64 KB, Writer liest sie nicht." | `reihe.yml` oder `band.yml` ist zu groß. |
+| "Die Datei ist größer als 4 MB, Writer liest sie nicht." | Ein Kapitel oder Eintrag ist zu groß. |
+| "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht." | Die Datei ist in einer anderen Zeichenkodierung gespeichert oder keine Textdatei. |
+| "Die Datei ist nicht lesbar: ..." | Die Datei lässt sich nicht öffnen oder lesen, die Meldung nennt den Grund. |
+| "Der Ordner ist nicht lesbar: ..." | Ein Ordner im Reihenordner lässt sich nicht öffnen. |
+| "Nicht lesbar: ..." | Writer kann nicht feststellen, was an diesem Pfad liegt. |
+| "Keine gewöhnliche Datei, Writer liest sie nicht." | An der Stelle liegt etwas anderes als eine Datei, etwa eine Pipe, oder statt `band.yml` ein Ordner. |
+| "Verknüpfung, Writer folgt ihr nicht." | Nur bei `reihe.yml` und `band.yml` ein Fehler, weil die Angaben dann fehlen. |
+| "Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen." | Zwei Einträge eines Typs unterscheiden sich nur in der Schreibweise der Endung, zum Beispiel `mole.md` und `mole.MD`. Es gilt die erste in der Reihenfolge, hier `mole.MD`. |
+
+Ein Kapitel, dessen Datei Writer nicht liest, bleibt in der Gliederung, ohne Angaben aus dem Front Matter. Ein Band ohne lesbare `band.yml` bleibt mit seinem Ordnernamen und seinen Kapiteln in der Gliederung. Ein Eintrag, dessen Datei Writer nicht liest, fehlt. Ist `reihe.yml` nicht lesbar, lädt Writer Bände und Einträge trotzdem.
+
+Hinweise beim Laden sind außerdem:
+
+| Meldung | Ursache |
+|---|---|
+| "Verknüpfung, Writer folgt ihr nicht." | `almanach/`, `baende/` oder `manuskript/` ist eine Verknüpfung, oder in `baende/`, `almanach/`, `manuskript/` oder einem Typ-Ordner liegt eine. |
+| "Unbekannter Ordner, sein Inhalt wird nicht geladen." | Ein Ordner unter `almanach/` gehört zu keinem Typ, zum Beispiel `Figuren/` statt `figuren/`. |
+| "Die Datei liegt in keinem Typ-Ordner und wird nicht geladen." | Eine Markdown-Datei liegt direkt in `almanach/`. |
+| "Unterordner, sein Inhalt wird nicht geladen." | In einem Typ-Ordner oder in `manuskript/` liegt ein Ordner. |
+| "Der Name ist kein gültiges UTF-8, wird nicht geladen." | Der Datei- oder Ordnername ist in einer anderen Zeichenkodierung gespeichert. |
 
 ## reihe.yml
 

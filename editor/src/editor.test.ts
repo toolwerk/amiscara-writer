@@ -257,6 +257,47 @@ describe("Schreibschutz", () => {
     expect(view.contentDOM.getAttribute("aria-readonly")).toBe("true");
   });
 
+  test.each([
+    ["Enter in einer Liste", "- Punkt", "- Punkt".length, "Enter"],
+    ["Enter in einem Zitat", "> Zitat", "> Zitat".length, "Enter"],
+    ["Rücktaste hinter dem Listenzeichen", "- Punkt", 2, "Backspace"],
+    ["Rücktaste hinter dem Zitatzeichen", "> Zitat", 2, "Backspace"],
+  ])("gesperrt ändert %s nichts", (_name, text, cursor, key) => {
+    const { editor, view, changed } = setup();
+    editor.setText(text);
+    editor.setSchreibschutz(true);
+    view.dispatch({ selection: { anchor: cursor } });
+    taste(view, key, { code: key, metaKey: false, ctrlKey: false });
+    expect(editor.getText()).toBe(text);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  test("gesperrt macht eine eingefügte Adresse keinen Link aus der Auswahl", () => {
+    const { editor, view, changed } = setup();
+    editor.setText("ein Wort");
+    editor.setSchreibschutz(true);
+    view.dispatch({ selection: { anchor: 4, head: 8 } });
+    const paste = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "https://example.org" } });
+    view.contentDOM.dispatchEvent(paste);
+    expect(editor.getText()).toBe("ein Wort");
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  test("entsperrt setzen Enter in der Liste und die eingefügte Adresse weiter Markdown", () => {
+    const { editor, view } = setup();
+    editor.setText("- Punkt");
+    view.dispatch({ selection: { anchor: "- Punkt".length } });
+    taste(view, "Enter", { code: "Enter", metaKey: false, ctrlKey: false });
+    expect(editor.getText()).toBe("- Punkt\n- ");
+    editor.setText("ein Wort");
+    view.dispatch({ selection: { anchor: 4, head: 8 } });
+    const paste = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "https://example.org" } });
+    view.contentDOM.dispatchEvent(paste);
+    expect(editor.getText()).toBe("ein [Wort](https://example.org)");
+  });
+
   test("die Rücktaste nimmt eine frühere Umwandlung gesperrt nicht zurück", () => {
     const { editor, view } = setup();
     editor.setTypografie({ anfuehrungszeichen: "deutsch", gedankenstrich: "aus" });

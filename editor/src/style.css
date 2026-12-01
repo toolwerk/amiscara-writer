@@ -99,6 +99,12 @@ body {
   padding: 0 calc(var(--spaltenrand) + 2 * var(--grundschrift));
 }
 
+/* Fußnotendefinition: kleiner und ohne Einzug, auch wenn sie zwischen Absätzen steht. */
+#editor .cm-line.cm-fussnote {
+  font-size: 0.85em;
+  text-indent: 0;
+}
+
 /* Cursor und Auswahl zeichnet der Editor selbst, auch ihre Farben folgen dem System. */
 #editor .cm-cursor,
 #editor .cm-dropCursor {
@@ -142,6 +148,13 @@ body {
   font-weight: 700;
 }
 .tok-link {
+  color: var(--tok-link);
+}
+/* Fußnotenverweis `[^1]`: klein und erhöht, die Zeilenhöhe bleibt. */
+.tok-fussnote {
+  font-size: 0.75em;
+  vertical-align: super;
+  line-height: 0;
   color: var(--tok-link);
 }
 .tok-url,

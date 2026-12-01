@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lokale Prüfung vor jedem PR: Workflows, Rust-Kern, auf Macs mit Apple Silicon
-# die Swift-Anbindung und die Editor-Fläche.
+# die Swift-Anbindung und die Mac-App, dazu die Editor-Fläche.
 # Bricht beim ersten Fehler ab.
 set -euo pipefail
 
@@ -161,10 +161,17 @@ if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
         abbruch "swiftc fehlt. Xcode aus dem App Store installieren."
     xcodebuild -version >/dev/null 2>&1 ||
         abbruch "Das volle Xcode fehlt oder ist nicht aktiv, die Command Line Tools reichen nicht. Nach der Installation: sudo xcode-select -s /Applications/Xcode.app"
+    command -v xcodegen >/dev/null 2>&1 ||
+        abbruch "xcodegen fehlt. Installieren: brew install xcodegen"
     schritt "Mac: Kern als XCFramework" scripts/build-ffi.sh debug
     schritt "Mac: Probelauf Swift-Anbindung" scripts/ffi-smoke.sh
+    schritt "Mac: Xcode-Projekt erzeugen" \
+        bash -c 'cd apps/AmiscaraWriter && xcodegen generate --quiet'
+    schritt "Mac: App bauen" \
+        xcodebuild -project apps/AmiscaraWriter/AmiscaraWriter.xcodeproj \
+        -scheme AmiscaraWriter -derivedDataPath target/xcode -quiet build
 else
-    echo "==> Swift-Anbindung: übersprungen (nur auf einem Mac mit Apple Silicon)"
+    echo "==> Swift-Anbindung und Mac-App: übersprungen (nur auf einem Mac mit Apple Silicon)"
 fi
 
 if [ -f editor/package.json ]; then

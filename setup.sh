@@ -6,8 +6,8 @@ nutzung() {
     cat <<'EOF'
 Nutzung: ./setup.sh [--git-identitaet] [-h|--help]
 
-Prüft die Werkzeuge (auf Macs mit Apple Silicon auch Xcode und das Rust-Ziel
-aarch64-apple-darwin), baut und testet den Rust-Kern.
+Prüft die Werkzeuge (auf Macs mit Apple Silicon auch Xcode, xcodegen und das
+Rust-Ziel aarch64-apple-darwin), baut und testet den Rust-Kern.
 
   --git-identitaet  setzt user.name und user.email des Maintainers nur in diesem Repo
   -h, --help        zeigt diese Hilfe
@@ -80,11 +80,13 @@ else
         echo "Warnung: cargo clippy fehlt, scripts/check.sh braucht es. Clippy installieren, am einfachsten mit rustup: https://rustup.rs" >&2
 fi
 
-# Die Swift-Anbindung für die Mac-App baut scripts/check.sh nur auf Apple Silicon.
+# Swift-Anbindung und Mac-App baut scripts/check.sh nur auf Apple Silicon.
 if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
     xcode_ausgabe=$(xcodebuild -version 2>/dev/null) ||
         fehler "Das volle Xcode fehlt oder ist nicht aktiv, die Command Line Tools reichen für die Swift-Anbindung nicht. Xcode aus dem App Store installieren, danach: sudo xcode-select -s /Applications/Xcode.app"
     echo "${xcode_ausgabe%%$'\n'*}"
+    command -v xcodegen >/dev/null 2>&1 ||
+        fehler "xcodegen fehlt, scripts/check.sh braucht es für die Mac-App. Installieren: brew install xcodegen"
     if command -v rustup >/dev/null 2>&1; then
         rustup target add aarch64-apple-darwin ||
             fehler "Das Rust-Ziel aarch64-apple-darwin ließ sich nicht installieren: rustup target add aarch64-apple-darwin"

@@ -429,77 +429,101 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     Some((level, title))
 }
 
-/// The code fences of a text, followed line by line.
+/// The code fences of a text, followed line by line, with the list items they lie in.
 #[derive(Default)]
 struct Code {
     fence: Option<Fence>,
-    /// Whether the lines belong to a list.
-    in_list: bool,
+    /// Columns at which the text of the open list items begins, the innermost last.
+    items: Vec<usize>,
+    /// Whether the line before ended a block, as a blank line or a closing fence do.
+    ended: bool,
 }
 
 #[derive(Clone, Copy)]
 struct Fence {
     /// Mark and length.
     run: (char, usize),
-    /// A fence in a list ends with the list, at the latest.
-    in_list: bool,
+    /// Column of the list item the fence lies in, 0 outside a list. A line with less
+    /// indentation ends the item and the fence with it.
+    column: usize,
 }
 
 impl Code {
     /// Whether `line`, the next one of the text, opens a code fence or lies in one.
     fn holds(&mut self, line: &str) -> bool {
-        let blank = line.trim().is_empty();
-        let indented_line = line.starts_with([' ', '\t']);
+        let text = line.trim_start_matches([' ', '\t']);
+        let indent = column_behind(0, &line[..line.len() - text.len()]);
+        let blank = text.trim().is_empty();
+        let mut ended = std::mem::replace(&mut self.ended, blank);
         if let Some(fence) = self.fence {
-            if !fence.in_list || blank || indented_line {
-                let text = if fence.in_list {
-                    line.trim_start()
-                } else {
-                    line
-                };
-                if closes_fence(text, fence.run) {
+            if blank || indent >= fence.column {
+                if indent <= fence.column + 3 && closes_fence(text, fence.run) {
                     self.fence = None;
+                    self.ended = true;
                 }
                 return true;
             }
             self.fence = None;
+            ended = true;
         }
         if blank {
             return false;
         }
-        let item = list_item(line);
-        self.in_list = item.is_some() || (self.in_list && indented_line);
-        let text = match item {
-            Some(text) => text,
-            None if self.in_list => line.trim_start(),
-            None => line,
-        };
-        self.fence = opens_fence(text).map(|run| Fence {
-            run,
-            in_list: self.in_list,
-        });
+        let rule = is_rule(text);
+        // A line of a paragraph continues the item, however far it is indented.
+        let goes_on =
+            !ended && !rule && opens_fence(text).is_none() && !text.starts_with(['#', '>']);
+        let marked = !rule && list_item(text).is_some();
+        if marked || !goes_on {
+            while self.items.last().is_some_and(|&column| indent < column) {
+                self.items.pop();
+            }
+        }
+        let mut column = self.items.last().copied().unwrap_or(0);
+        // Further in, the line is code of its own and opens nothing.
+        if indent > column + 3 {
+            return false;
+        }
+        let (mut text, mut at) = (text, indent);
+        while !rule && let Some(behind) = list_item(text) {
+            at = column_behind(at, &text[..text.len() - behind.len()]);
+            column = at;
+            self.items.push(column);
+            text = behind;
+        }
+        self.fence = opens_fence(text).map(|run| Fence { run, column });
         self.fence.is_some()
     }
 }
 
-/// The text behind the markers of a list item (`-`, `*`, `+`, `1.`, `1)`) that `line`
+/// The column behind `text` that begins at `column`; a tab reaches to the next fourth.
+fn column_behind(column: usize, text: &str) -> usize {
+    text.chars().fold(column, |at, c| match c {
+        '\t' => at / 4 * 4 + 4,
+        _ => at + 1,
+    })
+}
+
+/// The text behind the marker of a list item (`-`, `*`, `+`, `1.`, `1)`) that `text`
 /// begins with.
-fn list_item(line: &str) -> Option<&str> {
-    let mut rest = line.trim_start();
-    let mut found = None;
-    loop {
-        let number = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-        let behind = if number.len() < rest.len() {
-            number.strip_prefix(['.', ')'])
-        } else {
-            rest.strip_prefix(['-', '*', '+'])
-        };
-        let Some(behind) = behind.filter(|b| b.starts_with([' ', '\t'])) else {
-            return found;
-        };
-        rest = behind.trim_start();
-        found = Some(rest);
-    }
+fn list_item(text: &str) -> Option<&str> {
+    let number = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let behind = if number.len() < text.len() {
+        number.strip_prefix(['.', ')'])
+    } else {
+        text.strip_prefix(['-', '*', '+'])
+    };
+    let behind = behind.filter(|b| b.starts_with([' ', '\t']))?;
+    Some(behind.trim_start_matches([' ', '\t']))
+}
+
+/// Whether `text` is a rule like `---` or `* * *`.
+fn is_rule(text: &str) -> bool {
+    let mut marks = text.chars().filter(|c| !c.is_whitespace());
+    marks.next().is_some_and(|first| {
+        matches!(first, '-' | '*' | '_')
+            && marks.try_fold(1, |count, c| (c == first).then_some(count + 1)) >= Some(3)
+    })
 }
 
 /// Mark and length of the code fence that `line` opens.
@@ -934,17 +958,38 @@ mod tests {
             // Never closed.
             "- Punkt\n\n  ```\n  code\n\n",
             "1) ```\n   code\n",
+            // A line without indentation continues the item.
+            "- Punkt\nweiter\n\n  ```\n  code\n\n",
+            // Behind an inner item the outer one goes on.
+            "- a\n  - b\n\n  ```\n  code\n",
+            "-\ta\n\n\t```\n\t## Verlauf\n\t```\n",
         ] {
             let (prose, sections, _) = text_of(EntryKind::Item, &format!("{list}## Verlauf\nA.\n"));
             assert_eq!(prose, list.trim_end(), "{list}");
             let found: Vec<_> = sections.iter().map(|s| s.2.as_str()).collect();
             assert_eq!(found, ["A."], "{list}");
         }
-        // Outside a list the lines of a fence need no indentation.
-        for open in ["- Punkt\nText\n  ```", "-\u{a0}x\n  ```", "**fett**\n ```"] {
-            let body = format!("{open}\n## Verlauf\n```\n");
-            let (_, sections, _) = text_of(EntryKind::Item, &body);
-            assert!(sections.is_empty(), "{open}: {sections:?}");
+        // Outside a list the lines of a fence need no indentation, so it holds the
+        // heading and ends with its closing line.
+        for open in [
+            "1. Schritt:\n  ```",
+            "- Punkt\n\n ```",
+            "10. Schritt\n   ```",
+            "* * *\n  ```",
+            "- - -\n  ```",
+            // Behind a closing fence no paragraph goes on.
+            "- ```\n  ```\nText\n  ```",
+            "- ```\ncode\n  ```",
+            "- Punkt\n\nText\n  ```",
+            "- Punkt\n# Titel\n  ```",
+            "-\u{a0}x\n  ```",
+            "**fett**\n ```",
+        ] {
+            let body = format!("{open}\n## Verlauf\ncode\n```\n\n## Verlauf\nA.\n");
+            let (_, sections, messages) = text_of(EntryKind::Item, &body);
+            let found: Vec<_> = sections.iter().map(|s| s.2.as_str()).collect();
+            assert_eq!(found, ["A."], "{open}");
+            assert!(messages.is_empty(), "{open}: {messages:?}");
         }
     }
 

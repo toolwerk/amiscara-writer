@@ -117,9 +117,11 @@ final class SeriesLibrary {
         return path
     }
 
-    /// Tilde expanded, `.` and `..` resolved, no slash at the end.
+    /// Tilde expanded, `.`, `..` and symbolic links resolved, no slash at the
+    /// end, so `/tmp/x` and `/private/tmp/x` share one window.
     nonisolated static func normalized(_ path: String) -> String {
-        URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            .standardizedFileURL.resolvingSymlinksInPath().path
     }
 
     private func open(path rawPath: String, remember: Bool) {

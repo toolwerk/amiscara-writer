@@ -198,13 +198,15 @@ function inReferenz(absatz: string): boolean {
 function codeEinrueckung(state: EditorState, pos: number): boolean {
   const line = state.doc.lineAt(pos);
   const davor = state.doc.sliceString(line.from, pos);
-  if (!/^\s*$/.test(davor) || davor.replace(/\t/g, "    ").length < 4 || nachFussnote(state, line.number)) return false;
+  // Nach einer Fußnote setzen vier Spalten sie fort, Code beginnt erst bei acht.
+  const basis = nachFussnote(state, line.number) ? 8 : 4;
+  if (!/^\s*$/.test(davor) || davor.replace(/\t/g, "    ").length < basis) return false;
   return line.number === 1 || state.doc.line(line.number - 1).text.trim() === "" || imMarkup(state, line.from - 1, false);
 }
 
 /**
  * Ob die letzte nicht leere Zeile vor Zeile `n` zu einer Fußnotendefinition
- * gehört: Dann setzt eine eingerückte Zeile die Fußnote fort und ist kein Code.
+ * gehört: Dann setzt eine um vier Spalten eingerückte Zeile die Fußnote fort.
  */
 function nachFussnote(state: EditorState, n: number): boolean {
   for (let i = n - 1; i >= 1; i--) {
@@ -254,10 +256,13 @@ function zeichenDavor(state: EditorState, pos: number): string {
   return i > line.from ? state.doc.sliceString(i - 1, i) : "";
 }
 
-/** Anfang des Absatzes um `pos`: nach der letzten Leerzeile davor. */
+/** Anfang einer Fußnotendefinition `[^k]:`; sie beginnt auch direkt nach Text einen neuen Block. */
+const FUSSNOTE = /^ {0,3}(?:> ?)*\[\^[^\]\s[]+\]:/;
+
+/** Anfang des Absatzes um `pos`: nach der letzten Leerzeile davor oder am Anfang einer Fußnote. */
 function absatzAnfang(state: EditorState, pos: number): number {
   let line = state.doc.lineAt(pos);
-  while (line.number > 1) {
+  while (line.number > 1 && !FUSSNOTE.test(line.text)) {
     const davor = state.doc.line(line.number - 1);
     if (davor.text.trim() === "") break;
     line = davor;

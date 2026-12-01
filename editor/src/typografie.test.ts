@@ -415,6 +415,18 @@ describe("Markup in Fußnoten", () => {
     expect(view.state.doc.toString()).toBe(text);
   });
 
+  test("eingerückter Code im zweiten Absatz der Fußnote bleibt ab dem ersten Zeichen", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, '[^1]: Eins\n\n        "a" - b');
+    expect(view.state.doc.toString()).toBe('[^1]: Eins\n\n        "a" - b');
+  });
+
+  test("eine Fußnote direkt nach Text beginnt einen eigenen Absatz", () => {
+    const view = setup(DEUTSCH);
+    tippe(view, 'Er sagte `x.\n[^1]: "Ja" - so');
+    expect(view.state.doc.toString()).toBe("Er sagte `x.\n[^1]: \u201EJa\u201C \u2013 so");
+  });
+
   test("Prosa nach Code in der Fußnote wird umgewandelt", () => {
     const view = setup(DEUTSCH);
     tippe(view, '[^1]: Mit `ls` "a" - b');

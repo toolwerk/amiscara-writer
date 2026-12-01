@@ -33,6 +33,38 @@ trap 'rm -rf "$TMP"' EXIT
 
 python3 "$ICON/build.py"
 
+# ictool exportiert auch ein unvollständiges Dokument, deshalb hier prüfen:
+# Gruppen und Ebenen-Dateien vorhanden, helles und dunkles Aussehen gesetzt.
+python3 - "$ICON/mac/AppIcon.icon" <<'PY' || abbruch "AppIcon.icon ist unvollständig."
+import json
+import sys
+from pathlib import Path
+
+pkg = Path(sys.argv[1])
+doc = json.loads((pkg / "icon.json").read_text(encoding="utf-8"))
+fehler = []
+
+
+def aussehen(eintrag, schluessel, ort):
+    arten = [s.get("appearance") for s in eintrag.get(schluessel, [])]
+    if None not in arten or "dark" not in arten:
+        fehler.append(f"{ort}: {schluessel} ohne helles oder dunkles Aussehen")
+
+
+aussehen(doc, "fill-specializations", "Grund")
+ebenen = [e for gruppe in doc.get("groups", []) for e in gruppe.get("layers", [])]
+if not ebenen:
+    fehler.append("keine Ebenen in groups")
+for ebene in ebenen:
+    aussehen(ebene, "fill-specializations", ebene["name"])
+    aussehen(ebene, "opacity-specializations", ebene["name"])
+    if not (pkg / "Assets" / ebene["image-name"]).is_file():
+        fehler.append(f"{ebene['name']}: Datei {ebene['image-name']} fehlt")
+for meldung in fehler:
+    print(meldung, file=sys.stderr)
+sys.exit(1 if fehler else 0)
+PY
+
 # .icns mit 16, 32, 128, 256 und 512 Punkt, je einfach und doppelt.
 # Erst im Temp-Verzeichnis, damit ein Fehler die vorhandene Datei stehen lässt.
 mkdir "$TMP/AppIcon.iconset"

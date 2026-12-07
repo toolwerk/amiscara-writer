@@ -21,9 +21,16 @@ final class SeriesLibrary {
     private(set) var openSeries: [String] = []
 
     /// Opens the window of a series; set by the first window that appears.
-    /// Paths that arrive before (an `amiscara-writer://` URL at launch) wait.
+    /// Paths that arrive before (an `amiscara-writer://` URL at launch) wait,
+    /// see `showStartWindowIfNoWindow`.
     var openWindowAction: ((String) -> Void)? {
         didSet { flushPending() }
+    }
+
+    /// Opens the start window; set by the menu (`SeriesCommands`), which
+    /// exists from launch on, also when no window does.
+    @ObservationIgnored var openStartWindowAction: (() -> Void)? {
+        didSet { showWantedStartWindow() }
     }
 
     /// Set by `AppDelegate.applicationShouldTerminate`: windows closing
@@ -35,6 +42,7 @@ final class SeriesLibrary {
     @ObservationIgnored private var toRestore: [String]
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var pending: [String] = []
+    @ObservationIgnored private var wantsStartWindow = false
     /// Folders opened from an address without the author opening them.
     @ObservationIgnored private var unconfirmed = ExternalOpen.Unconfirmed()
 
@@ -159,6 +167,22 @@ final class SeriesLibrary {
         } else {
             pending.append(path)
         }
+    }
+
+    /// A start by an `amiscara-writer://` URL shows no window of its own.
+    /// If no window has appeared yet in this run, the start window opens
+    /// as at a normal start: it restores the series of the last quit, opens
+    /// the waiting paths and closes itself once a series window is open.
+    func showStartWindowIfNoWindow() {
+        guard openWindowAction == nil else { return }
+        wantsStartWindow = true
+        showWantedStartWindow()
+    }
+
+    private func showWantedStartWindow() {
+        guard wantsStartWindow, openWindowAction == nil, let openStartWindowAction else { return }
+        wantsStartWindow = false
+        openStartWindowAction()
     }
 
     private func flushPending() {

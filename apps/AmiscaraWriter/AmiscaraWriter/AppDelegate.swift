@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 alert.runModal()
             }
         }
+        // A start by an address shows no window of its own.
+        library.showStartWindowIfNoWindow()
         NSApp.activate()
     }
 

@@ -330,6 +330,12 @@ fn write_conflict_copy_at(
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .ok_or_else(not_in_book)?;
+    // A book folder gone elsewhere is not brought back by a copy.
+    if !fs::metadata(book).is_ok_and(|m| m.is_dir()) {
+        return Err(DocumentFailure::Write {
+            reason: "Der Ordner des Bandes ist nicht mehr da.".into(),
+        });
+    }
     let mut folder: PathBuf = book.to_path_buf();
     for part in CONFLICTS {
         folder.push(part);
@@ -489,6 +495,17 @@ mod tests {
             matches!(result, Err(DocumentFailure::Write { .. })),
             "{result:?}"
         );
+    }
+
+    #[test]
+    fn conflict_copy_does_not_bring_back_a_book_folder() {
+        let (dir, path) = chapter(b"x\n");
+        fs::remove_dir_all(dir.path().join("baende/01-eins")).expect("remove book");
+        assert!(matches!(
+            write_conflict_copy_at(&path, "x", now()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert!(!dir.path().join("baende/01-eins").exists());
     }
 
     #[cfg(unix)]

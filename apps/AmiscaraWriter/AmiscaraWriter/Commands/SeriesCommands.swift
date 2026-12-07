@@ -5,8 +5,16 @@ import SwiftUI
 struct SeriesCommands: Commands {
     let library: SeriesLibrary
     @FocusedValue(SeriesSession.self) private var session
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // The menu exists before any window, so it opens the start window
+        // of a start by an address or a folder
+        // (SeriesLibrary.showStartWindowIfNoWindow). This runs at every
+        // evaluation of the menu, and each time `didSet` in SeriesLibrary
+        // asks StartWindowGate; only the gate keeps it at one start window
+        // per run, so keep that rule when changing either.
+        let _ = library.openStartWindowAction = { [openWindow] in openWindow(id: AmiscaraWriterApp.windowID) }
         CommandGroup(replacing: .newItem) {
             Button("Reihe öffnen …") { library.panelOpen() }
                 .keyboardShortcut("o")

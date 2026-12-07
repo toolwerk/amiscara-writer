@@ -1,6 +1,7 @@
 // Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
 // von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection)
-// und das Lesen einer Kapiteldatei (ChapterText). Aufruf über scripts/app-logic-test.sh.
+// das Lesen einer Kapiteldatei (ChapterText) und das Startfenster beim Start
+// von außen (StartWindowGate). Aufruf über scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -115,6 +116,32 @@ check((try? ChapterText.decode(Data(bom + Array("A".utf8)))) == "A", "ein Byte O
 check((try? ChapterText.decode(Data(bom + bom + Array("A".utf8)))) == "\u{FEFF}A",
       "ein zweites Byte Order Mark soll Text bleiben")
 check((try? ChapterText.decode(Data([0xFF, 0x41]))) == nil, "ungültiges UTF-8 soll ein Fehler sein")
+
+// Startfenster beim Start durch Adresse oder Ordner: höchstens eins je Lauf
+do {
+    var gate = StartWindowGate()
+    gate.want(hasWindow: false)
+    check(gate.take(hasWindow: false, canOpen: true), "ohne Fenster soll das Startfenster öffnen")
+    check(!gate.take(hasWindow: false, canOpen: true), "dasselbe Startfenster soll nur einmal öffnen")
+    gate.want(hasWindow: false)
+    check(!gate.take(hasWindow: false, canOpen: true), "ein zweiter Aufruf im selben Lauf soll kein Startfenster öffnen")
+
+    var withWindow = StartWindowGate()
+    withWindow.want(hasWindow: true)
+    check(!withWindow.take(hasWindow: true, canOpen: true), "mit Fenster soll kein Startfenster öffnen")
+
+    var early = StartWindowGate()
+    early.want(hasWindow: false)
+    check(!early.take(hasWindow: false, canOpen: false), "ohne Menü soll das Startfenster warten")
+    check(early.take(hasWindow: false, canOpen: true), "mit dem Menü soll das wartende Startfenster öffnen")
+
+    var appeared = StartWindowGate()
+    appeared.want(hasWindow: false)
+    check(!appeared.take(hasWindow: true, canOpen: true), "ein inzwischen erschienenes Fenster soll das Startfenster ersetzen")
+
+    var unasked = StartWindowGate()
+    check(!unasked.take(hasWindow: false, canOpen: true), "ohne Pfade von außen soll kein Startfenster öffnen")
+}
 
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))

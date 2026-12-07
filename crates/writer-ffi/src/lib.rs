@@ -146,7 +146,10 @@ pub struct SceneOutline {
     pub number: u32,
     /// The first words of its first paragraph, shortened with `…`.
     pub opening: String,
-    /// Start of its first paragraph in editor units (UTF-16, a line break counts as one).
+    /// Start of its first paragraph in editor units (UTF-16, a line break counts as one),
+    /// counted in the text without a byte order mark at its start, the way the app loads
+    /// the chapter into the editor. The core counts the mark as one unit; it is taken off
+    /// here, so the app never needs to know.
     pub cursor: u64,
 }
 
@@ -272,17 +275,23 @@ impl From<writer_model::ChapterFile> for ChapterOutline {
             number: file.chapter.number,
             title: file.chapter.title,
             stage: file.chapter.stage.map(Into::into),
-            scenes: file.scenes.into_iter().map(SceneOutline::from).collect(),
+            scenes: file
+                .scenes
+                .into_iter()
+                .map(|scene| SceneOutline::new(scene, file.byte_order_mark))
+                .collect(),
         }
     }
 }
 
-impl From<writer_model::Scene> for SceneOutline {
-    fn from(scene: writer_model::Scene) -> Self {
+impl SceneOutline {
+    /// `byte_order_mark`: whether the chapter file begins with one.
+    fn new(scene: writer_model::Scene, byte_order_mark: bool) -> Self {
+        let mark = usize::from(byte_order_mark);
         Self {
             number: scene.number,
             opening: scene.opening_text,
-            cursor: scene.opening.editor.start as u64,
+            cursor: scene.opening.editor.start.saturating_sub(mark) as u64,
         }
     }
 }

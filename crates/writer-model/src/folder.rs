@@ -76,8 +76,11 @@ pub struct ChapterFile {
     pub file: String,
     /// The front matter; empty if the file was not read.
     pub chapter: Chapter,
-    /// The scenes of the text ([`read_scenes`]); empty if the file was not read.
+    /// The scenes of the text ([`read_scenes`]); empty if the file was not read. Their
+    /// positions count a byte order mark at the start like every [`writer_markdown::Pos`].
     pub scenes: Vec<Scene>,
+    /// Whether the file begins with a byte order mark; `false` if it was not read.
+    pub byte_order_mark: bool,
 }
 
 /// A message about a file or folder of the series, in German for the author.
@@ -567,18 +570,21 @@ impl Loader<'_> {
         for child in self.markdown_files(manuscript) {
             let path = manuscript.join(&child.name);
             // A chapter stays in the list even if its file is not read.
-            let (chapter, scenes) = match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
-                Some(text) => {
-                    let read = read_chapter(&text);
-                    self.diagnostics(&path, read.diagnostics);
-                    (read.value.unwrap_or_default(), read_scenes(&text))
-                }
-                None => (Chapter::default(), Vec::new()),
-            };
+            let (chapter, scenes, byte_order_mark) =
+                match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
+                    Some(text) => {
+                        let read = read_chapter(&text);
+                        self.diagnostics(&path, read.diagnostics);
+                        let mark = text.starts_with('\u{feff}');
+                        (read.value.unwrap_or_default(), read_scenes(&text), mark)
+                    }
+                    None => (Chapter::default(), Vec::new(), false),
+                };
             chapters.push(ChapterFile {
                 file: child.name,
                 chapter,
                 scenes,
+                byte_order_mark,
             });
         }
         chapters

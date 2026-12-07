@@ -11,6 +11,11 @@ extension BookOutline {
 }
 
 extension ChapterOutline {
+    /// Whether the outline shows its scenes as rows of their own.
+    var listsScenes: Bool {
+        OutlineSelection.listsScenes(sceneCount: scenes.count)
+    }
+
     /// "<nummer> <titel>"; without number only the title, without title
     /// the file name.
     var label: String {

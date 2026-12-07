@@ -38,7 +38,7 @@ struct OutlineSidebar: View {
 
     @ViewBuilder private func chapterRow(_ chapter: ChapterOutline, ref: ChapterRef) -> some View {
         let tag = OutlineSelection(chapter: ref, scene: nil)
-        if chapter.scenes.count > 1 {
+        if chapter.listsScenes {
             DisclosureGroup(isExpanded: expanded(ref)) {
                 ForEach(chapter.scenes, id: \.number) { scene in
                     row(scene.label, detail: nil)

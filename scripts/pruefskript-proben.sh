@@ -22,6 +22,9 @@ CDPATH='' cd -- "$(dirname -- "$0")/.."
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pruefskript-proben.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
+# Absolut, auch bei relativem TMPDIR: Die Kopien wechseln den Ordner und fänden
+# die Attrappen sonst nicht, sondern die echten Werkzeuge.
+tmp=$(CDPATH='' cd -- "$tmp" && pwd)
 
 kopie=$tmp/repo
 stubs=$tmp/stubs

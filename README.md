@@ -28,7 +28,7 @@ Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffn
 
 ## Editor-Fläche
 
-Die Schreibfläche für Kapitel ist eine Webkomponente in `editor/`. Sie braucht Node 22 ab 22.12, Node 24 oder Node ab 26:
+Die Schreibfläche für Kapitel ist eine Webkomponente in `editor/`. Welche Node-Versionen sie braucht, steht unter `engines` in `editor/package.json`:
 
 ```sh
 cd editor && npm ci && npm run build && npm test

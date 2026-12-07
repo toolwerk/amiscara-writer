@@ -39,9 +39,12 @@ const _: () = assert!(MAX_SERIES_BYTES >= 10 * (8 * 2 + 4) * 1024 * 1024);
 
 const SERIES_FILE: &str = "reihe.yml";
 const BOOK_FILE: &str = "band.yml";
-const ALMANAC: &str = "almanach";
-const BOOKS: &str = "baende";
-const MANUSCRIPT: &str = "manuskript";
+/// Folder of the almanac in the series folder.
+pub const ALMANAC: &str = "almanach";
+/// Folder of the books in the series folder.
+pub const BOOKS: &str = "baende";
+/// Folder of the chapters in a book folder.
+pub const MANUSCRIPT: &str = "manuskript";
 /// Folder under `almanach/` for the calendar. It holds no entries; the calendar is read
 /// from the path that `kalender` in `reihe.yml` names.
 const CALENDAR: &str = "zeit";

@@ -46,8 +46,8 @@ pub use entry_edit::{EditError, FieldValue, set_field, set_prose, set_section};
 pub use entry_file::{EntryFile, EntryFileError, file_id};
 pub use event::{Named, SeriesEvent, SourcePlace};
 pub use folder::{
-    BookFolder, ChapterFile, LoadError, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, Message,
-    SeriesFolder, load_series,
+    ALMANAC, BOOKS, BookFolder, ChapterFile, LoadError, MANUSCRIPT, MAX_MARKDOWN_BYTES,
+    MAX_SERIES_BYTES, Message, SeriesFolder, load_series,
 };
 pub use form::{Form, FormField, Need, ValueKind};
 pub use history::{

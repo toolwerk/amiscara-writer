@@ -32,7 +32,7 @@ fn findings(root: &Path) -> Vec<Finding> {
     check_consistency(&load_series(root).expect("series"))
 }
 
-/// Kind, path, line and message of each finding.
+/// Kind, path and line of each finding.
 fn short(found: &[Finding]) -> Vec<(FindingKind, String, Option<usize>)> {
     found
         .iter()

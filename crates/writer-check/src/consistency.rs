@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use writer_model::{
     ALMANAC, Anchors, BOOKS, BookFolder, Calendar, ChapterFile, DateError, DateSpan, Entry,
-    EntryDetails, EntryKind, HISTORY_SECTION, HistoryKind, HistoryLine, LinkSource, MANUSCRIPT,
-    Precision, Resolution, SeriesFolder, StoryTime, one_line, read_history, shown,
+    EntryDetails, EntryKind, HistoryKind, HistoryLine, LinkSource, MANUSCRIPT, Precision,
+    Resolution, SeriesFolder, StoryTime, one_line, shown,
 };
 
 use crate::finding::{Finding, FindingKind};
@@ -85,32 +85,29 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
 /// Dates in the calendar of the series, with the story times of the books worked out
 /// once rather than for every date.
 struct Dates<'a> {
+    folder: &'a SeriesFolder,
     calendar: &'a Calendar,
     anchors: Anchors,
 }
 
 impl<'a> Dates<'a> {
-    fn new(folder: &SeriesFolder, calendar: &'a Calendar) -> Self {
-        // Like `SeriesFolder::date`: the books that have a `band`.
-        let anchors = Anchors::new(folder.books.iter().filter_map(|b| {
-            let book = b.book.as_ref()?;
-            Some((book.number.clone()?, book.story_time.clone()))
-        }));
-        Self { calendar, anchors }
+    fn new(folder: &'a SeriesFolder, calendar: &'a Calendar) -> Self {
+        Self {
+            folder,
+            calendar,
+            anchors: folder.anchors(),
+        }
     }
 
     /// Like [`SeriesFolder::date`].
     fn date(&self, text: &str) -> Result<DateSpan, DateError> {
-        self.calendar.parse_date(text, &self.anchors)
+        self.folder.date_with(text, &self.anchors)
     }
 
-    /// Like [`SeriesFolder::history`].
+    /// Like [`SeriesFolder::history`]; empty without a readable calendar.
     fn history(&self, entry: &Entry) -> Vec<HistoryLine> {
-        entry
-            .sections
-            .iter()
-            .find(|s| s.title == HISTORY_SECTION)
-            .and_then(|s| read_history(s, self.calendar, &self.anchors).value)
+        self.folder
+            .history_with(entry, &self.anchors)
             .unwrap_or_default()
     }
 }

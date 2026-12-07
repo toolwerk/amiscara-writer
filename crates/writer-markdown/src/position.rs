@@ -70,7 +70,7 @@ impl<'a> LineIndex<'a> {
         });
         let mut marks = vec![0];
         let mut units = 0;
-        for chunk in bytes.chunks_exact(STEP) {
+        for chunk in bytes.as_chunks::<STEP>().0 {
             units += utf16_units(chunk);
             marks.push(units);
         }

@@ -203,3 +203,62 @@ fn a_linked_file_is_not_opened() {
         Err(EntryFileError::Read(_))
     ));
 }
+
+#[test]
+fn encodings_stay() {
+    let root = tempfile::tempdir().expect("dir");
+    let folder = root.path().join("almanach/orte");
+    fs::create_dir_all(&folder).expect("folder");
+
+    // windows-1252: `ü` is 0xFC, `ö` 0xF6, `ß` 0xDF.
+    let path = folder.join("muehle.md");
+    let latin: &[u8] = b"---\nname: M\xfchle am Gr\xfcnbach\nart: Wasserm\xfchle\n---\nDie M\xfchle steht am \xf6stlichen Ufer, gro\xdf und alt, \xfcber dem Bach.\n";
+    fs::write(&path, latin).expect("write");
+    let file = EntryFile::open(&path, EntryKind::Place).expect("open");
+    file.set_field("art", FieldValue::Text("Ölmühle".into()))
+        .expect("field");
+    let mut expected = latin.to_vec();
+    let at = expected.windows(4).position(|w| w == b"art:").expect("art");
+    let end = at
+        + expected[at..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .expect("end");
+    expected.splice(at..end, b"art: \xd6lm\xfchle".iter().copied());
+    assert_eq!(fs::read(&path).expect("read"), expected);
+
+    // A character missing in the encoding is not written, the file stays.
+    let before = fs::read(&path).expect("read");
+    let found = file.set_field("art", FieldValue::Text("Mühle \u{2192} Kai".into()));
+    assert!(matches!(found, Err(EntryFileError::Write(_))), "{found:?}");
+    assert_eq!(fs::read(&path).expect("read"), before);
+
+    // UTF-8 with a byte order mark keeps it.
+    let path = folder.join("kai.md");
+    fs::write(&path, b"\xef\xbb\xbf---\nname: Kai\n---\n").expect("write");
+    let file = EntryFile::open(&path, EntryKind::Place).expect("open");
+    file.set_field("art", FieldValue::Text("Anleger".into()))
+        .expect("field");
+    assert_eq!(
+        fs::read(&path).expect("read"),
+        b"\xef\xbb\xbf---\nname: Kai\nart: Anleger\n---\n"
+    );
+}
+
+#[test]
+fn mixed_line_endings_become_the_most_frequent_one() {
+    let root = tempfile::tempdir().expect("dir");
+    write(
+        root.path(),
+        "almanach/lexikon/t.md",
+        "---\r\nname: T\r\n---\nText.\r\n",
+    );
+    let path = root.path().join("almanach/lexikon/t.md");
+    let file = EntryFile::open(&path, EntryKind::Term).expect("open");
+    file.set_field("modul", FieldValue::Text("M".into()))
+        .expect("field");
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        "---\r\nname: T\r\nmodul: M\r\n---\r\nText.\r\n"
+    );
+}

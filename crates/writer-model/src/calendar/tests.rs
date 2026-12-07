@@ -746,3 +746,46 @@ fn a_leap_day_at_the_end_of_the_year_counts_on_the_first_day_of_the_next() {
     assert_eq!(c.age(birth, date(&c, "8-02-30")), Ok(3));
     assert_eq!(c.age(birth, date(&c, "8-02-31")), Ok(4));
 }
+
+#[test]
+fn a_count_that_starts_later() {
+    let c = read_calendar(&format!(
+        "---\n{MONTHS}zaehlung: {{ erstes_jahr: 1000 }}\nschaltregel:\n  teilbar: [{{ durch: 4, schalt: true }}]\n  tag_am_ende_von_monat: 2\n---\n"
+    ))
+    .value
+    .expect("calendar");
+    assert_eq!(date(&c, "1000-01-01"), 0);
+    assert_eq!(c.day(0).map(|d| d.year), Ok(1000));
+    // 1000 is a leap year: 61 days, 1001 to 1003 have 60.
+    assert_eq!(date(&c, "1001-01-01"), 61);
+    assert_eq!(date(&c, "1004-02-31"), 61 + 3 * 60 + 60);
+    for text in [
+        "1000-02-31",
+        "1003-02-30",
+        "1004-01-01",
+        "1004-02-31",
+        "999999-02-30",
+    ] {
+        let n = date(&c, text);
+        assert_eq!(c.day(n).and_then(|d| c.day_number(d)), Ok(n), "{text}");
+    }
+    assert!(c.parse_date("1001-02-31", &Anchors::default()).is_err());
+    let e = c
+        .parse_date("999", &Anchors::default())
+        .expect_err("before");
+    assert!(e.0.contains("vor dem ersten Jahr der Zählung, 1000"), "{e}");
+    assert!(c.day(-1).is_err());
+}
+
+#[test]
+fn a_holiday_past_the_last_day_ends_on_it() {
+    let c = read_calendar(&format!(
+        "---\n{MONTHS}feiertage:\n  - {{ name: Wende, monat: 2, tag: letzter, dauer: 3 }}\n---\n"
+    ))
+    .value
+    .expect("calendar");
+    let h = c.holidays(LAST_YEAR).expect("year");
+    assert_eq!(c.format(h[0].last), "30. Zwei 1000000");
+    let h = c.holidays(LAST_YEAR - 1).expect("year");
+    assert_eq!(c.format(h[0].last), "2. Eins 1000000");
+}

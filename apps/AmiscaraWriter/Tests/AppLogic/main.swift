@@ -1,7 +1,7 @@
 // Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
-// von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection)
-// das Lesen einer Kapiteldatei (ChapterText) und das Startfenster beim Start
-// von außen (StartWindowGate). Aufruf über scripts/app-logic-test.sh.
+// von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
+// das Startfenster beim Start von außen (StartWindowGate) und das Sichern eines
+// Kapitels samt Änderungen von außen (ChapterSaving). Aufruf über scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -109,13 +109,144 @@ check(OutlineSelection.keptScene(3, among: [1, 2]) == nil, "verschwundene Szene 
 check(OutlineSelection.keptScene(1, among: [1]) == nil, "Szene eines Kapitels mit nur einer Szene soll entfallen")
 check(OutlineSelection.keptScene(nil, among: [1, 2]) == nil, "ohne Szene bleibt keine")
 
-// Kapiteldatei lesen: genau ein Byte Order Mark fällt weg, wie im Kern
-let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
-check((try? ChapterText.decode(Data(Array("A\r\nB".utf8)))) == "A\r\nB", "Text ohne Byte Order Mark soll bleiben")
-check((try? ChapterText.decode(Data(bom + Array("A".utf8)))) == "A", "ein Byte Order Mark soll wegfallen")
-check((try? ChapterText.decode(Data(bom + bom + Array("A".utf8)))) == "\u{FEFF}A",
-      "ein zweites Byte Order Mark soll Text bleiben")
-check((try? ChapterText.decode(Data([0xFF, 0x41]))) == nil, "ungültiges UTF-8 soll ein Fehler sein")
+// Sichern: Eingabe plant das Sichern, danach ist das Kapitel sauber
+var state = ChapterSaveState()
+check(!state.needsAttention, "frisch geladenes Kapitel soll nichts zu sichern haben")
+check(state.changed(version: 1) == .scheduleSave, "Eingabe soll das Sichern planen")
+check(state.phase == .dirty && state.hasUnsavedInput, "nach Eingabe soll etwas ungesichert sein")
+check(state.changed(version: 2) == .scheduleSave, "weitere Eingabe soll das Sichern neu planen")
+_ = state.text(EditorText(version: 2, text: "ab"))
+check(state.latestText == EditorText(version: 2, text: "ab"), "letzter Text soll gemerkt sein")
+check(state.startSave(), "Sichern soll starten dürfen")
+check(state.phase == .saving, "während des Sicherns")
+check(state.changed(version: 3) == .none, "Eingabe während des Sicherns plant erst nach dem Sichern")
+check(state.saved(version: 2) == .scheduleSave, "Eingabe während des Sicherns soll ein weiteres Sichern planen")
+check(state.phase == .dirty, "Eingabe während des Sicherns bleibt ungesichert")
+check(state.startSave(), "zweites Sichern soll starten")
+check(state.saved(version: 3) == .none, "letzter Stand gesichert")
+check(state.phase == .clean && !state.needsAttention, "nach dem Sichern soll alles gesichert sein")
+
+// Sichern scheitert: Text bleibt ungesichert, nächste Eingabe versucht es erneut
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.startSave()
+_ = state.saveFailed("Platte voll")
+check(state.phase == .failed("Platte voll"), "Fehler beim Sichern soll gemeldet sein")
+check(state.hasUnsavedInput && state.needsAttention, "nach Fehler soll Schließen nachfragen")
+check(state.isWritable, "nach Fehler soll Schreiben weitergehen")
+check(state.changed(version: 2) == .scheduleSave, "nach Fehler soll die nächste Eingabe erneut sichern")
+check(state.startSave(), "nach Fehler soll Sichern wieder starten dürfen")
+
+// Änderung von außen ohne ungesicherte Eingabe: übernehmen ohne Rückfrage
+state = ChapterSaveState()
+check(state.disk(.modified) == .replaceFromDisk, "saubere Änderung von außen soll übernommen werden")
+check(state.startReplace(with: "neu von außen"), "Ersetzen soll starten")
+check(!state.isWritable, "während des Ersetzens soll nicht getippt werden")
+check(!state.startSave(), "während des Ersetzens soll nicht gesichert werden")
+check(state.changed(version: 1) == .none, "Änderung durch das Ersetzen plant kein Sichern")
+check(state.text(EditorText(version: 1, text: "neu von außen")) == .none, "Ersetzen angewandt")
+check(state.phase == .clean && !state.needsAttention, "nach dem Ersetzen soll das Kapitel sauber sein")
+
+// Ersetzen greift nicht, weil dazwischen getippt wurde: Konflikt statt Verlust
+state = ChapterSaveState()
+_ = state.disk(.modified)
+_ = state.startReplace(with: "von außen")
+check(state.text(EditorText(version: 1, text: "eigener Text")) == .showConflict,
+      "abgelehntes Ersetzen soll als Konflikt gemeldet werden")
+check(state.phase == .conflict && !state.isWritable && !state.startSave(),
+      "im Konflikt soll weder getippt noch gesichert werden")
+
+// Gleicher Text von außen: nichts zu ersetzen
+state = ChapterSaveState()
+_ = state.disk(.modified)
+_ = state.startReplace(with: "gleich")
+state.replaceNotNeeded()
+check(state.phase == .clean, "gleicher Text von außen soll nichts ändern")
+
+// Änderung von außen bei ungesicherter Eingabe: Konflikt, Sichern stoppt
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+check(state.disk(.modified) == .showConflict, "Änderung auf beiden Seiten soll ein Konflikt sein")
+check(!state.startSave(), "im Konflikt soll nicht gesichert werden")
+check(state.changed(version: 2) == .none, "im Konflikt plant Eingabe kein Sichern")
+check(state.needsAttention, "Konflikt soll beim Schließen nachfragen")
+check(!state.startReplace(with: "x") && state.phase == .conflict, "im Konflikt soll nichts ersetzt werden")
+check(state.resolved(version: 2) == .none, "nach der Wahl soll das Kapitel sauber sein")
+check(state.phase == .clean && !state.needsAttention, "nach der Wahl ist alles gesichert")
+
+// Änderung von außen während des Sicherns: Konflikt, auch wenn das Sichern danach gelingt
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.startSave()
+check(state.disk(.modified) == .showConflict, "Änderung während des Sicherns soll ein Konflikt sein")
+check(state.saved(version: 1) == .none && state.phase == .conflict, "der Konflikt soll bleiben")
+
+// Sichern abgelehnt, weil die Datei sich geändert hat
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.startSave()
+check(state.saveRefused() == .showConflict, "abgelehntes Sichern soll ein Konflikt sein")
+check(state.hasUnsavedInput, "abgelehntes Sichern lässt den Text ungesichert")
+
+// Änderung von außen nach Fehler beim Sichern: Konflikt
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.startSave()
+_ = state.saveFailed("x")
+check(state.disk(.modified) == .showConflict, "Änderung nach Fehler soll ein Konflikt sein")
+
+// Datei verschwunden: Text bleibt, kein Sichern, kein Neuanlegen von selbst
+state = ChapterSaveState()
+check(state.disk(.removed) == .showMissing, "verschwundene Datei soll gemeldet werden")
+check(state.phase == .missing && !state.isWritable && !state.startSave(),
+      "fehlende Datei soll nicht von selbst neu angelegt werden")
+check(state.needsAttention, "fehlende Datei soll beim Schließen nachfragen")
+check(state.saveRefused() == .none && state.phase == .missing, "abgelehntes Sichern lässt die Meldung stehen")
+check(state.saveFailed("x") == .none && state.phase == .missing, "Fehler lässt die Meldung stehen")
+check(state.disk(.modified) == .showConflict, "zurückgekehrte andere Datei soll ein Konflikt sein")
+_ = state.disk(.removed)
+check(state.diskUnchanged() == .none && state.phase == .clean, "unverändert zurückgekehrte Datei soll sauber sein")
+_ = state.changed(version: 1)
+_ = state.disk(.removed)
+check(state.diskUnchanged() == .scheduleSave, "zurückgekehrte Datei mit Eingabe soll sichern")
+check(state.resolved(version: 1) == .none, "wieder angelegt")
+
+// Verschwunden während des Ersetzens: Meldung statt Ersetzen
+state = ChapterSaveState()
+_ = state.disk(.modified)
+_ = state.startReplace(with: "x")
+check(state.disk(.removed) == .showMissing && state.pendingReplace == nil, "verschwunden beim Ersetzen")
+check(state.text(EditorText(version: 0, text: "alt")) == .none && state.phase == .missing,
+      "späte Antwort auf das Ersetzen ändert nichts")
+
+// Neu geladene Fläche mit Text, den die Datei nicht hat: ungesichert
+state = ChapterSaveState(unsaved: true)
+check(state.hasUnsavedInput && state.needsAttention, "nachgeladener ungesicherter Text soll gesichert werden")
+check(state.startSave(), "nachgeladener Text darf gesichert werden")
+check(state.saved(version: 0) == .none && state.phase == .clean, "nachgeladener Text gesichert")
+
+// Fläche lädt neu (Absturz ihres Prozesses) mit dem zuletzt gemeldeten Text
+state = ChapterSaveState()
+_ = state.changed(version: 3)
+_ = state.text(EditorText(version: 3, text: "neu"))
+check(state.surfaceReloaded(unsaved: true) == .scheduleSave, "nachgeladener ungesicherter Text soll gesichert werden")
+check(state.hasUnsavedInput && state.editorVersion == 0, "Zählung beginnt neu, Text bleibt ungesichert")
+check(state.surfaceReloaded(unsaved: false) == .none && state.phase == .clean, "gesicherter Text nach Neuladen")
+_ = state.changed(version: 1)
+_ = state.disk(.modified)
+check(state.surfaceReloaded(unsaved: true) == .none && state.phase == .conflict, "offener Konflikt bleibt nach Neuladen")
+_ = state.disk(.removed)
+check(state.surfaceReloaded(unsaved: false) == .none && state.phase == .missing, "fehlende Datei bleibt nach Neuladen")
+state = ChapterSaveState()
+_ = state.disk(.modified)
+_ = state.startReplace(with: "x")
+check(state.surfaceReloaded(unsaved: true) == .showConflict && state.phase == .conflict && state.pendingReplace == nil,
+      "Neuladen während des Ersetzens soll ein Konflikt sein, nie den alten Text über die neue Fassung sichern")
+
+// Zeitpunkt des Sicherns: zwei Sekunden Pause, höchstens zehn Sekunden nach der ersten Eingabe
+check(SaveTiming.delay(sinceFirstUnsaved: 0) == 2, "Pause von zwei Sekunden")
+check(SaveTiming.delay(sinceFirstUnsaved: 9) == 1, "spätestens zehn Sekunden nach der ersten Eingabe")
+check(SaveTiming.delay(sinceFirstUnsaved: 30) == 0, "überfälliges Sichern sofort")
 
 // Startfenster beim Start durch Adresse oder Ordner: höchstens eins je Lauf
 do {

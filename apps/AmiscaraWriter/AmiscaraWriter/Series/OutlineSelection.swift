@@ -1,7 +1,7 @@
 import Foundation
 
-/// Rules of choosing in the outline and of reading a chapter file. Foundation
-/// only, so `scripts/app-logic-test.sh` tests them without the app.
+/// Rules of choosing in the outline. Foundation only, so
+/// `scripts/app-logic-test.sh` tests them without the app.
 
 /// A chapter in the outline: folder of its book under `baende/` and file
 /// name in `manuskript/`.
@@ -43,36 +43,5 @@ struct OutlineSelection: Hashable, Sendable {
     static func keptScene(_ scene: UInt32?, among numbers: [UInt32]) -> UInt32? {
         guard let scene, listsScenes(sceneCount: numbers.count), numbers.contains(scene) else { return nil }
         return scene
-    }
-}
-
-/// Reading the text of a chapter file for the editor.
-enum ChapterText {
-    /// The file as UTF-8 text without a byte order mark. Exactly one mark is
-    /// cut off, as in the core; a second one stays text. The cursors of the
-    /// outline count this text (`SceneOutline.cursor`).
-    static func read(at file: URL) throws -> String {
-        try decode(Data(contentsOf: file))
-    }
-
-    static func decode(_ data: Data) throws -> String {
-        // Decoded without Foundation's string conversion, which would drop
-        // every leading mark.
-        let body = data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data[...]
-        guard let text = String(validating: body, as: UTF8.self) else {
-            throw ChapterReadError.notUTF8
-        }
-        return text
-    }
-}
-
-/// Why a chapter file has no text.
-enum ChapterReadError: LocalizedError {
-    case notUTF8
-
-    var errorDescription: String? {
-        switch self {
-        case .notUTF8: String(localized: "Die Datei ist kein gültiger UTF-8-Text.")
-        }
     }
 }

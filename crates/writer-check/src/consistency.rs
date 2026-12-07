@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use writer_model::{
     ALMANAC, Anchors, BOOKS, BookFolder, Calendar, ChapterFile, DateError, DateSpan, Entry,
-    EntryDetails, EntryKind, HistoryKind, HistoryLine, LinkSource, MANUSCRIPT, Precision,
-    Resolution, SeriesFolder, StoryTime, one_line, shown,
+    EntryDetails, EntryKind, HistoryKind, HistoryLine, LinkSource, MANUSCRIPT, Resolution,
+    SeriesFolder, StorySpan, one_line, shown,
 };
 
 use crate::finding::{Finding, FindingKind};
@@ -315,18 +315,6 @@ fn chapters(
     findings: &mut Vec<Finding>,
 ) {
     let mut seen = HashSet::new();
-    // Chapters whose `erzaehlzeit` loading reports as unreadable, for example a single
-    // date instead of `beginn` and `ende`; they do not fall back to the book.
-    let unreadable: HashSet<&Path> = folder
-        .messages
-        .iter()
-        .filter(|m| {
-            m.field
-                .as_deref()
-                .is_some_and(|f| f == "erzaehlzeit" || f.starts_with("erzaehlzeit."))
-        })
-        .map(|m| m.path.as_path())
-        .collect();
     let mut spans: HashMap<(&str, &str), Option<DateSpan>> = HashMap::new();
     let files: HashMap<(&str, &str), (&BookFolder, &ChapterFile)> = folder
         .books
@@ -361,9 +349,6 @@ fn chapters(
         let date = spans
             .entry((book.as_str(), file.as_str()))
             .or_insert_with(|| {
-                if unreadable.contains(path.as_path()) {
-                    return None;
-                }
                 let (book, chapter) = files.get(&(book.as_str(), file.as_str()))?;
                 chapter_date(dates, book, chapter)
             });
@@ -382,42 +367,16 @@ fn chapters(
 }
 
 /// The story time of `chapter` in `book`, without one that of the book; `None` if
-/// neither has one that can be read.
+/// neither has one, or if the one that counts cannot be read.
 fn chapter_date(dates: &Dates<'_>, book: &BookFolder, chapter: &ChapterFile) -> Option<DateSpan> {
-    let time = &chapter.chapter.story_time;
-    if time.start.is_some() || time.end.is_some() {
-        return story_span(dates, time);
+    let mut time = dates.folder.chapter_story_span(chapter, &dates.anchors);
+    if time == StorySpan::Missing {
+        time = dates.folder.book_story_span(book, &dates.anchors);
     }
-    // A book must not refer to another book; loading the series reports it.
-    story_span(dates, &book.book.as_ref()?.story_time).filter(|s| s.anchor.is_none())
-}
-
-/// A story time as one span from `beginn` to `ende`; if one is missing, the other stands
-/// for both. `None` if a date cannot be read or the end lies before the start.
-fn story_span(dates: &Dates<'_>, time: &StoryTime) -> Option<DateSpan> {
-    let read = |text: &Option<String>| text.as_deref().map(|t| dates.date(t).ok());
-    match (read(&time.start), read(&time.end)) {
-        (Some(Some(start)), Some(Some(end))) => {
-            if start == end {
-                Some(start)
-            } else {
-                span(&start, &end)
-            }
-        }
-        (Some(Some(one)), None) | (None, Some(Some(one))) => Some(one),
-        _ => None,
+    match time {
+        StorySpan::Span(span) => Some(span),
+        StorySpan::Missing | StorySpan::Unreadable => None,
     }
-}
-
-/// The span from the first day of `start` to the last day of `end`; `None` if it is empty.
-fn span(start: &DateSpan, end: &DateSpan) -> Option<DateSpan> {
-    (start.first <= end.last).then_some(DateSpan {
-        first: start.first,
-        last: end.last,
-        precision: Precision::Span,
-        about: start.about || end.about,
-        anchor: None,
-    })
 }
 
 /// Events with a figure among the participants before its birth or after its death.
@@ -430,7 +389,7 @@ fn events(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut Vec
             continue;
         };
         let period = match &event.end {
-            Some(end) => span(date, end),
+            Some(end) => date.through(end),
             None => Some(date.clone()),
         };
         let Some(period) = period else {

@@ -437,6 +437,51 @@ fn a_chapter_with_an_unreadable_story_time_does_not_fall_back_to_the_book() {
     );
 }
 
+#[test]
+fn an_unreadable_story_time_counts_after_more_messages_than_loading_keeps() {
+    // Every doubled field is one message, so the message about `erzaehlzeit` is left out.
+    let doubled = "a: 1\n".repeat(150);
+    for time in [
+        "erzaehlzeit: 1950\n",
+        "erzaehlzeit:\n  beginn: [1950]\n",
+        "x: &x 1950\nerzaehlzeit: *x\n",
+    ] {
+        let root = series(&[
+            (HILDEGUNDE, HILDEGUNDE_TEXT),
+            (
+                "baende/00-vorher/band.yml",
+                "band: 0\ntitel: Vorher\nerzaehlzeit:\n  beginn: 1930\n  ende: 1938-12\n",
+            ),
+            (
+                "baende/00-vorher/manuskript/01-kapitel.md",
+                &chapter(&format!("{doubled}{time}"), "[[Hildegunde Stempelfroh]]\n"),
+            ),
+        ]);
+        assert_eq!(findings(root.path()), Vec::new(), "{time}");
+    }
+}
+
+#[test]
+fn a_book_with_a_partly_unreadable_story_time_dates_no_chapter() {
+    for time in [
+        "  beginn: 1930\n  ende: [1938]\n",
+        "  beginn: Band 1\n  ende: 2027\n",
+    ] {
+        let root = series(&[
+            (HILDEGUNDE, HILDEGUNDE_TEXT),
+            (
+                "baende/00-vorher/band.yml",
+                &format!("band: 0\ntitel: Vorher\nerzaehlzeit:\n{time}"),
+            ),
+            (
+                "baende/00-vorher/manuskript/01-kapitel.md",
+                &chapter("", "[[Hildegunde Stempelfroh]]\n"),
+            ),
+        ]);
+        assert_eq!(findings(root.path()), Vec::new(), "{time}");
+    }
+}
+
 /// The messages of the findings.
 fn messages(found: &[Finding]) -> Vec<&str> {
     found.iter().map(|f| f.message.as_str()).collect()

@@ -6,7 +6,7 @@
 //! "Werkstatt" or "Anmerkungen" after the first scene ends the scenes of the chapter.
 //! Writer only reads scenes, it never writes them.
 
-use writer_markdown::{BlockKind, Pos, blocks};
+use writer_markdown::{Block, BlockKind, Pos, blocks};
 
 /// Characters of the opening text before it is shortened.
 const OPENING_CHARS: usize = 60;
@@ -42,18 +42,13 @@ pub fn read_scenes(markdown: &str) -> Vec<Scene> {
             });
         }
     };
-    let mut seen_scene = false;
-    for block in blocks(markdown) {
+    let all = blocks(markdown);
+    let end = workshop_start(&all).unwrap_or(all.len());
+    for block in &all[..end] {
         match &block.kind {
             BlockKind::ThematicBreak => {
-                seen_scene |= opening.is_some();
                 close(&mut part, &mut opening);
                 continue;
-            }
-            BlockKind::Heading { level: 2, text }
-                if (seen_scene || opening.is_some()) && ends_scenes(text) =>
-            {
-                break;
             }
             BlockKind::Paragraph { text } if opening.is_none() => {
                 opening = Some((block.pos, text.clone()));
@@ -69,12 +64,29 @@ pub fn read_scenes(markdown: &str) -> Vec<Scene> {
     scenes
 }
 
+/// Index of the block that starts the workshop of a chapter: the first heading of level
+/// 2 starting with "Werkstatt" or "Anmerkungen" that has a paragraph before it. The
+/// scenes end there.
+pub(crate) fn workshop_start(blocks: &[Block]) -> Option<usize> {
+    let mut seen_paragraph = false;
+    for (i, block) in blocks.iter().enumerate() {
+        match &block.kind {
+            BlockKind::Paragraph { .. } => seen_paragraph = true,
+            BlockKind::Heading { level: 2, text } if seen_paragraph && ends_scenes(text) => {
+                return Some(i);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn ends_scenes(heading: &str) -> bool {
     let text = heading.trim().to_lowercase();
     text.starts_with("werkstatt") || text.starts_with("anmerkungen")
 }
 
-fn span(first: Pos, last: Pos) -> Pos {
+pub(crate) fn span(first: Pos, last: Pos) -> Pos {
     let mut pos = first;
     pos.bytes.end = last.bytes.end;
     pos.editor.end = last.editor.end;

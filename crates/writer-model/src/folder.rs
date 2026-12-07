@@ -876,8 +876,9 @@ impl Loader<'_> {
         chapters
     }
 
-    /// The entries of the almanac; with a calendar also the messages about their history
-    /// and the dates of events, and about sources of events that lead to none of `books`.
+    /// The entries of the almanac, with the messages about sources of events that lead to
+    /// none of `books`. With a calendar also the messages about their history and the
+    /// dates of events.
     fn entries(
         &mut self,
         books: &[BookFolder],

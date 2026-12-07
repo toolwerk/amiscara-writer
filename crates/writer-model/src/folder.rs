@@ -1425,6 +1425,12 @@ mod tests {
                 ("Hafenbuch", None),
             ]
         );
+        for (text, place) in &event.sources {
+            assert_eq!(folder.source(text), *place, "{text}");
+        }
+        let prologue = folder.source("Band 1, Prolog").expect("place");
+        assert_eq!(prologue.chapter.as_deref(), Some("00-prolog.md"));
+        assert_eq!(folder.source("Band 9"), None);
         // Names in fields are no wiki-links.
         assert!(folder.links.is_empty());
     }

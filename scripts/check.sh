@@ -11,6 +11,7 @@ fi
 
 CDPATH='' cd -- "$(dirname -- "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
+. scripts/node-pruefung.sh
 
 abbruch() {
     echo "check.sh: $1" >&2
@@ -141,7 +142,7 @@ cargo clippy --version >/dev/null 2>&1 ||
     abbruch "cargo clippy fehlt. Installieren: rustup component add clippy (ohne rustup: https://rustup.rs)"
 if [ -f editor/package.json ]; then
     command -v npm >/dev/null 2>&1 ||
-        abbruch "npm fehlt. Node installieren (22 ab 22.12, 24 oder ab 26): https://nodejs.org"
+        abbruch "npm fehlt. $node_hinweis"
 fi
 
 schritt "Workflows" pruefe_workflows

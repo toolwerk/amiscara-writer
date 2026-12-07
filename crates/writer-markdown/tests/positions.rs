@@ -10,6 +10,7 @@ const SAMPLES: &[&str] = &[
     "# Nur eine Überschrift",
     "\n\n# Leerzeilen davor\n\n\n",
     "---\n\n---\n# Leere Front Matter\n",
+    "---\ntitel: Grüße 😀\n--- \t\n# Schließende Zeile mit Leerraum\n\n[Link](a)\n",
     "Absatz[^a] und [^b]\n\n[^a]: eins\n[^b]: zwei\n\n- Liste mit [Link](a)\n- noch ein [Link](b)\n",
 ];
 

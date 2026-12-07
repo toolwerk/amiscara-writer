@@ -7,11 +7,11 @@
 //! with a scheme (`https:`, `mailto:`, ...) or starting with `//` are not
 //! checked.
 
+use comrak::Arena;
 use comrak::nodes::NodeValue;
-use comrak::{Arena, parse_document};
 
 use crate::model::LinkKind;
-use crate::parse::{options, parse};
+use crate::parse::{parse, tree};
 use crate::position::{LineIndex, Pos};
 
 /// What is wrong with a link.
@@ -219,7 +219,7 @@ pub fn decode(text: &str) -> String {
 fn html_anchors(text: &str, out: &mut Vec<String>) {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = tree(&arena, body);
     for node in root.descendants() {
         match &node.data().value {
             NodeValue::HtmlInline(html) => attributes(html, out),

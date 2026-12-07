@@ -7,11 +7,11 @@
 //! than the form is skipped.
 
 use comrak::nodes::{AstNode, ListType, NodeValue, Sourcepos, TableAlignment};
-use comrak::{Arena, format_xml, parse_document};
+use comrak::{Arena, format_xml};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
-use crate::parse::options;
+use crate::parse::{options, tree};
 
 /// Character for bullet list items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -171,7 +171,7 @@ fn run<F: Fn(&str) -> bool>(
 /// What has to stay the same: the tree without positions and the front matter.
 fn structure(body: &str) -> (String, Option<String>) {
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = tree(&arena, body);
     let mut xml = String::new();
     // Writing into a String does not fail; on error the comparison fails safely.
     if format_xml(root, &options(), &mut xml).is_err() {
@@ -195,7 +195,7 @@ struct Edit {
 /// Applies `rules` on one parse of `body`. `None` if edits overlap.
 fn apply(body: &str, rules: &FormatRules, which: &[FormatRule]) -> Option<String> {
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = tree(&arena, body);
     let lines = Lines::new(body);
     let mut edits = Vec::new();
     for rule in which {

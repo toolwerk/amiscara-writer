@@ -4,7 +4,6 @@
 //! `yaml-rust2` 0.13 keeps no positions in its tree, so this module builds its own from
 //! the events of the parser.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
 use std::str::Chars;
@@ -742,7 +741,7 @@ impl<'a> Fields<'a> {
 /// The front matter of a Markdown file and the number of lines before it. Blanks and tabs
 /// behind the closing line change nothing.
 pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
-    let markdown = &*trim_closing_line(markdown);
+    let markdown = &*writer_markdown::trim_closing_line(markdown);
     let front = writer_markdown::parse(front_part(markdown)?).front_matter?;
     let before = markdown
         .get(..front.content.bytes.start)
@@ -849,31 +848,6 @@ fn fields_start(markdown: &str) -> Option<usize> {
     let text = without_bom(markdown);
     let open = 3 + line_break(text.strip_prefix("---")?)?;
     Some(markdown.len() - text.len() + open)
-}
-
-/// `markdown` without the blanks and tabs behind its closing line `---`, which the
-/// Markdown parser does not accept. As for the parser, the closing line is the first `---`
-/// behind the line that follows the opening one.
-fn trim_closing_line(markdown: &str) -> Cow<'_, str> {
-    let Some(open) = fields_start(markdown) else {
-        return Cow::Borrowed(markdown);
-    };
-    let mut at = open;
-    for (number, line) in markdown[open..].split_inclusive('\n').enumerate() {
-        let content = line
-            .strip_suffix("\r\n")
-            .or_else(|| line.strip_suffix('\n'))
-            .unwrap_or(line);
-        if number > 0 && content.trim_end_matches([' ', '\t']) == "---" {
-            if content == "---" {
-                break;
-            }
-            let (kept, behind) = (&markdown[..at + 3], &markdown[at + content.len()..]);
-            return Cow::Owned([kept, behind].concat());
-        }
-        at += line.len();
-    }
-    Cow::Borrowed(markdown)
 }
 
 /// Why [`front_matter`] finds none in `markdown`. `None` if the closing line stands

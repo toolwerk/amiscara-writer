@@ -1,5 +1,7 @@
 //! Reading a document with comrak.
 
+use std::borrow::Cow;
+
 use comrak::nodes::{AstNode, NodeValue, Sourcepos, TableAlignment};
 use comrak::{Anchorizer, Arena, Options, parse_document};
 
@@ -21,6 +23,52 @@ pub(crate) fn options() -> Options<'static> {
     o
 }
 
+/// The tree of `body` as comrak reads it, with [`trim_closing_line`] applied first. Line
+/// numbers and the columns up to the closing `---` stay those of `body`.
+pub(crate) fn tree<'a>(arena: &'a Arena<'a>, body: &str) -> &'a AstNode<'a> {
+    parse_document(arena, &trim_closing_line(body), &options())
+}
+
+/// `markdown` without the blanks and tabs behind the closing line `---` of its front
+/// matter, which comrak does not accept. As for comrak, the closing line is the first
+/// `---` behind the line that follows the opening one; the opening line stands at the
+/// start, behind at most two byte order marks, and has nothing behind `---`.
+pub fn trim_closing_line(markdown: &str) -> Cow<'_, str> {
+    let Some(open) = fields_start(markdown) else {
+        return Cow::Borrowed(markdown);
+    };
+    let mut at = open;
+    for (number, line) in markdown[open..].split_inclusive('\n').enumerate() {
+        let content = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line);
+        if number > 0 && content.trim_end_matches([' ', '\t']) == "---" {
+            if content == "---" {
+                break;
+            }
+            let (kept, behind) = (&markdown[..at + 3], &markdown[at + content.len()..]);
+            return Cow::Owned([kept, behind].concat());
+        }
+        at += line.len();
+    }
+    Cow::Borrowed(markdown)
+}
+
+/// Where the line behind the opening line `---` starts, in bytes. [`parse`] and comrak
+/// each pass over one byte order mark.
+fn fields_start(markdown: &str) -> Option<usize> {
+    let once = |text: &str| {
+        text.strip_prefix('\u{feff}')
+            .map_or(0, |_| '\u{feff}'.len_utf8())
+    };
+    let first = once(markdown);
+    let text = &markdown[first + once(&markdown[first..])..];
+    let rest = text.strip_prefix("---")?;
+    let brk = ["\n", "\r\n"].into_iter().find(|b| rest.starts_with(b))?;
+    Some(markdown.len() - text.len() + 3 + brk.len())
+}
+
 /// Reads a document. Never fails: whatever is not Markdown is text.
 pub fn parse(text: &str) -> Model {
     let (body, has_bom) = match text.strip_prefix('\u{feff}') {
@@ -29,7 +77,7 @@ pub fn parse(text: &str) -> Model {
     };
     let index = LineIndex::new(body, has_bom);
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = tree(&arena, body);
     let pos = |sp: Sourcepos| {
         index.pos_of(
             (sp.start.line, sp.start.column),

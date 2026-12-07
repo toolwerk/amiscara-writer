@@ -201,7 +201,7 @@ ziel_woerter: 90000
 
 ## Kapitel
 
-Ein Kapitel ist eine Markdown-Datei unter `manuskript/`. Das Front Matter steht zwischen zwei Zeilen `---` am Anfang. Es ist ganz freiwillig: Ein Kapitel ohne Front Matter ist gültig. Hinter der ersten Zeile `---` darf nichts stehen, hinter der schließenden stören Leerzeichen und Tabulatoren nicht; das gilt auch für Almanach-Einträge.
+Ein Kapitel ist eine Markdown-Datei unter `manuskript/`. Das Front Matter steht zwischen zwei Zeilen `---` am Anfang. Es ist ganz freiwillig: Ein Kapitel ohne Front Matter ist gültig. Hinter der ersten Zeile `---` darf nichts stehen, hinter der schließenden stören Leerzeichen und Tabulatoren nicht; das gilt auch für Almanach-Einträge und ebenso für Gliederung, Prüfregeln und Formatieren.
 
 ```markdown
 ---

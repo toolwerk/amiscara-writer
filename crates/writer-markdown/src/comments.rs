@@ -9,10 +9,11 @@ use crate::position::{LineIndex, Pos};
 const OPEN: &str = "<!--";
 const CLOSE: &str = "-->";
 
-/// The comments `<!-- ... -->` of `text`, ordered by their start. A comment on lines of
-/// its own reaches up to and including the next `-->`, without one up to the end of its
-/// block (the end of the text, its list item or its quote); text behind `-->` on the same
-/// line is no comment. A comment inside a paragraph, heading or table is one too. In code
+/// The comments `<!-- ... -->` of `text`, ordered by their start and not overlapping. A
+/// comment on lines of its own reaches up to and including the next `-->`, without one up
+/// to the end of its block (the end of the text, its list item or its quote); text behind
+/// `-->` on the same line is no comment, a further comment there reaches up to its own
+/// `-->`, also on later lines. A comment inside a paragraph, heading or table is one too. In code
 /// a comment is text. `text` may start with a byte order mark and front matter, as for
 /// [`crate::blocks`]. Never fails.
 #[must_use]
@@ -48,12 +49,20 @@ pub fn comments(text: &str) -> Vec<Pos> {
                 );
                 let end = (whole.bytes.end - base).max(start);
                 let mut at = start;
-                while let Some(found) = body[at..end].find(OPEN) {
+                while at < end
+                    && let Some(found) = body[at..end].find(OPEN)
+                {
                     let open = at + found;
-                    // `<!-->` and `<!--->` are closed comments already.
-                    let close = body[open + 2..end]
-                        .find(CLOSE)
-                        .map_or(end, |c| open + 2 + c + CLOSE.len());
+                    // `<!-->` and `<!--->` are closed comments already. A further
+                    // comment on the closing line of the block reaches up to its own
+                    // `-->` behind the block, without one to the end of the block.
+                    let close = match body[open + 2..end].find(CLOSE) {
+                        Some(c) => open + 2 + c + CLOSE.len(),
+                        None if open > start => body[end..]
+                            .find(CLOSE)
+                            .map_or(end, |c| end + c + CLOSE.len()),
+                        None => end,
+                    };
                     out.push(index.pos(open, close));
                     at = close;
                 }
@@ -74,7 +83,15 @@ pub fn comments(text: &str) -> Vec<Pos> {
     }
     // comrak moves footnote definitions to the end of the tree.
     out.sort_by_key(|p| p.bytes.start);
-    out.dedup();
+    // A comment inside another one (behind the closing line of a block) is part of it.
+    let mut last_end = 0;
+    out.retain(|p| {
+        let keep = p.bytes.start >= last_end;
+        if keep {
+            last_end = p.bytes.end;
+        }
+        keep
+    });
     out
 }
 
@@ -140,6 +157,26 @@ mod tests {
             ["<!-- n -->", "<!-- m -->"]
         );
         assert_eq!(found("a\n-|\n\\|Ä<!-->"), ["<!-->"]);
+    }
+
+    #[test]
+    fn a_second_comment_on_the_closing_line_reaches_to_its_end_mark() {
+        let text = "<!-- a --> b <!-- c\nd\n-->\nWeiter <!-- e -->.\n";
+        assert_eq!(found(text), ["<!-- a -->", "<!-- c\nd\n-->", "<!-- e -->"]);
+        assert_eq!(found("<!-- a --> b <!-- c\nd\n"), ["<!-- a -->", "<!-- c"]);
+    }
+
+    #[test]
+    fn a_comment_inside_other_html_is_part_of_it() {
+        assert!(found("<div>\n<!-- x -->\n</div>\n").is_empty());
+    }
+
+    #[test]
+    fn an_open_comment_in_a_quote_ends_with_it() {
+        assert_eq!(
+            found("> <!-- offen\n> noch\n\nDanach.\n"),
+            ["<!-- offen\n> noch"]
+        );
     }
 
     #[test]

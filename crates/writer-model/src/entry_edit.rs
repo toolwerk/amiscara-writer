@@ -1279,6 +1279,24 @@ mod tests {
                 .replace("---\nOben.", "---\n\nOben.")
                 .replace("Alt.", "Neu.")
         );
+        // A comment opened in a list item reaches to `-->`, its heading stays no section.
+        let listed =
+            "---\nname: N\n---\n- Punkt\n  <!--\n## Verlauf\nA.\n-->\n\n## Aussehen\nGrau.\n";
+        assert_eq!(
+            set_section(EntryKind::Figure, listed, "Aussehen", "Weiß.").expect("change"),
+            listed.replace("## Aussehen\nGrau.\n", "## Aussehen\n\nWeiß.\n")
+        );
+        let changed = set_section(EntryKind::Figure, listed, "Verlauf", "B.").expect("change");
+        assert!(changed.starts_with(listed), "{changed}");
+        let sections = read_entry(EntryKind::Figure, "x", &changed)
+            .value
+            .expect("entry")
+            .sections;
+        let found: Vec<_> = sections
+            .iter()
+            .map(|s| (s.title, s.text.as_str()))
+            .collect();
+        assert_eq!(found, [("Aussehen", "Grau."), ("Verlauf", "B.")]);
         // A comment that never closes would hide the sections behind it.
         assert_eq!(
             commented("Aussehen", "Grau.\n<!--"),

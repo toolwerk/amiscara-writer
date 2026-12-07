@@ -87,10 +87,10 @@ pub fn read_history(
     let mut found: Vec<HistoryLine> = Vec::new();
     let mut starts = Starts::default();
     let mut d = Vec::new();
-    let mut hidden = Hidden::default();
+    let hidden = Hidden::new(&section.text);
     let mut items = 0;
-    for (number, text) in (section.text_line..).zip(lines(&section.text)) {
-        if hidden.holds(text.trim_end_matches(['\r', '\n'])) {
+    for (index, (number, text)) in (section.text_line..).zip(lines(&section.text)).enumerate() {
+        if hidden.holds(index) {
             continue;
         }
         let text = text.trim();

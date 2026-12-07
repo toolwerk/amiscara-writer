@@ -457,7 +457,16 @@ fn an_unreadable_story_time_counts_after_more_messages_than_loading_keeps() {
                 &chapter(&format!("{doubled}{time}"), "[[Hildegunde Stempelfroh]]\n"),
             ),
         ]);
-        assert_eq!(findings(root.path()), Vec::new(), "{time}");
+        let folder = load_series(root.path()).expect("series");
+        // The case only counts if loading leaves out the message about `erzaehlzeit`.
+        assert!(
+            !folder.messages.iter().any(|m| m
+                .field
+                .as_deref()
+                .is_some_and(|f| f.starts_with("erzaehlzeit"))),
+            "{time}"
+        );
+        assert_eq!(check_consistency(&folder), Vec::new(), "{time}");
     }
 }
 

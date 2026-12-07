@@ -994,6 +994,8 @@ fn event_fields(
                 .iter()
                 .map(|name| ("beteiligte", name.clone())),
         )
+        // An empty name is none, as in `SeriesFolder::events`.
+        .filter(|(_, name)| !name.trim().is_empty())
         .collect();
     let mut notes = match dates {
         Some((calendar, anchors)) => event_dates(event, calendar, anchors).2,
@@ -1525,6 +1527,26 @@ mod tests {
         assert_eq!(fields, [Some("quelle"), Some("ort")]);
         let events = folder.events();
         assert_eq!((&events[0].date, &events[0].end), (&None, &None));
+    }
+
+    #[test]
+    fn an_empty_name_in_an_event_leads_nowhere() {
+        let dir = series();
+        for id in ["a", "b"] {
+            write(
+                dir.path(),
+                &format!("almanach/lexikon/{id}.md"),
+                format!("---\nname: {id}\naliase: ''\n---\n"),
+            );
+        }
+        write(
+            dir.path(),
+            "almanach/ereignisse/leer.md",
+            "---\nname: Leer\ndatum: 1\nbeteiligte: [' ', '']\n---\n",
+        );
+        let folder = load(&dir);
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        assert!(folder.events()[0].participants.is_empty());
     }
 
     #[test]

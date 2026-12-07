@@ -313,6 +313,45 @@ Seit dem Frühjahr 1488 fährt sie auch als Lotsin.
 
 Den Verlauf führt Writer als Text; Zustände über die Zeit wertet er noch nicht aus.
 
+### Einträge anlegen und ändern
+
+Writer legt einen Eintrag als Entwurf an und ändert ihn Feld für Feld. Alles, was eine Änderung nicht berührt, bleibt Zeichen für Zeichen stehen: andere Felder, auch eigene, ihre Reihenfolge, Kommentarzeilen zwischen den Feldern und der Text darunter. Jede Änderung wird sofort gespeichert. Die Kodierung der Datei bleibt erhalten, ebenso ihre Zeilenenden, solange sie durchgehend dieselben sind. Mischt eine Datei verschiedene Zeilenenden, schreibt Writer beim Speichern alle Zeilen mit dem Zeilenende, das am häufigsten vorkommt, bei Gleichstand mit `\n`. Ein Zeichen, das es in der Kodierung der Datei nicht gibt, speichert Writer nicht und meldet das.
+
+**Anlegen**
+
+- Der Eintrag entsteht im Ordner seines Typs, zum Beispiel `almanach/gegenstaende/`, mit `name` und `stand: entwurf`. Fehlt der Ordner, legt Writer ihn an. Steht `almanach/` oder der Ordner des Typs anders geschrieben da, etwa `Orte/`, oder ist er eine Verknüpfung, legt Writer nichts an und meldet das, weil er Einträge dort nicht lädt.
+- Den Dateinamen bildet Writer aus dem Namen: klein geschrieben, `ä`, `ö`, `ü` und `ß` als `ae`, `oe`, `ue` und `ss`, jedes andere Zeichen außer Buchstaben und Ziffern als Bindestrich, mehrere Bindestriche als einer, keiner am Anfang oder Ende, höchstens 80 Zeichen. Aus `Formular A38` wird `formular-a38.md`, aus `Reichszinnstraße` wird `reichszinnstrasse.md`. Bleibt nichts übrig, etwa bei `???`, legt Writer nichts an.
+- Gibt es im Ordner schon eine Markdown-Datei mit diesem Namen, auch in anderer Groß- und Kleinschreibung, meldet Writer das und legt nichts an. Eine vorhandene Datei wird nie überschrieben.
+
+```markdown
+---
+name: Formular A38
+stand: entwurf
+---
+```
+
+**Felder ändern**
+
+- Writer ändert nur Felder des Formulars. `typ` und eigene Felder bleiben, wie sie sind.
+- Ein geändertes Feld bleibt an seiner Stelle. Ein Kommentar hinter dem Feldnamen und Wert auf derselben Zeile, etwa `art: Robbenvolk # vorläufig` oder `beruf: | # Notiz`, bleibt stehen. Kommentarzeilen, die am Zeilenanfang beginnen, gehören zum nächsten Feld und bleiben ebenfalls. Nur Kommentare innerhalb eines mehrzeiligen Werts, etwa hinter einzelnen Listenpunkten oder hinter seiner letzten Zeile, fallen beim Ändern dieses Felds mit dem alten Wert weg. In einem Textblock mit `|` oder `>` ist eine Zeile mit `#` Text, kein Kommentar. Würde eine Änderung einen anderen Kommentar entfernen oder lässt sich nicht sicher sagen, ob hinter dem Feldnamen ein Kommentar steht, speichert Writer nichts und meldet das.
+- Steht in einem Feld des Formulars ein Wert anderer Art, etwa eine Tabelle, wo das Formular Text erwartet, ändert Writer das Feld nicht und meldet das, statt den Wert zu überschreiben.
+- Ein neues Feld kommt hinter das letzte vorhandene Feld, das im Formular davor steht, sonst vor das erste vorhandene, das im Formular danach steht, und vor die Kommentarzeilen direkt darüber.
+- Ein geleertes Feld verschwindet samt seiner Zeilen und dem Kommentar dahinter. `name` lässt sich nicht leeren.
+- Ein geänderter Name ändert nur das Feld `name`. Die Datei behält ihren Namen, er ist die Kennung des Eintrags. Verweise auf den alten Namen ändert Writer nicht mit.
+- Werte schreibt Writer ohne Anführungszeichen, wo sie so gelesen werden wie eingegeben, sonst in doppelten Anführungszeichen, zum Beispiel `"Reichszinnstraße: Ost"` oder `"true"` als Text.
+- Listen behalten ihre Form: eine Liste in eckigen Klammern bleibt in Klammern, eine Liste mit `-` je Zeile bleibt so. Eine neue Liste schreibt Writer in Klammern, `aliase: [Merle, die Fanholt]`. Leere Listenpunkte fallen weg.
+- Bei `stand` nimmt Writer nur `entwurf`, `importiert` und `fertig` an, bei `typ_pruefen` nur `true` und `false`.
+
+**Freitext und Abschnitte ändern**
+
+- Ein geänderter Abschnitt behält seine Überschrift, darunter folgen eine Leerzeile und der neue Text. Ein fehlender Abschnitt kommt an die Stelle, die ihm das Formular gibt, mit der Schreibweise des Formulars. Ein geleerter Abschnitt verschwindet samt Überschrift.
+- Steht der Freitext an einem Stück, ändert sich nur er. Steht er verteilt zwischen den Abschnitten, sammelt Writer ihn beim Ändern oben vor dem ersten Abschnitt; die Abschnitte behalten ihre Reihenfolge.
+- Würde der neue Text etwas anderes verändern, zum Beispiel weil er eine Überschrift `## Verlauf` enthält und damit einen eigenen Abschnitt bildet, speichert Writer nichts und meldet das.
+
+**Änderungen von außen**
+
+Hat sich die Datei geändert, seit Writer sie gelesen hat, oder ist sie gelöscht, schreibt Writer nichts und meldet das. Front Matter, das Writer nicht sicher ändern kann, etwa mit Feldnamen in Anführungszeichen oder als Tabelle in geschweiften Klammern, bleibt ebenfalls unverändert, Writer meldet das.
+
 ## Kalender
 
 Der Kalender einer Reihe steht im Front Matter einer Markdown-Datei, meist `almanach/zeit/kalender.md`; `reihe.yml` nennt sie unter `kalender`. Ohne `kalender` rechnet Writer gregorianisch, ohne Jahreskürzel. Unter dem Front Matter darf beliebiger Text stehen.

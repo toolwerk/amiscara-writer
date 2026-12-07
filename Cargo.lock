@@ -3058,6 +3058,8 @@ name = "writer-model"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+ "unicode-normalization",
+ "writer-core",
  "writer-markdown",
  "yaml-rust2",
 ]

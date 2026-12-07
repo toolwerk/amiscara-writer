@@ -4,8 +4,10 @@
 //! values with messages that name line and field. An entry also has its prose and the
 //! named sections of its text; [`form`] describes the fixed form of every kind of entry.
 //! [`calendar`] reads the calendar of a series and computes with dates in it.
-//! [`folder`] loads a whole series folder and is the only module that reads files; none
-//! writes them. Layout and fields are described for authors in `docs/format.md`.
+//! [`folder`] loads a whole series folder. [`entry_edit`] changes the text of an entry
+//! field by field, [`entry_file`] creates entry files and saves those changes; it is the
+//! only module that writes files. Layout and fields are described for authors in
+//! `docs/format.md`.
 //!
 //! Identifiers are English, YAML keys and messages German.
 
@@ -14,6 +16,8 @@ pub mod calendar;
 pub mod chapter;
 pub mod diagnostic;
 pub mod entry;
+pub mod entry_edit;
+pub mod entry_file;
 pub mod folder;
 pub mod form;
 pub mod series;
@@ -28,6 +32,8 @@ pub use calendar::{
 pub use chapter::{Chapter, ChapterStage, read_chapter};
 pub use diagnostic::{Diagnostic, Read, Severity};
 pub use entry::{Entry, EntryDetails, EntryKind, EntrySection, EntryStage, read_entry};
+pub use entry_edit::{EditError, FieldValue, set_field, set_prose, set_section};
+pub use entry_file::{EntryFile, EntryFileError, file_id};
 pub use folder::{
     BookFolder, ChapterFile, LoadError, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series,
 };

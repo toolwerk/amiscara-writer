@@ -367,7 +367,7 @@ Jeder Feiertag hat einen `name` und genau eine dieser Formen:
 | Wochentag im Monat | `monat`, `wochentag` (Name oder ein Name aus `auch`) und `nummer` (1 bis 5 oder `letzter`) | `{ name: Prüfsonntag, monat: 5, wochentag: Ruhetag, nummer: 2 }` |
 | Liste je Jahr | `daten` als Liste genauer Tage | `{ name: Aktenosten, daten: [2026-04-05, 2027-03-28] }` |
 
-Ein mehrtägiger Feiertag darf über das Monats- und Jahresende reichen. Ein Feiertag auf dem Schalttag gilt nur in Schaltjahren. Gibt es den n-ten Wochentag in einem Monat nicht, entfällt der Feiertag in diesem Jahr. Feiertage ohne festen Tag, etwa ein Fest nach dem Mond, stehen als Liste je Jahr.
+Ein mehrtägiger Feiertag darf über das Monats- und Jahresende reichen, im Jahr 1.000.000 endet er am letzten Tag des Kalenders. Ein Feiertag auf dem Schalttag gilt nur in Schaltjahren. Gibt es den n-ten Wochentag in einem Monat nicht, entfällt der Feiertag in diesem Jahr. Feiertage ohne festen Tag, etwa ein Fest nach dem Mond, stehen als Liste je Jahr.
 
 ### Grenzen
 

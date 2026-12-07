@@ -886,7 +886,8 @@ impl Calendar {
                         section: *section,
                         day,
                     })?;
-                    add(first, first + i64::from(*days) - 1);
+                    // A holiday past the last day of the calendar ends on it.
+                    add(first, (first + i64::from(*days) - 1).min(self.last_day()));
                 }
                 Rule::Weekday {
                     section,

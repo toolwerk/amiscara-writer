@@ -153,7 +153,7 @@ Hinweise beim Laden sind außerdem:
 | "Unterordner, sein Inhalt wird nicht geladen." | In einem Typ-Ordner oder in `manuskript/` liegt ein Ordner. |
 | "Der Name ist kein gültiges UTF-8, wird nicht geladen." | Der Datei- oder Ordnername ist in einer anderen Zeichenkodierung gespeichert. |
 | "Feld `erzaehlzeit.beginn`: ..." (ebenso `erzaehlzeit.ende`) | Der Kalender kann die Erzählzeit eines Bandes oder Kapitels nicht lesen, die Meldung nennt den Grund. Sie nennt keine Zeile. |
-| "Der Verweis [[Name]] passt zu mehreren Einträgen: ... Writer zählt ihn bei keinem." | Ein Verweis im Text eines Kapitels oder Eintrags führt zu mehr als einem Eintrag, siehe "Verweise". Die Meldung nennt die Zeile und die passenden Einträge als `<typ-ordner>/<kennung>`. |
+| "Der Verweis [[Name]] passt zu mehreren Einträgen: ... Writer zählt ihn bei keinem." | Ein Verweis im Text eines Kapitels oder Eintrags führt zu mehr als einem Eintrag, siehe "Verweise". Die Meldung nennt die Zeile und die passenden Einträge als `<typ-ordner>/<kennung>`, höchstens fünf, dazu wie viele es außerdem sind. |
 
 ## reihe.yml
 

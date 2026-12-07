@@ -229,18 +229,20 @@ check(state.saved(version: 0) == .none && state.phase == .clean, "nachgeladener 
 state = ChapterSaveState()
 _ = state.changed(version: 3)
 _ = state.text(EditorText(version: 3, text: "neu"))
-check(state.surfaceReloaded(unsaved: true) == .scheduleSave, "nachgeladener ungesicherter Text soll gesichert werden")
+check(state.surfaceReloaded(text: "neu", unsaved: true) == .scheduleSave, "nachgeladener ungesicherter Text soll gesichert werden")
 check(state.hasUnsavedInput && state.editorVersion == 0, "Zählung beginnt neu, Text bleibt ungesichert")
-check(state.surfaceReloaded(unsaved: false) == .none && state.phase == .clean, "gesicherter Text nach Neuladen")
+check(state.latestText == EditorText(version: 0, text: "neu"),
+      "nach dem Neuladen soll der gezeigte Text der letzte bekannte bleiben, nie der vom Öffnen")
+check(state.surfaceReloaded(text: "neu", unsaved: false) == .none && state.phase == .clean, "gesicherter Text nach Neuladen")
 _ = state.changed(version: 1)
 _ = state.disk(.modified)
-check(state.surfaceReloaded(unsaved: true) == .none && state.phase == .conflict, "offener Konflikt bleibt nach Neuladen")
+check(state.surfaceReloaded(text: "neu", unsaved: true) == .none && state.phase == .conflict, "offener Konflikt bleibt nach Neuladen")
 _ = state.disk(.removed)
-check(state.surfaceReloaded(unsaved: false) == .none && state.phase == .missing, "fehlende Datei bleibt nach Neuladen")
+check(state.surfaceReloaded(text: "neu", unsaved: false) == .none && state.phase == .missing, "fehlende Datei bleibt nach Neuladen")
 state = ChapterSaveState()
 _ = state.disk(.modified)
 _ = state.startReplace(with: "x")
-check(state.surfaceReloaded(unsaved: true) == .showConflict && state.phase == .conflict && state.pendingReplace == nil,
+check(state.surfaceReloaded(text: "neu", unsaved: true) == .showConflict && state.phase == .conflict && state.pendingReplace == nil,
       "Neuladen während des Ersetzens soll ein Konflikt sein, nie den alten Text über die neue Fassung sichern")
 
 // Zeitpunkt des Sicherns: zwei Sekunden Pause, höchstens zehn Sekunden nach der ersten Eingabe

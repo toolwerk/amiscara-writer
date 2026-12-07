@@ -213,13 +213,16 @@ struct ChapterSaveState: Equatable, Sendable {
         phase = .clean
     }
 
-    /// The surface loaded its page again and shows the text it last
+    /// The surface loaded its page again and shows `text`, the text it last
     /// reported, from version 0. `unsaved`: the file does not hold that text.
     /// An open decision stays open; a replacement under way becomes one.
-    mutating func surfaceReloaded(unsaved: Bool) -> ChapterSaveAction {
+    mutating func surfaceReloaded(text: String, unsaved: Bool) -> ChapterSaveAction {
         editorVersion = 0
         savedVersion = unsaved ? nil : 0
-        latestText = nil
+        // The surface shows `text` now; it stays the last known text, so a
+        // second reload or a save before any input never falls back to an
+        // older one.
+        latestText = EditorText(version: 0, text: text)
         pendingReplace = nil
         switch phase {
         case .conflict, .missing:

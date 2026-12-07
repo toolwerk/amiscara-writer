@@ -70,6 +70,8 @@ final class SeriesSession {
     @ObservationIgnored private weak var editor: EditorController?
     @ObservationIgnored private var autosave: Task<Void, Never>?
     @ObservationIgnored private var runningSave: Task<Bool, Never>?
+    /// The flush under way; a second one waits for it.
+    @ObservationIgnored private var runningFlush: Task<Bool, Never>?
     @ObservationIgnored private var firstUnsaved: Date?
 
     init(path: String) {
@@ -122,7 +124,7 @@ final class SeriesSession {
     func textForReadySurface() -> String? {
         guard case .text(let loaded) = chapterState else { return nil }
         guard let latest = saving.latestText?.text else { return loaded }
-        perform(saving.surfaceReloaded(unsaved: latest != document?.text()))
+        perform(saving.surfaceReloaded(text: latest, unsaved: latest != document?.text()))
         return latest
     }
 
@@ -155,6 +157,8 @@ final class SeriesSession {
         autosave = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self else { return }
+            // Not cancelled by the flush it starts.
+            self.autosave = nil
             _ = await self.flush()
         }
     }
@@ -181,6 +185,20 @@ final class SeriesSession {
     func flush() async -> Bool {
         guard document != nil else { return true }
         autosave?.cancel()
+        autosave = nil
+        while let running = runningFlush { _ = await running.value }
+        let task = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            return await self.flushNow()
+        }
+        runningFlush = task
+        let saved = await task.value
+        runningFlush = nil
+        return saved
+    }
+
+    private func flushNow() async -> Bool {
+        guard document != nil else { return true }
         if let runningSave { _ = await runningSave.value }
         guard saving.maySave else { return !saving.needsAttention }
         guard saving.hasUnsavedInput else { return true }
@@ -244,7 +262,11 @@ final class SeriesSession {
     /// Takes the version from outside into the editor as one undoable step.
     private func replaceFromDisk() async {
         guard let document, let editor else { return }
-        guard let before = await currentText(), before.version == saving.editorVersion else {
+        // Without an answer from the surface nothing is replaced; the file
+        // stays unknown to the document, so a later save is refused as a conflict.
+        guard let before = await currentText() else { return }
+        guard before.version == saving.editorVersion else {
+            if saving.phase == .clean && !saving.hasUnsavedInput { return }
             perform(saving.disk(.modified))
             return
         }
@@ -254,9 +276,11 @@ final class SeriesSession {
             // Gone meanwhile, or no longer readable: never write over it.
             if case DocumentFailure.Read = error, !FileManager.default.fileExists(atPath: document.path()) {
                 perform(saving.disk(.removed))
-            } else {
-                perform(saving.saveFailed(documentFailureText(error)))
             }
+            // Else perhaps half written by a sync service: the watcher reports
+            // the finished version. The document still knows the old state, so
+            // a save until then is refused as a conflict.
+            log.debug("Fassung von außen nicht lesbar: \(documentFailureText(error), privacy: .private)")
             return
         }
         let theirs = document.text()
@@ -359,6 +383,7 @@ final class SeriesSession {
 
     /// Without any `text` message yet the editor holds the loaded text.
     private func editorTextFallback() -> EditorText? {
+        if let latest = saving.latestText { return latest }
         guard saving.editorVersion == 0, case .text(let text) = chapterState else { return nil }
         return EditorText(version: 0, text: text)
     }

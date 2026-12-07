@@ -262,16 +262,25 @@ impl ChapterDocument {
         listener: Arc<dyn DiskListener>,
     ) -> Result<(), DocumentFailure> {
         let path = self.document.path();
-        match fs::symlink_metadata(&path) {
-            Ok(_) => return Err(DocumentFailure::ChangedOnDisk),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(DocumentFailure::Read {
-                    reason: e.to_string(),
-                });
+        // Claims the path at once: a file that came back meanwhile stays untouched.
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(DocumentFailure::ChangedOnDisk);
             }
+            Err(e) => return Err(DocumentFailure::write(&e)),
         }
-        self.document.save(&text, true)?;
+        if let Err(e) = self.document.save(&text, true) {
+            // Leave no empty chapter behind; the text is still in the editor.
+            if fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+                let _ = fs::remove_file(&path);
+            }
+            return Err(e.into());
+        }
         self.watch(listener)
     }
 }
@@ -321,9 +330,16 @@ fn write_conflict_copy_at(
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .ok_or_else(not_in_book)?;
-    let folder: PathBuf = CONFLICTS
-        .iter()
-        .fold(book.to_path_buf(), |p, part| p.join(part));
+    let mut folder: PathBuf = book.to_path_buf();
+    for part in CONFLICTS {
+        folder.push(part);
+        // Never follow a link out of the series, as the loader does not either.
+        if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(DocumentFailure::Write {
+                reason: format!("„{part}“ ist eine Verknüpfung, Writer legt dort nichts ab."),
+            });
+        }
+    }
     fs::create_dir_all(&folder).map_err(|e| DocumentFailure::write(&e))?;
     let base = format!("{stem}-{}", now.format("%Y-%m-%d-%H%M%S"));
     for n in 1u32.. {
@@ -473,6 +489,23 @@ mod tests {
             matches!(result, Err(DocumentFailure::Write { .. })),
             "{result:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn conflict_copy_does_not_follow_a_link() {
+        let (dir, path) = chapter(b"x\n");
+        let elsewhere = TempDir::new().expect("elsewhere");
+        std::os::unix::fs::symlink(
+            elsewhere.path(),
+            dir.path().join("baende/01-eins/werkstatt"),
+        )
+        .expect("link");
+        assert!(matches!(
+            write_conflict_copy_at(&path, "x", now()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert!(names(elsewhere.path()).is_empty());
     }
 
     #[test]

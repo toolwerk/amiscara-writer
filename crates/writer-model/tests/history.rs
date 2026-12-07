@@ -419,6 +419,46 @@ fn a_long_history_is_read_up_to_its_limit() {
 }
 
 #[test]
+fn a_statement_is_one_whatever_its_case_and_order() {
+    // Lines out of order, the second spelt in other case.
+    let history = "- ab 2010 | beruf | B\n- ab 2000 | Beruf | A\n";
+    assert_eq!(state(history, "2005"), [holds("beruf", "A", true)]);
+    assert_eq!(state(history, "2015"), [holds("beruf", "B", true)]);
+    // The spelling of the first line counts, not that of the line that holds.
+    let history = "- ab 2000 | Beruf | A\n- ab 2010 | beruf | B\n";
+    assert_eq!(state(history, "2015"), [holds("Beruf", "B", true)]);
+}
+
+#[test]
+fn an_end_at_the_book_asked_for_is_certain() {
+    // `Band 2` begins in April 2027; the end at the same book holds through it.
+    let history = "- ab 2020 bis Band 2 | Amt | Rat\n";
+    assert_eq!(state(history, "Band 2"), [holds("Amt", "Rat", true)]);
+    // At the month only, the end may lie before the end of the month.
+    assert_eq!(state(history, "2027-04"), [holds("Amt", "Rat", false)]);
+}
+
+#[test]
+fn a_line_that_ended_before_is_not_given_as_the_one_before() {
+    let history = "- ab 2000 bis 2010 | Amt | Rat\n- ab um 2015 | Amt | Kanzler\n";
+    assert_eq!(state(history, "2014"), [holds("Amt", "Kanzler", false)]);
+    assert_eq!(state(history, "2017"), [holds("Amt", "Kanzler", true)]);
+}
+
+#[test]
+fn a_date_first_and_then_its_book_is_a_contradiction() {
+    let (found, read) = messages("- ab 2027-04 | Beruf | Koch\n- ab Band 2 | beruf | Bäcker\n");
+    assert_eq!(read, 2);
+    assert_eq!(
+        found,
+        [(
+            6,
+            "Widerspruch: `beruf` ab `Band 2` steht schon in Zeile 5.".to_owned()
+        )]
+    );
+}
+
+#[test]
 fn comments_follow_the_rule_of_the_sections() {
     // `<!-->` and `<!--->` close themselves, as they do for headings.
     let read = lines("<!-->\n- ab 2000 | Beruf | Koch\n<!--->\n- ab 2010 | Beruf | Wirt\n");

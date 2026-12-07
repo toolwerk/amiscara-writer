@@ -60,6 +60,7 @@ pub struct HistoryLine {
 /// A statement that holds at a date.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateLine {
+    /// As spelt in the first line of the statement.
     pub statement: String,
     pub value: String,
     /// `false` if the date falls into the vagueness of the start or end, or if the line
@@ -292,6 +293,8 @@ pub fn state_at(lines: &[HistoryLine], on: &DateSpan) -> Vec<StateLine> {
     }
     let mut result = Vec::new();
     for group in groups {
+        // Every line of the statement shows the spelling of its first line.
+        let name = group[0].statement.as_str();
         let mut candidates: Vec<&HistoryLine> = group
             .into_iter()
             .filter(|l| l.start.same_anchor(on) || l.start.first <= on.last)
@@ -312,9 +315,9 @@ pub fn state_at(lines: &[HistoryLine], on: &DateSpan) -> Vec<StateLine> {
             && let [.., before, _] = candidates.as_slice()
             && !ends_before(before, on)
         {
-            result.push(state(before, false));
+            result.push(state(name, before, false));
         }
-        result.push(state(latest, begun && lasts));
+        result.push(state(name, latest, begun && lasts));
     }
     result
 }
@@ -326,9 +329,9 @@ fn ends_before(line: &HistoryLine, on: &DateSpan) -> bool {
         .is_some_and(|end| !end.same_anchor(on) && end.last < on.first)
 }
 
-fn state(line: &HistoryLine, certain: bool) -> StateLine {
+fn state(statement: &str, line: &HistoryLine, certain: bool) -> StateLine {
     StateLine {
-        statement: line.statement.clone(),
+        statement: statement.to_owned(),
         value: line.value.clone(),
         certain,
         start_text: line.start_text.clone(),

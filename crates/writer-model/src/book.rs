@@ -192,6 +192,11 @@ mod tests {
         let m = &read.diagnostics[0].message;
         assert!(m.contains("Text in Anführungszeichen `90000`"), "{m}");
         assert!(m.contains("ohne Anführungszeichen schreiben"), "{m}");
+        // A quoted number that is wrong anyway gets no advice on the quotes.
+        let read = read_book("titel: T\nziel_woerter: \"-3\"\n");
+        let m = &read.diagnostics[0].message;
+        assert!(m.contains("gefunden `-3`"), "{m}");
+        assert!(!m.contains("Anführungszeichen schreiben"), "{m}");
         let read = read_book("titel: T\nziel_woerter: +90000\n");
         let m = &read.diagnostics[0].message;
         assert!(m.contains("gefunden `+90000`"), "{m}");

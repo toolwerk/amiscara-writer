@@ -364,5 +364,6 @@ mod tests {
                 (Severity::Hint, 2, cut.clone()),
             ]
         );
+        assert!(read.diagnostics.iter().all(|d| !d.message.contains(&key)));
     }
 }

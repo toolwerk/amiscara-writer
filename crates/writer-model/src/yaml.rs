@@ -562,10 +562,14 @@ impl<'a> Fields<'a> {
                 }
                 format!("gefunden `{}`", shown(t))
             }
-            Value::Text(t) if is_number(t.trim()) => format!(
-                "gefunden Text in Anführungszeichen `{}`. Die Zahl ohne Anführungszeichen schreiben",
-                shown(t)
-            ),
+            Value::Text(t)
+                if !t.trim().is_empty() && t.trim().bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                format!(
+                    "gefunden Text in Anführungszeichen `{}`. Die Zahl ohne Anführungszeichen schreiben",
+                    shown(t)
+                )
+            }
             Value::Text(t) => format!("gefunden `{}`", shown(t)),
             Value::Empty => return None,
             _ => {
@@ -1384,7 +1388,11 @@ mod tests {
 
     #[test]
     fn a_tab_behind_the_colon_is_explained() {
-        for (text, line, column) in [("a:\tb\n", 3, 3), ("x: 1\ny:\n  b:\t1\n", 5, 5)] {
+        for (text, line, column) in [
+            ("a:\tb\n", 3, 3),
+            ("x: 1\ny:\n  b:\t1\n", 5, 5),
+            ("größe:\t1\n", 3, 7),
+        ] {
             let d = document(text, 2).expect_err(text);
             assert_eq!(d.len(), 1, "{text:?}");
             assert_eq!((d[0].line, d[0].column), (line, Some(column)), "{text:?}");

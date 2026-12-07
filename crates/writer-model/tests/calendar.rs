@@ -245,7 +245,7 @@ fn an_own_calendar_and_story_times_it_cannot_read() {
     write(
         root,
         "baende/03/band.yml",
-        "band: 3\ntitel: D\nerzaehlzeit:\n  beginn: Band 2\n",
+        "band: 3\ntitel: D\nerzaehlzeit:\n  beginn: Ende Band 2\n",
     );
     let folder = load_series(root).expect("series");
     assert_eq!(
@@ -283,6 +283,11 @@ fn an_own_calendar_and_story_times_it_cannot_read() {
         found[0].3
     );
     assert!(found[3].3.contains("`Mai`"), "{}", found[3].3);
+    assert!(
+        found[4].3.contains("kein `Band <n>` erlaubt"),
+        "{}",
+        found[4].3
+    );
 }
 
 #[cfg(unix)]

@@ -475,11 +475,12 @@ impl Loader<'_> {
             let Some(value) = value else { continue };
             if let Err(e) = folder.date(value).and_then(|span| {
                 // A book must not refer to another book; a chapter may.
-                match (&span.anchor, &folder.calendar) {
-                    (Some(_), Some(c)) if path.ends_with(BOOK_FILE) => {
-                        c.parse_date(value, &Anchors::default())
-                    }
-                    _ => Ok(span),
+                if span.anchor.is_some() && path.ends_with(BOOK_FILE) {
+                    Err(DateError(
+                        "In der Erzählzeit eines Bandes ist kein `Band <n>` erlaubt.".to_owned(),
+                    ))
+                } else {
+                    Ok(span)
                 }
             }) {
                 let field = format!("erzaehlzeit.{key}");

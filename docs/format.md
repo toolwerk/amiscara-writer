@@ -307,6 +307,7 @@ Seit dem Frühjahr 1488 fährt sie auch als Lotsin.
 - Alle Abschnitte sind freiwillig, die Reihenfolge ist frei. Groß- und Kleinschreibung der Namen spielt keine Rolle.
 - Ein Abschnitt reicht bis zur nächsten Überschrift mit `#` oder `##`. Tiefere Überschriften (`###`) gehören dazu.
 - Eine Überschrift beginnt mit `#` oder `##` und einem Leerzeichen, davor höchstens drei Leerzeichen. Unterstrichene Überschriften zählen nicht, Zeilen in Codeblöcken (drei Backticks oder Tilden) auch nicht.
+- Überschriften in auskommentierten Blöcken zählen nicht. Ein solcher Block beginnt mit einer Zeile, die mit `<!--` anfängt, davor höchstens drei Leerzeichen, und reicht bis zur Zeile mit `-->`, ohne `-->` bis zum Ende der Datei. Ein Kommentar mitten in einer Zeile oder in einem Codeblock verbirgt nichts. So bleibt ein auskommentierter alter Abschnitt Freitext oder Teil des Abschnitts, in dem er steht, und der echte Abschnitt gleichen Namens gilt. Dieselbe Regel gilt beim Ändern.
 - Ein Abschnitt, den das Formular des Typs nicht kennt, zum Beispiel `## Sagen` oder `## Aussehen` bei einem Ort, bleibt samt Überschrift im Freitext.
 - Steht ein Abschnitt doppelt, gilt der erste. Der zweite bleibt im Freitext, Writer meldet dazu einen Hinweis.
 - Leerzeilen am Anfang und Ende des Freitexts und der Abschnitte fallen weg.
@@ -346,7 +347,7 @@ stand: entwurf
 
 - Ein geänderter Abschnitt behält seine Überschrift, darunter folgen eine Leerzeile und der neue Text. Ein fehlender Abschnitt kommt an die Stelle, die ihm das Formular gibt, mit der Schreibweise des Formulars. Ein geleerter Abschnitt verschwindet samt Überschrift.
 - Steht der Freitext an einem Stück, ändert sich nur er. Steht er verteilt zwischen den Abschnitten, sammelt Writer ihn beim Ändern oben vor dem ersten Abschnitt; die Abschnitte behalten ihre Reihenfolge.
-- Würde der neue Text etwas anderes verändern, zum Beispiel weil er eine Überschrift `## Verlauf` enthält und damit einen eigenen Abschnitt bildet, speichert Writer nichts und meldet das.
+- Würde der neue Text etwas anderes verändern, zum Beispiel weil er eine Überschrift `## Verlauf` enthält und damit einen eigenen Abschnitt bildet oder weil er einen Kommentar `<!--` öffnet, der die folgenden Abschnitte verbergen würde, speichert Writer nichts und meldet das. Eine Überschrift in einem geschlossenen Kommentar bildet keinen Abschnitt.
 
 **Änderungen von außen**
 

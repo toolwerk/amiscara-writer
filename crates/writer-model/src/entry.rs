@@ -344,8 +344,8 @@ fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDet
 
 /// Splits the text under the front matter, which starts in line `first_line` of the file,
 /// into the prose and the sections named in `known`. A section reaches up to the next
-/// heading `#` or `##`; headings in code fences do not count. A known section that comes
-/// again stays in the prose and gets a hint.
+/// heading `#` or `##`; headings in code fences and in comments `<!-- -->` do not count. A
+/// known section that comes again stays in the prose and gets a hint.
 fn split_text(
     body: &str,
     first_line: usize,
@@ -370,14 +370,18 @@ pub(crate) fn split_text_with_spans(
     // Whether the lines belong to the last section.
     let mut in_section = false;
     let mut code = Code::default();
+    let mut comment = Comment::default();
     let mut at = 0;
     for (number, line) in (first_line..).zip(lines(body)) {
         let start = at;
         at += line.len();
         let content = line.trim_end_matches(['\r', '\n']);
-        if !code.holds(content)
-            && let Some((level, title)) = heading(content)
-        {
+        // Code fences do not open inside a comment, nor comments inside a fence.
+        let code_line = !comment.open && code.holds(content);
+        if !code_line && comment.holds(content) {
+            // Behind a comment no paragraph goes on.
+            code.ended = true;
+        } else if !code_line && let Some((level, title)) = heading(content) {
             if in_section && let Some(span) = spans.last_mut() {
                 span.end = start;
             }
@@ -526,6 +530,31 @@ impl Code {
         }
         self.fence = opens_fence(text).map(|run| Fence { run, column });
         self.fence.is_some()
+    }
+}
+
+/// The comments `<!-- -->` of a text, followed line by line. A comment opens with a line
+/// that begins with `<!--` behind at most three blanks and reaches to the line with `-->`,
+/// or to the end of the text if there is none.
+#[derive(Default)]
+struct Comment {
+    open: bool,
+}
+
+impl Comment {
+    /// Whether `line`, the next one of the text outside code fences, opens a comment or
+    /// lies in one.
+    fn holds(&mut self, line: &str) -> bool {
+        if self.open {
+            self.open = !line.contains("-->");
+            return true;
+        }
+        let Some(rest) = indented(line).and_then(|text| text.strip_prefix("<!--")) else {
+            return false;
+        };
+        // `<!-->` and `<!--->` are comments of their own.
+        self.open = !(rest.starts_with('>') || rest.starts_with("->") || rest.contains("-->"));
+        true
     }
 }
 
@@ -1045,6 +1074,9 @@ mod tests {
             "- ```\ncode\n  ```",
             "- Punkt\n\nText\n  ```",
             "- Punkt\n# Titel\n  ```",
+            // Behind a comment no paragraph goes on either.
+            "- Punkt\n<!-- Notiz -->\nText\n  ```",
+            "- Punkt\n<!--\n-->\nText\n  ```",
             "-\u{a0}x\n  ```",
             "**fett**\n ```",
         ] {
@@ -1054,6 +1086,69 @@ mod tests {
             assert_eq!(found, ["A."], "{open}");
             assert!(messages.is_empty(), "{open}: {messages:?}");
         }
+    }
+
+    #[test]
+    fn headings_in_comments_do_not_count() {
+        for comment in [
+            "<!--\n## Verlauf\nAlt.\n-->",
+            "<!-- alt\n## Verlauf\nAlt. -->",
+            "   <!--\n## Verlauf\n-->",
+            "<!--\n```\n## Verlauf\n-->",
+            "Vorweg.\n<!--\n\n## Verlauf\n\nAlt.\n-- -->",
+            "<!--\n## Verlauf\n--> Rest",
+        ] {
+            let body = format!("{comment}\n\n## Verlauf\nNeu.\n");
+            let (prose, sections, messages) = text_of(EntryKind::Figure, &body);
+            assert_eq!(prose, comment, "{comment}");
+            let line = 5 + comment.lines().count();
+            assert_eq!(
+                sections,
+                vec![section("Verlauf", line, "Neu.")],
+                "{comment}"
+            );
+            assert!(messages.is_empty(), "{comment}: {messages:?}");
+        }
+        // A comment on one line hides nothing behind it, nor does one that does not
+        // begin the line or stands deeper.
+        for line in [
+            "<!-- Notiz -->",
+            "<!-->",
+            "<!--->",
+            "<!---->",
+            "Text <!--",
+            "    <!--",
+            "## Aussehen <!--",
+        ] {
+            let body = format!("{line}\n## Verlauf\nA.\n");
+            let (_, sections, _) = text_of(EntryKind::Figure, &body);
+            assert_eq!(sections.last().map(|s| s.2.as_str()), Some("A."), "{line}");
+        }
+        // Lines may end with `\r\n`.
+        let (_, sections, _) = text_of(
+            EntryKind::Figure,
+            "<!--\r\n## Verlauf\r\n-->\r\n## Verlauf\r\nA.\r\n",
+        );
+        assert_eq!(sections, vec![section("Verlauf", 7, "A.")]);
+        // In a code fence `<!--` opens no comment.
+        let (_, sections, _) = text_of(EntryKind::Figure, "```\n<!--\n```\n## Verlauf\nA.\n");
+        assert_eq!(sections, vec![section("Verlauf", 7, "A.")]);
+        // A comment that never closes reaches to the end.
+        let (prose, sections, _) = text_of(EntryKind::Figure, "<!--\n## Verlauf\nA.\n");
+        assert!(sections.is_empty(), "{sections:?}");
+        assert_eq!(prose, "<!--\n## Verlauf\nA.");
+        // Inside a section a comment stays part of its text.
+        let (_, sections, _) = text_of(
+            EntryKind::Figure,
+            "## Aussehen\nGrau.\n<!--\n## Stimme\n-->\n## Stimme\nRau.\n",
+        );
+        assert_eq!(
+            sections,
+            vec![
+                section("Aussehen", 4, "Grau.\n<!--\n## Stimme\n-->"),
+                section("Stimme", 9, "Rau."),
+            ]
+        );
     }
 
     #[test]

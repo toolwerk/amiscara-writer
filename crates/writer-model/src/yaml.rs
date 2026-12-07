@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::ops::RangeInclusive;
 use std::str::Chars;
 
 use yaml_rust2::parser::{Event, Parser};
@@ -181,13 +182,12 @@ impl Builder<'_> {
                 d.line = line + self.offset;
                 d.column = Some(column);
             }
-            // The parser reports a tab behind a colon at the character after the tab.
+            // The parser reports tabs behind a colon at the character after the last one.
             if is_colon_error(e.info())
                 && let Some(c) = e.marker().col().checked_sub(1)
                 && char_at(self.text, e.marker().line(), c) == Some('\t')
             {
                 d.column = Some(c + 1);
-                d.message = format!("{UNREADABLE}: {COLON_TAB}");
             }
             // Only this error points into the value of the key on its line.
             if e.info().contains("mapping values are not allowed")
@@ -329,8 +329,9 @@ fn is_number(text: &str) -> bool {
 const COLON_TAB: &str =
     "Tabulator nach dem Doppelpunkt. Zwischen Doppelpunkt und Wert ein Leerzeichen setzen.";
 
+/// The parser raises this only for tabs behind the colon, followed by `-` or a letter.
 fn is_colon_error(info: &str) -> bool {
-    info.contains("must be followed by a valid YAML whitespace")
+    info.starts_with("':' must be followed by a valid YAML whitespace")
 }
 
 /// The character at `line` (1-based) and `column` (0-based, in characters), with the
@@ -389,6 +390,18 @@ pub(crate) fn shown(value: &str) -> String {
     }
 }
 
+/// Variation selectors: they choose the look (text or emoji) of the character before.
+pub(crate) const VARIATION_SELECTORS: RangeInclusive<char> = '\u{fe00}'..='\u{fe0f}';
+
+/// Tag characters that spell a region behind the flag U+1F3F4 and end with U+E007F.
+pub(crate) const EMOJI_TAGS: RangeInclusive<char> = '\u{e0020}'..='\u{e007f}';
+
+/// The flag that a sequence of [`EMOJI_TAGS`] follows.
+pub(crate) const TAG_BASE: char = '\u{1f3f4}';
+
+/// The tag character that ends a sequence of [`EMOJI_TAGS`].
+pub(crate) const CANCEL_TAG: char = '\u{e007f}';
+
 /// Control characters, line and paragraph separators, and characters that are invisible
 /// or change the direction of text: the soft hyphen, joiners, fillers, variation
 /// selectors, tag characters, interlinear annotation and the other characters Unicode
@@ -423,7 +436,7 @@ fn explain(info: &str) -> &'static str {
     if has("mapping values are not allowed") {
         "Doppelpunkt mit Leerzeichen in einem Wert ohne Anführungszeichen. Den Wert in Anführungszeichen setzen."
     } else if is_colon_error(info) {
-        "Nach dem Doppelpunkt fehlt ein Leerzeichen."
+        COLON_TAB
     } else if is_tab_error(info) {
         "Tabulator in der Einrückung. Mit Leerzeichen einrücken."
     } else if has("quoted scalar") && (has("end of stream") || has("document indicator")) {
@@ -563,7 +576,8 @@ impl<'a> Fields<'a> {
                 format!("gefunden `{}`", shown(t))
             }
             Value::Text(t)
-                if !t.trim().is_empty() && t.trim().bytes().all(|b| b.is_ascii_digit()) =>
+                if t.trim().bytes().all(|b| b.is_ascii_digit())
+                    && t.trim().parse::<u64>().is_ok() =>
             {
                 format!(
                     "gefunden Text in Anführungszeichen `{}`. Die Zahl ohne Anführungszeichen schreiben",
@@ -1392,6 +1406,8 @@ mod tests {
             ("a:\tb\n", 3, 3),
             ("x: 1\ny:\n  b:\t1\n", 5, 5),
             ("größe:\t1\n", 3, 7),
+            ("a:\t\tb\n", 3, 4),
+            ("a: {b:\tc}\n", 3, 7),
         ] {
             let d = document(text, 2).expect_err(text);
             assert_eq!(d.len(), 1, "{text:?}");
@@ -1404,6 +1420,9 @@ mod tests {
                 d[0].message
             );
         }
+        // A tab behind a dash is no tab behind a colon.
+        let d = document("-\t- x\n", 0).expect_err("dash");
+        assert!(!d[0].message.contains("Doppelpunkt"), "{}", d[0].message);
     }
 
     #[test]
@@ -1453,6 +1472,9 @@ mod tests {
             '\u{e1000}',
         ] {
             assert!(!super::invisible(c), "U+{:04X}", c as u32);
+        }
+        for range in [super::VARIATION_SELECTORS, super::EMOJI_TAGS] {
+            assert!(range.clone().all(super::invisible));
         }
         assert_eq!(
             super::shown("a\u{206a}b\u{fff9}c\u{3164}d\u{e0041}e"),

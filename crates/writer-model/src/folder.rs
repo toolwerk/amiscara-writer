@@ -960,6 +960,33 @@ mod tests {
     }
 
     #[test]
+    fn the_error_on_left_out_messages_comes_last_for_its_file() {
+        let dir = series();
+        // The unknown keys of `erzaehlzeit` are read before `ziel_woerter`, the doubled
+        // `titel` while the YAML is built.
+        let unknown: String = (0..150).map(|i| format!("  feld{i}: 1\n")).collect();
+        write(
+            dir.path(),
+            "baende/01/band.yml",
+            format!("titel: B\nerzaehlzeit:\n{unknown}ziel_woerter: viele\ntitel: C\n"),
+        );
+        write(dir.path(), "reihe.yml", "titel: M\nfeld: 1\n");
+        let messages: Vec<_> = load(&dir)
+            .messages
+            .into_iter()
+            .filter(|m| m.path == Path::new("baende/01/band.yml"))
+            .collect();
+        assert_eq!(messages.len(), 101);
+        let last = &messages[100];
+        assert_eq!(last.severity, Severity::Error);
+        assert_eq!(last.message, crate::diagnostic::OMITTED_ERRORS);
+        // The doubled `titel` in the last line was read first and still sorts before it.
+        assert_eq!(messages[99].line, Some(154));
+        assert_eq!(messages[99].severity, Severity::Error);
+        assert!(last.line < messages[99].line);
+    }
+
+    #[test]
     fn series_with_errors_is_still_loaded() {
         let dir = series();
         write(dir.path(), "reihe.yml", "sprache: de\n");

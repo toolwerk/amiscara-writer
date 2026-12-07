@@ -1,7 +1,8 @@
 //! UniFFI wrapper of Amiscara Writer for the Mac app.
 //!
 //! Passes on the outline of a series folder: series, books and chapters with title,
-//! number and stage, and every message about the folder as German text. The logic stays
+//! number and stage, the typography rules of the series, and every message about the
+//! folder as German text. The logic stays
 //! in `writer-model`; this crate only converts its values. The almanac follows with M3.
 
 use std::path::Path;
@@ -56,10 +57,56 @@ impl From<writer_model::LoadError> for SeriesError {
 pub struct SeriesOutline {
     /// `titel` from `reihe.yml`; `None` if the file has errors that keep it from loading.
     pub title: Option<String>,
+    /// `typografie` from `reihe.yml`; everything off if the file does not load.
+    pub typography: SeriesTypography,
     /// The books under `baende/`, in the order of their folder names.
     pub books: Vec<BookOutline>,
     /// Every message about the folder, in the order of the core.
     pub messages: Vec<SeriesMessage>,
+}
+
+/// Typography rules of the series for the editor, mirrors `writer_model::Typography`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SeriesTypography {
+    /// `anfuehrungszeichen`.
+    pub quotes: QuoteStyle,
+    /// `gedankenstrich`.
+    pub dash: DashStyle,
+}
+
+/// Which quotation marks straight quotes become, mirrors `writer_model::Quotes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum QuoteStyle {
+    Off,
+    German,
+    French,
+    Swiss,
+}
+
+/// Which dash a hyphen between blanks becomes, mirrors `writer_model::Dash`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DashStyle {
+    Off,
+    EnDash,
+    EmDash,
+}
+
+impl From<writer_model::Typography> for SeriesTypography {
+    fn from(typography: writer_model::Typography) -> Self {
+        Self {
+            quotes: match typography.quotes {
+                writer_model::Quotes::Off => QuoteStyle::Off,
+                writer_model::Quotes::German => QuoteStyle::German,
+                writer_model::Quotes::French => QuoteStyle::French,
+                writer_model::Quotes::Swiss => QuoteStyle::Swiss,
+            },
+            dash: match typography.dash {
+                writer_model::Dash::Off => DashStyle::Off,
+                writer_model::Dash::EnDash => DashStyle::EnDash,
+                writer_model::Dash::EmDash => DashStyle::EmDash,
+            },
+        }
+    }
 }
 
 /// A book folder under `baende/`.
@@ -170,8 +217,15 @@ impl From<writer_model::Severity> for Severity {
 
 impl From<writer_model::SeriesFolder> for SeriesOutline {
     fn from(folder: writer_model::SeriesFolder) -> Self {
+        let typography = folder
+            .series
+            .as_ref()
+            .map(|series| series.typography)
+            .unwrap_or_default()
+            .into();
         Self {
             title: folder.series.map(|series| series.title),
+            typography,
             books: folder.books.into_iter().map(BookOutline::from).collect(),
             messages: folder.messages.iter().map(SeriesMessage::from).collect(),
         }

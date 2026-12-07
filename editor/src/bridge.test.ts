@@ -24,6 +24,7 @@ function fakeEditor() {
     }),
     focus: vi.fn(),
     setTypografie: vi.fn(),
+    setSchreibschutz: vi.fn(),
     onChange: (next: () => void) => {
       listener = next;
     },
@@ -204,6 +205,28 @@ describe("settings", () => {
       anfuehrungszeichen: "franzoesisch",
       gedankenstrich: "halbgeviert",
     });
+  });
+
+  test("schaltet den Schreibschutz nur mit vorhandenem Feld", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" } });
+    expect(editor.setSchreibschutz).not.toHaveBeenCalled();
+    bridge.receive({ type: "settings", schreibgeschuetzt: true });
+    expect(editor.setSchreibschutz).toHaveBeenLastCalledWith(true);
+    bridge.receive({ type: "load", text: "Neu" });
+    expect(editor.setSchreibschutz).toHaveBeenCalledOnce();
+    bridge.receive({ type: "settings", schreibgeschuetzt: false });
+    expect(editor.setSchreibschutz).toHaveBeenLastCalledWith(false);
+    vi.runAllTimers();
+    expect(sent).toEqual([]);
+  });
+
+  test("ungültiger Schreibschutz ändert nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" }, schreibgeschuetzt: "ja" });
+    expect(editor.setSchreibschutz).not.toHaveBeenCalled();
+    expect(editor.setTypografie).not.toHaveBeenCalled();
+    expect(sent.map((m) => m.type)).toEqual(["error"]);
   });
 
   test("ungültige settings ändern den Stand nicht", () => {

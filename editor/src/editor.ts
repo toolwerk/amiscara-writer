@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { absatzsatz } from "./absatz";
@@ -37,11 +37,27 @@ const markdownHighlight = HighlightStyle.define([
   { tag: fussnoteTag, class: "tok-fussnote" },
 ]);
 
+/** Kennzeichnet Änderungen der Hülle (`replace`), die auch bei Schreibschutz gelten. */
+const vonHuelle = Annotation.define<boolean>();
+
+/**
+ * Schreibschutz für alle Wege: `EditorState.readOnly` hält nur die Eingabe
+ * des Browsers und Befehle auf, die ihn prüfen. Befehle und Handler, die selbst
+ * `dispatch` aufrufen (auch die aus `@codemirror/lang-markdown`, etwa Enter in
+ * Listen oder das Einfügen einer Adresse als Link), verwirft dieser Filter.
+ */
+const schreibschutzFilter = EditorState.transactionFilter.of((tr) =>
+  tr.docChanged && tr.startState.readOnly && !tr.annotation(vonHuelle) ? [] : tr,
+);
+
 export function createEditor(parent: HTMLElement): BridgeEditor {
   let onDocChange = () => {};
   // Die Regeln der Reihe gelten auch nach `setText`, das einen neuen State baut.
   let typografieStand: Typografie = TYPOGRAFIE_AUS;
   const typografieFach = new Compartment();
+  // Wie die Typografie: Der Schreibschutz übersteht `setText`.
+  let schreibschutz = false;
+  const schreibschutzFach = new Compartment();
 
   const extensions: Extension[] = [
     history(),
@@ -60,6 +76,7 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     typografie(),
     auszeichnungEingabe,
     absatzsatz(),
+    schreibschutzFilter,
     EditorView.lineWrapping,
     syntaxHighlighting(markdownHighlight),
     EditorView.updateListener.of((update) => {
@@ -68,7 +85,14 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
   ];
 
   const createState = (doc: string) =>
-    EditorState.create({ doc, extensions: [extensions, typografieFach.of(typografieConfig.of(typografieStand))] });
+    EditorState.create({
+      doc,
+      extensions: [
+        extensions,
+        typografieFach.of(typografieConfig.of(typografieStand)),
+        schreibschutzFach.of(EditorState.readOnly.of(schreibschutz)),
+      ],
+    });
   const view = new EditorView({ state: createState(""), parent });
 
   return {
@@ -84,7 +108,7 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
       const change = minimalChange(view.state.doc.toString(), text.replace(/\r\n?/g, "\n"));
       if (!change) return;
       // Eigener Schritt im Verlauf: Tippen davor und danach hängt sich nicht an.
-      view.dispatch({ changes: change, userEvent: "input.format", annotations: isolateHistory.of("full") });
+      view.dispatch({ changes: change, userEvent: "input.format", annotations: [isolateHistory.of("full"), vonHuelle.of(true)] });
     },
     getSelection() {
       const { head, anchor } = view.state.selection.main;
@@ -96,6 +120,10 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     setTypografie(regeln) {
       typografieStand = regeln;
       view.dispatch({ effects: typografieFach.reconfigure(typografieConfig.of(regeln)) });
+    },
+    setSchreibschutz(an) {
+      schreibschutz = an;
+      view.dispatch({ effects: schreibschutzFach.reconfigure(EditorState.readOnly.of(an)) });
     },
     focus: () => view.focus(),
     onChange(listener) {

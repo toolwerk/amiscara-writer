@@ -2,7 +2,7 @@
 
 **Schreibwerkzeug für Autoren von Büchern und Buchreihen.** Intern reines Markdown, mit gemeinsamer Almanach für die ganze Reihe (Figuren, Orte, Zeit, Handlungsstränge), Konsistenzprüfung über alle Bände, KI-Vorschlägen und MCP-Schnittstelle.
 
-> Stand: Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Die Mac-App öffnet eine Reihe und zeigt die Gliederung. Editor-Fläche in [`editor/`](editor/README.md). Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
+> Stand: Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Die Mac-App öffnet eine Reihe, zeigt die Gliederung und das gewählte Kapitel schreibgeschützt in der Editor-Fläche. Editor-Fläche in [`editor/`](editor/README.md). Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
 
 Abgrenzung: Amiscara Edit ist ein Markdown-Editor für Entwickler. Writer baut auf demselben Kern auf, denkt aber in Reihe, Band, Kapitel und Szene.
 
@@ -16,7 +16,7 @@ Die Swift-Anbindung der Mac-App baut `scripts/build-ffi.sh [debug|release]` aus 
 
 ## Mac-App
 
-Die Mac-App liegt in `apps/AmiscaraWriter/` (SwiftUI, macOS 27, Apple Silicon). Das Xcode-Projekt entsteht mit xcodegen aus `project.yml` und wird nicht eingecheckt; fehlt die Swift-Anbindung, baut xcodegen sie beim Erzeugen mit:
+Die Mac-App liegt in `apps/AmiscaraWriter/` (SwiftUI, macOS 27, Apple Silicon). Das Xcode-Projekt entsteht mit xcodegen aus `project.yml` und wird nicht eingecheckt; fehlt die Swift-Anbindung, baut xcodegen sie beim Erzeugen mit. Der Bau der App braucht Node wie die Editor-Fläche (unten): `scripts/build-editor.sh` baut die Fläche und der Bau legt sie ins App-Paket nach `Contents/Resources/Editor`.
 
 ```sh
 (cd apps/AmiscaraWriter && xcodegen generate)
@@ -24,7 +24,7 @@ xcodebuild -project apps/AmiscaraWriter/AmiscaraWriter.xcodeproj -scheme Amiscar
 open target/xcode/Build/Products/Debug/AmiscaraWriter.app
 ```
 
-Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffnen …" in einem eigenen Fenster und zeigt Reihe, Bände und Kapitel als Baum. Die Adresse `amiscara-writer://open?path=<Reihenordner>` öffnet eine Reihe von außen, etwa `open "amiscara-writer://open?path=$PWD/testdaten/reich"`. Signiert wird bisher nur lokal.
+Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffnen …" in einem eigenen Fenster und zeigt Reihe, Bände und Kapitel als Baum. Das gewählte Kapitel steht rechts in der Editor-Fläche, mit den Typografie-Regeln der Reihe und vorerst schreibgeschützt; Schreiben und Speichern folgen mit #22. "Neu laden" (⌘R) liest Gliederung, Regeln und Kapitel neu. Die Adresse `amiscara-writer://open?path=<Reihenordner>` öffnet eine Reihe von außen, etwa `open "amiscara-writer://open?path=$PWD/testdaten/reich"`. Signiert wird bisher nur lokal.
 
 ## Editor-Fläche
 

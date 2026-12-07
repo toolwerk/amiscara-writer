@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { parseHostMessage, PROTOCOL_VERSION } from "./protocol";
 
 describe("parseHostMessage", () => {
-  test("kennt Protokollversion 2", () => {
-    expect(PROTOCOL_VERSION).toBe(2);
+  test("kennt Protokollversion 3", () => {
+    expect(PROTOCOL_VERSION).toBe(3);
   });
 
   test.each([
@@ -19,6 +19,9 @@ describe("parseHostMessage", () => {
     { type: "settings", typografie: { anfuehrungszeichen: "franzoesisch" } },
     { type: "settings", typografie: { anfuehrungszeichen: "schweizerisch", gedankenstrich: "geviert" } },
     { type: "settings", typografie: { anfuehrungszeichen: "aus", gedankenstrich: "aus" } },
+    { type: "settings", schreibgeschuetzt: true },
+    { type: "settings", schreibgeschuetzt: false },
+    { type: "settings", typografie: { gedankenstrich: "geviert" }, schreibgeschuetzt: true },
   ])("liest $type als Objekt und als JSON-String", (message) => {
     expect(parseHostMessage(message)).toEqual({ message });
     expect(parseHostMessage(JSON.stringify(message))).toEqual({ message });
@@ -76,6 +79,9 @@ describe("parseHostMessage", () => {
       { type: "settings", typografie: { anfuehrungszeichen: "deutsch", gedankenstrich: "lang" } },
       "typografie.gedankenstrich muss einer dieser Werte sein: aus, halbgeviert, geviert",
     ],
+    ["schreibgeschuetzt als String", { type: "settings", schreibgeschuetzt: "true" }, "settings braucht schreibgeschuetzt als Boolean"],
+    ["schreibgeschuetzt als Zahl", { type: "settings", schreibgeschuetzt: 1 }, "settings braucht schreibgeschuetzt als Boolean"],
+    ["schreibgeschuetzt null", { type: "settings", schreibgeschuetzt: null }, "settings braucht schreibgeschuetzt als Boolean"],
     [
       "geerbter Name als Wert",
       { type: "settings", typografie: { gedankenstrich: "toString" } },

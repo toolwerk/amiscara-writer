@@ -55,6 +55,7 @@ function umschliessen(state: EditorState, marke: string, umschalten: boolean) {
 /** Schaltet `marke` um jeden Auswahlbereich um; leere Auswahl fügt das Paar ein, Cursor dazwischen. */
 export function umschalten(marke: string): StateCommand {
   return ({ state, dispatch }) => {
+    if (state.readOnly) return false;
     dispatch(state.update(umschliessen(state, marke, true), { userEvent: "input", scrollIntoView: true }));
     return true;
   };
@@ -65,7 +66,7 @@ export const fett = umschalten("**");
 
 /** `*` oder `_` bei nicht leerer Auswahl umschließt sie; der innere Text bleibt ausgewählt. */
 export const auszeichnungEingabe = EditorView.inputHandler.of((view, _from, _to, text) => {
-  if (text !== "*" && text !== "_") return false;
+  if (view.state.readOnly || (text !== "*" && text !== "_")) return false;
   if (view.state.selection.ranges.some((r) => r.empty)) return false;
   view.dispatch(view.state.update(umschliessen(view.state, text, false), { userEvent: "input.type" }));
   return true;

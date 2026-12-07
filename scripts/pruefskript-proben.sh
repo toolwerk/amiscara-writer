@@ -25,6 +25,13 @@ trap 'rm -rf -- "$tmp"' EXIT
 # Absolut, auch bei relativem TMPDIR: Die Kopien wechseln den Ordner und fänden
 # die Attrappen sonst nicht, sondern die echten Werkzeuge.
 tmp=$(CDPATH='' cd -- "$tmp" && pwd)
+# Ein Doppelpunkt zerlegte den PATH der Attrappen mit derselben Folge.
+case "$tmp" in
+    *:*)
+        echo "pruefskript-proben.sh: TMPDIR darf keinen Doppelpunkt enthalten: $tmp" >&2
+        exit 1
+        ;;
+esac
 
 kopie=$tmp/repo
 stubs=$tmp/stubs

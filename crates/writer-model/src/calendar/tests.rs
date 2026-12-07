@@ -245,6 +245,7 @@ fn books_are_anchors() {
     let time = |start: Option<&str>, end: Option<&str>| StoryTime {
         start: start.map(str::to_owned),
         end: end.map(str::to_owned),
+        ..StoryTime::default()
     };
     let anchors = Anchors::new([
         ("1".to_owned(), time(Some("2026-05"), Some("2026-06"))),

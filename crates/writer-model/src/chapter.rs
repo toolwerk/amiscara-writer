@@ -101,7 +101,8 @@ mod tests {
                 pov: Some("Merle Fanholt".into()),
                 story_time: StoryTime {
                     start: Some("1488-04-02".into()),
-                    end: Some("1488-04-03".into())
+                    end: Some("1488-04-03".into()),
+                    malformed: false,
                 },
             })
         );

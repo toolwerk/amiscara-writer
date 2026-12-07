@@ -272,6 +272,7 @@ mod tests {
             StoryTime {
                 start: Some("1488-04".into()),
                 end: Some("1488-06".into()),
+                ..StoryTime::default()
             },
         )]);
         let event = Event {

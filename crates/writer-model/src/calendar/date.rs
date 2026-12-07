@@ -35,6 +35,19 @@ impl DateSpan {
         self.first == self.last
     }
 
+    /// The span from the first day of this date to the last day of `end`; `None` if it is
+    /// empty.
+    #[must_use]
+    pub fn through(&self, end: &DateSpan) -> Option<DateSpan> {
+        (self.first <= end.last).then_some(DateSpan {
+            first: self.first,
+            last: end.last,
+            precision: Precision::Span,
+            about: self.about || end.about,
+            anchor: None,
+        })
+    }
+
     /// Whether both dates have the same anchor.
     #[must_use]
     pub fn same_anchor(&self, other: &DateSpan) -> bool {

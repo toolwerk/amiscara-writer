@@ -51,6 +51,9 @@ const STATUS: &[(&str, BookStatus)] = &[
 pub struct StoryTime {
     pub start: Option<String>,
     pub end: Option<String>,
+    /// Something is written that is no text: `erzaehlzeit` is no table of fields, or
+    /// `beginn` or `ende` is a list, a table or a reference with `*`.
+    pub malformed: bool,
 }
 
 const KEYS: &[&str] = &["band", "titel", "status", "erzaehlzeit", "ziel_woerter"];
@@ -95,14 +98,21 @@ pub fn read_book(text: &str) -> Read<Book> {
 /// `erzaehlzeit` of `f`; `strict` adds hints for unknown keys.
 pub(crate) fn story_time(f: &Fields<'_>, strict: bool, d: &mut Vec<Diagnostic>) -> StoryTime {
     let Some(t) = f.table("erzaehlzeit", d) else {
-        return StoryTime::default();
+        return StoryTime {
+            malformed: f.is_filled("erzaehlzeit"),
+            ..StoryTime::default()
+        };
     };
     if strict {
         t.unknown(STORY_TIME_KEYS, d);
     }
+    let start = t.text("beginn", d);
+    let end = t.text("ende", d);
+    let malformed = STORY_TIME_KEYS.iter().any(|key| t.is_no_text(key));
     StoryTime {
-        start: t.text("beginn", d),
-        end: t.text("ende", d),
+        start,
+        end,
+        malformed,
     }
 }
 
@@ -125,7 +135,8 @@ mod tests {
             b.story_time,
             StoryTime {
                 start: Some("1488-04-01".into()),
-                end: Some("1488-06".into())
+                end: Some("1488-06".into()),
+                malformed: false,
             }
         );
         assert_eq!(b.word_goal, Some(90000));

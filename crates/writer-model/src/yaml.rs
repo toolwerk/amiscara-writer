@@ -43,6 +43,8 @@ pub(crate) struct Node {
     pub line: usize,
     /// 1-based column.
     pub column: usize,
+    /// Written as a reference with `*`, whose value stays empty.
+    pub alias: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,6 +130,7 @@ fn load(text: &str, line_offset: usize) -> Result<(Node, Vec<Diagnostic>), Diagn
         value: Value::Empty,
         line: line_offset + 1,
         column: 1,
+        alias: false,
     };
     let (event, _) = b.next()?;
     if event != Event::StreamStart {
@@ -216,6 +219,7 @@ impl Builder<'_> {
                 format!("{UNREADABLE}: zu tief verschachtelt."),
             ));
         }
+        let alias = matches!(event, Event::Alias(_));
         let value = match event {
             Event::Scalar(text, style, _, _) => scalar(text, style),
             Event::SequenceStart(_, _) => {
@@ -252,6 +256,7 @@ impl Builder<'_> {
             value,
             line,
             column,
+            alias,
         })
     }
 
@@ -597,6 +602,21 @@ impl<'a> Fields<'a> {
             ),
         );
         None
+    }
+
+    /// Whether `key` has a value, a reference with `*` included.
+    pub(crate) fn is_filled(&self, key: &str) -> bool {
+        self.map
+            .get(key)
+            .is_some_and(|node| node.alias || !matches!(node.value, Value::Empty))
+    }
+
+    /// Whether `key` has a value that [`Fields::text`] cannot take: a list, a table or a
+    /// reference with `*`.
+    pub(crate) fn is_no_text(&self, key: &str) -> bool {
+        self.map
+            .get(key)
+            .is_some_and(|node| node.alias || matches!(node.value, Value::List(_) | Value::Map(_)))
     }
 
     /// The fields of a nested table.

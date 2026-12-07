@@ -6,7 +6,9 @@ use std::path::Path;
 
 use tempfile::TempDir;
 use writer_model::testdaten::reihe_pfad;
-use writer_model::{Anchors, Calendar, DateSpan, Severity, StoryTime, load_series, read_calendar};
+use writer_model::{
+    Anchors, Calendar, DateSpan, Severity, StorySpan, StoryTime, load_series, read_calendar,
+};
 
 /// Twelve months of 30 days, five extra days after the last, a week of six days.
 const OWN: &str = "---
@@ -38,6 +40,7 @@ fn books() -> Anchors {
     let time = |start: &str, end: &str| StoryTime {
         start: Some(start.to_owned()),
         end: Some(end.to_owned()),
+        ..StoryTime::default()
     };
     Anchors::new([
         ("1".to_owned(), time("2026-05", "2026-06")),
@@ -354,4 +357,73 @@ fn a_file_on_the_way_to_the_calendar_means_it_is_missing() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, "zeit/kalender.md");
     assert!(found[0].3.contains("fehlt"), "{}", found[0].3);
+}
+
+#[test]
+fn the_story_time_of_a_book_or_chapter_is_a_span_missing_or_unreadable() {
+    let dir = series("titel: R\n");
+    let root = dir.path();
+    write(
+        root,
+        "baende/01/band.yml",
+        "band: 1\ntitel: B\nerzaehlzeit:\n  beginn: 2026-05\n  ende: 2026-06\n",
+    );
+    write(root, "baende/02/band.yml", "band: 2\ntitel: C\n");
+    write(
+        root,
+        "baende/03/band.yml",
+        "band: 3\ntitel: D\nerzaehlzeit:\n  beginn: Band 1\n",
+    );
+    let chapters = [
+        ("", "missing"),
+        ("erzaehlzeit:\n", "missing"),
+        ("erzaehlzeit: {}\n", "missing"),
+        ("erzaehlzeit:\n  beginn: \"\"\n", "missing"),
+        ("erzaehlzeit:\n  beginn: 2026-05-02\n", "span"),
+        ("erzaehlzeit:\n  ende: Band 1\n", "span"),
+        ("erzaehlzeit:\n  beginn: 2026\n  ende: 2027\n", "span"),
+        ("erzaehlzeit: 1950\n", "unreadable"),
+        ("erzaehlzeit: [1950]\n", "unreadable"),
+        (
+            "erzaehlzeit:\n  beginn: 2026\n  ende: [2027]\n",
+            "unreadable",
+        ),
+        (
+            "erzaehlzeit:\n  beginn: gestern\n  ende: 2027\n",
+            "unreadable",
+        ),
+        ("erzaehlzeit:\n  beginn: 2027\n  ende: 2026\n", "unreadable"),
+        ("a: &a 2026\nerzaehlzeit:\n  beginn: *a\n", "unreadable"),
+    ];
+    for (index, (time, _)) in chapters.iter().enumerate() {
+        write(
+            root,
+            &format!("baende/01/manuskript/{index:02}.md"),
+            &format!("---\n{time}---\n"),
+        );
+    }
+    let folder = load_series(root).expect("series");
+    let anchors = folder.anchors();
+    let kind = |time: &StorySpan| match time {
+        StorySpan::Missing => "missing",
+        StorySpan::Unreadable => "unreadable",
+        StorySpan::Span(_) => "span",
+    };
+    let books: Vec<_> = folder
+        .books
+        .iter()
+        .map(|b| kind(&folder.book_story_span(b, &anchors)))
+        .collect();
+    assert_eq!(books, ["span", "missing", "unreadable"]);
+    for (chapter, (time, expected)) in folder.books[0].chapters.iter().zip(chapters) {
+        let found = folder.chapter_story_span(chapter, &anchors);
+        assert_eq!(kind(&found), expected, "{time:?}");
+    }
+    assert_eq!(folder.books[0].chapters.len(), chapters.len());
+    let StorySpan::Span(whole) = folder.book_story_span(&folder.books[0], &anchors) else {
+        panic!("no span");
+    };
+    let may = folder.date("2026-05").expect("date");
+    let june = folder.date("2026-06").expect("date");
+    assert_eq!((whole.first, whole.last), (may.first, june.last));
 }

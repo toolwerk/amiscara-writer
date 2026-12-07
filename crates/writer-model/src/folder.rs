@@ -681,31 +681,29 @@ impl Loader<'_> {
         if folder.calendar.is_none() {
             return;
         }
+        let anchors = folder.anchors();
         for book in &folder.books {
             let base = Path::new(BOOKS).join(&book.folder);
             if let Some(b) = &book.book {
-                self.story_time(folder, &base.join(BOOK_FILE), &b.story_time);
+                self.story_time(folder, &anchors, &base.join(BOOK_FILE), &b.story_time);
             }
             for chapter in &book.chapters {
                 let path = base.join(MANUSCRIPT).join(&chapter.file);
-                self.story_time(folder, &path, &chapter.chapter.story_time);
+                self.story_time(folder, &anchors, &path, &chapter.chapter.story_time);
             }
         }
     }
 
-    fn story_time(&mut self, folder: &SeriesFolder, path: &Path, time: &StoryTime) {
+    fn story_time(
+        &mut self,
+        folder: &SeriesFolder,
+        anchors: &Anchors,
+        path: &Path,
+        time: &StoryTime,
+    ) {
         for (key, value) in [("beginn", &time.start), ("ende", &time.end)] {
             let Some(value) = value else { continue };
-            if let Err(e) = folder.date(value).and_then(|span| {
-                // A book must not refer to another book; a chapter may.
-                if span.anchor.is_some() && path.ends_with(BOOK_FILE) {
-                    Err(DateError(
-                        "In der Erzählzeit eines Bandes ist kein `Band <n>` erlaubt.".to_owned(),
-                    ))
-                } else {
-                    Ok(span)
-                }
-            }) {
+            if let Err(e) = folder.story_date(value, anchors, path.ends_with(BOOK_FILE)) {
                 let field = format!("erzaehlzeit.{key}");
                 self.messages.push(Message {
                     path: path.to_owned(),

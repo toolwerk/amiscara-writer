@@ -11,6 +11,7 @@ fn books() -> Anchors {
     let time = |start: &str, end: &str| StoryTime {
         start: Some(start.to_owned()),
         end: Some(end.to_owned()),
+        ..StoryTime::default()
     };
     Anchors::new([
         ("1".to_owned(), time("2026-05", "2026-06")),

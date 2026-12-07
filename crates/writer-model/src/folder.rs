@@ -1530,6 +1530,33 @@ mod tests {
     }
 
     #[test]
+    fn hints_about_links_and_fields_share_the_limit_of_messages() {
+        let load_with = |links: usize, sources: usize| {
+            let dir = series_with_events();
+            let sources = vec!["Band 9"; sources].join(", ");
+            let links = "[[Konrad]]\n".repeat(links);
+            write(
+                dir.path(),
+                "almanach/ereignisse/viele.md",
+                format!("---\nname: Viele\ndatum: 1\nquelle: [{sources}]\n---\n{links}"),
+            );
+            let messages = load(&dir).messages;
+            let with_line = messages.iter().filter(|m| m.line.is_some()).count();
+            let omitted = messages.iter().filter(|m| m.message == OMITTED).count();
+            assert_eq!(messages.last().expect("messages").message, OMITTED);
+            (messages.len(), with_line, omitted)
+        };
+        // The links leave room for some of the fields.
+        assert_eq!(load_with(60, 60), (MAX_MESSAGES + 1, 60, 1));
+        // The links alone are too many; the hint on that stands for the fields as well.
+        // It has the line of the first link left out.
+        assert_eq!(
+            load_with(MAX_MESSAGES + 5, 3),
+            (MAX_MESSAGES + 1, MAX_MESSAGES + 1, 1)
+        );
+    }
+
+    #[test]
     fn an_empty_name_in_an_event_leads_nowhere() {
         let dir = series();
         for id in ["a", "b"] {

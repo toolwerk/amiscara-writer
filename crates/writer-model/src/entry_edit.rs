@@ -407,7 +407,12 @@ fn insertion(kind: EntryKind, field: &FormField, map: &Map, lines: &Lines<'_>) -
         return lines.bytes(range).end;
     }
     if let Some(range) = fields[me + 1..].iter().find_map(placed) {
-        return lines.spans[range.start].start;
+        // In front of the comment lines that belong to that field.
+        let mut start = range.start;
+        while start > 0 && lines.line(start - 1).starts_with('#') {
+            start -= 1;
+        }
+        return lines.spans[start].start;
     }
     lines.end
 }
@@ -840,10 +845,10 @@ mod tests {
             FIGURE.replace("beruf: Lotsin\n", "beruf: Lotsin\ngeburt: 1170\n")
         );
         // In front of the first one behind it, and behind `name` even far below.
-        let text_ = "---\nstand: entwurf\nname: N\n---\n";
+        let text_ = "---\n# zum Stand\nstand: entwurf\nname: N\n---\n";
         assert_eq!(
             set_field(EntryKind::Term, text_, "aliase", list(&["A"])).expect("change"),
-            "---\nstand: entwurf\nname: N\naliase: [A]\n---\n"
+            "---\n# zum Stand\nstand: entwurf\nname: N\naliase: [A]\n---\n"
         );
         let text_ = "---\nmodul: M\nname: N\n---\n";
         assert_eq!(

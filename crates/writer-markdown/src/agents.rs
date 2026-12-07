@@ -4,11 +4,11 @@
 //!
 //! Everything here works on one text. Reading imported files is up to the core.
 
+use comrak::Arena;
 use comrak::nodes::{AstNode, NodeValue, Sourcepos};
-use comrak::{Arena, parse_document};
 use yaml_rust2::{Yaml, YamlLoader};
 
-use crate::parse::{options, parse, plain_text};
+use crate::parse::{parse, plain_text, tree};
 use crate::position::{LineIndex, Pos};
 
 /// Kind of agent file, known from the exact file name.
@@ -128,7 +128,7 @@ pub fn analyze(text: &str, kind: AgentKind, folder: Option<&str>) -> Analysis {
         .collect();
 
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = tree(&arena, body);
     let mut skipped: Vec<(usize, usize)> = Vec::new();
     let mut rules = Vec::new();
     for node in root.descendants() {

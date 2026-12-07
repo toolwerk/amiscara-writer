@@ -1,9 +1,9 @@
 //! The blocks directly below the document, in document order.
 
+use comrak::Arena;
 use comrak::nodes::NodeValue;
-use comrak::{Arena, parse_document};
 
-use crate::parse::{options, plain_text};
+use crate::parse::{plain_text, tree};
 use crate::position::{LineIndex, Pos};
 
 /// A block directly below the document (not inside a quote, list or footnote).
@@ -34,7 +34,7 @@ pub fn blocks(text: &str) -> Vec<Block> {
     };
     let index = LineIndex::new(body, has_bom);
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = tree(&arena, body);
     let mut out: Vec<Block> = root
         .children()
         .filter_map(|node| {

@@ -33,7 +33,7 @@ pub use format::{Bullet, FormatOutcome, FormatRule, FormatRules, HeadingStyle, f
 pub use lint::{LintHint, LintRule, LintRules, lint};
 pub use meta::front_matter_title;
 pub use model::{Alignment, Footnote, FrontMatter, Heading, Link, LinkKind, Model, Table};
-pub use parse::parse;
+pub use parse::{fields_start, parse, trim_closing_line};
 pub use position::{Pos, Span};
 pub use section::section_at;
 pub use toc::TextEdit;

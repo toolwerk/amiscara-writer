@@ -668,6 +668,27 @@ mod tests {
     }
 
     #[test]
+    fn wrong_list_entries_are_limited() {
+        let wrong = vec!["[x]"; 300].join(", ");
+        let read = read_entry(
+            EntryKind::Figure,
+            "f",
+            &format!("---\nname: N\naliase: [{wrong}]\n---\n"),
+        );
+        assert!(read.value.is_some());
+        assert_eq!(read.diagnostics.len(), crate::diagnostic::MAX_MESSAGES + 1);
+        assert!(
+            read.diagnostics[..100]
+                .iter()
+                .all(|d| d.field.as_deref() == Some("aliase"))
+        );
+        let last = &read.diagnostics[100];
+        assert_eq!(last.severity, Severity::Error);
+        assert_eq!(last.message, crate::diagnostic::OMITTED_ERRORS);
+        assert!(read.has_errors());
+    }
+
+    #[test]
     fn defaults_and_single_alias() {
         let read = read_entry(
             EntryKind::Thread,

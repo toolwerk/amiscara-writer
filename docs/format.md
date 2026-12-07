@@ -71,7 +71,7 @@ Ein KB sind 1024 Byte.
 
 ## Meldungen
 
-Writer meldet Probleme mit Zeile und, wo es um ein Feld geht, mit dem Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang. Bei unlesbarem YAML nennt die Meldung die Zeile des Fehlers; das Feld nennt sie nur, wenn der Fehler im Wert eines Feldes liegt, etwa bei einem Doppelpunkt ohne Anführungszeichen. Ein Tabulator wird in seiner eigenen Zeile gemeldet, ohne Feld. Werte und Feldnamen aus der Datei zeigt eine Meldung höchstens 40 Zeichen lang, ohne Zeilenumbrüche und ohne unsichtbare Zeichen. Zu einer Datei meldet Writer höchstens 100 Fehler und Hinweise, danach einen Hinweis, dass weitere ausgelassen sind.
+Writer meldet Probleme mit Zeile und, wo es um ein Feld geht, mit dem Feld, zum Beispiel "Zeile 3, Feld `titel`: Pflichtfeld fehlt oder ist leer." Die Zeile zählt in der ganzen Datei, bei Kapiteln und Einträgen also samt der Zeile `---` am Anfang. Bei unlesbarem YAML nennt die Meldung die Zeile des Fehlers; das Feld nennt sie nur, wenn der Fehler im Wert eines Feldes liegt, etwa bei einem Doppelpunkt ohne Anführungszeichen. Ein Tabulator wird in seiner eigenen Zeile gemeldet, ohne Feld. Werte und Feldnamen aus der Datei zeigt eine Meldung höchstens 40 Zeichen lang, ohne Zeilenumbrüche und ohne unsichtbare Zeichen. Unsichtbare Zeichen sind Steuerzeichen, Zeilen- und Absatztrenner und alle Zeichen, die Unicode als standardmäßig ignorierbar führt, etwa der weiche Trennstrich, Zeichen ohne Breite, Richtungszeichen, Füllzeichen, Variantenwähler und Tag-Zeichen, sowie die Zeichen für Interlinearanmerkungen. Zu einer Datei meldet Writer höchstens 100 Fehler und Hinweise, danach einen Hinweis, dass weitere ausgelassen sind. Ist unter den ausgelassenen Meldungen ein Fehler, ist dieser letzte Eintrag selbst ein Fehler ("Weitere Meldungen zu dieser Datei werden ausgelassen, darunter Fehler."), damit die Datei weiter als fehlerhaft gilt.
 
 Ein Byte Order Mark am Anfang einer Datei überliest Writer.
 
@@ -81,11 +81,11 @@ Ein Byte Order Mark am Anfang einer Datei überliest Writer.
 Fehler sind:
 
 - YAML-Angaben über 64 KB ("YAML ist nicht lesbar: Die Angaben sind größer als 64 KB."),
-- unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`randnotiz: Kielwasser: tief` statt `randnotiz: "Kielwasser: tief"`), ein Tabulator in der Einrückung, ein nicht geschlossenes Anführungszeichen oder eine Zeile, die mit `%` beginnt (YAML-Angaben wie `%TAG` werden nicht unterstützt),
+- unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`randnotiz: Kielwasser: tief` statt `randnotiz: "Kielwasser: tief"`), ein Tabulator in der Einrückung, ein Tabulator zwischen Doppelpunkt und Wert (die Meldung nennt ihn als Ursache), ein nicht geschlossenes Anführungszeichen oder eine Zeile, die mit `%` beginnt (YAML-Angaben wie `%TAG` werden nicht unterstützt; als Zeilenende zählen `\n`, `\r\n` und ein einzelnes `\r`),
 - eine oberste Ebene, die nicht aus Feldern der Form `name: wert` besteht,
 - ein fehlendes oder leeres Pflichtfeld,
 - bei Almanach-Einträgen ein Front Matter, das Writer nicht erkennt; statt des fehlenden `name` nennt die Meldung die Ursache, zum Beispiel "Writer erkennt kein Front Matter. Es fehlt die schließende Zeile `---`.",
-- ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder `90.000` oder `-3`, wo eine ganze Zahl ab 0 ohne Punkt, Komma und Vorzeichen stehen soll (`90000`); ein Pflichtfeld oder empfohlenes Feld mit Wert der falschen Art meldet nur diesen Fehler, nicht zusätzlich "fehlt",
+- ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder `90.000`, `-3`, `+90000` oder `"90000"`, wo eine ganze Zahl ab 0 ohne Punkt, Komma, Vorzeichen und Anführungszeichen stehen soll (`90000`; bei einer Zahl in Anführungszeichen nennt die Meldung die Anführungszeichen als Ursache); ein Pflichtfeld oder empfohlenes Feld mit Wert der falschen Art meldet nur diesen Fehler, nicht zusätzlich "fehlt",
 - ein Feld, das doppelt steht (es gilt das erste),
 - ein Verweis mit `*` auf einen Anker (wird nicht unterstützt, der Wert bleibt leer); ein Anker mit `&` allein ist erlaubt und wird übergangen,
 - ein `kalender`, der aus dem Reihenordner führen könnte: `/` oder `~` am Anfang, `..`, `\`, `:` oder unsichtbare Zeichen (der Wert bleibt leer),
@@ -97,6 +97,7 @@ Hinweise sind:
 - ein unbekannter Wert in Feldern mit fester Auswahl,
 - eine Lücke: ein empfohlenes Feld fehlt,
 - ein Abschnitt eines Eintrags, der doppelt steht (der zweite bleibt im Freitext),
+- ein zweites YAML-Dokument hinter einer Zeile `---` ("Nur das erste YAML-Dokument wird gelesen, der Rest nach `---` nicht."),
 - eine Zeile im Verlauf, die Writer nicht lesen kann oder die einer früheren widerspricht (siehe "Verlauf").
 
 Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.

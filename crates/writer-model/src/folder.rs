@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use crate::book::{Book, StoryTime, read_book};
 use crate::calendar::{Anchors, Calendar, DateError, DateSpan, read_calendar};
 use crate::chapter::{Chapter, read_chapter};
-use crate::diagnostic::{Diagnostic, OMITTED, Severity, push, write_located};
+use crate::diagnostic::{Diagnostic, Severity, is_omitted, push, write_located};
 use crate::entry::{Entry, EntryKind, read_entry};
 use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, state_at};
 use crate::series::{Series, read_series};
@@ -185,7 +185,7 @@ pub fn load_series(root: &Path) -> Result<SeriesFolder, LoadError> {
     let mut messages = loader.messages;
     // Stable: messages about the same line keep the order of the reader.
     messages.sort_by(|a, b| {
-        let place = |m: &Message| (m.message == OMITTED, m.line);
+        let place = |m: &Message| (is_omitted(&m.message), m.line);
         a.path.cmp(&b.path).then_with(|| place(a).cmp(&place(b)))
     });
     folder.messages = messages;
@@ -1004,6 +1004,33 @@ mod tests {
         assert_eq!(messages[100].line, Some(152));
         assert_eq!(messages[101].path, Path::new("reihe.yml"));
         assert!(messages[101].message.starts_with("Weitere Meldungen"));
+    }
+
+    #[test]
+    fn the_error_on_left_out_messages_comes_last_for_its_file() {
+        let dir = series();
+        // The unknown keys of `erzaehlzeit` are read before `ziel_woerter`, the doubled
+        // `titel` while the YAML is built.
+        let unknown: String = (0..150).map(|i| format!("  feld{i}: 1\n")).collect();
+        write(
+            dir.path(),
+            "baende/01/band.yml",
+            format!("titel: B\nerzaehlzeit:\n{unknown}ziel_woerter: viele\ntitel: C\n"),
+        );
+        write(dir.path(), "reihe.yml", "titel: M\nfeld: 1\n");
+        let messages: Vec<_> = load(&dir)
+            .messages
+            .into_iter()
+            .filter(|m| m.path == Path::new("baende/01/band.yml"))
+            .collect();
+        assert_eq!(messages.len(), 101);
+        let last = &messages[100];
+        assert_eq!(last.severity, Severity::Error);
+        assert_eq!(last.message, crate::diagnostic::OMITTED_ERRORS);
+        // The doubled `titel` in the last line was read first and still sorts before it.
+        assert_eq!(messages[99].line, Some(154));
+        assert_eq!(messages[99].severity, Severity::Error);
+        assert!(last.line < messages[99].line);
     }
 
     #[test]

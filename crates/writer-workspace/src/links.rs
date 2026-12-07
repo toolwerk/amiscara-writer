@@ -77,8 +77,9 @@ pub struct Backlink {
     pub path: PathBuf,
     /// Line of the start of the link, from 1.
     pub line: usize,
-    /// The whole line, without line ending.
-    pub line_text: String,
+    /// The whole line, without line ending; shared by the links of the
+    /// line.
+    pub line_text: Arc<str>,
     /// Start of the link within `line_text`, in UTF-16 code units.
     pub start: usize,
     /// End of the link within `line_text` (at most its end), in UTF-16
@@ -186,7 +187,7 @@ impl Workspace {
                     found.push(Backlink {
                         path: source.clone(),
                         line: link.line,
-                        line_text: link.line_text.to_string(),
+                        line_text: Arc::clone(&link.line_text),
                         start: link.start,
                         end: link.end,
                         kind: link.kind,
@@ -996,7 +997,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            found[2].line_text,
+            &*found[2].line_text,
             "[zurück](Kapitel%202.md) ![Bild](Kapitel%202.md)"
         );
     }
@@ -1033,6 +1034,24 @@ mod tests {
         let last = &found[count - 1];
         assert_eq!((last.line, last.start), (1, 11 * (count - 1) + 2));
         assert!(Arc::ptr_eq(&found[0].line_text, &last.line_text));
+        assert!(took.as_secs() < 10, "took {took:?}");
+    }
+
+    #[test]
+    fn backlinks_from_one_long_line_share_it() {
+        let dir = TempDir::new("links-long-line");
+        dir.write("Ziel.md", "");
+        let count = 400_000 / "[[Ziel]] ".len();
+        dir.write("Von.md", &"[[Ziel]] ".repeat(count));
+        let ws = open(&dir);
+        let start = std::time::Instant::now();
+        let found = ws.backlinks(Path::new("Ziel.md"));
+        let took = start.elapsed();
+        assert_eq!(found.len(), count);
+        assert!(Arc::ptr_eq(
+            &found[0].line_text,
+            &found[count - 1].line_text
+        ));
         assert!(took.as_secs() < 10, "took {took:?}");
     }
 

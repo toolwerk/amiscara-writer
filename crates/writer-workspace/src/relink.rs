@@ -257,19 +257,28 @@ impl Workspace {
         if hash(&bytes) != file.content_hash {
             return Err(RelinkError::ChangedSincePreview);
         }
-        let mut text = document.text();
-        let mut changes: Vec<&RelinkChange> = file.changes.iter().collect();
-        changes.sort_by_key(|c| std::cmp::Reverse(c.bytes.start));
-        for change in changes {
-            let range = change.bytes.start..change.bytes.end;
-            if text.get(range.clone()).is_none() {
-                return Err(RelinkError::ChangedSincePreview);
-            }
-            text.replace_range(range, &change.insert);
-        }
-        document.save(&text, false).map_err(|e| error(&e))?;
+        let text = document.text();
+        let new_text = apply(&text, &file.changes).ok_or(RelinkError::ChangedSincePreview)?;
+        document.save(&new_text, false).map_err(|e| error(&e))?;
         Ok(file.changes.len())
     }
+}
+
+/// `text` with every change, built in one pass so that many changes take
+/// linear time; `None` if a change does not fit the text.
+fn apply(text: &str, changes: &[RelinkChange]) -> Option<String> {
+    let mut changes: Vec<&RelinkChange> = changes.iter().collect();
+    changes.sort_by_key(|c| c.bytes.start);
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for change in changes {
+        text.get(change.bytes.start..change.bytes.end)?;
+        out.push_str(text.get(done..change.bytes.start)?);
+        out.push_str(&change.insert);
+        done = change.bytes.end;
+    }
+    out.push_str(&text[done..]);
+    Some(out)
 }
 
 /// `path` after `from` became `to`: `to` for `from`, the rest kept for

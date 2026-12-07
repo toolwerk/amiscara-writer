@@ -843,13 +843,6 @@ fn without_bom(markdown: &str) -> &str {
     &rest[once(rest)..]
 }
 
-/// Where the line behind the opening line `---` starts, in bytes.
-fn fields_start(markdown: &str) -> Option<usize> {
-    let text = without_bom(markdown);
-    let open = 3 + line_break(text.strip_prefix("---")?)?;
-    Some(markdown.len() - text.len() + open)
-}
-
 /// Why [`front_matter`] finds none in `markdown`. `None` if the closing line stands
 /// directly behind the opening one and nothing follows: that front matter is only empty.
 pub(crate) fn no_front_matter_reason(markdown: &str) -> Option<&'static str> {
@@ -858,7 +851,7 @@ pub(crate) fn no_front_matter_reason(markdown: &str) -> Option<&'static str> {
         line.strip_suffix('\r')
             .is_some_and(|content| content.trim_end_matches([' ', '\t']) == "---")
     };
-    if let Some(open) = fields_start(markdown) {
+    if let Some(open) = writer_markdown::fields_start(markdown) {
         let mut behind = lines(&markdown[open..]);
         // The parser takes the line directly behind the opening one for no closing line.
         if behind.next().is_some_and(|line| line.trim_end() == "---") {
@@ -890,7 +883,7 @@ pub(crate) fn no_front_matter_reason(markdown: &str) -> Option<&'static str> {
 /// parser finds it. The parser gets only this part, because its time grows with the
 /// square of the length of a line full of links.
 fn front_part(markdown: &str) -> Option<&str> {
-    let open = fields_start(markdown)?;
+    let open = writer_markdown::fields_start(markdown)?;
     let rest = markdown.get(open..)?;
     let close = ["\n---\r\n", "\n---\n", "\n---"]
         .into_iter()

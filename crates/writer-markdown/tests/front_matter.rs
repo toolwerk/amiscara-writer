@@ -57,14 +57,14 @@ fn lint_reads_the_same_blocks_as_without_blanks() {
             .collect()
     };
     assert_eq!(found(BLANKS), found(CLEAN));
-    // Only the blanks themselves are reported, on the closing line.
-    let closing = BLANKS.find("--- ").expect("in text");
-    assert!(
-        lint(BLANKS, &rules)
-            .iter()
-            .filter(|h| h.pos.bytes.start < closing + 6)
-            .all(|h| matches!(h.rule, LintRule::NoTrailingSpaces | LintRule::NoHardTabs))
-    );
+    // The closing line belongs to the front matter: nothing is reported up to its end,
+    // not even its blanks.
+    let closing_end = BLANKS.find("# Kapitel").expect("in text");
+    let early: Vec<_> = lint(BLANKS, &rules)
+        .into_iter()
+        .filter(|h| h.pos.bytes.start < closing_end)
+        .collect();
+    assert!(early.is_empty(), "{early:?}");
 }
 
 #[test]
@@ -86,6 +86,8 @@ fn trimming_leaves_other_lines_alone() {
         "--- \ntitel: A\n---  \n",
         "---\n---  \n",
         "Text\n---\ntitel: A\n---  \n",
+        // Only the first closing line counts.
+        "---\na: 1\n---\nText\n--- \n",
     ] {
         assert_eq!(trim_closing_line(text), text, "{text:?}");
     }
@@ -93,4 +95,20 @@ fn trimming_leaves_other_lines_alone() {
         trim_closing_line("\u{feff}---\ntitel: A\n---\t\nText\n"),
         "\u{feff}---\ntitel: A\n---\nText\n"
     );
+}
+
+#[test]
+fn byte_order_marks_are_counted_as_the_parser_counts_them() {
+    // Behind two marks the front matter still opens, behind three it does not.
+    assert_eq!(
+        trim_closing_line("\u{feff}\u{feff}---\na: 1\n---  \n"),
+        "\u{feff}\u{feff}---\na: 1\n---\n"
+    );
+    let three = "\u{feff}\u{feff}\u{feff}---\na: 1\n---  \n";
+    assert_eq!(trim_closing_line(three), three);
+    // With three marks the text is a setext heading whose underline keeps its blanks.
+    let model = parse(three);
+    assert!(model.front_matter.is_none());
+    let heading = &model.headings[0];
+    assert_eq!(heading.pos.bytes.end, three.len() - 1);
 }

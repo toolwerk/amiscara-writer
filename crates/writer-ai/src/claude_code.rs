@@ -304,12 +304,11 @@ impl ClaudeCode {
 ///
 /// The token stays an argument of `mcp add` while the call runs, because
 /// `mcp add` takes a header only as an argument. `mcp add-json` with `-`
-/// reads the entry from stdin, but that is not verified for
-/// [`MIN_VERSION`] and is refused inside a Claude Code session, so it is
-/// not used. The token is then readable in the process list for at most
-/// [`MCP_SETUP_LIMIT`], on the Mac only for the same user and the
-/// administrator, who can read it in the configuration of Claude Code
-/// afterwards anyway.
+/// reads the entry from stdin, but that way is not verified for
+/// [`MIN_VERSION`], so it is not used yet. Until then the token is
+/// readable in the process list for at most [`MCP_SETUP_LIMIT`], on the
+/// Mac for every local account (`ps` shows the arguments of all
+/// processes), and the server on `127.0.0.1` is reachable for them too.
 #[must_use]
 pub fn mcp_add_args(url: &str, token: &str) -> [Vec<String>; 2] {
     let remove = ["mcp", "remove", "--scope", "user", MCP_NAME];

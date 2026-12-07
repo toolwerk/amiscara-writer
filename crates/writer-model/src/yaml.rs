@@ -556,6 +556,36 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// The fields of every table in the list `key`, each with the path `key[i]` (0-based)
+    /// and the line of its element. An element that is no table is an error and passed
+    /// over; a single table is no list and an error too.
+    pub(crate) fn tables(&self, key: &str, d: &mut Vec<Diagnostic>) -> Vec<Fields<'a>> {
+        let Some(node) = self.map.get(key) else {
+            return Vec::new();
+        };
+        let items = match &node.value {
+            Value::List(items) => items,
+            Value::Empty => return Vec::new(),
+            _ => {
+                self.wrong(node, key, "Eine Liste", d);
+                return Vec::new();
+            }
+        };
+        let mut tables = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let element = format!("{key}[{i}]");
+            match &item.value {
+                Value::Map(map) => tables.push(Fields {
+                    map,
+                    line: item.line,
+                    prefix: self.path(&element),
+                }),
+                _ => self.wrong(item, &element, "Felder der Form `name: wert`", d),
+            }
+        }
+        tables
+    }
+
     /// Line and column of `key`, or the line of the table if it is not there.
     pub(crate) fn key_position(&self, key: &str) -> (usize, Option<usize>) {
         self.map
@@ -1011,6 +1041,26 @@ mod tests {
             "{}",
             d[0].message
         );
+    }
+
+    #[test]
+    fn list_of_tables() {
+        let m = map("l:\n  - { a: 1 }\n  - x\n  - a: 2\n    b: 3\nt: { a: 1 }\nleer:\n");
+        let f = Fields::new(&m, 1);
+        let mut d = Vec::new();
+        let tables = f.tables("l", &mut d);
+        assert_eq!(tables.len(), 2);
+        assert_eq!((tables[0].line, tables[0].prefix.as_str()), (2, "l[0]"));
+        assert_eq!((tables[1].line, tables[1].path("b")), (4, "l[2].b".into()));
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!((d[0].line, d[0].field.as_deref()), (3, Some("l[1]")));
+        assert!(f.tables("t", &mut d).is_empty());
+        assert_eq!((d[1].line, d[1].field.as_deref()), (6, Some("t")));
+        assert!(f.tables("leer", &mut d).is_empty());
+        assert!(f.tables("fehlt", &mut d).is_empty());
+        assert_eq!(d.len(), 2);
+        let inner = tables[0].tables("x", &mut d);
+        assert!(inner.is_empty());
     }
 
     #[test]

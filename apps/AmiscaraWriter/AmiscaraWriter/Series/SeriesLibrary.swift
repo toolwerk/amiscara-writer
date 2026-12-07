@@ -54,9 +54,9 @@ final class SeriesLibrary {
     /// a known folder right away, any other only after the author confirms
     /// it, and then without remembering it.
     func openFromAddress(path rawPath: String) {
-        let path = Self.normalized(rawPath)
         let known = recentSeries + openSeries + toRestore
-        switch ExternalOpen.decision(for: path, known: known) {
+        let (path, decision) = ExternalOpen.decision(for: rawPath, known: known)
+        switch decision {
         case .open:
             open(path: path, remember: false)
         case .confirm:
@@ -122,14 +122,10 @@ final class SeriesLibrary {
         saveOpen()
     }
 
-    /// Tilde expanded, `.`, `..` and symbolic links resolved, no slash at the
-    /// end, so `/tmp/x` and `/private/tmp/x` share one window.
-    nonisolated static func normalized(_ path: String) -> String {
-        ExternalOpen.normalized(path)
-    }
-
+    /// Every way in ends here, so the path is normalized here
+    /// (`ExternalOpen.normalized`), one window per folder.
     private func open(path rawPath: String, remember: Bool) {
-        let path = Self.normalized(rawPath)
+        let path = ExternalOpen.normalized(rawPath)
         Task {
             let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
             switch result {
@@ -137,9 +133,9 @@ final class SeriesLibrary {
                 if remember { self.remember(path) }
                 self.showWindow(path)
             case .failure(let error):
-                // A restored series that no longer loads is not tried again
-                // at the next start.
-                // A folder whose window is still open stays in that list.
+                // Without remember (restore at launch, open from an address)
+                // a folder that no longer loads is not tried again at the
+                // next start, unless its window is still open.
                 if !remember && !self.openSeries.contains(path) { self.forgetOpen(path) }
                 Self.showError(error)
             }

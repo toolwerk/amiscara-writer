@@ -32,13 +32,13 @@ check(ExternalOpen.seriesPath(fromOpenURL: URL(string: "https://open?path=/tmp/r
 
 // Entscheidung: bekannte Ordner direkt, alle anderen erst nach Bestätigung
 let known = ["/Users/a/reihe", "/Users/a/andere"]
-check(ExternalOpen.decision(for: "/Users/a/reihe", known: known) == .open,
+check(ExternalOpen.decision(for: "/Users/a/reihe", known: known).decision == .open,
       "bekannter Ordner soll ohne Rückfrage öffnen")
-check(ExternalOpen.decision(for: "/Users/a/fremd", known: known) == .confirm,
+check(ExternalOpen.decision(for: "/Users/a/fremd", known: known).decision == .confirm,
       "unbekannter Ordner soll nur nach Bestätigung öffnen")
-check(ExternalOpen.decision(for: "/Users/a/reihe/unter", known: known) == .confirm,
+check(ExternalOpen.decision(for: "/Users/a/reihe/unter", known: known).decision == .confirm,
       "Unterordner eines bekannten Ordners gilt nicht als bekannt")
-check(ExternalOpen.decision(for: "/Users/a/reihe", known: []) == .confirm,
+check(ExternalOpen.decision(for: "/Users/a/reihe", known: []).decision == .confirm,
       "ohne bekannte Ordner soll jede Adresse nachfragen")
 
 // Umwege, Schrägstrich am Ende und Links zählen als der Ordner, auf den sie zeigen
@@ -58,15 +58,17 @@ do {
     exit(1)
 }
 let knownNormalized = [ExternalOpen.normalized(knownFolder.path)]
-check(ExternalOpen.decision(for: knownFolder.path + "/", known: knownNormalized) == .open,
+check(ExternalOpen.decision(for: knownFolder.path + "/", known: knownNormalized).decision == .open,
       "Schrägstrich am Ende soll den bekannten Ordner treffen")
-check(ExternalOpen.decision(for: otherFolder.path + "/../bekannt", known: knownNormalized) == .open,
+check(ExternalOpen.decision(for: otherFolder.path + "/../bekannt", known: knownNormalized).decision == .open,
       "Umweg über .. soll den bekannten Ordner treffen")
-check(ExternalOpen.decision(for: linkToKnown.path, known: knownNormalized) == .open,
+check(ExternalOpen.decision(for: linkToKnown.path + "/", known: knownNormalized).path == knownNormalized[0],
+      "Pfad für Rückfrage und Fenster soll der aufgelöste sein")
+check(ExternalOpen.decision(for: linkToKnown.path, known: knownNormalized).decision == .open,
       "Link auf den bekannten Ordner soll ihn treffen")
-check(ExternalOpen.decision(for: linkToOther.path, known: knownNormalized) == .confirm,
+check(ExternalOpen.decision(for: linkToOther.path, known: knownNormalized).decision == .confirm,
       "Link auf einen fremden Ordner soll nachfragen")
-check(ExternalOpen.decision(for: knownFolder.path + "/../fremd", known: knownNormalized) == .confirm,
+check(ExternalOpen.decision(for: knownFolder.path + "/../fremd", known: knownNormalized).decision == .confirm,
       "Umweg aus dem bekannten Ordner hinaus soll nachfragen")
 try? FileManager.default.removeItem(at: temp)
 

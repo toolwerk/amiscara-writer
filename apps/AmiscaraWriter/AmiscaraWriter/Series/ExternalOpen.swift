@@ -38,11 +38,12 @@ enum ExternalOpen {
             .standardizedFileURL.resolvingSymlinksInPath().path
     }
 
-    /// What to do with the `path` from an address, given the normalized
-    /// folders the author opened before. The path is normalized first, so
-    /// a link or a detour to a known folder counts as that folder.
-    static func decision(for path: String, known: [String]) -> Decision {
-        known.contains(normalized(path)) ? .open : .confirm
+    /// The normalized `path` from an address and what to do with it, given
+    /// the normalized folders the author opened before. A link or a detour
+    /// to a known folder counts as that folder.
+    static func decision(for path: String, known: [String]) -> (path: String, decision: Decision) {
+        let path = normalized(path)
+        return (path, known.contains(path) ? .open : .confirm)
     }
 
     /// Folders opened from an address that the author has not opened

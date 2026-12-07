@@ -259,6 +259,13 @@ describe("Ausnahmen", () => {
     expect(frontMatterEnde(view.state.doc)).toBe(-1);
   });
 
+  test("Leerraum hinter der Schlusszeile ändert nichts", () => {
+    const view = setup(DEUTSCH, "---\na: 1\n--- \t\nText\n\n---\n");
+    expect(frontMatterEnde(view.state.doc)).toBe(14);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "---\na: 1\n--- x\n" } });
+    expect(frontMatterEnde(view.state.doc)).toBe(-1);
+  });
+
   test("Eingefügtes und vorhandener Text bleiben", () => {
     const view = setup(DEUTSCH, `"Bestand" - alt`);
     const { from } = view.state.selection.main;

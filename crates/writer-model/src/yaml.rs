@@ -749,59 +749,57 @@ fn fields_start(markdown: &str) -> Option<usize> {
 }
 
 /// `markdown` without the blanks and tabs behind its closing line `---`, which the
-/// Markdown parser does not accept. The closing line is the first one behind the fields, as
-/// in [`closing_line`], and without fields the first one. The line directly behind the
-/// opening one never closes.
+/// Markdown parser does not accept. As for the parser, the closing line is the first `---`
+/// behind the line that follows the opening one.
 fn trim_closing_line(markdown: &str) -> Cow<'_, str> {
     let Some(open) = fields_start(markdown) else {
         return Cow::Borrowed(markdown);
     };
     let mut at = open;
-    let mut fields = false;
-    let mut closing = None;
     for (number, line) in markdown[open..].split_inclusive('\n').enumerate() {
         let content = line
             .strip_suffix("\r\n")
             .or_else(|| line.strip_suffix('\n'))
             .unwrap_or(line);
-        if content.trim_end_matches([' ', '\t']) == "---" {
-            if number > 0 && (fields || closing.is_none()) {
-                closing = Some(at + 3..at + content.len());
-                if fields {
-                    break;
-                }
+        if number > 0 && content.trim_end_matches([' ', '\t']) == "---" {
+            if content == "---" {
+                break;
             }
-        } else {
-            let content = content.trim_start();
-            fields |= !content.is_empty() && !content.starts_with('#');
+            let (kept, behind) = (&markdown[..at + 3], &markdown[at + content.len()..]);
+            return Cow::Owned([kept, behind].concat());
         }
         at += line.len();
     }
-    match closing {
-        Some(blanks) if !blanks.is_empty() => {
-            Cow::Owned([&markdown[..blanks.start], &markdown[blanks.end..]].concat())
-        }
-        _ => Cow::Borrowed(markdown),
-    }
+    Cow::Borrowed(markdown)
 }
 
 /// Why [`front_matter`] finds none in `markdown`. `None` if the closing line stands
-/// directly behind the opening one: that front matter is only empty.
+/// directly behind the opening one and no fields follow: that front matter is only empty.
 pub(crate) fn no_front_matter_reason(markdown: &str) -> Option<&'static str> {
+    const NOT_CLOSED: &str = "Es fehlt die schließende Zeile, in der nur `---` steht.";
+    let only_cr = |line: &str| line == "---\r";
     if let Some(open) = fields_start(markdown) {
-        let empty = lines(&markdown[open..])
-            .next()
-            .is_some_and(|line| line.trim_end() == "---");
-        return (!empty).then_some("Es fehlt die schließende Zeile, in der nur `---` steht.");
+        let mut behind = lines(&markdown[open..]);
+        if behind.next().is_some_and(|line| line.trim_end() == "---")
+            && behind.all(|line| {
+                let content = line.trim_start();
+                content.is_empty() || content.starts_with('#')
+            })
+        {
+            return None;
+        }
+        return Some(if lines(&markdown[open..]).skip(1).any(only_cr) {
+            "Die schließende Zeile `---` endet nur mit einem Wagenrücklauf (CR)."
+        } else {
+            NOT_CLOSED
+        });
     }
     let first = lines(without_bom(markdown)).next().unwrap_or_default();
     let content = first.trim_end_matches(['\n', '\r']);
-    Some(if content == "---" {
-        if first.ends_with('\r') {
-            "Die Zeile `---` am Anfang endet nur mit einem Wagenrücklauf (CR)."
-        } else {
-            "Es fehlt die schließende Zeile, in der nur `---` steht."
-        }
+    Some(if only_cr(first) {
+        "Die Zeile `---` am Anfang endet nur mit einem Wagenrücklauf (CR)."
+    } else if content == "---" {
+        NOT_CLOSED
     } else if content.trim_end() == "---" {
         "In der ersten Zeile steht hinter `---` noch Leerraum."
     } else {
@@ -1095,6 +1093,11 @@ mod tests {
             ("\u{feff}---\na: 1\n---\n", "\u{feff}---\na: 1\n--- \n"),
             ("---\n---\na: 1\n---\n", "---\n---\na: 1\n--- \n"),
             ("---\n\n---\n", "---\n\n--- \n"),
+            ("---\n\n---\nText\n\n---\n", "---\n\n--- \nText\n\n---\n"),
+            (
+                "---\n# a: 1\n---\nText\n\n---\n",
+                "---\n# a: 1\n--- \nText\n\n---\n",
+            ),
         ] {
             assert!(front_matter(exact).is_some(), "{exact:?}");
             assert_eq!(front_matter(blanks), front_matter(exact), "{blanks:?}");
@@ -1115,6 +1118,11 @@ mod tests {
             ("---\n", "fehlt die schließende Zeile"),
             ("---\na: 1\n", "fehlt die schließende Zeile"),
             ("---\na: 1\n--- x\n", "fehlt die schließende Zeile"),
+            ("---\n---\na: 1\n", "fehlt die schließende Zeile"),
+            (
+                "---\na: 1\n---\rText\n",
+                "schließende Zeile `---` endet nur",
+            ),
         ] {
             assert_eq!(front_matter(text), None, "{text:?}");
             let reason = no_front_matter_reason(text).expect("reason");

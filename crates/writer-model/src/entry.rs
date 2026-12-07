@@ -1082,7 +1082,7 @@ mod tests {
         // A `---` in front of the fields starts their document and ends nothing.
         for text in [
             "---\n---\nname: N\n---\nText.\n",
-            "---\n# Notiz\n\n--- \nname: N\n---\nText.\n",
+            "---\n--- \nname: N\n---\nText.\n",
         ] {
             let read = read_entry(EntryKind::Term, "x", text);
             assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);

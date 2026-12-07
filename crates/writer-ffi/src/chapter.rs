@@ -139,6 +139,7 @@ impl ChapterDocument {
     /// `Read` if the file cannot be read, `NotText` if it is no text.
     #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Self>, DocumentFailure> {
+        refuse_link(Path::new(&path), read_link_failure)?;
         Ok(Arc::new(Self {
             document: Document::open(path)?,
             watch: Mutex::new(None),
@@ -165,6 +166,7 @@ impl ChapterDocument {
     /// `ChangedOnDisk` without `overwrite` if the file changed, `Unencodable` or `Write`;
     /// the file stays unchanged then.
     pub fn save(&self, text: String, overwrite: bool) -> Result<(), DocumentFailure> {
+        refuse_link(&self.document.path(), write_link_failure)?;
         Ok(self.document.save(&text, overwrite)?)
     }
 
@@ -183,6 +185,7 @@ impl ChapterDocument {
     ///
     /// Like `open`.
     pub fn reload(&self) -> Result<(), DocumentFailure> {
+        refuse_link(&self.document.path(), read_link_failure)?;
         Ok(self.document.reload()?)
     }
 
@@ -227,6 +230,7 @@ impl ChapterDocument {
         let path = self.document.path();
         // A second document of the same file: it knows exactly the version copied, so
         // its save without `overwrite` fails if yet another one arrives meanwhile.
+        refuse_link(&path, read_link_failure)?;
         let theirs = Document::open(&path)?;
         let copy = write_conflict_copy_at(&path, &theirs.text(), Local::now().naive_local())?;
         theirs.save(&text, false)?;
@@ -244,6 +248,7 @@ impl ChapterDocument {
     /// file cannot be read again; the copy stays.
     pub fn take_theirs(&self, text: String) -> Result<String, DocumentFailure> {
         let path = self.document.path();
+        refuse_link(&path, read_link_failure)?;
         let copy = write_conflict_copy_at(&path, &text, Local::now().naive_local())?;
         self.document.reload()?;
         Ok(copy)
@@ -282,6 +287,27 @@ impl ChapterDocument {
             return Err(e.into());
         }
         self.watch(listener)
+    }
+}
+
+/// A chapter file that is a link: the loader does not take it as a chapter, and Writer
+/// neither reads nor writes through it, so text never lands outside the series.
+fn refuse_link(path: &Path, failure: fn() -> DocumentFailure) -> Result<(), DocumentFailure> {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(failure());
+    }
+    Ok(())
+}
+
+fn read_link_failure() -> DocumentFailure {
+    DocumentFailure::Read {
+        reason: "Die Kapiteldatei ist eine Verknüpfung, Writer folgt ihr nicht.".into(),
+    }
+}
+
+fn write_link_failure() -> DocumentFailure {
+    DocumentFailure::Write {
+        reason: "Die Kapiteldatei ist eine Verknüpfung, Writer schreibt nicht hinein.".into(),
     }
 }
 
@@ -347,6 +373,17 @@ fn write_conflict_copy_at(
         }
     }
     fs::create_dir_all(&folder).map_err(|e| DocumentFailure::write(&e))?;
+    // A link put in place while the folders were made would lead out of the book.
+    let inside = match (fs::canonicalize(&folder), fs::canonicalize(book)) {
+        (Ok(folder), Ok(book)) => folder.starts_with(book),
+        _ => false,
+    };
+    if !inside {
+        return Err(DocumentFailure::Write {
+            reason: "„werkstatt/konflikte“ führt aus dem Band hinaus, Writer legt dort nichts ab."
+                .into(),
+        });
+    }
     let base = format!("{stem}-{}", now.format("%Y-%m-%d-%H%M%S"));
     for n in 1u32.. {
         let name = if n == 1 {
@@ -523,6 +560,34 @@ mod tests {
             Err(DocumentFailure::Write { .. })
         ));
         assert!(names(elsewhere.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chapter_that_turned_into_a_link_is_neither_read_nor_written() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let outside = dir.path().join("fremd.txt");
+        fs::write(&outside, b"fremd\n").expect("outside");
+        fs::remove_file(&path).expect("remove");
+        std::os::unix::fs::symlink(&outside, &path).expect("link");
+        assert!(matches!(
+            doc.save("meins\n".into(), true),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert!(matches!(doc.reload(), Err(DocumentFailure::Read { .. })));
+        assert!(matches!(
+            doc.keep_mine("meins\n".into()),
+            Err(DocumentFailure::Read { .. })
+        ));
+        assert!(matches!(
+            doc.take_theirs("meins\n".into()),
+            Err(DocumentFailure::Read { .. })
+        ));
+        assert!(ChapterDocument::open(path.to_string_lossy().into_owned()).is_err());
+        assert_eq!(fs::read(&outside).expect("outside"), b"fremd\n");
+        assert_eq!(doc.text(), "alt\n");
+        assert!(names(&conflicts(&dir)).is_empty());
     }
 
     #[test]

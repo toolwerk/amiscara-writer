@@ -2,6 +2,7 @@
 
 use super::{Calendar, DateError, Day, LAST_YEAR, fail};
 use crate::book::StoryTime;
+use crate::story::{StorySpan, read_span};
 use crate::yaml::shown;
 
 /// How exactly a date is given.
@@ -33,6 +34,19 @@ impl DateSpan {
     #[must_use]
     pub fn is_exact(&self) -> bool {
         self.first == self.last
+    }
+
+    /// The span from the first day of this date to the last day of `end`; `None` if it is
+    /// empty.
+    #[must_use]
+    pub fn through(&self, end: &DateSpan) -> Option<DateSpan> {
+        (self.first <= end.last).then_some(DateSpan {
+            first: self.first,
+            last: end.last,
+            precision: Precision::Span,
+            about: self.about || end.about,
+            anchor: None,
+        })
     }
 
     /// Whether both dates have the same anchor.
@@ -145,12 +159,25 @@ impl Calendar {
                 shown(number)
             ));
         };
+        // A story time that is no period as a whole dates nothing, not even with the half
+        // that can be read. Without anchors a `Band <n>` in it cannot be read, so this
+        // does not recurse.
+        let unreadable = read_span(self, time, &Anchors::default(), true) == StorySpan::Unreadable;
         let (field, value) = if end {
             ("ende", time.end.as_deref())
         } else {
             ("beginn", time.start.as_deref())
         };
+        let whole = || {
+            format!(
+                "`{}`: Die `erzaehlzeit` des Bandes ist nicht lesbar.",
+                shown(&name)
+            )
+        };
         let Some(value) = value else {
+            if unreadable {
+                return fail(whole());
+            }
             return fail(format!(
                 "`{}`: Der Band hat keine `erzaehlzeit.{field}`.",
                 shown(&name)
@@ -163,6 +190,9 @@ impl Calendar {
                 e.0
             ))
         })?;
+        if unreadable {
+            return fail(whole());
+        }
         span.anchor = Some(name);
         Ok(span)
     }

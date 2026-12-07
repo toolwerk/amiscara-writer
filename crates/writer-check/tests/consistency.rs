@@ -436,3 +436,125 @@ fn a_chapter_with_an_unreadable_story_time_does_not_fall_back_to_the_book() {
         )]
     );
 }
+
+/// The messages of the findings.
+fn messages(found: &[Finding]) -> Vec<&str> {
+    found.iter().map(|f| f.message.as_str()).collect()
+}
+
+#[test]
+fn an_age_counts_the_whole_vagueness_of_the_birth() {
+    // Born some day in 1939, in May or June 2026: 86 or 87.
+    for age in [86, 87] {
+        let text = figure(
+            "geburt: 1939\n",
+            &format!("- am Band 1 | Alter | {age} | Akte\n"),
+        );
+        let root = series(&[(MERLE, &text)]);
+        assert_eq!(findings(root.path()), Vec::new(), "{age}");
+    }
+    let text = figure("geburt: 1939\n", "- am Band 1 | Alter | 85 | Akte\n");
+    let root = series(&[(MERLE, &text)]);
+    assert_eq!(
+        messages(&findings(root.path())),
+        [
+            "Die Altersangabe 85 passt nicht zur Geburt (1939): Writer rechnet hier mit einem Alter von 86 bis 87."
+        ]
+    );
+}
+
+#[test]
+fn an_age_changes_on_the_birthday() {
+    let cases = [
+        ("2026-05-07", 35, None),
+        ("2026-05-07", 34, Some("35")),
+        ("2026-05-06", 34, None),
+        ("2026-05-06", 35, Some("34")),
+    ];
+    for (date, age, expected) in cases {
+        let text = figure(
+            "geburt: 1991-05-07\n",
+            &format!("- am {date} | Alter | {age} | Akte\n"),
+        );
+        let root = series(&[(MERLE, &text)]);
+        let found = findings(root.path());
+        match expected {
+            None => assert_eq!(found, Vec::new(), "{date} {age}"),
+            Some(expected) => assert_eq!(
+                messages(&found),
+                [format!(
+                    "Die Altersangabe {age} passt nicht zur Geburt (1991-05-07): Writer rechnet hier mit einem Alter von {expected}."
+                )
+                .as_str()],
+                "{date} {age}"
+            ),
+        }
+    }
+}
+
+#[test]
+fn ages_and_events_in_the_vagueness_of_the_death_give_no_finding() {
+    let within = format!(
+        "{}\n## Verlauf\n\n- am 2024-07-15 | Alter | 85 | Akte\n",
+        HILDEGUNDE_TEXT
+    );
+    let root = series(&[
+        (HILDEGUNDE, &within),
+        (
+            "almanach/ereignisse/abschied.md",
+            "---\nname: Abschied\ndatum: 2024-07-15\nbeteiligte: [Hildegunde Stempelfroh]\n---\n",
+        ),
+    ]);
+    assert_eq!(findings(root.path()), Vec::new());
+
+    // A month later is certainly after the death.
+    let after = format!(
+        "{}\n## Verlauf\n\n- am 2024-08 | Alter | 85 | Akte\n",
+        HILDEGUNDE_TEXT
+    );
+    let root = series(&[
+        (HILDEGUNDE, &after),
+        (
+            "almanach/ereignisse/abschied.md",
+            "---\nname: Abschied\ndatum: 2024-08\nbeteiligte: [Hildegunde Stempelfroh]\n---\n",
+        ),
+    ]);
+    assert_eq!(
+        short(&findings(root.path())),
+        [
+            (
+                FindingKind::Lifetime,
+                "almanach/ereignisse/abschied.md".to_owned(),
+                None
+            ),
+            (FindingKind::Lifetime, HILDEGUNDE.to_owned(), Some(9)),
+        ]
+    );
+}
+
+#[test]
+fn after_a_death_before_the_birth_ages_still_count_and_chapters_do_not() {
+    let root = series(&[
+        (
+            HILDEGUNDE,
+            "---\nname: Hildegunde Stempelfroh\ngeburt: 1939\ntod: 1920\n---\n\n## Verlauf\n\n- am 1950 | Alter | 5 | Akte\n",
+        ),
+        (
+            "baende/00-vorher/band.yml",
+            "band: 0\ntitel: Vorher\nerzaehlzeit:\n  beginn: 1930\n  ende: 1938-12\n",
+        ),
+        (
+            "baende/00-vorher/manuskript/01-kapitel.md",
+            &chapter("", "[[Hildegunde Stempelfroh]]\n"),
+        ),
+    ]);
+    let found = findings(root.path());
+    assert_eq!(
+        short(&found),
+        [
+            (FindingKind::Lifetime, HILDEGUNDE.to_owned(), None),
+            (FindingKind::Age, HILDEGUNDE.to_owned(), Some(9)),
+        ]
+    );
+    assert_eq!(found[0].message, "Der Tod liegt vor der Geburt.");
+}

@@ -88,7 +88,7 @@ mod tests {
     fn the_section_reaches_from_the_heading_to_the_end() {
         let text = "# T\n\nText <!-- a -->.\n\n## Werkstatt\n\n- Notiz <!-- b -->\n";
         let w = read_workshop(text);
-        let s = w.section.unwrap();
+        let s = w.section.expect("section");
         assert_eq!(
             &text[s.bytes.start..s.bytes.end],
             "## Werkstatt\n\n- Notiz <!-- b -->"
@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn the_manuscript_text_of_the_test_series() {
         let path = reihe_pfad().join("baende/01-steuerpruefung/manuskript/01-kapitel.md");
-        let text = fs::read_to_string(path).unwrap();
+        let text = fs::read_to_string(path).expect("Kapitel lesbar");
         let manuscript = manuscript_text(&text);
         assert!(!manuscript.contains("## Werkstatt"), "{manuscript}");
         assert!(!manuscript.contains("titel:"), "{manuscript}");

@@ -7,12 +7,14 @@ use writer_model::read_workshop;
 #[test]
 fn core_finds_the_start_of_every_case() {
     let cases: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("werkstatt-faelle.json")).unwrap();
+        serde_json::from_str(include_str!("werkstatt-faelle.json")).expect("Fälle lesbar");
     assert!(cases.len() >= 12);
     for case in &cases {
-        let name = case["name"].as_str().unwrap();
-        let text = case["text"].as_str().unwrap();
-        let expected = case["anfang"].as_u64().map(|a| usize::try_from(a).unwrap());
+        let name = case["name"].as_str().expect("name");
+        let text = case["text"].as_str().expect("text");
+        let expected = case["anfang"]
+            .as_u64()
+            .map(|a| usize::try_from(a).expect("anfang"));
         let found = read_workshop(text).section.map(|p| p.editor.start);
         assert_eq!(found, expected, "{name}");
     }

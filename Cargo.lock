@@ -2977,6 +2977,10 @@ version = "0.1.0"
 [[package]]
 name = "writer-check"
 version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "writer-model",
+]
 
 [[package]]
 name = "writer-cli"

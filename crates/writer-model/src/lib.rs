@@ -48,8 +48,8 @@ pub use entry_edit::{EditError, FieldValue, set_field, set_prose, set_section};
 pub use entry_file::{EntryFile, EntryFileError, file_id};
 pub use event::{Named, SeriesEvent, SourcePlace};
 pub use folder::{
-    BookFolder, ChapterFile, LoadError, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, Message,
-    SeriesFolder, load_series,
+    ALMANAC, BOOKS, BookFolder, ChapterFile, LoadError, MANUSCRIPT, MAX_MARKDOWN_BYTES,
+    MAX_SERIES_BYTES, Message, SeriesFolder, load_series,
 };
 pub use form::{Form, FormField, Need, ValueKind};
 pub use history::{
@@ -60,6 +60,23 @@ pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use wiki::{LinkSource, Resolution, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};
 pub use yaml::MAX_YAML_BYTES;
+
+/// A value of a file as Writer shows it in a message: control characters, line breaks and
+/// characters that change the direction of text become blanks, and it is cut after 40
+/// characters.
+#[must_use]
+pub fn shown(value: &str) -> String {
+    yaml::shown(value)
+}
+
+/// `text` on one line for a message: control characters, line breaks and characters that
+/// change the direction of text become blanks. Unlike [`shown`] it is not cut.
+#[must_use]
+pub fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if yaml::invisible(c) { ' ' } else { c })
+        .collect()
+}
 
 /// Whether `diagnostic` says that the YAML of the file cannot be read at all.
 #[must_use]

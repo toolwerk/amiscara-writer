@@ -22,7 +22,7 @@ use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, stat
 use crate::scene::{Scene, read_scenes};
 use crate::series::{Series, read_series};
 use crate::wiki::{LinkSource, Resolution, WikiLink, links_in, resolve};
-use crate::yaml::{self, MAX_YAML_BYTES};
+use crate::yaml::{self, MAX_YAML_BYTES, shown};
 
 /// Larger Markdown files are not read.
 pub const MAX_MARKDOWN_BYTES: u64 = 4 * 1024 * 1024;
@@ -350,9 +350,17 @@ impl Child {
     }
 }
 
-/// The wiki-links of one file as found while loading: path relative to the series
-/// folder, source, and line and name of each link.
-type FileLinks = (PathBuf, LinkSource, Vec<(usize, String)>);
+/// A file read while loading whose wiki-links are resolved once all entries are loaded.
+struct FileLinks {
+    /// Relative to the series folder.
+    path: PathBuf,
+    from: LinkSource,
+    /// Line and name of each link.
+    found: Vec<(usize, String)>,
+    /// The messages about the file so far; the hints about its links are added to them,
+    /// so that the file keeps to [`crate::diagnostic::MAX_MESSAGES`].
+    diagnostics: Vec<Diagnostic>,
+}
 
 struct Loader<'a> {
     root: &'a Path,
@@ -684,7 +692,7 @@ impl Loader<'_> {
     }
 
     /// Resolves the wiki-links found while loading among `entries`; a hint for every
-    /// ambiguous one.
+    /// ambiguous one. Reports the messages kept back with the files.
     fn links(&mut self, entries: &[Entry]) -> Vec<WikiLink> {
         let files: Vec<_> = self
             .chapter_links
@@ -693,29 +701,25 @@ impl Loader<'_> {
             .collect();
         let mut links = Vec::new();
         // Most links name the same few entries; each name is resolved once.
-        let mut known: HashMap<String, Resolution> = HashMap::new();
-        for (path, from, found) in files {
+        let mut known: HashMap<String, (Resolution, Option<String>)> = HashMap::new();
+        for file in files {
+            let FileLinks {
+                path,
+                from,
+                found,
+                mut diagnostics,
+            } = file;
             for (line, target) in found {
-                let resolved = known
+                let (resolved, hint) = known
                     .entry(target.clone())
-                    .or_insert_with(|| resolve(entries, &target))
+                    .or_insert_with(|| {
+                        let resolved = resolve(entries, &target);
+                        let hint = ambiguous(&target, &resolved);
+                        (resolved, hint)
+                    })
                     .clone();
-                if let Resolution::Ambiguous(matches) = &resolved {
-                    let names: Vec<_> = matches
-                        .iter()
-                        .map(|(kind, id)| format!("{}/{id}", kind.folder()))
-                        .collect();
-                    self.messages.push(Message {
-                        path: path.clone(),
-                        severity: Severity::Hint,
-                        line: Some(line),
-                        column: None,
-                        field: None,
-                        message: format!(
-                            "Der Verweis [[{target}]] passt zu mehreren Einträgen: {}. Writer zählt ihn bei keinem.",
-                            names.join(", ")
-                        ),
-                    });
+                if let Some(hint) = hint {
+                    push(&mut diagnostics, Diagnostic::hint(line, None, None, hint));
                 }
                 links.push(WikiLink {
                     from: from.clone(),
@@ -724,6 +728,7 @@ impl Loader<'_> {
                     resolved,
                 });
             }
+            self.diagnostics(&path, diagnostics);
         }
         links
     }
@@ -737,12 +742,12 @@ impl Loader<'_> {
                 match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
                     Some(text) => {
                         let read = read_chapter(&text);
-                        self.diagnostics(&path, read.diagnostics);
-                        self.chapter_links.push((
-                            path.clone(),
-                            chapter_source(&path),
-                            links_in(&text),
-                        ));
+                        self.chapter_links.push(FileLinks {
+                            path: path.clone(),
+                            from: chapter_source(&path),
+                            found: links_in(&text),
+                            diagnostics: read.diagnostics,
+                        });
                         let mark = text.starts_with('\u{feff}');
                         (read.value.unwrap_or_default(), read_scenes(&text), mark)
                     }
@@ -810,13 +815,17 @@ impl Loader<'_> {
                         push(&mut diagnostics, d);
                     }
                 }
-                self.diagnostics(&path, diagnostics);
-                if let Some(e) = &entry {
-                    let from = LinkSource::Entry {
-                        kind,
-                        id: e.id.clone(),
-                    };
-                    self.entry_links.push((path.clone(), from, links_in(&text)));
+                match &entry {
+                    Some(e) => self.entry_links.push(FileLinks {
+                        path: path.clone(),
+                        from: LinkSource::Entry {
+                            kind,
+                            id: e.id.clone(),
+                        },
+                        found: links_in(&text),
+                        diagnostics,
+                    }),
+                    None => self.diagnostics(&path, diagnostics),
                 }
                 entries.extend(entry);
             }
@@ -836,6 +845,30 @@ impl Loader<'_> {
         }
         new
     }
+}
+
+/// Entries an ambiguous link names in its hint; the hint says how many more there are.
+const SHOWN_MATCHES: usize = 5;
+
+/// The hint about a link to `target` that resolved to `resolved`, if it is ambiguous.
+fn ambiguous(target: &str, resolved: &Resolution) -> Option<String> {
+    let Resolution::Ambiguous(matches) = resolved else {
+        return None;
+    };
+    let names: Vec<_> = matches
+        .iter()
+        .take(SHOWN_MATCHES)
+        .map(|(kind, id)| format!("{}/{}", kind.folder(), shown(id)))
+        .collect();
+    let more = matches.len().saturating_sub(SHOWN_MATCHES);
+    let mut list = names.join(", ");
+    if more > 0 {
+        list = format!("{list} und {more} weitere");
+    }
+    Some(format!(
+        "Der Verweis [[{}]] passt zu mehreren Einträgen: {list}. Writer zählt ihn bei keinem.",
+        shown(target)
+    ))
 }
 
 /// The source of the links of the chapter at `path` (`baende/<band>/manuskript/<file>`).
@@ -958,12 +991,14 @@ mod tests {
 
     use tempfile::TempDir;
 
+    use super::SHOWN_MATCHES;
     use super::{
         LoadError, Loader, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, load_within,
         natural,
     };
     use crate::chapter::Chapter;
     use crate::diagnostic::Severity;
+    use crate::diagnostic::{MAX_MESSAGES, OMITTED};
     use crate::entry::{EntryKind, read_entry};
     use crate::wiki::LinkSource;
     use crate::yaml::MAX_YAML_BYTES;
@@ -1516,6 +1551,58 @@ mod tests {
                 && m.message
                     .ends_with("orte/hafen, lexikon/hafen. Writer zählt ihn bei keinem.")
         }));
+    }
+
+    #[test]
+    fn hints_about_ambiguous_links_keep_to_the_limit_of_a_file() {
+        let dir = series();
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            "[[Hafen]]\n".repeat(MAX_MESSAGES + 50),
+        );
+        for i in 0..SHOWN_MATCHES + 2 {
+            write(
+                dir.path(),
+                &format!("almanach/lexikon/hafen-{i}.md"),
+                "---\nname: Hafen\n---\n",
+            );
+        }
+        let folder = load(&dir);
+        assert_eq!(folder.links.len(), MAX_MESSAGES + 50);
+        assert_eq!(folder.messages.len(), MAX_MESSAGES + 1);
+        assert_eq!(
+            folder.messages[0].message,
+            "Der Verweis [[Hafen]] passt zu mehreren Einträgen: lexikon/hafen-0, lexikon/hafen-1, lexikon/hafen-2, lexikon/hafen-3, lexikon/hafen-4 und 2 weitere. Writer zählt ihn bei keinem."
+        );
+        assert_eq!(folder.messages[MAX_MESSAGES].message, OMITTED);
+    }
+
+    #[test]
+    fn the_hint_about_an_ambiguous_link_shortens_the_name() {
+        let dir = series();
+        let name = format!("{}\u{202e}", "x".repeat(60));
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            format!("[[{name}]]\n"),
+        );
+        for kind in ["orte", "lexikon"] {
+            write(
+                dir.path(),
+                &format!("almanach/{kind}/x.md"),
+                format!("---\nname: {name}\nart: y\n---\n"),
+            );
+        }
+        let folder = load(&dir);
+        let hint = &folder.messages[0].message;
+        assert!(
+            hint.starts_with(&format!("Der Verweis [[{}…]]", "x".repeat(40))),
+            "{hint}"
+        );
+        assert!(!hint.contains('\u{202e}'), "{hint}");
     }
 
     /// The Markdown parser would need many minutes for such a line.

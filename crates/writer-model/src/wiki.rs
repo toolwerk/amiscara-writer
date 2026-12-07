@@ -5,6 +5,9 @@
 //! what it leads to, [`crate::SeriesFolder::backlinks`] the links that lead to an entry.
 //! The rules are described for authors in `docs/format.md`, section "Verweise".
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use unicode_normalization::UnicodeNormalization;
 use writer_markdown::relink::{TargetKind, targets};
 
@@ -43,8 +46,8 @@ pub enum Resolution {
     /// Exactly one entry.
     Entry { kind: EntryKind, id: String },
     /// Several entries, as kind and id in the order of the entries of the series; the link
-    /// counts for none of them.
-    Ambiguous(Vec<(EntryKind, String)>),
+    /// counts for none of them. Shared, because many links may name the same entries.
+    Ambiguous(Arc<[(EntryKind, String)]>),
     /// No entry, for example a link to a chapter or a note.
     Missing,
 }
@@ -111,11 +114,11 @@ pub fn resolve(entries: &[Entry], target: &str) -> Resolution {
             .find(|found| !found.is_empty())
             .unwrap_or_default()
     };
+    let mut seen = HashSet::new();
     let mut keys: Vec<(EntryKind, String)> = Vec::new();
     for entry in found {
-        let key = (entry.kind, entry.id.clone());
-        if !keys.contains(&key) {
-            keys.push(key);
+        if seen.insert((entry.kind, entry.id.as_str())) {
+            keys.push((entry.kind, entry.id.clone()));
         }
     }
     match keys.len() {
@@ -124,7 +127,7 @@ pub fn resolve(entries: &[Entry], target: &str) -> Resolution {
             let (kind, id) = keys.remove(0);
             Resolution::Entry { kind, id }
         }
-        _ => Resolution::Ambiguous(keys),
+        _ => Resolution::Ambiguous(keys.into()),
     }
 }
 
@@ -263,10 +266,13 @@ mod tests {
     #[test]
     fn several_matches_are_ambiguous_in_the_order_of_the_entries() {
         let entries = entries();
-        let both = Resolution::Ambiguous(vec![
-            (EntryKind::Figure, "konrad".to_owned()),
-            (EntryKind::Term, "konrad".to_owned()),
-        ]);
+        let both = Resolution::Ambiguous(
+            vec![
+                (EntryKind::Figure, "konrad".to_owned()),
+                (EntryKind::Term, "konrad".to_owned()),
+            ]
+            .into(),
+        );
         assert_eq!(resolve(&entries, "konrad"), both);
         assert_eq!(resolve(&entries, "Konrad von Aktenberg"), both);
     }

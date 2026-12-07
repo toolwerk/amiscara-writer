@@ -3,7 +3,8 @@
 # scripts/build-editor.sh. Wird per "." eingebunden, nicht ausgeführt.
 
 # Maßgeblich ist "engines" in editor/package.json. Der Vergleich in
-# node_pruefen bildet das nach und ändert sich mit.
+# node_pruefen bildet das nach und ändert sich mit. Die Grenzen stehen auch in
+# den Proben (scripts/pruefskript-proben.sh).
 node_hinweis="Node installieren (Version siehe \"engines\" in editor/package.json): https://nodejs.org"
 
 # Prüft node, npm und die Version. Setzt node_version, im Fehlerfall zusätzlich

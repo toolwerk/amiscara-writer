@@ -417,3 +417,14 @@ fn a_long_history_is_read_up_to_its_limit() {
         ]
     );
 }
+
+#[test]
+fn comments_follow_the_rule_of_the_sections() {
+    // `<!-->` and `<!--->` close themselves, as they do for headings.
+    let read = lines("<!-->\n- ab 2000 | Beruf | Koch\n<!--->\n- ab 2010 | Beruf | Wirt\n");
+    let found: Vec<_> = read.iter().map(|l| l.value.as_str()).collect();
+    assert_eq!(found, ["Koch", "Wirt"]);
+    // Inline code with backticks opens no fence.
+    let read = lines("```a`b\n- ab 2000 | Beruf | Koch\n");
+    assert_eq!(read.len(), 1);
+}

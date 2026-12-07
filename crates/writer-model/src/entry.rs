@@ -372,19 +372,15 @@ pub(crate) fn split_text_with_spans(
     let mut spans: Vec<Range<usize>> = Vec::new();
     // Whether the lines belong to the last section.
     let mut in_section = false;
-    let mut code = Code::default();
-    let mut comment = Comment::default();
+    let mut hidden = Hidden::default();
     let mut at = 0;
     for (number, line) in (first_line..).zip(lines(body)) {
         let start = at;
         at += line.len();
         let content = line.trim_end_matches(['\r', '\n']);
-        // Code fences do not open inside a comment, nor comments inside a fence.
-        let code_line = !comment.open && code.holds(content);
-        if !code_line && comment.holds(content) {
-            // Behind a comment no paragraph goes on.
-            code.ended = true;
-        } else if !code_line && let Some((level, title)) = heading(content) {
+        if !hidden.holds(content)
+            && let Some((level, title)) = heading(content)
+        {
             if in_section && let Some(span) = spans.last_mut() {
                 span.end = start;
             }
@@ -474,6 +470,29 @@ fn heading(line: &str) -> Option<(usize, &str)> {
         title
     };
     Some((level, title))
+}
+
+/// The code fences and comments `<!-- -->` of a text, followed line by line. The same rule
+/// decides which headings of an entry count and which lines of its history.
+#[derive(Default)]
+pub(crate) struct Hidden {
+    code: Code,
+    comment: Comment,
+}
+
+impl Hidden {
+    /// Whether `line`, the next one of the text without its line break, opens a code fence
+    /// or comment or lies in one.
+    pub(crate) fn holds(&mut self, line: &str) -> bool {
+        // Code fences do not open inside a comment, nor comments inside a fence.
+        let code_line = !self.comment.open && self.code.holds(line);
+        if !code_line && self.comment.holds(line) {
+            // Behind a comment no paragraph goes on.
+            self.code.ended = true;
+            return true;
+        }
+        code_line
+    }
 }
 
 /// The code fences of a text, followed line by line, with the list items they lie in.

@@ -1218,6 +1218,66 @@ mod tests {
         );
     }
 
+    const COMMENTED: &str = "---\nname: N\n---\nOben.\n\n<!--\n## Verlauf\nAlt.\n-->\n\n## Aussehen\nGrau.\n<!--\n## Verlauf\n-->\n\n## Verlauf\nA.\n";
+
+    fn commented(title: &str, value: &str) -> Result<String, EditError> {
+        set_section(EntryKind::Figure, COMMENTED, title, value)
+    }
+
+    #[test]
+    fn headings_in_comments_are_no_sections_when_changing() {
+        // The real section changes, the comments in front of it stay.
+        assert_eq!(
+            commented("Verlauf", "B.").expect("change"),
+            COMMENTED.replace("## Verlauf\nA.\n", "## Verlauf\n\nB.\n")
+        );
+        assert_eq!(
+            commented("Aussehen", "Weiß.").expect("change"),
+            COMMENTED.replace(
+                "## Aussehen\nGrau.\n<!--\n## Verlauf\n-->\n",
+                "## Aussehen\n\nWeiß.\n"
+            )
+        );
+        assert_eq!(
+            commented("Aussehen", "").expect("change"),
+            COMMENTED.replace("## Aussehen\nGrau.\n<!--\n## Verlauf\n-->\n\n", "")
+        );
+        assert_eq!(
+            commented("Stimme", "Rau.\n<!--\n## Verlauf\n-->").expect("change"),
+            COMMENTED.replace(
+                "-->\n\n## Verlauf\nA.",
+                "-->\n\n## Stimme\n\nRau.\n<!--\n## Verlauf\n-->\n\n## Verlauf\nA."
+            )
+        );
+        let prose = "Oben.\n\n<!--\n## Verlauf\nNeu.\n-->";
+        let changed = set_prose(EntryKind::Figure, COMMENTED, prose).expect("change");
+        assert_eq!(
+            changed,
+            COMMENTED
+                .replace("---\nOben.", "---\n\nOben.")
+                .replace("Alt.", "Neu.")
+        );
+        // A comment that never closes would hide the sections behind it.
+        assert_eq!(
+            commented("Aussehen", "Grau.\n<!--"),
+            Err(EditError::NotKept)
+        );
+        assert_eq!(
+            set_prose(EntryKind::Figure, COMMENTED, "<!--"),
+            Err(EditError::NotKept)
+        );
+        // A new section would land in the comment, so nothing is saved.
+        assert_eq!(
+            set_section(
+                EntryKind::Figure,
+                "---\nname: N\n---\nOben.\n<!--\n## Verlauf\n",
+                "Verlauf",
+                "A."
+            ),
+            Err(EditError::NotKept)
+        );
+    }
+
     #[test]
     fn comment_lines_behind_a_value_stay_with_the_next_field() {
         let text_ = "---\nname: N\naliase:\n  - a\n\n# zur Art\n  # eingerückt\nart: X\n---\n";

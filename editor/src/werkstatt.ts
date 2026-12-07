@@ -35,6 +35,17 @@ function beginntWerkstatt(state: EditorState, von: number, bis: number, marken: 
   return klein.startsWith("werkstatt") || klein.startsWith("anmerkungen");
 }
 
+/** Trennzeile einer Tabelle: Zellen aus `-` mit `:` an den Rändern, durch `|` getrennt. */
+const TABELLENTRENNER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** Ob der Absatz ab `from` eine Tabelle ist: Kopfzeile mit `|`, darunter eine Trennzeile. */
+function istTabelle(state: EditorState, from: number): boolean {
+  const kopf = state.doc.lineAt(from);
+  if (!kopf.text.includes("|") || kopf.number >= state.doc.lines) return false;
+  const trenner = state.doc.line(kopf.number + 1).text;
+  return trenner.includes("|") || trenner.includes(":") ? TABELLENTRENNER.test(trenner) : false;
+}
+
 /**
  * Anfang der Werkstatt (Anfang ihrer Überschrift) oder `null`, wenn das Kapitel
  * keine hat. Ohne `tree` parst die Funktion kurz bis zum Textende.
@@ -49,7 +60,8 @@ export function werkstattAnfang(state: EditorState, tree = baum(state)): number 
     // Was im Front Matter endet, zählt nicht.
     if (to <= fmEnde) continue;
     if (name === "Paragraph") {
-      absatzGesehen = true;
+      // Der Editor kennt keine Tabellen und liest sie als Absatz, der Kern nicht.
+      if (!istTabelle(state, from)) absatzGesehen = true;
     } else if (absatzGesehen && (name === "ATXHeading2" || name === "SetextHeading2")) {
       const marken: { from: number; to: number }[] = [];
       tree.iterate({

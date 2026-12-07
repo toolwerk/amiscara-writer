@@ -110,6 +110,16 @@
     "anfang": 25
   },
   {
+    "name": "nur Tabelle davor",
+    "text": "| a | b |\n|---|:-:|\n| c | d |\n\n## Werkstatt\n",
+    "anfang": null
+  },
+  {
+    "name": "Tabelle und Absatz davor",
+    "text": "| a |\n|---|\n| b |\n\nText.\n\n## Werkstatt\n",
+    "anfang": 26
+  },
+  {
     "name": "leer",
     "text": "",
     "anfang": null

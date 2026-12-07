@@ -235,7 +235,17 @@ impl SeriesFolder {
     ///
     /// If the series has no readable calendar or the date cannot be read.
     pub fn date(&self, text: &str) -> Result<DateSpan, DateError> {
-        self.readable_calendar()?.parse_date(text, &self.anchors())
+        self.date_with(text, &self.anchors())
+    }
+
+    /// [`SeriesFolder::date`] with the anchors of [`SeriesFolder::anchors`] worked out
+    /// once, for a caller that reads many dates.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar or the date cannot be read.
+    pub fn date_with(&self, text: &str, anchors: &Anchors) -> Result<DateSpan, DateError> {
+        self.readable_calendar()?.parse_date(text, anchors)
     }
 
     /// The readable lines of the history of `entry`, empty without a section `Verlauf`.
@@ -245,10 +255,24 @@ impl SeriesFolder {
     ///
     /// If the series has no readable calendar.
     pub fn history(&self, entry: &Entry) -> Result<Vec<HistoryLine>, DateError> {
+        self.history_with(entry, &self.anchors())
+    }
+
+    /// [`SeriesFolder::history`] with the anchors of [`SeriesFolder::anchors`] worked out
+    /// once, for a caller that reads many entries.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar.
+    pub fn history_with(
+        &self,
+        entry: &Entry,
+        anchors: &Anchors,
+    ) -> Result<Vec<HistoryLine>, DateError> {
         let calendar = self.readable_calendar()?;
         let section = entry.sections.iter().find(|s| s.title == HISTORY_SECTION);
         Ok(section
-            .and_then(|s| read_history(s, calendar, &self.anchors()).value)
+            .and_then(|s| read_history(s, calendar, anchors).value)
             .unwrap_or_default())
     }
 
@@ -330,8 +354,10 @@ impl SeriesFolder {
         })
     }
 
-    /// The story times of the books that have a `band`.
-    fn anchors(&self) -> Anchors {
+    /// The story times of the books that have a `band`, which `Band <n>` and
+    /// `Ende Band <n>` in a date refer to.
+    #[must_use]
+    pub fn anchors(&self) -> Anchors {
         anchors(&self.books)
     }
 

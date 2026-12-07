@@ -2,8 +2,9 @@
 # Gemeinsame Node-Prüfung für setup.sh, scripts/check.sh und
 # scripts/build-editor.sh. Wird per "." eingebunden, nicht ausgeführt.
 
-# wie "engines" in editor/package.json: ^22.12.0 || ^24.0.0 || >=26.0.0
-node_hinweis="Node installieren (22 ab 22.12, 24 oder ab 26): https://nodejs.org"
+# Maßgeblich ist "engines" in editor/package.json. Der Vergleich in
+# node_pruefen bildet das nach und ändert sich mit.
+node_hinweis="Node installieren (Version siehe \"engines\" in editor/package.json): https://nodejs.org"
 
 # Prüft node, npm und die Version. Setzt node_version, im Fehlerfall zusätzlich
 # node_fehler und liefert 1. Abbrechen muss der Aufrufer, mit seinem Präfix.

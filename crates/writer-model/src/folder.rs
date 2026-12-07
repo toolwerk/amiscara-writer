@@ -12,7 +12,8 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use crate::book::{Book, read_book};
+use crate::book::{Book, StoryTime, read_book};
+use crate::calendar::{Anchors, Calendar, DateError, DateSpan, read_calendar};
 use crate::chapter::{Chapter, read_chapter};
 use crate::diagnostic::{Diagnostic, OMITTED, Severity, write_located};
 use crate::entry::{Entry, EntryKind, read_entry};
@@ -27,10 +28,12 @@ const BOOK_FILE: &str = "band.yml";
 const ALMANAC: &str = "almanach";
 const BOOKS: &str = "baende";
 const MANUSCRIPT: &str = "manuskript";
-/// Folder under `almanach/` for the calendar, which is not read here.
+/// Folder under `almanach/` for the calendar. It holds no entries; the calendar is read
+/// from the path that `kalender` in `reihe.yml` names.
 const CALENDAR: &str = "zeit";
 
 const LINK: &str = "Verknüpfung, Writer folgt ihr nicht.";
+const CALENDAR_MISSING: &str = "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.";
 const SUBFOLDER: &str = "Unterordner, sein Inhalt wird nicht geladen.";
 
 /// Everything read from a series folder.
@@ -40,6 +43,10 @@ pub struct SeriesFolder {
     pub root: PathBuf,
     /// `reihe.yml`; `None` if it has errors that keep it from loading.
     pub series: Option<Series>,
+    /// The calendar of the series: the file `kalender` in `reihe.yml` names, without it
+    /// the Gregorian one. `None` if `reihe.yml` cannot be loaded or the named calendar is
+    /// missing or has errors; then Writer computes no dates.
+    pub calendar: Option<Calendar>,
     /// The books under `baende/`, in the order of their folder names.
     pub books: Vec<BookFolder>,
     /// The entries of the almanac, by kind in the order of [`EntryKind::ALL`] and within a
@@ -161,21 +168,51 @@ pub fn load_series(root: &Path) -> Result<SeriesFolder, LoadError> {
         messages: Vec::new(),
     };
     let series = loader.series(series_kind);
+    let calendar = series.as_ref().and_then(|s| loader.calendar(s));
     let books = loader.books();
     let entries = loader.entries();
+    let mut folder = SeriesFolder {
+        root: root.to_owned(),
+        series,
+        calendar,
+        books,
+        entries,
+        messages: Vec::new(),
+    };
+    loader.story_times(&folder);
     let mut messages = loader.messages;
     // Stable: messages about the same line keep the order of the reader.
     messages.sort_by(|a, b| {
         let place = |m: &Message| (m.message == OMITTED, m.line);
         a.path.cmp(&b.path).then_with(|| place(a).cmp(&place(b)))
     });
-    Ok(SeriesFolder {
-        root: root.to_owned(),
-        series,
-        books,
-        entries,
-        messages,
-    })
+    folder.messages = messages;
+    Ok(folder)
+}
+
+impl SeriesFolder {
+    /// Reads `text` as a date in the calendar of the series; `Band <n>` and
+    /// `Ende Band <n>` refer to the story time in the `band.yml` with `band: <n>`.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar or the date cannot be read.
+    pub fn date(&self, text: &str) -> Result<DateSpan, DateError> {
+        let Some(calendar) = &self.calendar else {
+            return Err(DateError(
+                "Die Reihe hat keinen lesbaren Kalender, Writer rechnet ohne Kalender.".to_owned(),
+            ));
+        };
+        calendar.parse_date(text, &self.anchors())
+    }
+
+    /// The story times of the books that have a `band`.
+    fn anchors(&self) -> Anchors {
+        Anchors::new(self.books.iter().filter_map(|b| {
+            let book = b.book.as_ref()?;
+            Some((book.number.clone()?, book.story_time.clone()))
+        }))
+    }
 }
 
 /// What lies at a path, without following a link.
@@ -353,6 +390,105 @@ impl Loader<'_> {
         let read = read_series(&self.yml(path, kind)?);
         self.diagnostics(path, read.diagnostics);
         read.value
+    }
+
+    /// The calendar `series` names, without one the Gregorian.
+    fn calendar(&mut self, series: &Series) -> Option<Calendar> {
+        let Some(file) = &series.calendar else {
+            // A `kalender` that was refused names a calendar, but none Writer may read.
+            let refused = self.messages.iter().any(|m| {
+                m.path == Path::new(SERIES_FILE)
+                    && m.severity == Severity::Error
+                    && m.field.as_deref() == Some("kalender")
+            });
+            return (!refused).then(Calendar::gregorian);
+        };
+        let path = PathBuf::from(file);
+        // A link anywhere on the way would lead out of the series folder.
+        let mut way = PathBuf::new();
+        let parts: Vec<_> = path.components().collect();
+        for (i, part) in parts.iter().enumerate() {
+            way.push(part);
+            if i + 1 == parts.len() {
+                break;
+            }
+            match probe(&self.root.join(&way)) {
+                Ok(Some(Kind::Folder)) => {}
+                Ok(Some(Kind::Link)) => {
+                    self.error(&way, LINK);
+                    return None;
+                }
+                Ok(_) => {
+                    self.error(&path, CALENDAR_MISSING);
+                    return None;
+                }
+                Err(e) => {
+                    self.not_readable(&way, &e);
+                    return None;
+                }
+            }
+        }
+        let kind = match probe(&self.root.join(&path)) {
+            Ok(Some(Kind::Link)) => {
+                self.error(&path, LINK);
+                return None;
+            }
+            Ok(Some(kind)) => kind,
+            Ok(None) => {
+                self.error(&path, CALENDAR_MISSING);
+                return None;
+            }
+            Err(e) => {
+                self.not_readable(&path, &e);
+                return None;
+            }
+        };
+        let read = read_calendar(&self.text(&path, kind, MAX_MARKDOWN_BYTES)?);
+        self.diagnostics(&path, read.diagnostics);
+        read.value
+    }
+
+    /// A hint for every `erzaehlzeit` of a book or chapter that the calendar cannot read.
+    fn story_times(&mut self, folder: &SeriesFolder) {
+        if folder.calendar.is_none() {
+            return;
+        }
+        for book in &folder.books {
+            let base = Path::new(BOOKS).join(&book.folder);
+            if let Some(b) = &book.book {
+                self.story_time(folder, &base.join(BOOK_FILE), &b.story_time);
+            }
+            for chapter in &book.chapters {
+                let path = base.join(MANUSCRIPT).join(&chapter.file);
+                self.story_time(folder, &path, &chapter.chapter.story_time);
+            }
+        }
+    }
+
+    fn story_time(&mut self, folder: &SeriesFolder, path: &Path, time: &StoryTime) {
+        for (key, value) in [("beginn", &time.start), ("ende", &time.end)] {
+            let Some(value) = value else { continue };
+            if let Err(e) = folder.date(value).and_then(|span| {
+                // A book must not refer to another book; a chapter may.
+                if span.anchor.is_some() && path.ends_with(BOOK_FILE) {
+                    Err(DateError(
+                        "In der Erzählzeit eines Bandes ist kein `Band <n>` erlaubt.".to_owned(),
+                    ))
+                } else {
+                    Ok(span)
+                }
+            }) {
+                let field = format!("erzaehlzeit.{key}");
+                self.messages.push(Message {
+                    path: path.to_owned(),
+                    severity: Severity::Hint,
+                    line: None,
+                    column: None,
+                    message: format!("Feld `{field}`: {e}"),
+                    field: Some(field),
+                });
+            }
+        }
     }
 
     fn books(&mut self) -> Vec<BookFolder> {

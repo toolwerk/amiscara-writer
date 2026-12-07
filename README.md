@@ -26,7 +26,7 @@ xcodebuild -project apps/AmiscaraWriter/AmiscaraWriter.xcodeproj -scheme Amiscar
 open target/xcode/Build/Products/Debug/AmiscaraWriter.app
 ```
 
-Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffnen …" in einem eigenen Fenster und zeigt Reihe, Bände und Kapitel als Baum. Das gewählte Kapitel steht rechts in der Editor-Fläche, mit den Typografie-Regeln der Reihe und vorerst schreibgeschützt; Schreiben und Speichern folgen mit #22. "Neu laden" (⌘R) liest Gliederung, Regeln und Kapitel neu. Die Adresse `amiscara-writer://open?path=<Reihenordner>` öffnet eine Reihe von außen, etwa `open "amiscara-writer://open?path=$PWD/testdaten/reich"`. Signiert wird bisher nur lokal.
+Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffnen …" in einem eigenen Fenster und zeigt Reihe, Bände und Kapitel als Baum. Das gewählte Kapitel steht rechts in der Editor-Fläche, mit den Typografie-Regeln der Reihe und vorerst schreibgeschützt; Schreiben und Speichern folgen mit #22. "Neu laden" (⌘R) liest Gliederung, Regeln und Kapitel neu. Die Adresse `amiscara-writer://open?path=<Reihenordner>` öffnet eine Reihe von außen, etwa `open "amiscara-writer://open?path=$PWD/testdaten/reich"`. Einen bekannten Ordner (unter "Zuletzt geöffnet" oder offen) öffnet sie direkt, jeden anderen erst nach einer Rückfrage; solche Ordner merkt sich die App nicht für den nächsten Start, bis man sie selbst öffnet. Signiert wird bisher nur lokal.
 
 ## Editor-Fläche
 

@@ -3,7 +3,8 @@ import AppKit
 /// Owns the series library, keeps the open series for the next start and
 /// takes folders and `amiscara-writer://open?path=<folder>` URLs from the
 /// system (`open`, other apps). The system hands them to the running app,
-/// so there is only ever one.
+/// so there is only ever one. Folders from an address follow the rules of
+/// `ExternalOpen`, folders from Finder open like the panel.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let library = SeriesLibrary()
@@ -12,8 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in urls {
             if url.isFileURL {
                 library.open(path: url.path)
-            } else if let path = SeriesLibrary.seriesPath(fromOpenURL: url) {
-                library.open(path: path)
+            } else if let path = ExternalOpen.seriesPath(fromOpenURL: url) {
+                library.openFromAddress(path: path)
             } else {
                 let alert = NSAlert()
                 alert.alertStyle = .warning

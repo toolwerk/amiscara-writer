@@ -6,7 +6,9 @@
 //! text and stay without a message. The form is described for authors in
 //! `docs/format.md`.
 
-use crate::calendar::{Anchors, Calendar, DateSpan};
+use std::collections::HashMap;
+
+use crate::calendar::{Anchors, Calendar, DateSpan, Precision};
 use crate::diagnostic::{Diagnostic, Read, push};
 use crate::entry::EntrySection;
 use crate::yaml::{lines, shown};
@@ -15,7 +17,7 @@ use crate::yaml::{lines, shown};
 pub const HISTORY_SECTION: &str = "Verlauf";
 
 /// Whether a line of the history says what holds from a date on or at one date.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HistoryKind {
     /// `ab`: a state that holds from `start` on, up to `end` or the next line of the same
     /// statement.
@@ -78,6 +80,7 @@ pub fn read_history(
     anchors: &Anchors,
 ) -> Read<Vec<HistoryLine>> {
     let mut found: Vec<HistoryLine> = Vec::new();
+    let mut starts = Starts::default();
     let mut d = Vec::new();
     for (number, text) in (section.text_line..).zip(lines(&section.text)) {
         let text = text.trim();
@@ -86,7 +89,7 @@ pub fn read_history(
         };
         match read_line(rest.trim(), number, calendar, anchors) {
             Ok(line) => {
-                if let Some(earlier) = found.iter().find(|e| same_start(e, &line)) {
+                if let Some(earlier) = starts.earlier(&line) {
                     push(
                         &mut d,
                         Diagnostic::hint(
@@ -98,7 +101,7 @@ pub fn read_history(
                                 shown(&line.statement),
                                 line.kind.word(),
                                 shown(&line.start_text),
-                                earlier.line
+                                earlier
                             ),
                         ),
                     );
@@ -186,20 +189,60 @@ fn read_line(
     })
 }
 
-/// Whether `a` and `b` say the same kind of thing about the same statement from the same
-/// date on. Different books are never the same date; otherwise the read dates count, so
-/// `Band 2` is the same as the month its story time begins in.
-fn same_start(a: &HistoryLine, b: &HistoryLine) -> bool {
-    let (x, y) = (&a.start, &b.start);
-    let other_books = x.anchor.is_some() && y.anchor.is_some() && x.anchor != y.anchor;
-    a.kind == b.kind
-        && same_statement(&a.statement, &b.statement)
-        && !other_books
-        && (x.first, x.last, x.precision, x.about) == (y.first, y.last, y.precision, y.about)
+/// Kind, statement without case and the read start of a line.
+type StartKey = (HistoryKind, String, i64, i64, Precision, bool);
+
+/// The first line of every start read so far, so that each line is compared once.
+///
+/// Two lines have the same start if they say the same kind of thing about the same
+/// statement from the same date on. Different books are never the same date; otherwise
+/// the read dates count, so `Band 2` is the same as the month its story time begins in.
+#[derive(Default)]
+struct Starts {
+    seen: HashMap<StartKey, SeenStart>,
 }
 
-fn same_statement(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+#[derive(Default)]
+struct SeenStart {
+    /// The first line of any anchor or none.
+    any: Option<usize>,
+    /// The first line without an anchor.
+    plain: Option<usize>,
+    /// The first line per anchor.
+    anchored: HashMap<String, usize>,
+}
+
+impl Starts {
+    /// The first earlier line with the same start as `line`, which is noted after that.
+    fn earlier(&mut self, line: &HistoryLine) -> Option<usize> {
+        let s = &line.start;
+        let key = (
+            line.kind,
+            line.statement.to_lowercase(),
+            s.first,
+            s.last,
+            s.precision,
+            s.about,
+        );
+        let seen = self.seen.entry(key).or_default();
+        let earlier = match &s.anchor {
+            None => seen.any,
+            Some(anchor) => [seen.plain, seen.anchored.get(anchor).copied()]
+                .into_iter()
+                .flatten()
+                .min(),
+        };
+        seen.any.get_or_insert(line.line);
+        match &s.anchor {
+            None => {
+                seen.plain.get_or_insert(line.line);
+            }
+            Some(anchor) => {
+                seen.anchored.entry(anchor.clone()).or_insert(line.line);
+            }
+        }
+        earlier
+    }
 }
 
 /// What holds at `on` after the lines `ab` of a history: per statement the latest line
@@ -211,25 +254,22 @@ fn same_statement(a: &str, b: &str) -> bool {
 /// dates with the same book (`Band <n>`) are the same point in time.
 #[must_use]
 pub fn state_at(lines: &[HistoryLine], on: &DateSpan) -> Vec<StateLine> {
-    let states: Vec<&HistoryLine> = lines
-        .iter()
-        .filter(|l| l.kind == HistoryKind::From)
-        .collect();
-    let mut statements: Vec<&str> = Vec::new();
-    for line in &states {
-        if !statements
-            .iter()
-            .any(|s| same_statement(s, &line.statement))
-        {
-            statements.push(&line.statement);
-        }
+    // The lines of each statement, in the order of the first line of each.
+    let mut groups: Vec<Vec<&HistoryLine>> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for line in lines.iter().filter(|l| l.kind == HistoryKind::From) {
+        let at = *index
+            .entry(line.statement.to_lowercase())
+            .or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+        groups[at].push(line);
     }
     let mut result = Vec::new();
-    for statement in statements {
-        let mut candidates: Vec<&HistoryLine> = states
-            .iter()
-            .copied()
-            .filter(|l| same_statement(&l.statement, statement))
+    for group in groups {
+        let mut candidates: Vec<&HistoryLine> = group
+            .into_iter()
             .filter(|l| l.start.same_anchor(on) || l.start.first <= on.last)
             .collect();
         candidates.sort_by_key(|l| (l.start.first, l.line));

@@ -385,3 +385,27 @@ fn every_calendar_of_the_series_reads_its_own_dates() {
     let read = read_history(&history, &Calendar::gregorian(), &Anchors::default());
     assert_eq!(read.diagnostics.len(), 1);
 }
+
+#[test]
+fn a_long_history_is_read_line_by_line() {
+    // Every line is compared once, not with every earlier one.
+    let mut history = String::new();
+    for n in 0..60_000 {
+        history.push_str(&format!("- ab {} | a{n} | b\n", 1900 + n % 100));
+    }
+    history.push_str("- ab 1999 | A59999 | c\n");
+    let (found, read) = messages(&history);
+    assert_eq!(read, 60_001);
+    assert_eq!(
+        found,
+        [(
+            60_005,
+            "Widerspruch: `A59999` ab `1999` steht schon in Zeile 60004.".to_owned()
+        )]
+    );
+    let on = Calendar::gregorian()
+        .parse_date("2000", &books())
+        .expect("date");
+    let state = state_at(&lines(&history[..history.len() / 2]), &on);
+    assert!(!state.is_empty());
+}

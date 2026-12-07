@@ -394,6 +394,9 @@ fn the_story_time_of_a_book_or_chapter_is_a_span_missing_or_unreadable() {
         ),
         ("erzaehlzeit:\n  beginn: 2027\n  ende: 2026\n", "unreadable"),
         ("a: &a 2026\nerzaehlzeit:\n  beginn: *a\n", "unreadable"),
+        ("erzaehlzeit: beginn: 1950\n", "unreadable"),
+        ("erzaehlzeit:\n  beginn: 1950: x\n", "unreadable"),
+        ("randnotiz: a: b\n", "missing"),
     ];
     for (index, (time, _)) in chapters.iter().enumerate() {
         write(

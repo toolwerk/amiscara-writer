@@ -27,8 +27,8 @@ impl SeriesFolder {
     }
 
     /// The story time of `chapter` itself, without that of its book, with the anchors of
-    /// [`SeriesFolder::anchors`]. A chapter whose whole front matter cannot be read has
-    /// none.
+    /// [`SeriesFolder::anchors`]. If the whole front matter cannot be read, the story time
+    /// is unreadable if the YAML error lies in its line, else missing.
     #[must_use]
     pub fn chapter_story_span(&self, chapter: &ChapterFile, anchors: &Anchors) -> StorySpan {
         self.story_span(&chapter.chapter.story_time, anchors, false)

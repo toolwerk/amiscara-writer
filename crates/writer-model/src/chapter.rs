@@ -57,8 +57,20 @@ pub fn read_chapter(markdown: &str) -> Read<Chapter> {
     let (map, line, mut d) = match yaml::document(&text, offset) {
         Ok(doc) => doc,
         Err(diagnostics) => {
+            // A YAML error in the line of `erzaehlzeit` names that field: there is a
+            // story time, and it must not count as missing.
+            let malformed = diagnostics
+                .iter()
+                .filter_map(|d| d.field.as_deref())
+                .any(|f| f == "erzaehlzeit" || f.starts_with("erzaehlzeit."));
             return Read {
-                value: Some(Chapter::default()),
+                value: Some(Chapter {
+                    story_time: StoryTime {
+                        malformed,
+                        ..StoryTime::default()
+                    },
+                    ..Chapter::default()
+                }),
                 diagnostics,
             };
         }

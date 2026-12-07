@@ -1478,6 +1478,23 @@ mod fake_tests {
     }
 
     #[test]
+    fn a_failed_mcp_add_with_only_stdout_never_shows_the_token() {
+        // Empty stderr: the message comes from stdout alone.
+        let s = setup("2.1.322", LOGGED_IN, 0, &mcp_body("echo \"$*\"; exit 1"));
+        let Err(ProviderError::Failed(message)) = s
+            .claude
+            .add_mcp_server("http://127.0.0.1:1/mcp", "amw_geheim")
+        else {
+            panic!("expected Failed");
+        };
+        assert!(!message.contains("amw_geheim"), "{message}");
+        assert!(
+            message.contains("Authorization: Bearer [Token entfernt]"),
+            "{message}"
+        );
+    }
+
+    #[test]
     fn a_long_failed_mcp_add_leaves_no_piece_of_the_token() {
         // The token sits right at the cut of the shortened message: cut
         // first, its end `bcdef` would be left.

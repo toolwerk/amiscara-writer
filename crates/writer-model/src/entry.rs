@@ -1074,6 +1074,9 @@ mod tests {
             "- ```\ncode\n  ```",
             "- Punkt\n\nText\n  ```",
             "- Punkt\n# Titel\n  ```",
+            // Behind a comment no paragraph goes on either.
+            "- Punkt\n<!-- Notiz -->\nText\n  ```",
+            "- Punkt\n<!--\n-->\nText\n  ```",
             "-\u{a0}x\n  ```",
             "**fett**\n ```",
         ] {

@@ -7,7 +7,7 @@
 //! authors in `docs/format.md`.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
@@ -21,7 +21,8 @@ use crate::entry::{Entry, EntryKind, read_entry};
 use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, state_at};
 use crate::scene::{Scene, read_scenes};
 use crate::series::{Series, read_series};
-use crate::yaml::{self, MAX_YAML_BYTES};
+use crate::wiki::{LinkSource, Resolution, WikiLink, links_in, resolve};
+use crate::yaml::{self, MAX_YAML_BYTES, shown};
 
 /// Larger Markdown files are not read.
 pub const MAX_MARKDOWN_BYTES: u64 = 4 * 1024 * 1024;
@@ -62,6 +63,10 @@ pub struct SeriesFolder {
     /// The entries of the almanac, by kind in the order of [`EntryKind::ALL`] and within a
     /// kind in the order of the file names.
     pub entries: Vec<Entry>,
+    /// The wiki-links in the chapters and the loaded entries with what they lead to:
+    /// chapters in the order of [`SeriesFolder::books`], then entries in the order of
+    /// [`SeriesFolder::entries`], within a file in the order of the text.
+    pub links: Vec<WikiLink>,
     /// Every message about the folder, by path and line; the hint that further messages
     /// about a file are left out comes last for that file.
     pub messages: Vec<Message>,
@@ -187,6 +192,8 @@ fn load_within(root: &Path, budget: u64) -> Result<SeriesFolder, LoadError> {
         root,
         messages: Vec::new(),
         budget,
+        chapter_links: Vec::new(),
+        entry_links: Vec::new(),
     };
     let series = loader.series(series_kind);
     let calendar = series.as_ref().and_then(|s| loader.calendar(s));
@@ -199,8 +206,10 @@ fn load_within(root: &Path, budget: u64) -> Result<SeriesFolder, LoadError> {
         calendar,
         books,
         entries,
+        links: Vec::new(),
         messages: Vec::new(),
     };
+    folder.links = loader.links(&folder.entries);
     loader.story_times(&folder);
     let mut messages = loader.messages;
     // Stable: messages about the same line keep the order of the reader.
@@ -260,6 +269,30 @@ impl SeriesFolder {
     fn anchors(&self) -> Anchors {
         anchors(&self.books)
     }
+
+    /// The links in [`SeriesFolder::links`] that lead to `entry`, in their order, without
+    /// those in `entry` itself; empty if none does. An ambiguous link counts for none.
+    #[must_use]
+    pub fn backlinks(&self, entry: &Entry) -> Vec<&WikiLink> {
+        self.links
+            .iter()
+            .filter(|link| {
+                matches!(&link.resolved, Resolution::Entry { kind, id }
+                    if *kind == entry.kind && *id == entry.id)
+            })
+            .filter(|link| {
+                !matches!(&link.from, LinkSource::Entry { kind, id }
+                    if *kind == entry.kind && *id == entry.id)
+            })
+            .collect()
+    }
+
+    /// What a wiki-link to `target` leads to among the entries of the series; see
+    /// [`resolve`].
+    #[must_use]
+    pub fn resolve_link(&self, target: &str) -> Resolution {
+        resolve(&self.entries, target)
+    }
 }
 
 /// The story times of the books that have a `band`.
@@ -317,11 +350,27 @@ impl Child {
     }
 }
 
+/// A file read while loading whose wiki-links are resolved once all entries are loaded.
+struct FileLinks {
+    /// Relative to the series folder.
+    path: PathBuf,
+    from: LinkSource,
+    /// Line and name of each link.
+    found: Vec<(usize, String)>,
+    /// The messages about the file so far; the hints about its links are added to them,
+    /// so that the file keeps to [`crate::diagnostic::MAX_MESSAGES`].
+    diagnostics: Vec<Diagnostic>,
+}
+
 struct Loader<'a> {
     root: &'a Path,
     messages: Vec<Message>,
     /// Bytes that may still be read.
     budget: u64,
+    /// The wiki-links of the chapters read, in the order of books and files.
+    chapter_links: Vec<FileLinks>,
+    /// The wiki-links of the entries loaded, in the order of the entries.
+    entry_links: Vec<FileLinks>,
 }
 
 impl Loader<'_> {
@@ -642,6 +691,48 @@ impl Loader<'_> {
         files
     }
 
+    /// Resolves the wiki-links found while loading among `entries`; a hint for every
+    /// ambiguous one. Reports the messages kept back with the files.
+    fn links(&mut self, entries: &[Entry]) -> Vec<WikiLink> {
+        let files: Vec<_> = self
+            .chapter_links
+            .drain(..)
+            .chain(self.entry_links.drain(..))
+            .collect();
+        let mut links = Vec::new();
+        // Most links name the same few entries; each name is resolved once.
+        let mut known: HashMap<String, (Resolution, Option<String>)> = HashMap::new();
+        for file in files {
+            let FileLinks {
+                path,
+                from,
+                found,
+                mut diagnostics,
+            } = file;
+            for (line, target) in found {
+                let (resolved, hint) = known
+                    .entry(target.clone())
+                    .or_insert_with(|| {
+                        let resolved = resolve(entries, &target);
+                        let hint = ambiguous(&target, &resolved);
+                        (resolved, hint)
+                    })
+                    .clone();
+                if let Some(hint) = hint {
+                    push(&mut diagnostics, Diagnostic::hint(line, None, None, hint));
+                }
+                links.push(WikiLink {
+                    from: from.clone(),
+                    line,
+                    target,
+                    resolved,
+                });
+            }
+            self.diagnostics(&path, diagnostics);
+        }
+        links
+    }
+
     fn chapters(&mut self, manuscript: &Path) -> Vec<ChapterFile> {
         let mut chapters = Vec::new();
         for child in self.markdown_files(manuscript) {
@@ -651,7 +742,12 @@ impl Loader<'_> {
                 match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
                     Some(text) => {
                         let read = read_chapter(&text);
-                        self.diagnostics(&path, read.diagnostics);
+                        self.chapter_links.push(FileLinks {
+                            path: path.clone(),
+                            from: chapter_source(&path),
+                            found: links_in(&text),
+                            diagnostics: read.diagnostics,
+                        });
                         let mark = text.starts_with('\u{feff}');
                         (read.value.unwrap_or_default(), read_scenes(&text), mark)
                     }
@@ -719,7 +815,18 @@ impl Loader<'_> {
                         push(&mut diagnostics, d);
                     }
                 }
-                self.diagnostics(&path, diagnostics);
+                match &entry {
+                    Some(e) => self.entry_links.push(FileLinks {
+                        path: path.clone(),
+                        from: LinkSource::Entry {
+                            kind,
+                            id: e.id.clone(),
+                        },
+                        found: links_in(&text),
+                        diagnostics,
+                    }),
+                    None => self.diagnostics(&path, diagnostics),
+                }
                 entries.extend(entry);
             }
         }
@@ -737,6 +844,43 @@ impl Loader<'_> {
             );
         }
         new
+    }
+}
+
+/// Entries an ambiguous link names in its hint; the hint says how many more there are.
+const SHOWN_MATCHES: usize = 5;
+
+/// The hint about a link to `target` that resolved to `resolved`, if it is ambiguous.
+fn ambiguous(target: &str, resolved: &Resolution) -> Option<String> {
+    let Resolution::Ambiguous(matches) = resolved else {
+        return None;
+    };
+    let names: Vec<_> = matches
+        .iter()
+        .take(SHOWN_MATCHES)
+        .map(|(kind, id)| format!("{}/{}", kind.folder(), shown(id)))
+        .collect();
+    let more = matches.len().saturating_sub(SHOWN_MATCHES);
+    let mut list = names.join(", ");
+    if more > 0 {
+        list = format!("{list} und {more} weitere");
+    }
+    Some(format!(
+        "Der Verweis [[{}]] passt zu mehreren Einträgen: {list}. Writer zählt ihn bei keinem.",
+        shown(target)
+    ))
+}
+
+/// The source of the links of the chapter at `path` (`baende/<band>/manuskript/<file>`).
+fn chapter_source(path: &Path) -> LinkSource {
+    let name = |p: Option<&Path>| {
+        p.and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    LinkSource::Chapter {
+        book: name(path.parent().and_then(Path::parent)),
+        file: name(Some(path)),
     }
 }
 
@@ -847,13 +991,16 @@ mod tests {
 
     use tempfile::TempDir;
 
+    use super::SHOWN_MATCHES;
     use super::{
         LoadError, Loader, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, load_within,
         natural,
     };
     use crate::chapter::Chapter;
     use crate::diagnostic::Severity;
+    use crate::diagnostic::{MAX_MESSAGES, OMITTED};
     use crate::entry::{EntryKind, read_entry};
+    use crate::wiki::{LinkSource, Resolution};
     use crate::yaml::MAX_YAML_BYTES;
 
     fn write(root: &Path, path: &str, content: impl AsRef<[u8]>) {
@@ -982,6 +1129,8 @@ mod tests {
             root: Path::new("."),
             messages: Vec::new(),
             budget: 0,
+            chapter_links: Vec::new(),
+            entry_links: Vec::new(),
         };
         let mut ids = HashSet::new();
         assert!(loader.new_id(&mut ids, Path::new("almanach/orte/mole.MD"), &entry));
@@ -1322,6 +1471,140 @@ mod tests {
         assert!(long.len() as u64 > rest && (entry.len() as u64) > 1);
     }
 
+    #[test]
+    fn chapters_without_links_give_no_links() {
+        let dir = series();
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            "Text ohne Verweis.\n",
+        );
+        write(
+            dir.path(),
+            "almanach/orte/a.md",
+            "---\nname: A\nart: x\n---\nOrt.\n",
+        );
+        let folder = load(&dir);
+        assert!(folder.links.is_empty(), "{:?}", folder.links);
+        assert!(folder.backlinks(&folder.entries[0]).is_empty());
+    }
+
+    #[test]
+    fn backlinks_leave_out_the_entry_itself_and_ambiguous_links() {
+        let dir = series();
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            "---\ntitel: A\n---\n[[Mole]] und [[Hafen]].\n\n[[Mole|die Mole]]\n",
+        );
+        write(
+            dir.path(),
+            "almanach/orte/mole.md",
+            "---\nname: Die Mole\nart: x\n---\nDie [[mole]] liegt am [[Hafen]].\n",
+        );
+        for kind in ["orte", "lexikon"] {
+            write(
+                dir.path(),
+                &format!("almanach/{kind}/hafen.md"),
+                "---\nname: Hafen\nart: x\n---\n",
+            );
+        }
+        let folder = load(&dir);
+        let mole = folder
+            .entries
+            .iter()
+            .find(|e| e.id == "mole")
+            .expect("mole");
+        let lines: Vec<_> = folder
+            .backlinks(mole)
+            .iter()
+            .map(|l| (l.from.clone(), l.line))
+            .collect();
+        let chapter = LinkSource::Chapter {
+            book: "01".to_owned(),
+            file: "a.md".to_owned(),
+        };
+        assert_eq!(lines, [(chapter.clone(), 4), (chapter, 6)]);
+        assert!(
+            folder
+                .entries
+                .iter()
+                .filter(|e| e.id == "hafen")
+                .all(|e| folder.backlinks(e).is_empty())
+        );
+        let hints: Vec<_> = folder
+            .messages
+            .iter()
+            .map(|m| (m.path.to_str().expect("utf-8").replace('\\', "/"), m.line))
+            .collect();
+        assert_eq!(
+            hints,
+            [
+                ("almanach/orte/mole.md".to_owned(), Some(5)),
+                ("baende/01/manuskript/a.md".to_owned(), Some(4)),
+            ]
+        );
+        assert!(folder.messages.iter().all(|m| {
+            m.severity == Severity::Hint
+                && m.message
+                    .ends_with("orte/hafen, lexikon/hafen. Writer zählt ihn bei keinem.")
+        }));
+    }
+
+    #[test]
+    fn hints_about_ambiguous_links_keep_to_the_limit_of_a_file() {
+        let dir = series();
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            "[[Hafen]]\n".repeat(MAX_MESSAGES + 50),
+        );
+        for i in 0..SHOWN_MATCHES + 2 {
+            write(
+                dir.path(),
+                &format!("almanach/lexikon/hafen-{i}.md"),
+                "---\nname: Hafen\n---\n",
+            );
+        }
+        let folder = load(&dir);
+        assert_eq!(folder.links.len(), MAX_MESSAGES + 50);
+        assert_eq!(folder.messages.len(), MAX_MESSAGES + 1);
+        assert_eq!(
+            folder.messages[0].message,
+            "Der Verweis [[Hafen]] passt zu mehreren Einträgen: lexikon/hafen-0, lexikon/hafen-1, lexikon/hafen-2, lexikon/hafen-3, lexikon/hafen-4 und 2 weitere. Writer zählt ihn bei keinem."
+        );
+        assert_eq!(folder.messages[MAX_MESSAGES].message, OMITTED);
+    }
+
+    #[test]
+    fn the_hint_about_an_ambiguous_link_shortens_the_name() {
+        let dir = series();
+        let name = format!("{}\u{202e}", "x".repeat(60));
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            format!("[[{name}]]\n"),
+        );
+        for kind in ["orte", "lexikon"] {
+            write(
+                dir.path(),
+                &format!("almanach/{kind}/x.md"),
+                format!("---\nname: {name}\nart: y\n---\n"),
+            );
+        }
+        let folder = load(&dir);
+        let hint = &folder.messages[0].message;
+        assert!(
+            hint.starts_with(&format!("Der Verweis [[{}…]]", "x".repeat(40))),
+            "{hint}"
+        );
+        assert!(!hint.contains('\u{202e}'), "{hint}");
+    }
+
     /// The Markdown parser would need many minutes for such a line.
     #[test]
     fn a_long_line_of_links_does_not_slow_down_loading() {
@@ -1418,7 +1701,11 @@ mod tests {
         let root = dir.path();
         write(root, "baende/01/band.yml", "titel: B\n");
         write(root, "baende/01/notizen.md", "---\ntitel: [a]\n---\n");
-        write(root, "baende/01/manuskript/a.md", "---\ntitel: A\n---\n");
+        write(
+            root,
+            "baende/01/manuskript/a.md",
+            "---\ntitel: A\n---\n[[A]], [[orte/a|A]] und [[Notiz]].\n",
+        );
         write(root, "baende/01/manuskript/karte.png", b"\x89PNG");
         write(root, "baende/01/manuskript/.entwurf.md", b"\xff");
         write(root, "baende/.papierkorb/band.yml", "x: [\n");
@@ -1438,7 +1725,48 @@ mod tests {
         assert_eq!(folder.books.len(), 1);
         assert_eq!(folder.books[0].chapters.len(), 1);
         assert_eq!(folder.entries.len(), 1);
+        let targets: Vec<_> = folder
+            .links
+            .iter()
+            .map(|l| (l.target.as_str(), l.resolved.clone()))
+            .collect();
+        let a = Resolution::Entry {
+            kind: EntryKind::Place,
+            id: "a".to_owned(),
+        };
+        assert_eq!(
+            targets,
+            [
+                ("A", a.clone()),
+                ("orte/a", a),
+                ("Notiz", Resolution::Missing)
+            ]
+        );
+        assert_eq!(folder.backlinks(&folder.entries[0]).len(), 2);
         assert_eq!(snapshot(root), before);
+    }
+
+    #[test]
+    fn an_entry_that_is_not_loaded_brings_no_links() {
+        let dir = series();
+        write(
+            dir.path(),
+            "almanach/orte/x.md",
+            "---\nname: X\nart: y\n---\n",
+        );
+        // Without `name` the entry is not loaded.
+        write(
+            dir.path(),
+            "almanach/orte/kaputt.md",
+            "---\nart: y\n---\n[[X]]\n",
+        );
+        let folder = load(&dir);
+        assert_eq!(folder.entries.len(), 1);
+        assert!(folder.links.is_empty(), "{:?}", folder.links);
+        assert!(folder.backlinks(&folder.entries[0]).is_empty());
+        assert!(folder.messages.iter().any(
+            |m| m.path == Path::new("almanach/orte/kaputt.md") && m.severity == Severity::Error
+        ));
     }
 
     #[cfg(unix)]

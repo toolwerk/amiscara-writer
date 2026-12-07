@@ -87,7 +87,8 @@ pub(crate) fn document(
             ),
         )]);
     }
-    if let Some(i) = text.lines().position(|l| l.starts_with('%')) {
+    // The parser takes a lone `\r` for a line break too.
+    if let Some(i) = lines(text).position(|l| l.starts_with('%')) {
         return Err(vec![Diagnostic::error(
             line_offset + i + 1,
             Some(1),
@@ -179,6 +180,14 @@ impl Builder<'_> {
             {
                 d.line = line + self.offset;
                 d.column = Some(column);
+            }
+            // The parser reports a tab behind a colon at the character after the tab.
+            if is_colon_error(e.info())
+                && let Some(c) = e.marker().col().checked_sub(1)
+                && char_at(self.text, e.marker().line(), c) == Some('\t')
+            {
+                d.column = Some(c + 1);
+                d.message = format!("{UNREADABLE}: {COLON_TAB}");
             }
             // Only this error points into the value of the key on its line.
             if e.info().contains("mapping values are not allowed")
@@ -316,6 +325,24 @@ fn is_number(text: &str) -> bool {
         && text.parse::<f64>().is_ok()
 }
 
+/// The message for a tab behind the colon of a field.
+const COLON_TAB: &str =
+    "Tabulator nach dem Doppelpunkt. Zwischen Doppelpunkt und Wert ein Leerzeichen setzen.";
+
+fn is_colon_error(info: &str) -> bool {
+    info.contains("must be followed by a valid YAML whitespace")
+}
+
+/// The character at `line` (1-based) and `column` (0-based, in characters), with the
+/// lines as the parser counts them.
+fn char_at(text: &str, line: usize, column: usize) -> Option<char> {
+    lines(text)
+        .nth(line.checked_sub(1)?)?
+        .trim_end_matches(['\n', '\r'])
+        .chars()
+        .nth(column)
+}
+
 fn is_tab_error(info: &str) -> bool {
     info.contains("tab") && !info.contains("tag")
 }
@@ -363,19 +390,30 @@ pub(crate) fn shown(value: &str) -> String {
 }
 
 /// Control characters, line and paragraph separators, and characters that are invisible
-/// or change the direction of text.
+/// or change the direction of text: the soft hyphen, joiners, fillers, variation
+/// selectors, tag characters, interlinear annotation and the other characters Unicode
+/// marks as default ignorable.
 pub(crate) fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
             '\u{00ad}'
                 | '\u{061c}'
-                | '\u{180e}'
                 | '\u{200b}'..='\u{200f}'
                 | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{2069}'
+                | '\u{034f}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
                 | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fffb}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
         )
 }
 
@@ -384,6 +422,8 @@ fn explain(info: &str) -> &'static str {
     let has = |s: &str| info.contains(s);
     if has("mapping values are not allowed") {
         "Doppelpunkt mit Leerzeichen in einem Wert ohne Anführungszeichen. Den Wert in Anführungszeichen setzen."
+    } else if is_colon_error(info) {
+        "Nach dem Doppelpunkt fehlt ein Leerzeichen."
     } else if is_tab_error(info) {
         "Tabulator in der Einrückung. Mit Leerzeichen einrücken."
     } else if has("quoted scalar") && (has("end of stream") || has("document indicator")) {
@@ -508,34 +548,40 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// A whole number not below zero.
+    /// A whole number not below zero, without sign.
     pub(crate) fn count(&self, key: &str, d: &mut Vec<Diagnostic>) -> Option<u64> {
         let node = self.map.get(key)?;
-        match &node.value {
+        let expected =
+            "Eine ganze Zahl ab 0 ohne Punkt, Komma oder Vorzeichen erwartet, zum Beispiel `90000`";
+        let found = match &node.value {
             Value::Number(t) => {
-                if let Ok(n) = t.parse::<u64>() {
+                if !t.starts_with('+')
+                    && let Ok(n) = t.parse::<u64>()
+                {
                     return Some(n);
                 }
+                format!("gefunden `{}`", shown(t))
             }
+            Value::Text(t) if is_number(t.trim()) => format!(
+                "gefunden Text in Anführungszeichen `{}`. Die Zahl ohne Anführungszeichen schreiben",
+                shown(t)
+            ),
+            Value::Text(t) => format!("gefunden `{}`", shown(t)),
             Value::Empty => return None,
-            _ => {}
-        }
-        if let Value::Text(t) | Value::Number(t) = &node.value {
-            push(
-                d,
-                Diagnostic::error(
-                    node.line,
-                    Some(node.column),
-                    Some(&self.path(key)),
-                    format!(
-                        "Eine ganze Zahl ab 0 ohne Punkt, Komma oder Vorzeichen erwartet, zum Beispiel `90000`; gefunden `{}`. Das Feld bleibt leer.",
-                        shown(t)
-                    ),
-                ),
-            );
-        } else {
-            self.wrong(node, key, "Eine ganze Zahl ab 0", d);
-        }
+            _ => {
+                self.wrong(node, key, "Eine ganze Zahl ab 0", d);
+                return None;
+            }
+        };
+        push(
+            d,
+            Diagnostic::error(
+                node.line,
+                Some(node.column),
+                Some(&self.path(key)),
+                format!("{expected}; {found}. Das Feld bleibt leer."),
+            ),
+        );
         None
     }
 
@@ -1246,7 +1292,9 @@ mod tests {
             d.iter()
                 .all(|x| x.field.as_ref().is_none_or(|f| f.chars().count() < 100))
         );
-        assert_eq!(d[100].severity, Severity::Hint);
+        // The keys that stand twice are errors, so the last message is one too.
+        assert_eq!(d[100].severity, Severity::Error);
+        assert_eq!(d[100].message, crate::diagnostic::OMITTED_ERRORS);
         assert_eq!(super::shown("a\nb\u{1b}c"), "a b c");
         assert_eq!(super::shown("a\u{2028}b\u{202e}c\u{200b}d"), "a b c d");
     }
@@ -1307,5 +1355,91 @@ mod tests {
             (Severity::Error, 5, None)
         );
         assert!(d[0].message.starts_with("Ein Feldname muss Text sein"));
+    }
+
+    #[test]
+    fn directives_after_a_lone_carriage_return_are_refused() {
+        for (text, line) in [
+            ("a: 1\r%YAML 1.2\r", 2),
+            ("a: 1\r\n%YAML 1.2\r\n", 2),
+            ("a: 1\rb: 2\r\n%TAG !h! tag:x,2000:\n", 3),
+        ] {
+            let d = document(text, 1).expect_err(text);
+            assert_eq!(d.len(), 1, "{text:?}");
+            assert_eq!((d[0].line, d[0].column), (line + 1, Some(1)), "{text:?}");
+            assert!(d[0].message.contains('%'), "{}", d[0].message);
+        }
+        // A `%` inside a line is no directive.
+        assert!(document("a: 1\rb: x%y\r", 0).is_ok());
+    }
+
+    #[test]
+    fn a_tab_behind_the_colon_is_explained() {
+        for (text, line, column) in [("a:\tb\n", 3, 3), ("x: 1\ny:\n  b:\t1\n", 5, 5)] {
+            let d = document(text, 2).expect_err(text);
+            assert_eq!(d.len(), 1, "{text:?}");
+            assert_eq!((d[0].line, d[0].column), (line, Some(column)), "{text:?}");
+            assert_eq!(d[0].field, None);
+            assert!(d[0].message.starts_with(UNREADABLE), "{}", d[0].message);
+            assert!(
+                d[0].message.contains("Tabulator nach dem Doppelpunkt"),
+                "{}",
+                d[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn every_invisible_range_is_covered_to_its_edges() {
+        let ranges = [
+            ('\u{0}', '\u{1f}'),
+            ('\u{7f}', '\u{9f}'),
+            ('\u{ad}', '\u{ad}'),
+            ('\u{34f}', '\u{34f}'),
+            ('\u{61c}', '\u{61c}'),
+            ('\u{115f}', '\u{1160}'),
+            ('\u{17b4}', '\u{17b5}'),
+            ('\u{180b}', '\u{180f}'),
+            ('\u{200b}', '\u{200f}'),
+            ('\u{2028}', '\u{202e}'),
+            ('\u{2060}', '\u{206f}'),
+            ('\u{3164}', '\u{3164}'),
+            ('\u{fe00}', '\u{fe0f}'),
+            ('\u{feff}', '\u{feff}'),
+            ('\u{ffa0}', '\u{ffa0}'),
+            ('\u{fff0}', '\u{fffb}'),
+            ('\u{1bca0}', '\u{1bca3}'),
+            ('\u{1d173}', '\u{1d17a}'),
+            ('\u{e0000}', '\u{e0fff}'),
+        ];
+        for (first, last) in ranges {
+            for c in (first..=last).filter(|c| *c == first || *c == last) {
+                assert!(super::invisible(c), "U+{:04X}", c as u32);
+            }
+            if let Some(before) = (first as u32).checked_sub(1).and_then(char::from_u32) {
+                let inside = ranges.iter().any(|(a, b)| (*a..=*b).contains(&before));
+                assert_eq!(super::invisible(before), inside, "U+{:04X}", before as u32);
+            }
+            if let Some(after) = char::from_u32(last as u32 + 1) {
+                let inside = ranges.iter().any(|(a, b)| (*a..=*b).contains(&after));
+                assert_eq!(super::invisible(after), inside, "U+{:04X}", after as u32);
+            }
+        }
+        for c in [
+            'a',
+            'ß',
+            ' ',
+            '\u{a0}',
+            '\u{2010}',
+            '\u{3165}',
+            '\u{fffc}',
+            '\u{e1000}',
+        ] {
+            assert!(!super::invisible(c), "U+{:04X}", c as u32);
+        }
+        assert_eq!(
+            super::shown("a\u{206a}b\u{fff9}c\u{3164}d\u{e0041}e"),
+            "a b c d e"
+        );
     }
 }

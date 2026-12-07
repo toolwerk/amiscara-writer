@@ -187,6 +187,23 @@ mod tests {
     }
 
     #[test]
+    fn word_goal_message_names_quotes_and_long_numbers_are_cut() {
+        let read = read_book("titel: T\nziel_woerter: \"90000\"\n");
+        let m = &read.diagnostics[0].message;
+        assert!(m.contains("Text in Anführungszeichen `90000`"), "{m}");
+        assert!(m.contains("ohne Anführungszeichen schreiben"), "{m}");
+        let read = read_book("titel: T\nziel_woerter: +90000\n");
+        let m = &read.diagnostics[0].message;
+        assert!(m.contains("gefunden `+90000`"), "{m}");
+        assert!(!m.contains("Anführungszeichen"), "{m}");
+        let long = "1".repeat(60);
+        let read = read_book(&format!("titel: T\nziel_woerter: {long}\n"));
+        let m = &read.diagnostics[0].message;
+        assert!(m.contains(&format!("`{}…`", "1".repeat(40))), "{m}");
+        assert!(!m.contains(&long), "{m}");
+    }
+
+    #[test]
     fn title_of_wrong_kind_is_one_error() {
         let read = read_book("titel: [a, b]\n");
         assert!(read.value.is_none());
@@ -196,7 +213,7 @@ mod tests {
 
     #[test]
     fn word_goal_must_be_a_whole_number() {
-        for goal in ["viele", "7.25", "-3", "[1]"] {
+        for goal in ["viele", "7.25", "-3", "+90000", "\"90000\"", "[1]"] {
             let read = read_book(&format!("titel: T\nziel_woerter: {goal}\n"));
             assert_eq!(read.value.as_ref().expect("book").word_goal, None);
             assert_eq!(read.diagnostics.len(), 1, "{goal}");

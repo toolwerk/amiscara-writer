@@ -9,8 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use writer_model::{
-    ALMANAC, BOOKS, BookFolder, Calendar, ChapterFile, DateSpan, Entry, EntryDetails, EntryKind,
-    HistoryKind, LinkSource, MANUSCRIPT, Precision, Resolution, SeriesFolder, StoryTime, shown,
+    ALMANAC, Anchors, BOOKS, BookFolder, Calendar, ChapterFile, DateError, DateSpan, Entry,
+    EntryDetails, EntryKind, HISTORY_SECTION, HistoryKind, HistoryLine, LinkSource, MANUSCRIPT,
+    Precision, Resolution, SeriesFolder, StoryTime, one_line, read_history, shown,
 };
 
 use crate::finding::{Finding, FindingKind};
@@ -32,6 +33,7 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
     let Some(calendar) = &folder.calendar else {
         return Vec::new();
     };
+    let dates = Dates::new(folder, calendar);
     let mut findings = Vec::new();
     let mut lives = HashMap::new();
     for entry in &folder.entries {
@@ -43,13 +45,13 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
         };
         let path = entry_path(EntryKind::Figure, &entry.id);
         let birth = lifetime_date(
-            folder,
+            &dates,
             "geburt",
             figure.birth.as_deref(),
             &path,
             &mut findings,
         );
-        let mut death = lifetime_date(folder, "tod", figure.death.as_deref(), &path, &mut findings);
+        let mut death = lifetime_date(&dates, "tod", figure.death.as_deref(), &path, &mut findings);
         let mut checked = true;
         if let (Some(b), Some(d)) = (&birth, &death)
             && b.span.first > d.span.last
@@ -68,16 +70,49 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
             birth,
             death,
         };
-        ages(folder, calendar, entry, &life, &path, &mut findings);
+        ages(&dates, entry, &life, &path, &mut findings);
         if checked {
             lives.insert(entry.id.as_str(), life);
         }
     }
-    chapters(folder, &lives, &mut findings);
+    chapters(folder, &dates, &lives, &mut findings);
     events(folder, &lives, &mut findings);
     findings.truncate(MAX_FINDINGS);
     findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     findings
+}
+
+/// Dates in the calendar of the series, with the story times of the books worked out
+/// once rather than for every date.
+struct Dates<'a> {
+    calendar: &'a Calendar,
+    anchors: Anchors,
+}
+
+impl<'a> Dates<'a> {
+    fn new(folder: &SeriesFolder, calendar: &'a Calendar) -> Self {
+        // Like `SeriesFolder::date`: the books that have a `band`.
+        let anchors = Anchors::new(folder.books.iter().filter_map(|b| {
+            let book = b.book.as_ref()?;
+            Some((book.number.clone()?, book.story_time.clone()))
+        }));
+        Self { calendar, anchors }
+    }
+
+    /// Like [`SeriesFolder::date`].
+    fn date(&self, text: &str) -> Result<DateSpan, DateError> {
+        self.calendar.parse_date(text, &self.anchors)
+    }
+
+    /// Like [`SeriesFolder::history`].
+    fn history(&self, entry: &Entry) -> Vec<HistoryLine> {
+        entry
+            .sections
+            .iter()
+            .find(|s| s.title == HISTORY_SECTION)
+            .and_then(|s| read_history(s, self.calendar, &self.anchors).value)
+            .unwrap_or_default()
+    }
 }
 
 /// A date of birth or death, read and as written ([`shown`]).
@@ -140,7 +175,7 @@ fn entry_path(kind: EntryKind, id: &str) -> PathBuf {
 /// The field `key` with the value `text` as a date; a date that cannot be read is a
 /// finding and does not count.
 fn lifetime_date(
-    folder: &SeriesFolder,
+    dates: &Dates<'_>,
     key: &str,
     text: Option<&str>,
     path: &Path,
@@ -150,7 +185,7 @@ fn lifetime_date(
     if text.is_empty() {
         return None;
     }
-    match folder.date(text) {
+    match dates.date(text) {
         Ok(span) => Some(LifeDate {
             span,
             text: shown(text),
@@ -160,7 +195,10 @@ fn lifetime_date(
                 kind: FindingKind::Lifetime,
                 path: path.to_owned(),
                 line: None,
-                message: format!("Feld `{key}`: {e} Writer prüft ohne diese Angabe."),
+                message: format!(
+                    "Feld `{key}`: {} Writer prüft ohne diese Angabe.",
+                    one_line(&e.0)
+                ),
             });
             None
         }
@@ -169,17 +207,9 @@ fn lifetime_date(
 
 /// Checks the ages in the history of `entry` against its life, or without a birth
 /// against each other.
-fn ages(
-    folder: &SeriesFolder,
-    calendar: &Calendar,
-    entry: &Entry,
-    life: &Life,
-    path: &Path,
-    findings: &mut Vec<Finding>,
-) {
-    let Ok(history) = folder.history(entry) else {
-        return;
-    };
+fn ages(dates: &Dates<'_>, entry: &Entry, life: &Life, path: &Path, findings: &mut Vec<Finding>) {
+    let calendar = dates.calendar;
+    let history = dates.history(entry);
     let mut finding = |kind, line, message| {
         findings.push(Finding {
             kind,
@@ -281,9 +311,26 @@ fn enumerate(items: &[String]) -> String {
 
 /// Chapters that link a figure before its birth or after its death; one finding for each
 /// chapter and figure, at the first link.
-fn chapters(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut Vec<Finding>) {
+fn chapters(
+    folder: &SeriesFolder,
+    dates: &Dates<'_>,
+    lives: &HashMap<&str, Life>,
+    findings: &mut Vec<Finding>,
+) {
     let mut seen = HashSet::new();
-    let mut dates: HashMap<(&str, &str), Option<DateSpan>> = HashMap::new();
+    // Chapters whose `erzaehlzeit` loading reports as unreadable, for example a single
+    // date instead of `beginn` and `ende`; they do not fall back to the book.
+    let unreadable: HashSet<&Path> = folder
+        .messages
+        .iter()
+        .filter(|m| {
+            m.field
+                .as_deref()
+                .is_some_and(|f| f == "erzaehlzeit" || f.starts_with("erzaehlzeit."))
+        })
+        .map(|m| m.path.as_path())
+        .collect();
+    let mut spans: HashMap<(&str, &str), Option<DateSpan>> = HashMap::new();
     let files: HashMap<(&str, &str), (&BookFolder, &ChapterFile)> = folder
         .books
         .iter()
@@ -313,11 +360,15 @@ fn chapters(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut V
         if !seen.insert((book.as_str(), file.as_str(), id.as_str())) {
             continue;
         }
-        let date = dates
+        let path = Path::new(BOOKS).join(book).join(MANUSCRIPT).join(file);
+        let date = spans
             .entry((book.as_str(), file.as_str()))
             .or_insert_with(|| {
+                if unreadable.contains(path.as_path()) {
+                    return None;
+                }
                 let (book, chapter) = files.get(&(book.as_str(), file.as_str()))?;
-                chapter_date(folder, book, chapter)
+                chapter_date(dates, book, chapter)
             });
         let Some(span) = date else {
             continue;
@@ -325,7 +376,7 @@ fn chapters(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut V
         if let Some(message) = life.outside(span, "Das Kapitel spielt") {
             findings.push(Finding {
                 kind: FindingKind::Lifetime,
-                path: Path::new(BOOKS).join(book).join(MANUSCRIPT).join(file),
+                path,
                 line: Some(link.line),
                 message,
             });
@@ -335,23 +386,19 @@ fn chapters(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut V
 
 /// The story time of `chapter` in `book`, without one that of the book; `None` if
 /// neither has one that can be read.
-fn chapter_date(
-    folder: &SeriesFolder,
-    book: &BookFolder,
-    chapter: &ChapterFile,
-) -> Option<DateSpan> {
+fn chapter_date(dates: &Dates<'_>, book: &BookFolder, chapter: &ChapterFile) -> Option<DateSpan> {
     let time = &chapter.chapter.story_time;
     if time.start.is_some() || time.end.is_some() {
-        return story_span(folder, time);
+        return story_span(dates, time);
     }
     // A book must not refer to another book; loading the series reports it.
-    story_span(folder, &book.book.as_ref()?.story_time).filter(|s| s.anchor.is_none())
+    story_span(dates, &book.book.as_ref()?.story_time).filter(|s| s.anchor.is_none())
 }
 
 /// A story time as one span from `beginn` to `ende`; if one is missing, the other stands
 /// for both. `None` if a date cannot be read or the end lies before the start.
-fn story_span(folder: &SeriesFolder, time: &StoryTime) -> Option<DateSpan> {
-    let read = |text: &Option<String>| text.as_deref().map(|t| folder.date(t).ok());
+fn story_span(dates: &Dates<'_>, time: &StoryTime) -> Option<DateSpan> {
+    let read = |text: &Option<String>| text.as_deref().map(|t| dates.date(t).ok());
     match (read(&time.start), read(&time.end)) {
         (Some(Some(start)), Some(Some(end))) => {
             if start == end {
@@ -394,6 +441,9 @@ fn events(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut Vec
         };
         let mut seen = HashSet::new();
         for participant in &event.participants {
+            if findings.len() >= MAX_FINDINGS {
+                return;
+            }
             let Resolution::Entry {
                 kind: EntryKind::Figure,
                 id,

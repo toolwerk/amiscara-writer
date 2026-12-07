@@ -408,3 +408,31 @@ fn a_check_returns_no_more_than_the_limit() {
     let root = series(&files);
     assert_eq!(findings(root.path()).len(), MAX_FINDINGS);
 }
+
+#[test]
+fn a_chapter_with_an_unreadable_story_time_does_not_fall_back_to_the_book() {
+    let root = series(&[
+        (HILDEGUNDE, HILDEGUNDE_TEXT),
+        (
+            "baende/00-vorher/band.yml",
+            "band: 0\ntitel: Vorher\nerzaehlzeit:\n  beginn: 1930\n  ende: 1938-12\n",
+        ),
+        (
+            "baende/00-vorher/manuskript/01-kapitel.md",
+            &chapter("erzaehlzeit: 1950\n", "[[Hildegunde Stempelfroh]]\n"),
+        ),
+        (
+            "baende/00-vorher/manuskript/02-kapitel.md",
+            &chapter("", "[[Hildegunde Stempelfroh]]\n"),
+        ),
+    ]);
+    let found = findings(root.path());
+    assert_eq!(
+        short(&found),
+        [(
+            FindingKind::Lifetime,
+            "baende/00-vorher/manuskript/02-kapitel.md".to_owned(),
+            Some(4)
+        )]
+    );
+}

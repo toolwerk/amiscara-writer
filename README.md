@@ -12,7 +12,7 @@ Abgrenzung: Amiscara Edit ist ein Markdown-Editor für Entwickler. Writer baut a
 
 Vor jedem PR prüft `scripts/check.sh` Workflows, Format, die Proben der Prüfskripte, Clippy, Tests, auf Macs mit Apple Silicon die Swift-Anbindung (Bau und Probelauf, braucht das volle Xcode) und die Mac-App (Projekt mit xcodegen erzeugen, Bau mit xcodebuild) und die Editor-Fläche und bricht beim ersten Fehler ab.
 
-`scripts/pruefskript-proben.sh` führt die Proben auch einzeln aus: zur Workflow-Prüfung und zu den Versionsgrenzen für Rust und Node. Sie arbeiten auf Kopien in einem temporären Ordner mit Attrappen statt der Werkzeuge, installieren nichts und ändern das Repo nicht. Neue Proben gehören in diese Datei und werden über ihren Namen aufgerufen: Der Schutz eines Agenten gegen versehentliche Pushes liest die Befehlszeile und kann Probentexte dort ablehnen, den Inhalt eines aufgerufenen Skripts liest er nicht.
+`scripts/pruefskript-proben.sh` führt die Proben auch einzeln aus: zur Workflow-Prüfung und zu den Versionsgrenzen für Rust und Node. Sie arbeiten auf Kopien in einem temporären Ordner mit Attrappen statt der Werkzeuge, installieren nichts und ändern das Repo nicht. Neue Proben gehören in diese Datei, aufgerufen werden sie über ihren Namen.
 
 Die Swift-Anbindung der Mac-App baut `scripts/build-ffi.sh [debug|release]` aus `crates/writer-ffi` als XCFramework samt Swift-Bindings nach `apps/AmiscaraWriter/Generated/` (nicht eingecheckt). `scripts/ffi-smoke.sh` lädt danach die Testreihe aus Swift.
 

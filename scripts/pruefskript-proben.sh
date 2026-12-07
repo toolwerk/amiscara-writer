@@ -6,10 +6,8 @@
 # und Attrappen statt der Werkzeuge: Nichts wird installiert, gebaut oder im
 # Repo geändert.
 #
-# Die Probentexte bleiben in dieser Datei und werden nicht in eine Befehlszeile
-# kopiert: Der Schutz eines Agenten gegen versehentliche Pushes liest die
-# Befehlszeile und lehnt sie wegen Wörtern wie den verbotenen Auslösern ab.
-# Der Aufruf über den Dateinamen bleibt frei.
+# Die Probentexte bleiben in dieser Datei, aufgerufen werden die Proben über den
+# Dateinamen.
 # shellcheck disable=SC2016  # die Variablen lösen erst Attrappe und Kindshell auf
 set -euo pipefail
 
@@ -18,8 +16,10 @@ if [ "$#" -gt 0 ]; then
     exit 1
 fi
 
-CDPATH='' cd -- "$(dirname -- "$0")/.."
+wurzel=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
+# Vor dem Wechsel in die Wurzel, damit ein relativer TMPDIR ab dem Ordner des
+# Aufrufers gilt.
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pruefskript-proben.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 # Absolut, auch bei relativem TMPDIR: Die Kopien wechseln den Ordner und fänden
@@ -32,6 +32,7 @@ case "$tmp" in
         exit 1
         ;;
 esac
+CDPATH='' cd -- "$wurzel"
 
 kopie=$tmp/repo
 stubs=$tmp/stubs

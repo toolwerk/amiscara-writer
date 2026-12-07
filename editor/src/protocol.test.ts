@@ -2,14 +2,16 @@ import { describe, expect, test } from "vitest";
 import { parseHostMessage, PROTOCOL_VERSION } from "./protocol";
 
 describe("parseHostMessage", () => {
-  test("kennt Protokollversion 3", () => {
-    expect(PROTOCOL_VERSION).toBe(3);
+  test("kennt Protokollversion 4", () => {
+    expect(PROTOCOL_VERSION).toBe(4);
   });
 
   test.each([
     { type: "load", text: "Hallo" },
     { type: "load", text: "", cursor: 0 },
     { type: "load", text: "Hallo", cursor: -3 },
+    { type: "select", cursor: 0 },
+    { type: "select", cursor: 12 },
     { type: "replace", text: "Neu", version: 4 },
     { type: "getText" },
     { type: "focus" },
@@ -57,6 +59,9 @@ describe("parseHostMessage", () => {
     ["load mit cursor null", { type: "load", text: "a", cursor: null }, "load braucht cursor als ganze Zahl"],
     ["load mit halbem cursor", { type: "load", text: "a", cursor: 0.5 }, "load braucht cursor als ganze Zahl"],
     ["load mit cursor NaN", { type: "load", text: "a", cursor: Number.NaN }, "load braucht cursor als ganze Zahl"],
+    ["select ohne cursor", { type: "select" }, "select braucht cursor als ganze Zahl"],
+    ["select mit cursor als String", { type: "select", cursor: "3" }, "select braucht cursor als ganze Zahl"],
+    ["select mit halbem cursor", { type: "select", cursor: 1.5 }, "select braucht cursor als ganze Zahl"],
     ["replace ohne text", { type: "replace", version: 0 }, "replace braucht das Feld text als String"],
     ["replace ohne version", { type: "replace", text: "a" }, "replace braucht version als ganze Zahl"],
     ["replace mit version als String", { type: "replace", text: "a", version: "0" }, "replace braucht version als ganze Zahl"],

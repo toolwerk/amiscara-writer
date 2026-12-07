@@ -34,7 +34,7 @@ describe("absatzsatz", () => {
 
   test.each([
     ["Überschrift", "# Titel\n\nText", ["-", "-", "-"]],
-    ["Trenner", "Vorher\n\n---\n\nText", ["-", "-", "-", "-", "-"]],
+    ["Trenner", "Vorher\n\n---\n\nText", ["-", "-", "cm-szenenwechsel", "-", "-"]],
     ["Liste", "- Punkt\n\nText", ["-", "-", "-"]],
     ["Codeblock", "```\nx\n```\n\nText", ["-", "-", "-", "-", "-"]],
   ])("kein Einzug nach %s", (_name, doc, erwartet) => {
@@ -52,6 +52,22 @@ describe("absatzsatz", () => {
       "-",
       "cm-absatz-luecke",
       "cm-absatz-einzug",
+    ]);
+  });
+
+  test("Szenenwechsel: nur ein Trenner im Text, nicht das Front Matter und nicht im Zitat", () => {
+    expect(klassen("---\ntitel: x\n---\n\nEins\n\n***\n\n> ---\n\nZwei")).toEqual([
+      "-",
+      "-",
+      "-",
+      "-",
+      "-",
+      "-",
+      "cm-szenenwechsel",
+      "-",
+      "cm-zitat",
+      "-",
+      "-",
     ]);
   });
 

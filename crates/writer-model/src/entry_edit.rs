@@ -41,6 +41,9 @@ pub enum EditError {
     /// The front matter is written in a way this module does not change, e.g. as one
     /// table in braces or with quoted keys.
     UnusualFrontMatter,
+    /// The field holds a value of another kind in the file, e.g. a table where the form
+    /// expects text; the form cannot show it, so it is not overwritten.
+    UnexpectedValue(String),
     /// The form of the kind has no such section.
     UnknownSection(String),
     /// The change would have changed more than the field, prose or section, or not given
@@ -61,6 +64,11 @@ impl fmt::Display for EditError {
             }
             Self::UnusualFrontMatter => f.write_str(
                 "Die Angaben über dem Text sind so geschrieben, dass Writer sie nicht ändern kann.",
+            ),
+            Self::UnexpectedValue(key) => write!(
+                f,
+                "Das Feld `{}` hat in der Datei einen Wert, den das Formular nicht darstellen kann; Writer ändert es nicht.",
+                yaml::shown(key)
             ),
             Self::UnknownSection(title) => {
                 write!(
@@ -100,14 +108,27 @@ pub fn set_field(
         .ok_or_else(|| EditError::UnknownField(key.to_owned()))?;
     let wanted = wanted(field, value)?;
     let map = fields_of(text).ok_or(EditError::NotAnEntry)?;
-    if current(&map, field) == wanted {
+    let (present, unexpected) = current(&map, field);
+    if unexpected {
+        return Err(EditError::UnexpectedValue(key.to_owned()));
+    }
+    if present == wanted {
         return Ok(text.to_owned());
     }
     let region = yaml::fields_span(text).ok_or(EditError::NotAnEntry)?;
-    let lines = Lines::of(text, region);
+    let lines = Lines::of(text, region.clone());
+    // Comments inside a value of several lines go with it, all others have to stay.
+    let mut droppable = Vec::new();
     let changed = match lines.key_line(key) {
         Some(i) if map.get(key).is_some() => {
             let range = lines.field(i);
+            // An emptied field goes with the comment of its key line.
+            let first = if wanted == FieldValue::Empty {
+                range.start
+            } else {
+                range.start + 1
+            };
+            droppable = comments((first..range.end).map(|l| lines.line(l)));
             let rendered = render(field, &wanted, Some((&lines, range.clone())));
             replace(text, lines.bytes(range), &rendered)
         }
@@ -125,6 +146,7 @@ pub fn set_field(
         }
     };
     check_field(kind, text, &changed, field, &wanted)?;
+    check_comments(text, &changed, droppable)?;
     Ok(changed)
 }
 
@@ -295,11 +317,12 @@ fn wanted(field: &FormField, value: FieldValue) -> Result<FieldValue, EditError>
     }
 }
 
-/// The value of `field` in `map`, in the form [`wanted`] gives.
-fn current(map: &Map, field: &FormField) -> FieldValue {
+/// The value of `field` in `map`, in the form [`wanted`] gives, and whether the file
+/// holds a value of another kind there.
+fn current(map: &Map, field: &FormField) -> (FieldValue, bool) {
     let f = Fields::new(map, 1);
     let mut d = Vec::new();
-    match field.value {
+    let value = match field.value {
         ValueKind::List | ValueKind::References => {
             let items = f.list(field.key, &mut d);
             if items.is_empty() {
@@ -314,7 +337,8 @@ fn current(map: &Map, field: &FormField) -> FieldValue {
         _ => f
             .text(field.key, &mut d)
             .map_or(FieldValue::Empty, FieldValue::Text),
-    }
+    };
+    (value, !d.is_empty())
 }
 
 /// The lines of the fields between the lines `---`, with their place in the text.
@@ -357,8 +381,8 @@ impl<'a> Lines<'a> {
     }
 
     /// The lines of the field whose key is in line `i`: up to the next line that starts
-    /// with something other than blanks, `#` or a list item in column 1, without blank
-    /// lines and comments in column 1 at its end.
+    /// with something other than blanks or a list item in column 1, a comment in column 1
+    /// included, without blank lines and comment lines at its end.
     fn field(&self, i: usize) -> Range<usize> {
         let mut end = i + 1;
         while end < self.spans.len() && continues(self.line(end)) {
@@ -366,7 +390,8 @@ impl<'a> Lines<'a> {
         }
         while end > i + 1 && {
             let line = self.line(end - 1);
-            line.trim().is_empty() || line.starts_with('#')
+            let content = line.trim_start();
+            content.is_empty() || content.starts_with('#')
         } {
             end -= 1;
         }
@@ -387,7 +412,7 @@ impl<'a> Lines<'a> {
 /// Whether `line` still belongs to the field above it.
 fn continues(line: &str) -> bool {
     match line.chars().next() {
-        None | Some(' ' | '\t' | '\r' | '\n' | '#') => true,
+        None | Some(' ' | '\t' | '\r' | '\n') => true,
         Some('-') => line[1..].is_empty() || line[1..].starts_with([' ', '\t', '\r', '\n']),
         Some(_) => false,
     }
@@ -425,8 +450,14 @@ fn render(
     old: Option<(&Lines<'_>, Range<usize>)>,
 ) -> String {
     let key = field.key;
-    let one_line = old.as_ref().filter(|(_, range)| range.len() == 1);
-    let comment = one_line.map_or("", |(lines, range)| comment(key, lines.line(range.start)));
+    let comment = old.as_ref().map_or("", |(lines, range)| {
+        let head = lines.line(range.start);
+        if range.len() == 1 {
+            comment(key, head)
+        } else {
+            behind(head, key.len() + 1)
+        }
+    });
     match value {
         FieldValue::Empty => String::new(),
         FieldValue::Text(t) => format!("{key}: {}{comment}\n", scalar(t)),
@@ -494,6 +525,57 @@ fn split_comment<'a>(key: &str, line: &'a str) -> (&'a str, &'a str) {
         }
     }
     (line, "")
+}
+
+/// The comment in `line` behind column `from`, with the blanks in front of it, or `""`:
+/// a `#` behind a blank outside quotes.
+fn behind(line: &str, from: usize) -> &str {
+    let line = line.trim_end_matches(['\r', '\n']);
+    let mut quote = None;
+    for (i, c) in line.char_indices().filter(|(i, _)| *i >= from) {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                '#' if i == 0 || line[..i].ends_with([' ', '\t']) => {
+                    return &line[line[..i].trim_end().len()..];
+                }
+                _ => {}
+            },
+        }
+    }
+    ""
+}
+
+/// The comments in `lines`, without the blanks around them: whole comment lines and
+/// comments behind a value.
+fn comments<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    lines
+        .map(|line| behind(line, 0).trim())
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether every comment of the front matter of `old` is still in `changed`, but for
+/// `droppable`, the comments inside the changed value.
+fn check_comments(old: &str, changed: &str, droppable: Vec<String>) -> Result<(), EditError> {
+    let of = |text: &str| {
+        yaml::fields_span(text).map_or_else(Vec::new, |region| comments(lines(&text[region])))
+    };
+    let mut left = of(changed);
+    let mut droppable = droppable;
+    for comment in of(old) {
+        if let Some(i) = left.iter().position(|c| *c == comment) {
+            left.swap_remove(i);
+        } else if let Some(i) = droppable.iter().position(|c| *c == comment) {
+            droppable.swap_remove(i);
+        } else {
+            return Err(EditError::NotKept);
+        }
+    }
+    Ok(())
 }
 
 /// The fields of `text` read as YAML, if that works without errors.
@@ -602,7 +684,7 @@ fn check_field(
                 .cloned()
                 .collect(),
         };
-        Some(same_maps(&others(&before), &others(&after)) && current(&after, field) == *wanted)
+        Some(same_maps(&others(&before), &others(&after)) && current(&after, field).0 == *wanted)
     };
     if kept().unwrap_or(false) {
         Ok(())
@@ -1080,5 +1162,107 @@ mod tests {
             set_prose(EntryKind::Figure, text_, "Eins.\n\n## Sagen\nZwei.\n").expect("same"),
             text_
         );
+    }
+
+    #[test]
+    fn comment_lines_behind_a_value_stay_with_the_next_field() {
+        let text_ = "---\nname: N\naliase:\n  - a\n\n# zur Art\n  # eingerückt\nart: X\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", list(&["b"])).expect("change"),
+            "---\nname: N\naliase:\n  - b\n\n# zur Art\n  # eingerückt\nart: X\n---\n"
+        );
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", FieldValue::Empty).expect("change"),
+            "---\nname: N\n\n# zur Art\n  # eingerückt\nart: X\n---\n"
+        );
+    }
+
+    #[test]
+    fn the_comment_of_the_key_line_stays_with_values_of_several_lines() {
+        let text_ = "---\nname: N\nberuf: | # Notiz\n  Erste Zeile\n  zweite\nart: X\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "beruf", text("Lotsin")).expect("change"),
+            "---\nname: N\nberuf: Lotsin # Notiz\nart: X\n---\n"
+        );
+        let text_ = "---\nname: N\naliase: [a, # erste\n  b]\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", list(&["c"])).expect("change"),
+            "---\nname: N\naliase: [c] # erste\n---\n"
+        );
+        // Comments behind items go with the old value.
+        let text_ = "---\nname: N\naliase:\n  - a # erste\n  - b\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", list(&["c"])).expect("change"),
+            "---\nname: N\naliase:\n  - c\n---\n"
+        );
+    }
+
+    #[test]
+    fn a_change_that_would_lose_more_is_refused() {
+        // A comment line in column 1 inside a block list ends the field there.
+        let text_ = "---\nname: N\naliase:\n# Kommentar\n  - a\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", list(&["b"])),
+            Err(EditError::NotKept)
+        );
+        // The comment check on its own.
+        assert_eq!(
+            super::check_comments("---\nname: N\n# weg\n---\n", "---\nname: N\n---\n", vec![]),
+            Err(EditError::NotKept)
+        );
+        assert_eq!(
+            super::check_comments(
+                "---\nname: N # a\n# b\n---\n",
+                "---\n# b\nname: M # a\n---\n",
+                vec![]
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            super::check_comments(
+                "---\nname: N\naliase:\n  - a # weg\n---\n",
+                "---\nname: N\naliase: [b]\n---\n",
+                vec!["# weg".into()]
+            ),
+            Ok(())
+        );
+        // `#` inside quotes is no comment.
+        assert!(super::comments(["name: \"a # b\"\n", "art: 'x #y' # c\n"].into_iter()) == ["# c"]);
+    }
+
+    #[test]
+    fn a_value_of_another_kind_is_not_overwritten() {
+        for (kind, text_, key, value) in [
+            (
+                EntryKind::Figure,
+                "---\nname: N\naliase: {a: 1}\n---\n",
+                "aliase",
+                list(&["b"]),
+            ),
+            (
+                EntryKind::Figure,
+                "---\nname: N\nart:\n  x: y\n---\n",
+                "art",
+                text("Mensch"),
+            ),
+            (
+                EntryKind::Figure,
+                "---\nname: N\nart: [a, b]\n---\n",
+                "art",
+                FieldValue::Empty,
+            ),
+            (
+                EntryKind::Term,
+                "---\nname: N\ntyp_pruefen: ja\n---\n",
+                "typ_pruefen",
+                FieldValue::Flag(true),
+            ),
+        ] {
+            assert_eq!(
+                set_field(kind, text_, key, value),
+                Err(EditError::UnexpectedValue(key.into())),
+                "{text_}"
+            );
+        }
     }
 }

@@ -309,7 +309,7 @@ Den Verlauf führt Writer als Text; Zustände über die Zeit wertet er noch nich
 
 ### Einträge anlegen und ändern
 
-Writer legt einen Eintrag als Entwurf an und ändert ihn Feld für Feld. Alles, was eine Änderung nicht berührt, bleibt Zeichen für Zeichen stehen: andere Felder, auch eigene, ihre Reihenfolge, Kommentare im Front Matter und der Text darunter. Jede Änderung wird sofort gespeichert. Kodierung und Zeilenenden der Datei bleiben erhalten.
+Writer legt einen Eintrag als Entwurf an und ändert ihn Feld für Feld. Alles, was eine Änderung nicht berührt, bleibt Zeichen für Zeichen stehen: andere Felder, auch eigene, ihre Reihenfolge, Kommentarzeilen zwischen den Feldern und der Text darunter. Jede Änderung wird sofort gespeichert. Kodierung und Zeilenenden der Datei bleiben erhalten.
 
 **Anlegen**
 
@@ -327,8 +327,8 @@ stand: entwurf
 **Felder ändern**
 
 - Writer ändert nur Felder des Formulars. `typ` und eigene Felder bleiben, wie sie sind.
-- Ein geändertes Feld bleibt an seiner Stelle. Ein Kommentar hinter einem Wert auf derselben Zeile, etwa `art: Robbenvolk # vorläufig`, bleibt stehen.
-- Ein neues Feld kommt hinter das letzte vorhandene Feld, das im Formular davor steht, sonst vor das erste vorhandene, das im Formular danach steht.
+- Ein geändertes Feld bleibt an seiner Stelle. Ein Kommentar hinter einem Wert auf derselben Zeile, etwa `art: Robbenvolk # vorläufig`, bleibt stehen. Kommentare innerhalb eines mehrzeiligen Werts, etwa hinter einzelnen Listenpunkten oder eingerückt darunter, fallen beim Ändern dieses Felds weg.
+- Ein neues Feld kommt hinter das letzte vorhandene Feld, das im Formular davor steht, sonst vor das erste vorhandene, das im Formular danach steht, und vor die Kommentarzeilen direkt darüber.
 - Ein geleertes Feld verschwindet samt seiner Zeile. `name` lässt sich nicht leeren.
 - Ein geänderter Name ändert nur das Feld `name`. Die Datei behält ihren Namen, er ist die Kennung des Eintrags. Verweise auf den alten Namen ändert Writer nicht mit.
 - Werte schreibt Writer ohne Anführungszeichen, wo sie so gelesen werden wie eingegeben, sonst in doppelten Anführungszeichen, zum Beispiel `"Reichszinnstraße: Ost"` oder `"true"` als Text.

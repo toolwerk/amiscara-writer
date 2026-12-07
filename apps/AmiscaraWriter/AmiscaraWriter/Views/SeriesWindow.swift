@@ -48,10 +48,20 @@ struct SeriesWindow: View {
         .onAppear {
             library.openWindowAction = { openWindow(value: $0) }
             library.windowOpened(path: session.path)
+            library.register(session)
         }
         // Not onDisappear: that also fires for a tab moving to the back.
-        .background(WindowCloseObserver { [library, path = session.path] in
-            library.windowClosed(path: path)
-        })
+        .background(
+            WindowCloseObserver(
+                onClose: { [library, session] in
+                    library.windowClosed(path: session.path)
+                    library.unregister(session)
+                    session.close()
+                },
+                needsAsking: { [session] in session.needsAttention },
+                mayClose: { [session] in
+                    await UnsavedChapters.settle({ await session.flush() ? [] : [session] }, quitting: false)
+                }
+            ))
     }
 }

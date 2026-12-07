@@ -12,7 +12,13 @@ enum ChapterState: Equatable {
 }
 
 /// The state of one series window: the outline from the core, the message
-/// if the folder no longer loads, the chosen chapter and its text.
+/// if the folder no longer loads, the chosen chapter, its file and how far
+/// its saving is (`ChapterSaving.swift`).
+///
+/// The chapter saves itself after a pause in typing, before another chapter
+/// or "Neu laden", and when the window closes, the app quits or goes to the
+/// back. Changes of the file from outside come from a watcher and from a
+/// check when the app comes to the front.
 @MainActor
 @Observable
 final class SeriesSession {
@@ -23,9 +29,10 @@ final class SeriesSession {
     private(set) var isLoading = false
     var selection: OutlineSelection? {
         didSet {
+            guard !applyingSelection else { return }
             switch OutlineSelection.change(from: oldValue, to: selection) {
             case .none: break
-            case .load: loadChapter()
+            case .load: switchChapter()
             case .jump: jumpRevision += 1
             }
         }
@@ -37,7 +44,26 @@ final class SeriesSession {
     private(set) var jumpRevision = 0
     /// Counts every successful `reload`.
     private(set) var outlineRevision = 0
+    /// Saving of the open chapter.
+    private(set) var saving = ChapterSaveState()
+    /// What the author should know after a choice, e.g. where a copy lies.
+    var info: String?
+    /// The reason the last choice in a conflict or about a missing file failed.
+    private(set) var choiceError: String?
+    /// Whether a choice in a conflict or about a missing file runs.
+    private(set) var isChoosing = false
+    /// While another chapter or the outline loads, nobody types.
+    private(set) var isSwitching = false
+
     @ObservationIgnored private var chapterRequest = 0
+    @ObservationIgnored private var applyingSelection = false
+    /// The chapter whose file is open, as chosen then.
+    @ObservationIgnored private var openSelection: OutlineSelection?
+    @ObservationIgnored private var document: ChapterDocument?
+    @ObservationIgnored private weak var editor: EditorController?
+    @ObservationIgnored private var autosave: Task<Void, Never>?
+    @ObservationIgnored private var runningSave: Task<Bool, Never>?
+    @ObservationIgnored private var firstUnsaved: Date?
 
     init(path: String) {
         self.path = path
@@ -58,12 +84,288 @@ final class SeriesSession {
         return folderName
     }
 
-    /// Loads the folder again in the background. The chosen chapter stays
-    /// only if it still exists, and is then read again.
+    /// Whether the author may type in the editor now.
+    var isWritable: Bool {
+        document != nil && !isSwitching && !isChoosing && saving.isWritable
+    }
+
+    /// Whether closing or quitting has to save or ask first.
+    var needsAttention: Bool {
+        document != nil && saving.needsAttention
+    }
+
+    /// Label of the open chapter for messages.
+    var openChapterLabel: String {
+        guard let ref = openSelection?.chapter else { return "" }
+        return chapter(ref)?.label ?? ref.file
+    }
+
+    // MARK: Editor
+
+    /// Connects the editor surface of the window; its messages come here.
+    func attach(editor: EditorController) {
+        self.editor = editor
+        editor.onChanged = { [weak self] version in self?.editorChanged(version: version) }
+        editor.onText = { [weak self] text in self?.editorText(text) }
+    }
+
+    /// The surface is ready (again): the text it should show. After it lost
+    /// its page, that is the text it last reported, kept as unsaved if the
+    /// file does not hold it.
+    func textForReadySurface() -> String? {
+        guard case .text(let loaded) = chapterState else { return nil }
+        guard let latest = saving.latestText?.text else { return loaded }
+        perform(saving.surfaceReloaded(unsaved: latest != document?.text()))
+        return latest
+    }
+
+    private func editorChanged(version: Int) {
+        if !saving.hasUnsavedInput { firstUnsaved = Date() }
+        perform(saving.changed(version: version))
+    }
+
+    private func editorText(_ text: EditorText) {
+        perform(saving.text(text))
+    }
+
+    private func perform(_ action: ChapterSaveAction) {
+        switch action {
+        case .none, .showConflict, .showMissing:
+            // The pane shows the phase; nothing more to do.
+            break
+        case .scheduleSave:
+            scheduleSave()
+        case .replaceFromDisk:
+            Task { await replaceFromDisk() }
+        }
+    }
+
+    private func scheduleSave() {
+        autosave?.cancel()
+        let elapsed = firstUnsaved.map { Date().timeIntervalSince($0) } ?? 0
+        let delay = SaveTiming.delay(sinceFirstUnsaved: elapsed)
+        autosave = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            _ = await self.flush()
+        }
+    }
+
+    /// The text in the editor now: asks the surface and waits up to two
+    /// seconds for its answer, else the last text it sent.
+    private func currentText() async -> EditorText? {
+        guard let editor, editor.status == .ready else { return saving.latestText }
+        let wanted = saving.editorVersion
+        editor.requestText()
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
+            if let latest = saving.latestText, latest.version >= wanted { return latest }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return saving.latestText
+    }
+
+    // MARK: Saving
+
+    /// Saves the open chapter now. `true` if the file holds everything typed.
+    @discardableResult
+    func flush() async -> Bool {
+        guard document != nil else { return true }
+        autosave?.cancel()
+        if let runningSave { _ = await runningSave.value }
+        guard saving.maySave else { return !saving.needsAttention }
+        guard saving.hasUnsavedInput else { return true }
+        guard let text = await currentText() else { return false }
+        return await save(text)
+    }
+
+    private func save(_ text: EditorText) async -> Bool {
+        guard let document, saving.startSave() else { return false }
+        let task = Task { [weak self] () -> Bool in
+            let result = await Task.detached {
+                Result { try document.save(text: text.text, overwrite: false) }
+            }.value
+            guard let self else { return false }
+            return self.finishSave(result, of: text, in: document)
+        }
+        runningSave = task
+        let saved = await task.value
+        runningSave = nil
+        return saved
+    }
+
+    private func finishSave(_ result: Result<Void, Error>, of text: EditorText, in saved: ChapterDocument) -> Bool {
+        guard saved === document else { return false }
+        switch result {
+        case .success:
+            perform(saving.saved(version: text.version))
+            if !saving.hasUnsavedInput { firstUnsaved = nil }
+            return !saving.hasUnsavedInput
+        case .failure(DocumentFailure.ChangedOnDisk):
+            perform(saving.saveRefused())
+            return false
+        case .failure(let error):
+            perform(saving.saveFailed(documentFailureText(error)))
+            return false
+        }
+    }
+
+    // MARK: Changes from outside
+
+    private func diskChanged(_ change: DiskChangeKind, in changed: ChapterDocument) {
+        guard changed === document else { return }
+        perform(saving.disk(change == .removed ? .removed : .modified))
+    }
+
+    /// Compares the file with the known state, e.g. when the app comes to the front.
+    func checkDisk() async {
+        guard let document, saving.phase != .saving, saving.phase != .replacing else { return }
+        let result = await Task.detached { Result { try document.checkDisk() } }.value
+        guard document === self.document else { return }
+        switch result {
+        case .success(nil): perform(saving.diskUnchanged())
+        case .success(.modified): perform(saving.disk(.modified))
+        case .success(.removed): perform(saving.disk(.removed))
+        // Present but unreadable right now: the watcher reports what follows.
+        case .failure: break
+        }
+    }
+
+    /// Takes the version from outside into the editor as one undoable step.
+    private func replaceFromDisk() async {
+        guard let document, let editor else { return }
+        guard let before = await currentText(), before.version == saving.editorVersion else {
+            perform(saving.disk(.modified))
+            return
+        }
+        let read = await Task.detached { Result { try document.reload() } }.value
+        guard document === self.document else { return }
+        if case .failure(let error) = read {
+            // Gone meanwhile, or no longer readable: never write over it.
+            if case DocumentFailure.Read = error, !FileManager.default.fileExists(atPath: document.path()) {
+                perform(saving.disk(.removed))
+            } else {
+                perform(saving.saveFailed(documentFailureText(error)))
+            }
+            return
+        }
+        let theirs = document.text()
+        guard saving.startReplace(with: theirs) else { return }
+        if theirs == before.text {
+            saving.replaceNotNeeded()
+            return
+        }
+        editor.replace(text: theirs, version: before.version)
+    }
+
+    // MARK: Choices
+
+    /// Conflict: keeps the text in the editor, the version from outside goes
+    /// to `werkstatt/konflikte`.
+    func keepMine() async {
+        await choose { document, text in
+            let copy = try document.keepMine(text: text.text)
+            return { session in
+                session.perform(session.saving.resolved(version: text.version))
+                session.info = copyInfo(copy, of: String(localized: "Die Fassung von außen"))
+            }
+        }
+    }
+
+    /// Conflict: takes the version from outside, the text in the editor goes
+    /// to `werkstatt/konflikte`.
+    func takeTheirs() async {
+        await choose { document, text in
+            let copy = try document.takeTheirs(text: text.text)
+            let theirs = document.text()
+            return { session in
+                session.show(theirs)
+                session.info = copyInfo(copy, of: String(localized: "Deine Fassung"))
+            }
+        }
+    }
+
+    /// Missing file: writes the text in the editor to it again.
+    func recreate() async {
+        guard let document else { return }
+        let listener = listener(for: document)
+        await choose { document, text in
+            try document.recreate(text: text.text, listener: listener)
+            return { session in session.perform(session.saving.resolved(version: text.version)) }
+        }
+    }
+
+    /// Missing file: puts the text in the editor to `werkstatt/konflikte`
+    /// and closes the chapter.
+    func copyAndClose() async {
+        await choose { document, text in
+            let copy = try writeConflictCopy(chapterPath: document.path(), text: text.text)
+            return { session in
+                session.closeChapter()
+                session.info = copyInfo(copy, of: String(localized: "Der Text des Kapitels"))
+            }
+        }
+    }
+
+    /// Saving failed: tries again now.
+    func retrySave() async {
+        await flush()
+    }
+
+    /// What a choice does on the main actor once its work on disk worked.
+    typealias Choice = @MainActor @Sendable (SeriesSession) -> Void
+
+    /// Runs a choice in the background with the text of the editor; what it
+    /// returns runs on the main actor if it worked.
+    private func choose(
+        _ work: @escaping @Sendable (ChapterDocument, EditorText) throws -> Choice
+    ) async {
+        guard let document, !isChoosing else { return }
+        isChoosing = true
+        defer { isChoosing = false }
+        choiceError = nil
+        guard let text = await currentText() ?? editorTextFallback() else {
+            choiceError = String(localized: "Der Text im Editor ist nicht zu lesen.")
+            return
+        }
+        let result = await Task.detached { Result { try work(document, text) } }.value
+        guard document === self.document else { return }
+        switch result {
+        case .success(let apply):
+            apply(self)
+        case .failure(DocumentFailure.ChangedOnDisk):
+            // Yet another version arrived: ask again with it.
+            choiceError = String(localized: "Die Datei hat sich inzwischen noch einmal geändert. Bitte erneut wählen.")
+            perform(saving.disk(FileManager.default.fileExists(atPath: document.path()) ? .modified : .removed))
+        case .failure(let error):
+            choiceError = documentFailureText(error)
+        }
+    }
+
+    /// Without any `text` message yet the editor holds the loaded text.
+    private func editorTextFallback() -> EditorText? {
+        guard saving.editorVersion == 0, case .text(let text) = chapterState else { return nil }
+        return EditorText(version: 0, text: text)
+    }
+
+    /// Puts the text of the editor (if any is unsaved) as a copy to
+    /// `werkstatt/konflikte` before the app quits without saving.
+    func rescueUnsaved() async {
+        guard let document, needsAttention, let text = await currentText() ?? editorTextFallback() else { return }
+        guard text.text != document.text() || saving.phase == .missing else { return }
+        _ = await Task.detached { try? writeConflictCopy(chapterPath: document.path(), text: text.text) }.value
+    }
+
+    // MARK: Loading
+
+    /// Loads the folder again in the background, after saving the open
+    /// chapter. The chosen chapter stays only if it still exists; its file
+    /// is then compared with what the editor knows.
     func reload() async {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
+        let saved = await flush()
         let path = path
         let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
         switch result {
@@ -71,28 +373,70 @@ final class SeriesSession {
             self.outline = outline
             loadError = nil
             outlineRevision += 1
-            if let selection, chapter(selection.chapter) == nil {
-                self.selection = nil
-            } else {
-                if let selection, selection.scene != nil {
-                    let numbers = chapter(selection.chapter)?.scenes.map(\.number) ?? []
-                    let kept = OutlineSelection.keptScene(selection.scene, among: numbers)
-                    if kept != selection.scene { self.selection?.scene = kept }
+            guard let selection else { return }
+            if chapter(selection.chapter) == nil {
+                // Never drop unsaved text: the chapter stays until it is saved or copied.
+                if saved && !needsAttention { closeChapter() }
+                return
+            }
+            if selection.scene != nil {
+                let numbers = chapter(selection.chapter)?.scenes.map(\.number) ?? []
+                let kept = OutlineSelection.keptScene(selection.scene, among: numbers)
+                if kept != selection.scene {
+                    var changed = selection
+                    changed.scene = kept
+                    setSelection(changed)
                 }
+            }
+            if document == nil {
                 loadChapter()
+            } else {
+                await checkDisk()
             }
         case .failure(let error):
             outline = nil
             loadError = seriesErrorText(error)
-            selection = nil
+            if !needsAttention { closeChapter() }
         }
     }
 
-    /// Reads the chosen chapter in the background; only the result for the
-    /// latest choice counts.
+    /// Sets the choice without its side effects.
+    private func setSelection(_ new: OutlineSelection?) {
+        applyingSelection = true
+        selection = new
+        applyingSelection = false
+    }
+
+    /// Another chapter (or none) was chosen: saves the open one first. If
+    /// that fails, the choice goes back and the open chapter stays.
+    private func switchChapter() {
+        chapterRequest += 1
+        let request = chapterRequest
+        guard document != nil else {
+            loadChapter()
+            return
+        }
+        Task {
+            isSwitching = true
+            editor?.setReadOnly(true)
+            let saved = await flush()
+            isSwitching = false
+            guard request == chapterRequest else { return }
+            if saved {
+                loadChapter()
+            } else {
+                editor?.setReadOnly(!isWritable)
+                setSelection(openSelection)
+            }
+        }
+    }
+
+    /// Opens the chosen chapter in the background; only the result for the
+    /// latest choice counts. The open one must be saved before.
     private func loadChapter() {
         chapterRequest += 1
         let request = chapterRequest
+        closeDocument()
         guard let selection else {
             chapterState = .none
             return
@@ -101,17 +445,65 @@ final class SeriesSession {
         let file = URL(fileURLWithPath: path, isDirectory: true)
             .appending(components: "baende", selection.chapter.bookFolder, "manuskript", selection.chapter.file)
         Task {
-            let result = await Task.detached { Result(catching: { try ChapterText.read(at: file) }) }.value
+            let result = await Task.detached { Result { try ChapterDocument.open(path: file.path) } }.value
             guard request == chapterRequest else { return }
             switch result {
-            case .success(let text):
-                chapterState = .text(text)
-                chapterRevision += 1
+            case .success(let document):
+                self.document = document
+                openSelection = self.selection
+                do {
+                    try document.watch(listener: listener(for: document))
+                } catch {
+                    // Still usable; the check on coming to the front remains.
+                    info = documentFailureText(error)
+                }
+                show(document.text())
             case .failure(let error):
-                chapterState = .failed(error.localizedDescription)
+                chapterState = .failed(documentFailureText(error))
             }
         }
     }
+
+    /// Shows `text` of the open file in the editor, from version 0.
+    private func show(_ text: String) {
+        saving = ChapterSaveState()
+        firstUnsaved = nil
+        chapterState = .text(text)
+        chapterRevision += 1
+    }
+
+    private func closeChapter() {
+        chapterRequest += 1
+        closeDocument()
+        openSelection = nil
+        setSelection(nil)
+        chapterState = .none
+    }
+
+    private func closeDocument() {
+        autosave?.cancel()
+        document?.stopWatching()
+        document = nil
+        saving = ChapterSaveState()
+        choiceError = nil
+        firstUnsaved = nil
+    }
+
+    /// Ends watching when the window closes.
+    func close() {
+        closeDocument()
+    }
+
+    private func listener(for document: ChapterDocument) -> ChapterDiskListener {
+        ChapterDiskListener { [weak self, weak document] change in
+            Task { @MainActor in
+                guard let self, let document else { return }
+                self.diskChanged(change, in: document)
+            }
+        }
+    }
+
+    // MARK: Outline
 
     /// Where the editor puts the cursor: at the start of the chosen scene as
     /// the outline knows it, without a scene at the start of the text.
@@ -119,7 +511,7 @@ final class SeriesSession {
         guard let selection, let number = selection.scene,
             let scene = scene(number, of: selection.chapter)
         else { return 0 }
-        // Counted in the text without byte order mark, as `ChapterText` reads it.
+        // Counted in the text without byte order mark, as `ChapterDocument` reads it.
         return scene.cursor
     }
 
@@ -136,3 +528,37 @@ final class SeriesSession {
     }
 }
 
+/// Hands changes of the file from the watcher thread on.
+final class ChapterDiskListener: DiskListener {
+    private let onChange: @Sendable (DiskChangeKind) -> Void
+
+    init(_ onChange: @escaping @Sendable (DiskChangeKind) -> Void) {
+        self.onChange = onChange
+    }
+
+    func changed(change: DiskChangeKind) {
+        onChange(change)
+    }
+}
+
+/// "<wer> liegt jetzt unter werkstatt/konflikte/<name>."
+private func copyInfo(_ path: String, of whose: String) -> String {
+    let name = URL(fileURLWithPath: path).lastPathComponent
+    return String(localized: "\(whose) liegt jetzt unter werkstatt/konflikte/\(name).")
+}
+
+/// The German text of the core for a `DocumentFailure`; never the
+/// `localizedDescription`, which shows the Swift case.
+func documentFailureText(_ error: Error) -> String {
+    switch error {
+    case DocumentFailure.ChangedOnDisk(let message),
+         DocumentFailure.Read(let message),
+         DocumentFailure.Write(let message),
+         DocumentFailure.NotText(let message),
+         DocumentFailure.Unencodable(let message),
+         DocumentFailure.Watch(let message):
+        return message
+    default:
+        return String(localized: "Unerwarteter Fehler im Kern.")
+    }
+}

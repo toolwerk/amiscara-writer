@@ -22,6 +22,13 @@ final class EditorController {
     /// Called on each `ready` with a matching protocol, also after the page
     /// loaded again; the surface has then lost its settings and text.
     @ObservationIgnored var onReady: (() -> Void)?
+    /// `changed` with the new version, for the text loaded last.
+    @ObservationIgnored var onChanged: ((Int) -> Void)?
+    /// `text` with version and whole text, for the text loaded last.
+    @ObservationIgnored var onText: ((EditorText) -> Void)?
+    /// `load` calls not yet finished: what arrives meanwhile belongs to the
+    /// text before (`editor/README.md`, Ablauf 2) and is dropped.
+    @ObservationIgnored private var pendingLoads = 0
 
     @ObservationIgnored private var view: WKWebView?
     @ObservationIgnored private var coordinator: EditorCoordinator?
@@ -58,10 +65,31 @@ final class EditorController {
         ])
     }
 
+    /// Switches the read-only state alone, other settings stay.
+    func setReadOnly(_ readOnly: Bool) {
+        send(["type": "settings", "schreibgeschuetzt": readOnly])
+    }
+
     /// Shows `text` with an empty history, the cursor at `cursor` (UTF-16
     /// units); a cursor after the start rolls its line to the top.
     func load(text: String, cursor: UInt64 = 0) {
-        send(["type": "load", "text": text, "cursor": cursor])
+        guard status == .ready else { return }
+        pendingLoads += 1
+        send(["type": "load", "text": text, "cursor": cursor]) { [weak self] in
+            guard let self else { return }
+            self.pendingLoads = max(0, self.pendingLoads - 1)
+        }
+    }
+
+    /// Asks for the whole text; it comes as `onText`.
+    func requestText() {
+        send(["type": "getText"])
+    }
+
+    /// Replaces the text as one undoable step if the editor is still at
+    /// `version`; the answer comes as `onText`.
+    func replace(text: String, version: Int) {
+        send(["type": "replace", "text": text, "version": version])
     }
 
     /// Puts the cursor at `cursor` and rolls its line to the top; the text stays.
@@ -69,18 +97,26 @@ final class EditorController {
         send(["type": "select", "cursor": cursor])
     }
 
-    private func send(_ message: [String: Any]) {
-        guard status == .ready, let view else { return }
+    /// `done` runs once the surface handled the message (also if it failed).
+    private func send(_ message: [String: Any], done: (@MainActor () -> Void)? = nil) {
+        guard status == .ready, let view else {
+            done?()
+            return
+        }
         // As JSON string: Booleans keep their type, the surface parses it.
         guard let data = try? JSONSerialization.data(withJSONObject: message),
             let json = String(data: data, encoding: .utf8)
-        else { return }
+        else {
+            done?()
+            return
+        }
         view.callAsyncJavaScript(
             "window.amiscaraEditor.receive(m)", arguments: ["m": json], in: nil, in: .page
         ) { [log] result in
             if case .failure(let error) = result {
                 log.error("Nachricht an die Editor-Fläche gescheitert: \(error.localizedDescription, privacy: .public)")
             }
+            done?()
         }
     }
 
@@ -95,12 +131,20 @@ final class EditorController {
                 return
             }
             status = .ready
+            pendingLoads = 0
             onReady?()
         case "error":
             let text = message["message"] as? String ?? ""
             log.error("Editor-Fläche meldet: \(text, privacy: .public)")
+        case "changed":
+            guard pendingLoads == 0, let version = (message["version"] as? NSNumber)?.intValue else { return }
+            onChanged?(version)
+        case "text":
+            guard pendingLoads == 0, let version = (message["version"] as? NSNumber)?.intValue,
+                let text = message["text"] as? String
+            else { return }
+            onText?(EditorText(version: version, text: text))
         default:
-            // `changed` and `text` matter only once the app writes (#22).
             break
         }
     }
@@ -113,6 +157,7 @@ final class EditorController {
 
     fileprivate func processTerminated() {
         status = .loading
+        pendingLoads = 0
         view?.reload()
     }
 

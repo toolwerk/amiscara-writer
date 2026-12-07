@@ -47,6 +47,8 @@ final class SeriesLibrary {
     @ObservationIgnored private var startWindowGate = StartWindowGate()
     /// Folders opened from an address without the author opening them.
     @ObservationIgnored private var unconfirmed = ExternalOpen.Unconfirmed()
+    /// The sessions of the open windows, held weakly.
+    @ObservationIgnored private var sessions: [WeakSession] = []
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -124,6 +126,41 @@ final class SeriesLibrary {
         guard !openSeries.contains(path) else { return }
         openSeries.append(path)
         saveOpen()
+    }
+
+    /// A window shows `session`; quitting and going to the back save it.
+    func register(_ session: SeriesSession) {
+        sessions.removeAll { $0.session == nil || $0.session === session }
+        sessions.append(WeakSession(session: session))
+    }
+
+    func unregister(_ session: SeriesSession) {
+        sessions.removeAll { $0.session == nil || $0.session === session }
+    }
+
+    private var liveSessions: [SeriesSession] {
+        sessions.compactMap(\.session)
+    }
+
+    /// Whether any open chapter holds unsaved text or waits for a decision.
+    var needsAttention: Bool {
+        liveSessions.contains(where: \.needsAttention)
+    }
+
+    /// Saves every open chapter; returns the sessions that could not.
+    func flushAll() async -> [SeriesSession] {
+        var failed: [SeriesSession] = []
+        for session in liveSessions where !(await session.flush()) {
+            failed.append(session)
+        }
+        return failed
+    }
+
+    /// Compares every open chapter with its file.
+    func checkDiskAll() async {
+        for session in liveSessions {
+            await session.checkDisk()
+        }
     }
 
     func windowClosed(path: String) {
@@ -234,6 +271,60 @@ final class SeriesLibrary {
         alert.messageText = String(localized: "Reihe nicht geöffnet")
         alert.informativeText = seriesErrorText(error)
         alert.runModal()
+    }
+}
+
+private struct WeakSession {
+    weak var session: SeriesSession?
+}
+
+/// Asks what to do with chapters that could not be saved before the window
+/// closes or the app quits. A last try to save runs before.
+@MainActor
+enum UnsavedChapters {
+    enum Answer {
+        case retry
+        /// Close or quit anyway; the unsaved text went to werkstatt/konflikte where possible.
+        case discard
+        case cancel
+    }
+
+    /// Saves `sessions` until they are saved or the author decides;
+    /// `true` if closing or quitting may go on.
+    static func settle(_ sessions: () async -> [SeriesSession], quitting: Bool) async -> Bool {
+        while true {
+            let failed = await sessions()
+            if failed.isEmpty { return true }
+            switch ask(failed, quitting: quitting) {
+            case .retry:
+                continue
+            case .discard:
+                for session in failed { await session.rescueUnsaved() }
+                return true
+            case .cancel:
+                return false
+            }
+        }
+    }
+
+    private static func ask(_ failed: [SeriesSession], quitting: Bool) -> Answer {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Nicht gesichert")
+        let chapters = failed.map { "„\($0.openChapterLabel)“ (\($0.title))" }.joined(separator: "\n")
+        alert.informativeText = String(
+            localized: "Diese Kapitel sind nicht gesichert:\n\(chapters)\n\nOhne Sichern legt Writer den Text, soweit möglich, als Kopie unter werkstatt/konflikte des Bandes ab.")
+        alert.addButton(withTitle: String(localized: "Erneut versuchen"))
+        alert.addButton(withTitle: quitting
+            ? String(localized: "Ohne Sichern beenden") : String(localized: "Ohne Sichern schließen"))
+        let cancel = alert.addButton(withTitle: String(localized: "Abbrechen"))
+        cancel.keyEquivalent = "\u{1b}"
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .retry
+        case .alertSecondButtonReturn: return .discard
+        default: return .cancel
+        }
     }
 }
 

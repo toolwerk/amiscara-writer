@@ -92,7 +92,11 @@ final class SeriesSession {
             if let selection, chapter(selection.chapter) == nil {
                 self.selection = nil
             } else {
-                if let selection, let number = selection.scene, scene(number, of: selection.chapter) == nil {
+                // The outline lists scenes only for chapters with more than one.
+                if let selection, let number = selection.scene,
+                    scene(number, of: selection.chapter) == nil
+                        || (chapter(selection.chapter)?.scenes.count ?? 0) < 2
+                {
                     self.selection?.scene = nil
                 }
                 loadChapter()
@@ -136,8 +140,9 @@ final class SeriesSession {
         guard var text = String(data: data, encoding: .utf8) else {
             throw ChapterReadError.notUTF8
         }
-        let hadByteOrderMark = text.unicodeScalars.first == "\u{FEFF}"
-        if hadByteOrderMark { text.unicodeScalars.removeFirst() }
+        // Foundation drops a leading byte order mark itself, so look at the bytes.
+        let hadByteOrderMark = data.starts(with: [0xEF, 0xBB, 0xBF])
+        if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() }
         return (text, hadByteOrderMark)
     }
 

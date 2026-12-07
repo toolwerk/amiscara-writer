@@ -7,7 +7,7 @@ import { frontMatterEnde } from "./typografie";
  * Werkstatt eines Kapitels: Sie beginnt bei der ersten Überschrift zweiter
  * Ebene, die mit "Werkstatt" oder "Anmerkungen" beginnt und vor der ein Absatz
  * steht, und reicht bis zum Textende. Dieselbe Regel wie im Kern
- * (`writer-model`, `workshop.rs`); die gemeinsamen Fälle stehen in
+ * (`writer-model`, `workshop_start` in `scene.rs`); die gemeinsamen Fälle stehen in
  * `crates/writer-model/tests/werkstatt-faelle.json`. Die Werkstatt erscheint
  * zurückgenommen und bleibt bearbeitbar, nur Klassen an den Zeilen.
  */
@@ -36,8 +36,8 @@ function beginntWerkstatt(state: EditorState, von: number, bis: number, marken: 
   return klein.startsWith("werkstatt") || klein.startsWith("anmerkungen");
 }
 
-/** Trennzeile einer Tabelle: Zellen aus `-` mit `:` an den Rändern, durch `|` getrennt. */
-const TABELLENTRENNER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+/** Trennzeile einer Tabelle ohne Leerraum am Rand: Zellen aus `-` mit `:` an den Rändern, durch `|` getrennt. */
+const TABELLENTRENNER = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;
 
 /** Zellen einer Zeile: durch `|` getrennt, ohne `\|` und ohne die Striche am Rand. */
 function zellen(zeile: string): number {
@@ -46,13 +46,15 @@ function zellen(zeile: string): number {
 }
 
 /**
- * Ob der Absatz ab `from` eine Tabelle ist: unter der Kopfzeile eine
- * Trennzeile mit gleich vielen Zellen, in einer der beiden ein `|`.
+ * Ob der Absatz `from` bis `to` eine Tabelle ist: unter der Kopfzeile, noch im
+ * Absatz, eine Trennzeile mit gleich vielen Zellen, in einer der beiden ein `|`.
  */
-function istTabelle(state: EditorState, from: number): boolean {
+function istTabelle(state: EditorState, from: number, to: number): boolean {
   const kopf = state.doc.lineAt(from);
-  if (kopf.number >= state.doc.lines) return false;
-  const trenner = state.doc.line(kopf.number + 1).text;
+  if (kopf.to >= to) return false;
+  const zeile = state.doc.line(kopf.number + 1);
+  if (zeile.to > to) return false;
+  const trenner = zeile.text.trim();
   if (!kopf.text.includes("|") && !trenner.includes("|")) return false;
   return TABELLENTRENNER.test(trenner) && zellen(kopf.text) === zellen(trenner);
 }
@@ -72,7 +74,7 @@ export function werkstattAnfang(state: EditorState, tree = baum(state)): number 
     if (to <= fmEnde) continue;
     if (name === "Paragraph") {
       // Der Editor kennt keine Tabellen und liest sie als Absatz, der Kern nicht.
-      if (!istTabelle(state, from)) absatzGesehen = true;
+      if (!istTabelle(state, from, to)) absatzGesehen = true;
     } else if (absatzGesehen && (name === "ATXHeading2" || name === "SetextHeading2")) {
       const marken: { from: number; to: number }[] = [];
       tree.iterate({

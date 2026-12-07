@@ -29,9 +29,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
-    /// Windows that close from here on stay in the list for the next start.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) {
+            [library] _ in
+            MainActor.assumeIsolated { _ = Task { await library.flushAll() } }
+        }
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) {
+            [library] _ in
+            MainActor.assumeIsolated { _ = Task { await library.checkDiskAll() } }
+        }
+    }
+
+    /// Saves every open chapter first, after asking its surface for the
+    /// text; if one cannot be saved, asks. Windows
+    /// that close from here on stay in the list for the next start.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        library.isTerminating = true
-        return .terminateNow
+        // With a chapter open, always ask the surface for its text first (with
+        // a time limit) instead of relying on the order of WebKit's messages.
+        guard library.hasOpenChapter else {
+            library.isTerminating = true
+            return .terminateNow
+        }
+        Task {
+            let quit = await UnsavedChapters.settle({ await self.library.flushAll() }, quitting: true)
+            if quit { library.isTerminating = true }
+            NSApp.reply(toApplicationShouldTerminate: quit)
+        }
+        return .terminateLater
     }
 }

@@ -6,7 +6,7 @@ Schreibwerkzeug für Autoren von Büchern und Buchreihen, siehe `docs/konzept.md
 
 ## Stand
 
-Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Mac-App in `apps/AmiscaraWriter/` (SwiftUI, macOS 27, Projekt über xcodegen) öffnet eine Reihe, zeigt die Gliederung und das gewählte Kapitel schreibgeschützt in der Editor-Fläche; der Bau der App braucht Node. Editor-Fläche in `editor/` (`cd editor && npm ci && npm run build && npm test`). Das Repo `toolwerk/amiscara-writer` ist privat und steht unter MIT, ausgenommen die Testdaten aus dem Reich (siehe `RECHTE.md` in den Datenordnern). Konzept: `docs/konzept.md`. Erstfall und Testdaten: das Heilige Formularische Reich (Repo `~/dev/Bücher/heiliges-formularisches-reich`, Vault `03 Bereiche/HFR Buchreihe`).
+Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Mac-App in `apps/AmiscaraWriter/` (SwiftUI, macOS 27, Projekt über xcodegen) öffnet eine Reihe, zeigt die Gliederung und das gewählte Kapitel beschreibbar in der Editor-Fläche (sichert sich selbst, merkt Änderungen von außen, legt bei Konflikten die andere Fassung unter `werkstatt/konflikte` ab); der Bau der App braucht Node. Editor-Fläche in `editor/` (`cd editor && npm ci && npm run build && npm test`). Das Repo `toolwerk/amiscara-writer` ist privat und steht unter MIT, ausgenommen die Testdaten aus dem Reich (siehe `RECHTE.md` in den Datenordnern). Konzept: `docs/konzept.md`. Erstfall und Testdaten: das Heilige Formularische Reich (Repo `~/dev/Bücher/heiliges-formularisches-reich`, Vault `03 Bereiche/HFR Buchreihe`).
 
 ## Regeln
 

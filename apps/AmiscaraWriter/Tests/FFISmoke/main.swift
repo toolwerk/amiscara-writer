@@ -1,5 +1,6 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
-// Argument ist, und prüft Gliederung, Typografie und Fehler. Aufruf über scripts/ffi-smoke.sh.
+// Argument ist, und prüft Gliederung, Typografie und Fehler, dazu Sichern,
+// Änderung von außen und Konfliktkopie einer Kapiteldatei. Aufruf über scripts/ffi-smoke.sh.
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -73,6 +74,36 @@ do {
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("leerer Ordner: unerwarteter Fehler \(error)")
+}
+
+// Kapiteldatei: öffnen, sichern, von außen ändern, Konflikt, Konfliktkopie.
+let book = temp.appendingPathComponent("baende/01/manuskript")
+let chapterFile = book.appendingPathComponent("01-kapitel.md")
+do {
+    try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
+    try Data("Anfang\r\n".utf8).write(to: chapterFile)
+    let document = try ChapterDocument.open(path: chapterFile.path)
+    guard document.text() == "Anfang\n" else { fail("Kapiteltext weicht ab: \(document.text())") }
+    try document.save(text: "Gesichert\n", overwrite: false)
+    guard try Data(contentsOf: chapterFile) == Data("Gesichert\r\n".utf8) else {
+        fail("Sichern hat das Zeilenende nicht behalten")
+    }
+    try Data("Von außen\n".utf8).write(to: chapterFile)
+    guard try document.checkDisk() == .modified else { fail("Änderung von außen nicht erkannt") }
+    do {
+        try document.save(text: "Meins\n", overwrite: false)
+        fail("Sichern über eine Änderung von außen ging durch")
+    } catch DocumentFailure.ChangedOnDisk(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim Konflikt") }
+    }
+    let copy = try document.keepMine(text: "Meins\n")
+    guard copy.contains("/baende/01/werkstatt/konflikte/01-kapitel-"),
+        try String(contentsOfFile: copy, encoding: .utf8) == "Von außen\n",
+        try String(contentsOf: chapterFile, encoding: .utf8) == "Meins\n"
+    else { fail("Konfliktkopie oder Kapitel nach „Meine Fassung behalten“ weichen ab") }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Kapiteldatei: unerwarteter Fehler \(error)")
 }
 try? FileManager.default.removeItem(at: temp)
 

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
-/// names and "Liste leeren", "Neu laden" (⌘R) for the series in front.
+/// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R) for the
+/// series in front.
 struct SeriesCommands: Commands {
     let library: SeriesLibrary
     @FocusedValue(SeriesSession.self) private var session
@@ -15,6 +16,8 @@ struct SeriesCommands: Commands {
         // asks StartWindowGate; only the gate keeps it at one start window
         // per run, so keep that rule when changing either.
         let _ = library.openStartWindowAction = { [openWindow] in openWindow(id: AmiscaraWriterApp.windowID) }
+        // The chapter saves itself; "Sichern" sits with the other file commands.
+        CommandGroup(replacing: .saveItem) {}
         CommandGroup(replacing: .newItem) {
             Button("Reihe öffnen …") { library.panelOpen() }
                 .keyboardShortcut("o")
@@ -33,6 +36,12 @@ struct SeriesCommands: Commands {
                 }
             }
             Divider()
+            Button("Sichern") {
+                guard let session else { return }
+                Task { await session.flush() }
+            }
+            .keyboardShortcut("s")
+            .disabled(session == nil)
             Button("Neu laden") {
                 guard let session else { return }
                 Task { await session.reload() }

@@ -3016,8 +3016,10 @@ version = "0.1.0"
 name = "writer-ffi"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "tempfile",
  "uniffi",
+ "writer-core",
  "writer-model",
 ]
 

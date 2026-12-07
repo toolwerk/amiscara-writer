@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Right side of a series window: the chosen chapter in the editor surface,
-/// read-only until the app saves (#22). The web view stays for the window;
-/// a notice covers it without a chapter, if the file cannot be read or the
-/// surface did not load.
+/// Right side of a series window: the chosen chapter in the editor surface.
+/// The web view stays for the window; a notice covers it without a chapter,
+/// if the file cannot be read or the surface did not load. A bar above the
+/// editor shows a conflict, a missing file or a failed save with the
+/// choices, and what the author should know after a choice.
 struct ChapterPane: View {
     let session: SeriesSession
     @State private var editor = EditorController()
@@ -13,17 +14,79 @@ struct ChapterPane: View {
             EditorWebView(controller: editor)
             notice
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Not a VStack: the bar must never take its height from the web view.
+        .safeAreaInset(edge: .top, spacing: 0) { bar }
         .onAppear {
+            session.attach(editor: editor)
             editor.onReady = Self.readyAction(for: editor, session: session)
         }
         .onChange(of: session.chapterRevision) {
-            Self.sendText(to: editor, from: session)
+            Self.sendText(session.textForReadySurface(), to: editor, from: session)
         }
         .onChange(of: session.outlineRevision) {
             Self.sendSettings(to: editor, from: session)
         }
+        .onChange(of: session.isWritable) {
+            editor.setReadOnly(!session.isWritable)
+        }
         .onChange(of: session.jumpRevision) {
             editor.select(cursor: session.cursor)
+        }
+    }
+
+    @ViewBuilder private var bar: some View {
+        if case .text = session.chapterState {
+            switch session.saving.phase {
+            case .conflict:
+                ChoiceBar(
+                    symbol: "exclamationmark.triangle.fill",
+                    title: "Konflikt in „\(session.openChapterLabel)“",
+                    detail: Text("Die Datei wurde außerhalb geändert, während hier ungesicherter Text stand. Sichern ist angehalten, bis du wählst. Die andere Fassung wird vorher unter werkstatt/konflikte abgelegt."),
+                    error: session.choiceError, busy: session.isChoosing
+                ) {
+                    Button("Meine Fassung behalten") { Task { await session.keepMine() } }
+                    Button("Fassung von außen übernehmen") { Task { await session.takeTheirs() } }
+                }
+            case .missing:
+                ChoiceBar(
+                    symbol: "questionmark.folder.fill",
+                    title: "Datei fehlt: „\(session.openChapterLabel)“",
+                    detail: Text("Die Kapiteldatei ist nicht mehr da. Der Text bleibt hier, bis du wählst."),
+                    error: session.choiceError, busy: session.isChoosing
+                ) {
+                    Button("Wieder anlegen") { Task { await session.recreate() } }
+                    Button("Als Kopie ablegen und schließen") { Task { await session.copyAndClose() } }
+                }
+            case .failed(let reason):
+                ChoiceBar(
+                    symbol: "exclamationmark.circle.fill",
+                    title: "Nicht gesichert: „\(session.openChapterLabel)“",
+                    detail: Text(verbatim: reason),
+                    error: nil, busy: false
+                ) {
+                    Button("Erneut versuchen") { Task { await session.retrySave() } }
+                }
+            default:
+                infoBar
+            }
+        } else {
+            infoBar
+        }
+    }
+
+    @ViewBuilder private var infoBar: some View {
+        if let info = session.info {
+            HStack {
+                Image(systemName: "info.circle")
+                Text(info)
+                    .textSelection(.enabled)
+                Spacer()
+                Button("OK") { session.info = nil }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.bar)
         }
     }
 
@@ -68,17 +131,57 @@ struct ChapterPane: View {
         { [weak editor] in
             guard let editor else { return }
             sendSettings(to: editor, from: session)
-            sendText(to: editor, from: session)
+            sendText(session.textForReadySurface(), to: editor, from: session)
         }
     }
 
     private static func sendSettings(to editor: EditorController, from session: SeriesSession) {
-        editor.sendSettings(typography: session.typography, readOnly: true)
+        editor.sendSettings(typography: session.typography, readOnly: !session.isWritable)
     }
 
-    private static func sendText(to editor: EditorController, from session: SeriesSession) {
-        if case .text(let text) = session.chapterState {
-            editor.load(text: text, cursor: session.cursor)
+    private static func sendText(_ text: String?, to editor: EditorController, from session: SeriesSession) {
+        guard let text else { return }
+        editor.load(text: text, cursor: session.cursor)
+        editor.setReadOnly(!session.isWritable)
+    }
+}
+
+/// A bar above the editor with a message and the choices for it.
+private struct ChoiceBar<Buttons: View>: View {
+    let symbol: String
+    let title: LocalizedStringKey
+    let detail: Text
+    let error: String?
+    let busy: Bool
+    @ViewBuilder let buttons: () -> Buttons
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Image(systemName: symbol)
+                    .foregroundStyle(.orange)
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+            }
+            detail
+                .foregroundStyle(.secondary)
+                .lineLimit(4)
+            HStack {
+                buttons()
+                    .disabled(busy)
+            }
+            if let error {
+                Text(error)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+            }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
     }
 }

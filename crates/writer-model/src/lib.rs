@@ -41,7 +41,9 @@ pub use folder::{
     BookFolder, ChapterFile, LoadError, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series,
 };
 pub use form::{Form, FormField, Need, ValueKind};
-pub use history::{HISTORY_SECTION, HistoryKind, HistoryLine, StateLine, read_history, state_at};
+pub use history::{
+    HISTORY_SECTION, HistoryKind, HistoryLine, MAX_HISTORY_LINES, StateLine, read_history, state_at,
+};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use yaml::MAX_YAML_BYTES;
 

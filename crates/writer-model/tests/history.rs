@@ -3,7 +3,7 @@
 
 use writer_model::{
     Anchors, Calendar, EntryKind, EntrySection, HISTORY_SECTION, HistoryKind, HistoryLine,
-    Severity, StoryTime, read_calendar, read_entry, read_history, state_at,
+    MAX_HISTORY_LINES, Severity, StoryTime, read_calendar, read_entry, read_history, state_at,
 };
 
 /// Story times of the series of the spike (`daten/reihe.md`), by month.
@@ -394,25 +394,26 @@ fn every_calendar_of_the_series_reads_its_own_dates() {
 }
 
 #[test]
-fn a_long_history_is_read_line_by_line() {
+fn a_long_history_is_read_up_to_its_limit() {
     // Every line is compared once, not with every earlier one.
     let mut history = String::new();
-    for n in 0..60_000 {
+    for n in 1..MAX_HISTORY_LINES {
         history.push_str(&format!("- ab {} | a{n} | b\n", 1900 + n % 100));
     }
-    history.push_str("- ab 1999 | A59999 | c\n");
+    history.push_str("- ab 1999 | A999 | c\n- ab 2000 | zu viel | d\n- ab 2001 | auch | e\n");
     let (found, read) = messages(&history);
-    assert_eq!(read, 60_001);
+    assert_eq!(read, MAX_HISTORY_LINES);
+    let limit = format!(
+        "Der Verlauf hat mehr als {MAX_HISTORY_LINES} Zeilen, Writer liest die übrigen nicht."
+    );
     assert_eq!(
         found,
-        [(
-            60_005,
-            "Widerspruch: `A59999` ab `1999` steht schon in Zeile 60004.".to_owned()
-        )]
+        [
+            (
+                1004,
+                "Widerspruch: `A999` ab `1999` steht schon in Zeile 1003.".to_owned()
+            ),
+            (1005, limit)
+        ]
     );
-    let on = Calendar::gregorian()
-        .parse_date("2000", &books())
-        .expect("date");
-    let state = state_at(&lines(&history[..history.len() / 2]), &on);
-    assert!(!state.is_empty());
 }

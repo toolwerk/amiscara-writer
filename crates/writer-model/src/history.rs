@@ -16,6 +16,10 @@ use crate::yaml::{lines, shown};
 /// Name of the section that holds the history.
 pub const HISTORY_SECTION: &str = "Verlauf";
 
+/// More list lines of one history are not read, so that a hostile file cannot keep the
+/// calendar busy for minutes.
+pub const MAX_HISTORY_LINES: usize = 1000;
+
 /// Whether a line of the history says what holds from a date on or at one date.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HistoryKind {
@@ -83,6 +87,7 @@ pub fn read_history(
     let mut starts = Starts::default();
     let mut d = Vec::new();
     let mut aside = Aside::default();
+    let mut items = 0;
     for (number, text) in (section.text_line..).zip(lines(&section.text)) {
         let text = text.trim();
         if aside.holds(text) {
@@ -91,6 +96,21 @@ pub fn read_history(
         let Some(rest) = text.strip_prefix("- ").or_else(|| text.strip_prefix("* ")) else {
             continue;
         };
+        items += 1;
+        if items > MAX_HISTORY_LINES {
+            push(
+                &mut d,
+                Diagnostic::hint(
+                    number,
+                    None,
+                    None,
+                    format!(
+                        "Der Verlauf hat mehr als {MAX_HISTORY_LINES} Zeilen, Writer liest die übrigen nicht."
+                    ),
+                ),
+            );
+            break;
+        }
         match read_line(rest.trim(), number, calendar, anchors) {
             Ok(line) => {
                 if let Some(earlier) = starts.earlier(&line) {

@@ -24,6 +24,7 @@ use crate::event::{BookIndex, Named, SeriesEvent, SourcePlace, event_dates, name
 use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, state_at};
 use crate::scene::{Scene, read_scenes};
 use crate::series::{Series, read_series};
+use crate::story::story_date;
 use crate::wiki::{LinkSource, Resolution, WikiLink, links_in, resolve};
 use crate::yaml::{self, MAX_YAML_BYTES, shown};
 
@@ -678,32 +679,33 @@ impl Loader<'_> {
 
     /// A hint for every `erzaehlzeit` of a book or chapter that the calendar cannot read.
     fn story_times(&mut self, folder: &SeriesFolder) {
-        if folder.calendar.is_none() {
+        let Some(calendar) = &folder.calendar else {
             return;
-        }
+        };
         let anchors = folder.anchors();
         for book in &folder.books {
             let base = Path::new(BOOKS).join(&book.folder);
             if let Some(b) = &book.book {
-                self.story_time(folder, &anchors, &base.join(BOOK_FILE), &b.story_time);
+                self.story_time(calendar, &anchors, &base.join(BOOK_FILE), &b.story_time);
             }
             for chapter in &book.chapters {
                 let path = base.join(MANUSCRIPT).join(&chapter.file);
-                self.story_time(folder, &anchors, &path, &chapter.chapter.story_time);
+                self.story_time(calendar, &anchors, &path, &chapter.chapter.story_time);
             }
         }
     }
 
     fn story_time(
         &mut self,
-        folder: &SeriesFolder,
+        calendar: &Calendar,
         anchors: &Anchors,
         path: &Path,
         time: &StoryTime,
     ) {
         for (key, value) in [("beginn", &time.start), ("ende", &time.end)] {
             let Some(value) = value else { continue };
-            if let Err(e) = folder.story_date(value, anchors, path.ends_with(BOOK_FILE)) {
+            let of_book = path.ends_with(BOOK_FILE);
+            if let Err(e) = story_date(calendar, value, anchors, of_book) {
                 let field = format!("erzaehlzeit.{key}");
                 self.messages.push(Message {
                     path: path.to_owned(),

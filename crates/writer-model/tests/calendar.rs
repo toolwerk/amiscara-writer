@@ -255,7 +255,12 @@ fn an_own_calendar_and_story_times_it_cannot_read() {
     write(
         root,
         "baende/03/band.yml",
-        "band: 3\ntitel: D\nerzaehlzeit:\n  beginn: Ende Band 2\n",
+        "band: 3\ntitel: D\nerzaehlzeit:\n  beginn: Ende Band 4\n",
+    );
+    write(
+        root,
+        "baende/04/band.yml",
+        "band: 4\ntitel: E\nerzaehlzeit:\n  ende: \"2027\"\n",
     );
     let folder = load_series(root).expect("series");
     assert_eq!(
@@ -398,6 +403,13 @@ fn the_story_time_of_a_book_or_chapter_is_a_span_missing_or_unreadable() {
         ("erzaehlzeit:\n  [a]: 1950\n", "unreadable"),
         ("erzaehlzeit:\n  beginn: 1950: x\n", "unreadable"),
         ("randnotiz: a: b\n", "missing"),
+        // Of two equal fields the first counts, also if it is empty.
+        ("erzaehlzeit:\n  beginn:\n  beginn: 2026\n", "missing"),
+        ("erzaehlzeit:\nerzaehlzeit:\n  beginn: 2026\n", "missing"),
+        (
+            "erzaehlzeit:\n  beginn: 2026-05-02\n  beginn: 2027\n",
+            "span",
+        ),
     ];
     for (index, (time, _)) in chapters.iter().enumerate() {
         write(
@@ -424,10 +436,36 @@ fn the_story_time_of_a_book_or_chapter_is_a_span_missing_or_unreadable() {
         assert_eq!(kind(&found), expected, "{time:?}");
     }
     assert_eq!(folder.books[0].chapters.len(), chapters.len());
+    let doubled = folder.books[0].chapters.last().expect("chapter");
+    assert_eq!(
+        folder.chapter_story_span(doubled, &anchors),
+        StorySpan::Span(folder.date("2026-05-02").expect("date"))
+    );
     let StorySpan::Span(whole) = folder.book_story_span(&folder.books[0], &anchors) else {
         panic!("no span");
     };
     let may = folder.date("2026-05").expect("date");
     let june = folder.date("2026-06").expect("date");
     assert_eq!((whole.first, whole.last), (may.first, june.last));
+}
+
+#[test]
+fn a_book_with_an_unreadable_story_time_dates_nothing_with_its_readable_half() {
+    for time in [
+        "  beginn: 2026\n  ende: [2027]\n",
+        "  beginn: 2026\n  ende: gestern\n",
+        "  beginn: 2026\n  ende: Band 2\n",
+        "  beginn: 2027\n  ende: 2026\n",
+        "  [a]: 1\n  beginn: 2026\n",
+    ] {
+        let dir = series("titel: R\n");
+        write(
+            dir.path(),
+            "baende/01/band.yml",
+            &format!("band: 1\ntitel: B\nerzaehlzeit:\n{time}"),
+        );
+        let folder = load_series(dir.path()).expect("series");
+        let error = folder.date("Band 1").expect_err(time);
+        assert!(error.0.contains("nicht lesbar"), "{time}: {}", error.0);
+    }
 }

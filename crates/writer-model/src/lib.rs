@@ -3,7 +3,9 @@
 //! Reads the text of `reihe.yml`, `band.yml`, chapters and almanac entries into typed
 //! values with messages that name line and field. An entry also has its prose and the
 //! named sections of its text; [`form`] describes the fixed form of every kind of entry.
-//! [`calendar`] reads the calendar of a series and computes with dates in it.
+//! [`calendar`] reads the calendar of a series and computes with dates in it;
+//! [`history`] reads the section `Verlauf` of an entry with it and says what holds at a
+//! date.
 //! [`scene`] reads the scenes of a chapter.
 //! [`folder`] loads a whole series folder. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes; it is the
@@ -21,6 +23,7 @@ pub mod entry_edit;
 pub mod entry_file;
 pub mod folder;
 pub mod form;
+pub mod history;
 pub mod scene;
 pub mod series;
 pub mod testdaten;
@@ -41,6 +44,9 @@ pub use folder::{
     SeriesFolder, load_series,
 };
 pub use form::{Form, FormField, Need, ValueKind};
+pub use history::{
+    HISTORY_SECTION, HistoryKind, HistoryLine, MAX_HISTORY_LINES, StateLine, read_history, state_at,
+};
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use yaml::MAX_YAML_BYTES;

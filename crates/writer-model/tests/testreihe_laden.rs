@@ -1,19 +1,30 @@
 //! Loads the test series in `testdaten/reich` as a whole folder.
 
 use std::fs;
+use std::path::Path;
 
 use writer_model::testdaten::reihe_pfad;
-use writer_model::{EntryKind, Severity, load_series};
+use writer_model::{EntryKind, Message, Severity, load_series};
 
 #[test]
 fn the_test_series_loads_without_errors() {
     let root = reihe_pfad();
     let folder = load_series(&root).expect("test series");
 
-    // Only gaps are wanted in the test series.
+    // Only gaps and the contradiction of the ages of Bernadette are wanted in the test
+    // series.
+    let contradiction = |m: &&Message| {
+        m.path == Path::new("almanach/figuren/bernadette.md")
+            && m.message.starts_with("Widerspruch:")
+    };
+    let contradictions: Vec<_> = folder.messages.iter().filter(contradiction).collect();
+    assert_eq!(contradictions.len(), 1, "{contradictions:?}");
+    assert_eq!(contradictions[0].severity, Severity::Hint);
+    assert!(contradictions[0].message.contains("`Alter` am `Band 1`"));
     let unwanted: Vec<_> = folder
         .messages
         .iter()
+        .filter(|m| !contradiction(m))
         .filter(|m| m.severity == Severity::Error || !m.message.starts_with("Lücke"))
         .map(ToString::to_string)
         .collect();
@@ -45,6 +56,28 @@ fn the_test_series_loads_without_errors() {
         assert!(files > 0, "{}", kind.folder());
         assert_eq!(entries, files, "{}", kind.folder());
     }
+}
+
+#[test]
+fn the_state_of_a_figure_in_a_book() {
+    let folder = load_series(&reihe_pfad()).expect("test series");
+    let bernadette = folder
+        .entries
+        .iter()
+        .find(|e| e.kind == EntryKind::Figure && e.id == "bernadette")
+        .expect("Bernadette");
+    let state = folder.state(bernadette, "Band 2").expect("state");
+    let job = state
+        .iter()
+        .find(|s| s.statement == "Beruf")
+        .expect("Beruf");
+    assert_eq!(
+        (job.value.as_str(), job.certain),
+        ("Reichsfinanzamt, fest angestellt", true)
+    );
+    assert_eq!(job.start_text, "Band 2");
+    assert!(folder.history(bernadette).expect("history").len() == 6);
+    assert!(folder.state(bernadette, "Band 9").is_err());
 }
 
 #[test]

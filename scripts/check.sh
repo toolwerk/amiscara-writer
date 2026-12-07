@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Lokale Prüfung vor jedem PR: Workflows, Rust-Kern, auf Macs mit Apple Silicon
-# die Swift-Anbindung und die Mac-App, dazu die Editor-Fläche.
+# Lokale Prüfung vor jedem PR: Workflows, Rust-Kern, Proben der Prüfskripte,
+# auf Macs mit Apple Silicon die Swift-Anbindung und die Mac-App, dazu die
+# Editor-Fläche.
 # Bricht beim ersten Fehler ab.
 set -euo pipefail
 
@@ -149,6 +150,10 @@ schritt "Workflows" pruefe_workflows
 
 # spikes/ hat eigene Cargo-Workspaces und wird hier nicht geprüft.
 schritt "Kern: Format" cargo fmt --all --check
+# Muss nach "Kern: Format" stehen: Dort halten die Proben ihre Kopie dieses
+# Skripts an. Stünde der Schritt davor, scheiterte die Kopie an ihm, weil ihr
+# das Probenskript fehlt.
+schritt "Prüfskripte: Proben" scripts/pruefskript-proben.sh
 schritt "Kern: Clippy" \
     cargo clippy --workspace --all-targets --locked -- -D warnings
 schritt "Kern: Clippy (alle Features)" \

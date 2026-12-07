@@ -414,6 +414,29 @@ Hinweise zu Ereignissen meldet Writer beim Laden mit Datei und Feld, ohne Zeile.
 | "Feld `ort`: `Name` passt zu mehreren Einträgen: ... Writer ordnet keinen zu." (ebenso `beteiligte`) | Ein Name passt zu mehr als einem Eintrag. Ein Pfad wie `figuren/konrad` macht ihn eindeutig. |
 | "Feld `quelle`: `Band 3` führt zu keinem Band oder Kapitel der Reihe." | Eine Quelle beginnt mit `Band`, aber den Band oder das Kapitel gibt es nicht, oder sie hat eine andere Form als oben. Diesen Hinweis gibt es nur bei Ereignissen. |
 
+### Konsistenz prüfen
+
+Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihrem Verlauf, mit den Kapiteln und mit den Ereignissen. Sie ändert nichts und liefert Funde mit Datei und, wo es eine gibt, Zeile. Ohne lesbaren Kalender liefert sie keine Funde.
+
+- **Nur sichere Widersprüche.** Liegt ein Datum ganz oder teilweise in der Unschärfe von `geburt` oder `tod`, gibt es keinen Fund. Bei `geburt: 1939` ergibt ein Kapitel im Mai 1939 also keinen Fund, eines 1938 schon. Zwei Daten mit demselben `Band <n>` gelten als derselbe Zeitpunkt.
+- **Altersangaben.** Geprüft werden die Zeilen `am <Datum> | Alter | <Zahl>` im Verlauf, Groß- und Kleinschreibung von `Alter` egal. Ein Wert, der keine ganze Zahl ist, bleibt ohne Fund. Mit `geburt` muss das Alter zur Geburt passen. Ohne `geburt` vergleicht Writer die Altersangaben untereinander: Lassen sie keine gemeinsame Geburt zu, gibt es einen Fund je Figur an der ersten Altersangabe, der alle beteiligten Zeilen nennt. Welche Angabe falsch ist, entscheidet der Autor.
+- **Vorkommen in Kapiteln.** Als Vorkommen einer Figur zählt ein Verweis `[[Name]]` im Kapitel (siehe "Verweise"), auch in einem Werkstatt-Abschnitt. Namen ohne Verweis prüft Writer noch nicht. Je Kapitel und Figur gibt es höchstens einen Fund, an der Zeile des ersten Verweises.
+- **Datum eines Kapitels.** Es ist die `erzaehlzeit` des Kapitels von `beginn` bis `ende`; fehlt eins, gilt das andere allein. Hat das Kapitel keine `erzaehlzeit`, gilt die des Bandes. Ist sie nicht lesbar oder fehlt sie ganz, prüft Writer das Kapitel nicht; das Laden meldet unlesbare Daten.
+- **Ereignisse.** Eine Figur in `beteiligte` muss während ihres Lebens am Ereignis teilnehmen, von `datum` bis `ende`. Ein Ereignis ohne lesbares `datum` prüft Writer nicht.
+
+| Fund | Art | Ursache |
+|---|---|---|
+| "Die Altersangabe 31 passt nicht zur Geburt (1991-05-07): Writer rechnet hier mit einem Alter von 34 bis 35." | `alter` | Das Alter passt nicht zu `geburt` am Datum der Zeile. |
+| "Die Altersangabe liegt vor der Geburt (Geburt: ...)." | `alter` | Das Datum der Zeile liegt sicher vor `geburt`. |
+| "Die Altersangaben in den Zeilen 16, 17 und 18 lassen keine gemeinsame Geburt zu." | `alter` | Die Figur hat keine `geburt`, und ihre Altersangaben widersprechen sich. |
+| "Die Altersangabe liegt nach dem Tod (Tod: ...)." | `lebenszeit` | Das Datum der Zeile liegt sicher nach `tod`. |
+| "Das Kapitel spielt vor der Geburt von Name (Geburt: ...)." (ebenso "nach dem Tod") | `lebenszeit` | Das Kapitel verweist auf die Figur und spielt sicher vor ihrer Geburt oder nach ihrem Tod. |
+| "Das Ereignis liegt vor der Geburt von Name (Geburt: ...)." (ebenso "nach dem Tod") | `lebenszeit` | Die Figur steht in `beteiligte`, das Ereignis liegt sicher vor ihrer Geburt oder nach ihrem Tod. Der Fund nennt keine Zeile. |
+| "Der Tod liegt vor der Geburt." | `lebenszeit` | `tod` liegt ganz vor `geburt`. Kapitel und Ereignisse prüft Writer für diese Figur dann nicht. |
+| "Feld `geburt`: ... Writer prüft ohne diese Angabe." (ebenso `tod`) | `lebenszeit` | Der Kalender kann das Datum nicht lesen; die Prüfung rechnet ohne es. |
+
+Die Art eines Funds bleibt gleich, auch wenn sich sein Text ändert. Die Hinweise beim Laden, etwa "Widerspruch" im Verlauf, bleiben daneben bestehen. Namen und Daten stehen im Fund wie in den Meldungen beim Laden: Steuerzeichen und Zeilenumbrüche werden zu Leerzeichen, nach 40 Zeichen ist gekürzt. Nach 1000 Funden hört die Prüfung auf.
+
 ### Verweise
 
 Im Text eines Kapitels oder Eintrags verweist `[[Name]]` auf einen Eintrag des Almanachs. Ein Anzeigetext steht hinter `|`, ein Abschnitt hinter `#`; beides zählt für die Auflösung nicht: `[[Bernadette von Aktenberg|Bernadette]]` und `[[Bernadette#Verlauf]]` verweisen auf denselben Eintrag wie `[[Bernadette von Aktenberg]]`. Verweise in Feldern des Front Matter, etwa in `wohnort`, und Einbettungen `![[...]]` zählen nicht.

@@ -378,10 +378,7 @@ fn unreadable(e: &ScanError, offset: usize) -> Diagnostic {
 /// A value or key of the file as shown in a message: control characters and line breaks
 /// become blanks, and it is cut after 40 characters.
 pub(crate) fn shown(value: &str) -> String {
-    let value: String = value
-        .chars()
-        .map(|c| if invisible(c) { ' ' } else { c })
-        .collect();
+    let value = crate::one_line(value);
     let value = value.trim();
     match value.char_indices().nth(40) {
         Some((end, _)) => format!("{}…", &value[..end]),

@@ -1223,11 +1223,12 @@ mod tests {
         let reihe = "titel: Muschelhafen\n".len() as u64;
         let entry = "---\nname: Mole\nart: Hafen\n---\n";
         let chapter = "# Ankunft\n";
-        write(root, "baende/01/band.yml", "titel: B\n");
+        let band = "titel: B\n";
+        write(root, "baende/01/band.yml", band);
         write(root, "baende/01/manuskript/01.md", chapter);
         write(root, "baende/01/manuskript/02.md", chapter);
         write(root, "almanach/orte/mole.md", entry);
-        let all = reihe + 9 + 2 * chapter.len() as u64 + entry.len() as u64;
+        let all = reihe + band.len() as u64 + 2 * chapter.len() as u64 + entry.len() as u64;
 
         let folder = load_within(root, all).expect("series");
         assert!(folder.messages.is_empty(), "{:?}", folder.messages);
@@ -1249,7 +1250,7 @@ mod tests {
         write(root, "baende/01/manuskript/02.md", long);
         write(root, "baende/01/manuskript/03.md", short);
         let rest = (short.len() + 1) as u64;
-        let budget = reihe + 9 + chapter.len() as u64 + rest;
+        let budget = reihe + band.len() as u64 + chapter.len() as u64 + rest;
         let folder = load_within(root, budget).expect("series");
         assert_eq!(
             found(&folder),

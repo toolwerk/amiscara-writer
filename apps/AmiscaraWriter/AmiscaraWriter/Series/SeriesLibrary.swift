@@ -299,12 +299,32 @@ enum UnsavedChapters {
             case .retry:
                 continue
             case .discard:
-                for session in failed { await session.rescueUnsaved() }
-                return true
+                var problems: [String] = []
+                for session in failed {
+                    if let problem = await session.rescueUnsaved() {
+                        problems.append("„\(session.openChapterLabel)“: \(problem)")
+                    }
+                }
+                if problems.isEmpty || confirmWithoutCopy(problems, quitting: quitting) { return true }
+                continue
             case .cancel:
                 return false
             }
         }
+    }
+
+    /// The copy failed too: the text would be gone. Asks once more.
+    private static func confirmWithoutCopy(_ problems: [String], quitting: Bool) -> Bool {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = String(localized: "Auch keine Kopie möglich")
+        alert.informativeText = String(
+            localized: "\(problems.joined(separator: "\n"))\n\nOhne Sichern geht der ungesicherte Text verloren.")
+        alert.addButton(withTitle: String(localized: "Zurück"))
+        alert.addButton(withTitle: quitting
+            ? String(localized: "Trotzdem beenden") : String(localized: "Trotzdem schließen"))
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private static func ask(_ failed: [SeriesSession], quitting: Bool) -> Answer {

@@ -123,17 +123,20 @@ final class SeriesSession {
     /// file does not hold it.
     func textForReadySurface() -> String? {
         guard case .text(let loaded) = chapterState else { return nil }
-        guard let latest = saving.latestText?.text else { return loaded }
-        perform(saving.surfaceReloaded(text: latest, unsaved: latest != document?.text()))
-        return latest
+        let shown = saving.latestText?.text ?? loaded
+        perform(saving.surfaceReloaded(text: shown, unsaved: shown != document?.text()))
+        return shown
     }
 
     private func editorChanged(version: Int) {
+        // Late messages about a chapter already closed or not yet shown.
+        guard document != nil, case .text = chapterState else { return }
         if !saving.hasUnsavedInput { firstUnsaved = Date() }
         perform(saving.changed(version: version))
     }
 
     private func editorText(_ text: EditorText) {
+        guard document != nil, case .text = chapterState else { return }
         log.debug("Text der Fläche, Version \(text.version)")
         perform(saving.text(text))
     }
@@ -201,19 +204,24 @@ final class SeriesSession {
         guard document != nil else { return true }
         if let runningSave { _ = await runningSave.value }
         guard saving.maySave else { return !saving.needsAttention }
+        // Always ask the surface: a `changed` still on its way arrives before
+        // the answer (editor/README.md, Ablauf 5).
+        let current = await currentText()
+        guard saving.maySave else { return !saving.needsAttention }
         guard saving.hasUnsavedInput else { return true }
-        guard let text = await currentText() else { return false }
+        guard let text = current else { return false }
         return await save(text)
     }
 
     private func save(_ text: EditorText) async -> Bool {
         guard let document, saving.startSave() else { return false }
+        let generation = saving.surfaceGeneration
         let task = Task { [weak self] () -> Bool in
             let result = await Task.detached {
                 Result { try document.save(text: text.text, overwrite: false) }
             }.value
             guard let self else { return false }
-            return self.finishSave(result, of: text, in: document)
+            return self.finishSave(result, of: text, generation: generation, in: document)
         }
         runningSave = task
         let saved = await task.value
@@ -221,11 +229,13 @@ final class SeriesSession {
         return saved
     }
 
-    private func finishSave(_ result: Result<Void, Error>, of text: EditorText, in saved: ChapterDocument) -> Bool {
+    private func finishSave(
+        _ result: Result<Void, Error>, of text: EditorText, generation: Int, in saved: ChapterDocument
+    ) -> Bool {
         guard saved === document else { return false }
         switch result {
         case .success:
-            perform(saving.saved(version: text.version))
+            perform(saving.saved(version: text.version, generation: generation))
             if !saving.hasUnsavedInput { firstUnsaved = nil }
             return !saving.hasUnsavedInput
         case .failure(DocumentFailure.ChangedOnDisk):
@@ -390,10 +400,16 @@ final class SeriesSession {
 
     /// Puts the text of the editor (if any is unsaved) as a copy to
     /// `werkstatt/konflikte` before the app quits without saving.
-    func rescueUnsaved() async {
-        guard let document, needsAttention, let text = await currentText() ?? editorTextFallback() else { return }
-        guard text.text != document.text() || saving.phase == .missing else { return }
-        _ = await Task.detached { try? writeConflictCopy(chapterPath: document.path(), text: text.text) }.value
+    /// Returns why the copy failed, `nil` if it worked or was not needed.
+    func rescueUnsaved() async -> String? {
+        guard let document, needsAttention else { return nil }
+        guard let text = await currentText() ?? editorTextFallback() else {
+            return String(localized: "Der Text im Editor ist nicht zu lesen.")
+        }
+        guard text.text != document.text() || saving.phase == .missing else { return nil }
+        let result = await Task.detached { Result { try writeConflictCopy(chapterPath: document.path(), text: text.text) } }.value
+        if case .failure(let error) = result { return documentFailureText(error) }
+        return nil
     }
 
     // MARK: Loading
@@ -436,7 +452,12 @@ final class SeriesSession {
         case .failure(let error):
             outline = nil
             loadError = seriesErrorText(error)
-            if !needsAttention { closeChapter() }
+            if needsAttention {
+                // The window keeps showing the chapter, so its text and choices stay.
+                info = loadError
+            } else {
+                closeChapter()
+            }
         }
     }
 
@@ -461,6 +482,7 @@ final class SeriesSession {
             editor?.setReadOnly(true)
             let saved = await flush()
             isSwitching = false
+            log.debug("Kapitelwechsel: gesichert \(saved), neueste Wahl \(request == self.chapterRequest)")
             guard request == chapterRequest else { return }
             if saved {
                 loadChapter()

@@ -61,6 +61,9 @@ struct ChapterSaveState: Equatable, Sendable {
     private(set) var phase: ChapterSavePhase = .clean
     /// The text sent with `replace`, until the editor answers.
     private(set) var pendingReplace: String?
+    /// Counts the times the surface loaded its page again; a save started
+    /// before counts its versions on the old page.
+    private(set) var surfaceGeneration = 0
 
     /// A freshly loaded chapter. `unsaved`: the text loaded is not the one in
     /// the file (the surface reloaded with the last known text).
@@ -140,8 +143,11 @@ struct ChapterSaveState: Equatable, Sendable {
         return true
     }
 
-    /// The save of `version` worked.
-    mutating func saved(version: Int) -> ChapterSaveAction {
+    /// The save of `version` (counted on the page of `generation`) worked.
+    mutating func saved(version: Int, generation: Int) -> ChapterSaveAction {
+        // The page was loaded again meanwhile: its versions start anew, the
+        // old one says nothing about them. Its text is unsaved until saved again.
+        guard generation == surfaceGeneration else { return hasUnsavedInput ? .scheduleSave : .none }
         savedVersion = version
         guard phase == .saving else { return .none }
         if hasUnsavedInput {
@@ -219,6 +225,7 @@ struct ChapterSaveState: Equatable, Sendable {
     mutating func surfaceReloaded(text: String, unsaved: Bool) -> ChapterSaveAction {
         editorVersion = 0
         savedVersion = unsaved ? nil : 0
+        surfaceGeneration += 1
         // The surface shows `text` now; it stays the last known text, so a
         // second reload or a save before any input never falls back to an
         // older one.

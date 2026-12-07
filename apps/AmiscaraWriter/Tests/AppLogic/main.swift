@@ -120,10 +120,10 @@ check(state.latestText == EditorText(version: 2, text: "ab"), "letzter Text soll
 check(state.startSave(), "Sichern soll starten dürfen")
 check(state.phase == .saving, "während des Sicherns")
 check(state.changed(version: 3) == .none, "Eingabe während des Sicherns plant erst nach dem Sichern")
-check(state.saved(version: 2) == .scheduleSave, "Eingabe während des Sicherns soll ein weiteres Sichern planen")
+check(state.saved(version: 2, generation: state.surfaceGeneration) == .scheduleSave, "Eingabe während des Sicherns soll ein weiteres Sichern planen")
 check(state.phase == .dirty, "Eingabe während des Sicherns bleibt ungesichert")
 check(state.startSave(), "zweites Sichern soll starten")
-check(state.saved(version: 3) == .none, "letzter Stand gesichert")
+check(state.saved(version: 3, generation: state.surfaceGeneration) == .none, "letzter Stand gesichert")
 check(state.phase == .clean && !state.needsAttention, "nach dem Sichern soll alles gesichert sein")
 
 // Sichern scheitert: Text bleibt ungesichert, nächste Eingabe versucht es erneut
@@ -179,7 +179,7 @@ state = ChapterSaveState()
 _ = state.changed(version: 1)
 _ = state.startSave()
 check(state.disk(.modified) == .showConflict, "Änderung während des Sicherns soll ein Konflikt sein")
-check(state.saved(version: 1) == .none && state.phase == .conflict, "der Konflikt soll bleiben")
+check(state.saved(version: 1, generation: state.surfaceGeneration) == .none && state.phase == .conflict, "der Konflikt soll bleiben")
 
 // Sichern abgelehnt, weil die Datei sich geändert hat
 state = ChapterSaveState()
@@ -223,7 +223,7 @@ check(state.text(EditorText(version: 0, text: "alt")) == .none && state.phase ==
 state = ChapterSaveState(unsaved: true)
 check(state.hasUnsavedInput && state.needsAttention, "nachgeladener ungesicherter Text soll gesichert werden")
 check(state.startSave(), "nachgeladener Text darf gesichert werden")
-check(state.saved(version: 0) == .none && state.phase == .clean, "nachgeladener Text gesichert")
+check(state.saved(version: 0, generation: state.surfaceGeneration) == .none && state.phase == .clean, "nachgeladener Text gesichert")
 
 // Fläche lädt neu (Absturz ihres Prozesses) mit dem zuletzt gemeldeten Text
 state = ChapterSaveState()
@@ -244,6 +244,16 @@ _ = state.disk(.modified)
 _ = state.startReplace(with: "x")
 check(state.surfaceReloaded(text: "neu", unsaved: true) == .showConflict && state.phase == .conflict && state.pendingReplace == nil,
       "Neuladen während des Ersetzens soll ein Konflikt sein, nie den alten Text über die neue Fassung sichern")
+
+// Fläche lädt neu, während eine Sicherung der alten Seite läuft: deren Ende zählt nicht
+state = ChapterSaveState()
+_ = state.changed(version: 5)
+_ = state.startSave()
+let oldGeneration = state.surfaceGeneration
+check(state.surfaceReloaded(text: "neu", unsaved: true) == .scheduleSave, "nachgeladener Text soll gesichert werden")
+_ = state.changed(version: 5)
+check(state.saved(version: 5, generation: oldGeneration) == .scheduleSave && state.hasUnsavedInput,
+      "Sicherung der alten Seite soll Eingaben der neuen Seite nicht als gesichert zählen")
 
 // Zeitpunkt des Sicherns: zwei Sekunden Pause, höchstens zehn Sekunden nach der ersten Eingabe
 check(SaveTiming.delay(sinceFirstUnsaved: 0) == 2, "Pause von zwei Sekunden")

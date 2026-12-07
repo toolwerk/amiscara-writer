@@ -120,6 +120,26 @@
     "anfang": 26
   },
   {
+    "name": "Zellen passen nicht, also Absatz",
+    "text": "a | b\n|---|\n\n## Werkstatt\n",
+    "anfang": 13
+  },
+  {
+    "name": "Trennzeile ohne Strich, also Absatz",
+    "text": "Text | mehr\n:-\n\n## Werkstatt\n",
+    "anfang": 16
+  },
+  {
+    "name": "Tabelle mit Kopf ohne Strich",
+    "text": "a\n-|\n\n## Werkstatt\n",
+    "anfang": null
+  },
+  {
+    "name": "durchgestrichen",
+    "text": "Text.\n\n## ~~Werkstatt~~\n",
+    "anfang": 7
+  },
+  {
     "name": "leer",
     "text": "",
     "anfang": null

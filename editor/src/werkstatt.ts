@@ -31,19 +31,30 @@ function beginntWerkstatt(state: EditorState, von: number, bis: number, marken: 
     pos = Math.max(pos, marke.to);
   }
   text += state.doc.sliceString(pos, bis);
-  const klein = text.trim().toLowerCase();
+  // Durchgestrichenes `~~…~~` zählt im Kern als Text, der Editor kennt es nicht.
+  const klein = text.replace(/~~(.+?)~~/g, "$1").trim().toLowerCase();
   return klein.startsWith("werkstatt") || klein.startsWith("anmerkungen");
 }
 
 /** Trennzeile einer Tabelle: Zellen aus `-` mit `:` an den Rändern, durch `|` getrennt. */
 const TABELLENTRENNER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
-/** Ob der Absatz ab `from` eine Tabelle ist: Kopfzeile mit `|`, darunter eine Trennzeile. */
+/** Zellen einer Zeile: durch `|` getrennt, ohne `\|` und ohne die Striche am Rand. */
+function zellen(zeile: string): number {
+  const innen = zeile.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+  return innen.split(/(?<!\\)\|/).length;
+}
+
+/**
+ * Ob der Absatz ab `from` eine Tabelle ist: unter der Kopfzeile eine
+ * Trennzeile mit gleich vielen Zellen, in einer der beiden ein `|`.
+ */
 function istTabelle(state: EditorState, from: number): boolean {
   const kopf = state.doc.lineAt(from);
-  if (!kopf.text.includes("|") || kopf.number >= state.doc.lines) return false;
+  if (kopf.number >= state.doc.lines) return false;
   const trenner = state.doc.line(kopf.number + 1).text;
-  return trenner.includes("|") || trenner.includes(":") ? TABELLENTRENNER.test(trenner) : false;
+  if (!kopf.text.includes("|") && !trenner.includes("|")) return false;
+  return TABELLENTRENNER.test(trenner) && zellen(kopf.text) === zellen(trenner);
 }
 
 /**

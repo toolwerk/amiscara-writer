@@ -111,6 +111,9 @@ pub struct EntrySection {
     /// The text below the heading up to the next heading `#` or `##`, without blank
     /// lines at its edges.
     pub text: String,
+    /// 1-based line in the whole file of the first line of `text`; for an empty `text`
+    /// the line below the heading.
+    pub text_line: usize,
 }
 
 /// How far an entry is.
@@ -407,6 +410,7 @@ pub(crate) fn split_text_with_spans(
                         title: name,
                         line: number,
                         text: String::new(),
+                        text_line: number + 1,
                     });
                     spans.push(start..body.len());
                     in_section = true;
@@ -420,7 +424,13 @@ pub(crate) fn split_text_with_spans(
         }
     }
     for section in &mut sections {
-        section.text = without_blank_edges(&section.text).to_owned();
+        let text = without_blank_edges(&section.text);
+        if !text.is_empty() {
+            section.text_line += lines(&section.text)
+                .take_while(|line| line.trim().is_empty())
+                .count();
+        }
+        section.text = text.to_owned();
     }
     (without_blank_edges(&prose).to_owned(), sections, spans)
 }
@@ -980,6 +990,25 @@ mod tests {
             ]
         );
         assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    #[test]
+    fn the_text_of_a_section_knows_its_first_line() {
+        let read = read_entry(
+            EntryKind::Figure,
+            "x",
+            "---\nname: N\n---\n## Stimme\nRau.\n## Aussehen\n\n \r\n\nGroß.\n\n## Verlauf\n\n\n",
+        );
+        let entry = read.value.expect("entry");
+        let found: Vec<_> = entry
+            .sections
+            .iter()
+            .map(|s| (s.title, s.line, s.text_line))
+            .collect();
+        assert_eq!(
+            found,
+            vec![("Stimme", 4, 5), ("Aussehen", 6, 10), ("Verlauf", 12, 13)]
+        );
     }
 
     #[test]

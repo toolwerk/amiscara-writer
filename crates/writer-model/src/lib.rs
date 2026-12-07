@@ -8,7 +8,8 @@
 //! date.
 //! [`event`] reads the events of a series with date or period, place, participants and
 //! sources.
-//! [`scene`] reads the scenes of a chapter.
+//! [`scene`] reads the scenes of a chapter, [`workshop`] its workshop and comments and
+//! the manuscript text without them.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes; it is the
@@ -32,6 +33,7 @@ pub mod scene;
 pub mod series;
 pub mod testdaten;
 pub mod wiki;
+pub mod workshop;
 mod yaml;
 
 pub use book::{Book, BookStatus, StoryTime, read_book};
@@ -56,6 +58,7 @@ pub use history::{
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use wiki::{LinkSource, Resolution, WikiLink};
+pub use workshop::{Workshop, manuscript_text, read_workshop};
 pub use yaml::MAX_YAML_BYTES;
 
 /// A value of a file as Writer shows it in a message: control characters, line breaks and

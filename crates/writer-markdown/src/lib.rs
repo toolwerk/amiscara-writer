@@ -1,8 +1,9 @@
 //! Markdown model of a document: headings, links, footnotes, tables and front matter,
-//! each with its position in the text, the formatter ([`format`]), the linter
-//! ([`lint`]), the check of links and anchors ([`links`]), the targets of links as
-//! written for changing them ([`relink`]) and the checks of agent
-//! files ([`agents`]).
+//! each with its position in the text, the comments `<!-- -->` ([`comments`]), the
+//! definitions of reference links ([`reference_definitions`]), the
+//! formatter ([`format`]), the linter ([`lint`]), the check of links and anchors
+//! ([`links`]), the targets of links as written for changing them ([`relink`]) and the
+//! checks of agent files ([`agents`]).
 //!
 //! Every position exists twice: as byte range for the tools in the core and as range
 //! counted the way the editor surface counts (UTF-16 code units, a line break of any
@@ -17,6 +18,7 @@
 
 pub mod agents;
 mod blocks;
+mod comments;
 mod format;
 mod hidden;
 pub mod links;
@@ -25,11 +27,13 @@ mod meta;
 mod model;
 mod parse;
 mod position;
+mod references;
 pub mod relink;
 mod section;
 pub mod toc;
 
 pub use blocks::{Block, BlockKind, blocks};
+pub use comments::comments;
 pub use format::{Bullet, FormatOutcome, FormatRule, FormatRules, HeadingStyle, format};
 pub use hidden::{HiddenBlock, hidden_blocks};
 pub use lint::{LintHint, LintRule, LintRules, lint};
@@ -37,5 +41,6 @@ pub use meta::front_matter_title;
 pub use model::{Alignment, Footnote, FrontMatter, Heading, Link, LinkKind, Model, Table};
 pub use parse::{fields_start, parse, trim_closing_line};
 pub use position::{Pos, Span};
+pub use references::{reference_definitions, unresolved_labels};
 pub use section::section_at;
 pub use toc::TextEdit;

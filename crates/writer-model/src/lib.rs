@@ -66,6 +66,15 @@ pub fn shown(value: &str) -> String {
     yaml::shown(value)
 }
 
+/// `text` on one line for a message: control characters, line breaks and characters that
+/// change the direction of text become blanks. Unlike [`shown`] it is not cut.
+#[must_use]
+pub fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if yaml::invisible(c) { ' ' } else { c })
+        .collect()
+}
+
 /// Whether `diagnostic` says that the YAML of the file cannot be read at all.
 #[must_use]
 pub fn is_unreadable(diagnostic: &Diagnostic) -> bool {

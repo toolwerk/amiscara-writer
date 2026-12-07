@@ -22,12 +22,18 @@ struct Line {
     editor_start: usize,
 }
 
+/// Distance of the stored counts of UTF-16 code units, in bytes.
+const STEP: usize = 64;
+
 /// Converts line and column of the parser and byte offsets to [`Pos`].
 pub(crate) struct LineIndex<'a> {
     body: &'a str,
     byte_base: usize,
     editor_base: usize,
     lines: Vec<Line>,
+    /// UTF-16 code units before byte 0, `STEP`, `2 * STEP`, ... of `body`, so
+    /// that counting within a long line does not start at its beginning.
+    marks: Vec<usize>,
 }
 
 impl<'a> LineIndex<'a> {
@@ -62,12 +68,25 @@ impl<'a> LineIndex<'a> {
             content_end: bytes.len(),
             editor_start,
         });
+        let mut marks = vec![0];
+        let mut units = 0;
+        for chunk in bytes.as_chunks::<STEP>().0 {
+            units += utf16_units(chunk);
+            marks.push(units);
+        }
         LineIndex {
             body,
             byte_base: if has_bom { '\u{feff}'.len_utf8() } else { 0 },
             editor_base: usize::from(has_bom),
             lines,
+            marks,
         }
+    }
+
+    /// UTF-16 code units of `body` before a character boundary.
+    fn units_before(&self, byte: usize) -> usize {
+        let mark = byte / STEP;
+        self.marks[mark] + utf16_units(&self.body.as_bytes()[mark * STEP..byte])
     }
 
     /// Byte offset in `body` of a 1-based line and column (column in bytes).
@@ -93,8 +112,7 @@ impl<'a> LineIndex<'a> {
         let index = self.lines.partition_point(|l| l.start <= byte) - 1;
         let line = &self.lines[index];
         let inside = byte.min(line.content_end);
-        line.editor_start
-            + utf16_len(&self.body[line.start..inside])
+        line.editor_start + self.units_before(inside) - self.units_before(line.start)
             + usize::from(byte > line.content_end)
     }
 
@@ -157,5 +175,35 @@ impl<'a> LineIndex<'a> {
 }
 
 fn utf16_len(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
+    utf16_units(text.as_bytes())
+}
+
+/// UTF-16 code units of the characters starting in a piece of UTF-8: one for
+/// every first byte, a second one for characters of four bytes.
+fn utf16_units(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .map(|&b| usize::from(b & 0xC0 != 0x80) + usize::from(b >= 0xF0))
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LineIndex, STEP};
+
+    #[test]
+    fn counts_over_the_marks_match_counting_from_the_line_start() {
+        // Characters of one to four bytes across many marks, three kinds of line breaks.
+        let body =
+            "aä€😀 ".repeat(40) + "\r\n" + &"😀x".repeat(50) + "\r" + &"y".repeat(2 * STEP) + "\n";
+        let index = LineIndex::new(&body, false);
+        for (byte, _) in body.char_indices().chain([(body.len(), ' ')]) {
+            // Between `\r` and `\n` the editor has no place of its own.
+            if body[..byte].ends_with('\r') && body[byte..].starts_with('\n') {
+                continue;
+            }
+            let expected = body[..byte].replace("\r\n", "\n").encode_utf16().count();
+            assert_eq!(index.pos(byte, byte).editor.start, expected, "byte {byte}");
+        }
+    }
 }

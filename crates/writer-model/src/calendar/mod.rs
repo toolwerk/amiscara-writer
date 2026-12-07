@@ -984,17 +984,19 @@ impl Calendar {
         })
     }
 
-    /// The days on which someone may be born who is `age` years old in `on`.
+    /// The days on which someone may be born who is `age` years old in `on`, from the first
+    /// day of the calendar on.
     ///
     /// # Errors
     ///
-    /// If the age is out of range or the birth lies before the first year.
+    /// If the age is out of range or every possible birth lies before the first year.
     pub fn birth_from_age(&self, age: i64, on: &DateSpan) -> Result<DateSpan, DateError> {
         if !(0..=LAST_YEAR).contains(&age) {
             return fail(format!("Ein Alter von 0 bis {LAST_YEAR} erwartet."));
         }
-        let first = self.years_back(on.first, age + 1)? + 1;
         let last = self.years_back(on.last, age)?;
+        // The earliest birth may lie before the first year, the latest does not.
+        let first = self.years_back(on.first, age + 1).map_or(0, |n| n + 1);
         Ok(DateSpan {
             first,
             last,

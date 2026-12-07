@@ -82,19 +82,19 @@ impl Calendar {
         if text.is_empty() {
             return fail("Das Datum ist leer.");
         }
-        if let Some(rest) = text.strip_prefix("Ende ")
-            && let Some(number) = rest.trim_start().strip_prefix("Band ")
-        {
-            return self.book(number.trim(), anchors, true);
-        }
-        if let Some(number) = text.strip_prefix("Band ") {
-            return self.book(number.trim(), anchors, false);
+        let words: Vec<&str> = text.split_whitespace().collect();
+        match words.as_slice() {
+            ["Ende", "Band", number @ ..] => return self.book(&number.join(" "), anchors, true),
+            ["Band", number @ ..] => return self.book(&number.join(" "), anchors, false),
+            _ => {}
         }
         let (about, core) = match text.strip_prefix("um ") {
             Some(rest) => (true, rest.trim()),
             None => (false, text),
         };
-        if core.starts_with("Band ") || core.starts_with("Ende ") {
+        if about && core.split_whitespace().next() == Some("Band")
+            || core.split_whitespace().take(2).eq(["Ende", "Band"])
+        {
             return fail(format!(
                 "`{}`: `um` geht nicht vor einem Band.",
                 shown(text)

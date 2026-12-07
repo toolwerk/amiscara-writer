@@ -225,7 +225,10 @@ fn wrong_dates_give_a_reason() {
         ("Mitte 2026", "Mitte"),
         ("um Band 1", "`um` geht nicht"),
         ("Band 1", "gibt es nicht"),
-        ("Band ", "Unbekannte Form"),
+        ("Band ", "Es fehlt die Nummer"),
+        ("Ende Band", "Es fehlt die Nummer"),
+        ("Ende 1991", "`Ende`"),
+        ("um Ende Band 1", "`um` geht nicht"),
         ("Ende Band 9", "gibt es nicht"),
     ] {
         let e = g
@@ -302,6 +305,12 @@ fn ages_spans_and_births() {
     assert!(g.birth_from_age(-1, &span("2026")).is_err());
     assert!(g.birth_from_age(i64::MAX, &span("2026")).is_err());
     assert!(g.birth_from_age(2026, &span("2026")).is_err());
+    // Only the latest possible birth must lie in the calendar.
+    let birth = g.birth_from_age(10, &span("11-01-02")).expect("birth");
+    assert_eq!(
+        (g.format(birth.first), g.format(birth.last)),
+        ("1. Januar 1".to_owned(), "2. Januar 1".to_owned())
+    );
     // A leap day back in a year without it is the last day of the month.
     let birth = g.birth_from_age(1, &span("2024-02-29")).expect("birth");
     assert_eq!(g.format(birth.last), "28. Februar 2023");
@@ -721,4 +730,19 @@ fn file_without_front_matter_or_with_bad_yaml() {
     let read = read_calendar("---\n---\n");
     assert!(read.value.is_none());
     assert!(read.has_errors());
+}
+
+#[test]
+fn a_leap_day_at_the_end_of_the_year_counts_on_the_first_day_of_the_next() {
+    let c = read_calendar(&format!(
+        "---\n{MONTHS}schaltregel:\n  teilbar: [{{ durch: 4, schalt: true }}]\n  tag_am_ende_von_monat: 2\n---\n"
+    ))
+    .value
+    .expect("calendar");
+    let birth = date(&c, "4-02-31");
+    assert_eq!(c.age(birth, date(&c, "5-02-30")), Ok(0));
+    assert_eq!(c.age(birth, date(&c, "6-01-01")), Ok(1));
+    assert_eq!(c.age(birth, date(&c, "6-02-30")), Ok(1));
+    assert_eq!(c.age(birth, date(&c, "8-02-30")), Ok(3));
+    assert_eq!(c.age(birth, date(&c, "8-02-31")), Ok(4));
 }

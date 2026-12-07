@@ -1,20 +1,6 @@
 import Foundation
 import Observation
 
-/// A chapter in the outline: folder of its book under `baende/` and file
-/// name in `manuskript/`.
-struct ChapterRef: Hashable, Sendable {
-    let bookFolder: String
-    let file: String
-}
-
-/// What is chosen in the outline: a chapter and, if it has scenes, maybe
-/// one of them (`number` of the scene, from 1).
-struct OutlineSelection: Hashable, Sendable {
-    let chapter: ChapterRef
-    var scene: UInt32?
-}
-
 /// The text of the chosen chapter.
 enum ChapterState: Equatable {
     /// No chapter chosen.
@@ -37,11 +23,10 @@ final class SeriesSession {
     private(set) var isLoading = false
     var selection: OutlineSelection? {
         didSet {
-            guard selection != oldValue else { return }
-            if selection?.chapter != oldValue?.chapter {
-                loadChapter()
-            } else {
-                jumpRevision += 1
+            switch OutlineSelection.change(from: oldValue, to: selection) {
+            case .none: break
+            case .load: loadChapter()
+            case .jump: jumpRevision += 1
             }
         }
     }
@@ -50,9 +35,6 @@ final class SeriesSession {
     private(set) var chapterRevision = 0
     /// Counts every change of the scene within the chapter already shown.
     private(set) var jumpRevision = 0
-    /// Whether the file of the text in `chapterState` began with a byte order
-    /// mark; the core counts it, the text has it removed.
-    @ObservationIgnored private var chapterHadByteOrderMark = false
     /// Counts every successful `reload`.
     private(set) var outlineRevision = 0
     @ObservationIgnored private var chapterRequest = 0
@@ -92,12 +74,10 @@ final class SeriesSession {
             if let selection, chapter(selection.chapter) == nil {
                 self.selection = nil
             } else {
-                // The outline lists scenes only for chapters with more than one.
-                if let selection, let number = selection.scene,
-                    scene(number, of: selection.chapter) == nil
-                        || (chapter(selection.chapter)?.scenes.count ?? 0) < 2
-                {
-                    self.selection?.scene = nil
+                if let selection, selection.scene != nil {
+                    let numbers = chapter(selection.chapter)?.scenes.map(\.number) ?? []
+                    let kept = OutlineSelection.keptScene(selection.scene, among: numbers)
+                    if kept != selection.scene { self.selection?.scene = kept }
                 }
                 loadChapter()
             }
@@ -121,30 +101,16 @@ final class SeriesSession {
         let file = URL(fileURLWithPath: path, isDirectory: true)
             .appending(components: "baende", selection.chapter.bookFolder, "manuskript", selection.chapter.file)
         Task {
-            let result = await Task.detached { Result(catching: { try Self.readChapter(at: file) }) }.value
+            let result = await Task.detached { Result(catching: { try ChapterText.read(at: file) }) }.value
             guard request == chapterRequest else { return }
             switch result {
-            case .success(let read):
-                chapterHadByteOrderMark = read.hadByteOrderMark
-                chapterState = .text(read.text)
+            case .success(let text):
+                chapterState = .text(text)
                 chapterRevision += 1
             case .failure(let error):
                 chapterState = .failed(error.localizedDescription)
             }
         }
-    }
-
-    /// The file as UTF-8 text without a byte order mark, and whether it had one.
-    nonisolated static func readChapter(at file: URL) throws -> (text: String, hadByteOrderMark: Bool) {
-        let data = try Data(contentsOf: file)
-        // Exactly one byte order mark is cut off, as in the core; a second one
-        // stays text. Decoded without Foundation, which would drop it as well.
-        let hadByteOrderMark = data.starts(with: [0xEF, 0xBB, 0xBF])
-        let body = hadByteOrderMark ? data.dropFirst(3) : data[...]
-        guard let text = String(validating: body, as: UTF8.self) else {
-            throw ChapterReadError.notUTF8
-        }
-        return (text, hadByteOrderMark)
     }
 
     /// Where the editor puts the cursor: at the start of the chosen scene as
@@ -153,9 +119,8 @@ final class SeriesSession {
         guard let selection, let number = selection.scene,
             let scene = scene(number, of: selection.chapter)
         else { return 0 }
-        // The core counts a byte order mark as one unit, the text has none.
-        let mark: UInt64 = chapterHadByteOrderMark ? 1 : 0
-        return scene.cursor >= mark ? scene.cursor - mark : 0
+        // Counted in the text without byte order mark, as `ChapterText` reads it.
+        return scene.cursor
     }
 
     func scene(_ number: UInt32, of ref: ChapterRef) -> SceneOutline? {
@@ -171,13 +136,3 @@ final class SeriesSession {
     }
 }
 
-/// Why a chapter file has no text.
-enum ChapterReadError: LocalizedError {
-    case notUTF8
-
-    var errorDescription: String? {
-        switch self {
-        case .notUTF8: String(localized: "Die Datei ist kein gültiger UTF-8-Text.")
-        }
-    }
-}

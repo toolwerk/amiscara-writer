@@ -65,6 +65,7 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Front Matter eines Kapitels oder Eintrags | 64 KB | Fehler, das Front Matter gilt als nicht lesbar |
 | Markdown-Datei eines Kapitels, Eintrags oder Kalenders | 4 MB | Fehler, Writer liest die Datei nicht |
 | Front Matter eines Kalenders | 64 KB | Fehler, Writer rechnet ohne Kalender |
+| Alle Dateien einer Reihe zusammen | 256 MB | Fehler an jeder Datei, die nicht mehr in den Rest passt; alles andere bleibt geladen |
 
 Ein KB sind 1024 Byte.
 
@@ -126,6 +127,7 @@ Fehler beim Laden sind außerdem:
 | "Die Datei `band.yml` fehlt, der Band erscheint nur mit seinem Ordnernamen." | Ein Ordner unter `baende/` hat keine `band.yml`. |
 | "Die Datei ist größer als 64 KB, Writer liest sie nicht." | `reihe.yml` oder `band.yml` ist zu groß. |
 | "Die Datei ist größer als 4 MB, Writer liest sie nicht." | Ein Kapitel, Eintrag oder die Kalenderdatei ist zu groß. |
+| "Die Reihe ist zusammen größer als 256 MB, Writer liest diese Datei nicht mehr." | Alle Dateien der Reihe zusammen sind zu groß. Writer liest `reihe.yml`, den Kalender, die Bände und dann den Almanach; eine Datei, die nicht mehr in den Rest passt, liest er nicht. |
 | "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender." | Unter dem Pfad aus `kalender` in `reihe.yml` liegt nichts, oder ein Teil des Pfades ist kein Ordner. |
 | "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht." | Die Datei ist in einer anderen Zeichenkodierung gespeichert oder keine Textdatei. |
 | "Die Datei ist nicht lesbar: ..." | Die Datei lässt sich nicht öffnen oder lesen, die Meldung nennt den Grund. |

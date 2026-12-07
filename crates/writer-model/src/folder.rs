@@ -2,8 +2,9 @@
 //! entries of the almanac.
 //!
 //! This is the only module that reads files. It writes nothing, follows no link inside the
-//! folder and reads no file above [`MAX_YAML_BYTES`] (`.yml`) or [`MAX_MARKDOWN_BYTES`]
-//! (`.md`). The layout is described for authors in `docs/format.md`.
+//! folder, reads no file above [`MAX_YAML_BYTES`] (`.yml`) or [`MAX_MARKDOWN_BYTES`]
+//! (`.md`) and no more than [`MAX_SERIES_BYTES`] in all. The layout is described for
+//! authors in `docs/format.md`.
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -23,6 +24,13 @@ use crate::yaml::{self, MAX_YAML_BYTES};
 
 /// Larger Markdown files are not read.
 pub const MAX_MARKDOWN_BYTES: u64 = 4 * 1024 * 1024;
+
+/// All files of a series together; files beyond are not read. Far above a series of eight
+/// books with a large almanac, which needs a few dozen MB.
+pub const MAX_SERIES_BYTES: u64 = 256 * 1024 * 1024;
+
+// Ten times eight books of 2 MB and an almanac of 4 MB.
+const _: () = assert!(MAX_SERIES_BYTES >= 10 * (8 * 2 + 4) * 1024 * 1024);
 
 const SERIES_FILE: &str = "reihe.yml";
 const BOOK_FILE: &str = "band.yml";
@@ -156,6 +164,11 @@ impl std::error::Error for LoadError {}
 ///
 /// If `root` is not a folder, cannot be read or has no `reihe.yml`.
 pub fn load_series(root: &Path) -> Result<SeriesFolder, LoadError> {
+    load_within(root, MAX_SERIES_BYTES)
+}
+
+/// [`load_series`], reading no more than `budget` bytes in all.
+fn load_within(root: &Path, budget: u64) -> Result<SeriesFolder, LoadError> {
     match fs::metadata(root) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return Err(LoadError::NotAFolder),
@@ -172,6 +185,7 @@ pub fn load_series(root: &Path) -> Result<SeriesFolder, LoadError> {
     let mut loader = Loader {
         root,
         messages: Vec::new(),
+        budget,
     };
     let series = loader.series(series_kind);
     let calendar = series.as_ref().and_then(|s| loader.calendar(s));
@@ -271,6 +285,8 @@ impl Child {
 struct Loader<'a> {
     root: &'a Path,
     messages: Vec<Message>,
+    /// Bytes that may still be read.
+    budget: u64,
 }
 
 impl Loader<'_> {
@@ -370,15 +386,41 @@ impl Loader<'_> {
         self.error(path, format!("Der Ordner ist nicht lesbar: {}.", reason(e)));
     }
 
-    /// The text of the file at `path`; `None` and an error if it is not read.
+    /// The text of the file at `path`; `None` and an error if it is not read. What is read
+    /// counts against the budget.
     fn text(&mut self, path: &Path, kind: Kind, limit: u64) -> Option<String> {
         // Opening a pipe would wait for someone to write into it.
-        let text = if kind == Kind::File {
-            read_text(&self.root.join(path), limit)
-        } else {
-            Err("Keine gewöhnliche Datei, Writer liest sie nicht.".to_owned())
-        };
-        text.map_err(|message| self.error(path, message)).ok()
+        if kind != Kind::File {
+            self.error(path, "Keine gewöhnliche Datei, Writer liest sie nicht.");
+            return None;
+        }
+        let allowed = limit.min(self.budget);
+        match read_text(&self.root.join(path), allowed) {
+            Ok(text) => {
+                self.budget -= text.len() as u64;
+                Some(text)
+            }
+            Err(Refused::TooLarge) if allowed < limit => {
+                let message = format!(
+                    "Die Reihe ist zusammen größer als {}, Writer liest diese Datei nicht mehr.",
+                    size(MAX_SERIES_BYTES)
+                );
+                self.error(path, message);
+                None
+            }
+            Err(Refused::TooLarge) => {
+                let message = format!(
+                    "Die Datei ist größer als {}, Writer liest sie nicht.",
+                    size(limit)
+                );
+                self.error(path, message);
+                None
+            }
+            Err(Refused::Other(message)) => {
+                self.error(path, message);
+                None
+            }
+        }
     }
 
     /// The text of a `reihe.yml` or `band.yml`. A link is an error here, because the file
@@ -657,9 +699,18 @@ fn is_markdown(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
 }
 
-/// The text of the file if it is at most `limit` bytes of UTF-8; else the message.
-fn read_text(path: &Path, limit: u64) -> Result<String, String> {
-    let unreadable = |e: io::Error| format!("Die Datei ist nicht lesbar: {}.", reason(&e));
+/// Why [`read_text`] gives no text.
+enum Refused {
+    /// The file has more bytes than allowed.
+    TooLarge,
+    /// Any other reason, as the message.
+    Other(String),
+}
+
+/// The text of the file if it is at most `limit` bytes of UTF-8.
+fn read_text(path: &Path, limit: u64) -> Result<String, Refused> {
+    let unreadable =
+        |e: io::Error| Refused::Other(format!("Die Datei ist nicht lesbar: {}.", reason(&e)));
     let mut bytes = Vec::new();
     // Reads one byte more than allowed, so that the size cannot change between check and
     // read.
@@ -669,13 +720,11 @@ fn read_text(path: &Path, limit: u64) -> Result<String, String> {
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
     if bytes.len() as u64 > limit {
-        return Err(format!(
-            "Die Datei ist größer als {}, Writer liest sie nicht.",
-            size(limit)
-        ));
+        return Err(Refused::TooLarge);
     }
-    String::from_utf8(bytes)
-        .map_err(|_| "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.".to_owned())
+    String::from_utf8(bytes).map_err(|_| {
+        Refused::Other("Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.".to_owned())
+    })
 }
 
 /// A limit as shown in a message.
@@ -752,7 +801,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        LoadError, Loader, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, natural,
+        LoadError, Loader, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, load_within,
+        natural,
     };
     use crate::chapter::Chapter;
     use crate::diagnostic::Severity;
@@ -884,6 +934,7 @@ mod tests {
         let mut loader = Loader {
             root: Path::new("."),
             messages: Vec::new(),
+            budget: 0,
         };
         let mut ids = HashSet::new();
         assert!(loader.new_id(&mut ids, Path::new("almanach/orte/mole.MD"), &entry));
@@ -1173,6 +1224,55 @@ mod tests {
             folder.messages[0].message,
             "Die Datei ist größer als 4 MB, Writer liest sie nicht."
         );
+    }
+
+    #[test]
+    fn a_series_larger_than_the_budget_is_read_up_to_it() {
+        let dir = series();
+        let root = dir.path();
+        let reihe = "titel: Muschelhafen\n".len() as u64;
+        let entry = "---\nname: Mole\nart: Hafen\n---\n";
+        let chapter = "# Ankunft\n";
+        let band = "titel: B\n";
+        write(root, "baende/01/band.yml", band);
+        write(root, "baende/01/manuskript/01.md", chapter);
+        write(root, "baende/01/manuskript/02.md", chapter);
+        write(root, "almanach/orte/mole.md", entry);
+        let all = reihe + band.len() as u64 + 2 * chapter.len() as u64 + entry.len() as u64;
+
+        let folder = load_within(root, all).expect("series");
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        assert_eq!(folder.entries.len(), 1);
+
+        // One byte short: the entry, read last, is left out with a message.
+        let folder = load_within(root, all - 1).expect("series");
+        assert!(folder.entries.is_empty());
+        assert_eq!(folder.books[0].chapters.len(), 2);
+        assert_eq!(found(&folder), vec![error("almanach/orte/mole.md")]);
+        assert_eq!(
+            folder.messages[0].message,
+            "Die Reihe ist zusammen größer als 256 MB, Writer liest diese Datei nicht mehr."
+        );
+
+        // A file that does not fit the rest is left out, a smaller one after it is read.
+        let long = "# Ankunft am Hafen\n";
+        let short = "# A\n";
+        write(root, "baende/01/manuskript/02.md", long);
+        write(root, "baende/01/manuskript/03.md", short);
+        let rest = (short.len() + 1) as u64;
+        let budget = reihe + band.len() as u64 + chapter.len() as u64 + rest;
+        let folder = load_within(root, budget).expect("series");
+        assert_eq!(
+            found(&folder),
+            vec![
+                error("almanach/orte/mole.md"),
+                error("baende/01/manuskript/02.md")
+            ]
+        );
+        let chapters = &folder.books[0].chapters;
+        assert_eq!(chapters[1].chapter, Chapter::default());
+        assert_eq!(chapters.len(), 3);
+        assert!(long.len() as u64 > rest && (entry.len() as u64) > 1);
     }
 
     /// The Markdown parser would need many minutes for such a line.

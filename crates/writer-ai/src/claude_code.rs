@@ -250,6 +250,7 @@ impl ClaudeCode {
     /// [`ProviderError::NotFound`] or [`ProviderError::TooOld`] if Claude
     /// Code cannot be used, [`ProviderError::Timeout`] if a call takes too
     /// long, [`ProviderError::Failed`] with its message if `mcp add` fails.
+    /// No message ever holds `token` ([`redact`]).
     pub fn add_mcp_server(&self, url: &str, token: &str) -> Result<(), ProviderError> {
         let program = self.program()?;
         let [remove, add] = mcp_add_args(url, token);
@@ -257,7 +258,10 @@ impl ClaudeCode {
         let run = |args: &[String]| {
             let mut command = self.base_command(&program);
             command.current_dir(&workdir).args(args);
-            capture(command, MCP_SETUP_LIMIT).map_err(|e| e.into_provider(&program))
+            capture(command, MCP_SETUP_LIMIT).map_err(|e| match e.into_provider(&program) {
+                ProviderError::Failed(message) => ProviderError::Failed(redact(&message, token)),
+                other => other,
+            })
         };
         // Without an entry `remove` fails; that is fine.
         let removed = run(&remove)?.status.success();
@@ -279,8 +283,10 @@ impl ClaudeCode {
         if out.status.success() {
             return Ok(());
         }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
+        // Redacted before shortening, so no piece of the token is left at
+        // the cut.
+        let stderr = redact(&String::from_utf8_lossy(&out.stderr), token);
+        let stdout = redact(&String::from_utf8_lossy(&out.stdout), token);
         let message = [stderr.trim(), stdout.trim()]
             .into_iter()
             .find(|text| !text.is_empty())
@@ -295,6 +301,14 @@ impl ClaudeCode {
 /// Arguments for Claude Code that enter the MCP server at `url` with
 /// `token` for all projects: first `mcp remove` of an entry of the same
 /// name, then `mcp add`.
+///
+/// The token stays an argument of `mcp add` while the call runs, because
+/// `mcp add` takes a header only as an argument. `mcp add-json` with `-`
+/// reads the entry from stdin, but that way is not verified for
+/// [`MIN_VERSION`], so it is not used yet. Until then the token is
+/// readable in the process list for at most [`MCP_SETUP_LIMIT`], on the
+/// Mac for every local account (`ps` shows the arguments of all
+/// processes), and the server on `127.0.0.1` is reachable for them too.
 #[must_use]
 pub fn mcp_add_args(url: &str, token: &str) -> [Vec<String>; 2] {
     let remove = ["mcp", "remove", "--scope", "user", MCP_NAME];
@@ -596,6 +610,16 @@ fn now() -> u64 {
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `text` with every occurrence of `secret` replaced, for messages that
+/// may repeat an argument of the call.
+fn redact(text: &str, secret: &str) -> String {
+    if secret.is_empty() {
+        text.to_owned()
+    } else {
+        text.replace(secret, "[Token entfernt]")
+    }
 }
 
 /// The last `limit` characters of `text`.
@@ -1429,6 +1453,67 @@ mod fake_tests {
             s.claude.add_mcp_server("http://127.0.0.1:1/mcp", "amw_abc"),
             Err(ProviderError::Failed("Invalid header".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_failed_mcp_add_never_shows_the_token() {
+        // Repeats every argument on stderr and stdout, the header too.
+        let s = setup(
+            "2.1.322",
+            LOGGED_IN,
+            0,
+            &mcp_body("echo \"Invalid: $*\" >&2; echo \"$*\"; exit 1"),
+        );
+        let Err(ProviderError::Failed(message)) = s
+            .claude
+            .add_mcp_server("http://127.0.0.1:1/mcp", "amw_geheim")
+        else {
+            panic!("expected Failed");
+        };
+        assert!(!message.contains("amw_geheim"), "{message}");
+        assert!(
+            message.contains("Authorization: Bearer [Token entfernt]"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_failed_mcp_add_with_only_stdout_never_shows_the_token() {
+        // Empty stderr: the message comes from stdout alone.
+        let s = setup("2.1.322", LOGGED_IN, 0, &mcp_body("echo \"$*\"; exit 1"));
+        let Err(ProviderError::Failed(message)) = s
+            .claude
+            .add_mcp_server("http://127.0.0.1:1/mcp", "amw_geheim")
+        else {
+            panic!("expected Failed");
+        };
+        assert!(!message.contains("amw_geheim"), "{message}");
+        assert!(
+            message.contains("Authorization: Bearer [Token entfernt]"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_long_failed_mcp_add_leaves_no_piece_of_the_token() {
+        // The token sits right at the cut of the shortened message: cut
+        // first, its end `bcdef` would be left.
+        let token = "amw_0123456789abcdef";
+        let s = setup(
+            "2.1.322",
+            LOGGED_IN,
+            0,
+            &mcp_body(&format!(
+                "printf '{token}%s' \"$(printf 'x%.0s' $(seq 1 1995))\" >&2; exit 1"
+            )),
+        );
+        let Err(ProviderError::Failed(message)) =
+            s.claude.add_mcp_server("http://127.0.0.1:1/mcp", token)
+        else {
+            panic!("expected Failed");
+        };
+        assert!(!message.contains("cdef"), "{message}");
+        assert!(!message.contains("amw_"), "{message}");
     }
 
     #[test]

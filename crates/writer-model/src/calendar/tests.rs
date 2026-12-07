@@ -30,7 +30,7 @@ woche:
     - { name: Viertag }
     - { name: Fünftag }
     - { name: Ruhetag, auch: [Sonntag] }
-  anker: { datum: 2026-01-01, tag: Erstag }
+  anker: { datum: 2026-01-01, tag: Montag }
 feiertage:
   - { name: Wendfest, monat: 12, tag: letzter, dauer: 3 }
   - { name: Saatfest, monat: 3, wochentag: Ruhetag, nummer: 2 }

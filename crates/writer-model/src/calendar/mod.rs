@@ -525,7 +525,10 @@ fn week(f: &Fields<'_>, calendar: &Calendar, d: &mut Vec<Diagnostic>) -> Option<
             return None;
         }
     };
-    let Some(anchor_index) = days.iter().position(|w| w.name == day) else {
+    let Some(anchor_index) = days
+        .iter()
+        .position(|w| w.name == day || w.also.contains(&day))
+    else {
         error(
             &anchor,
             "tag",

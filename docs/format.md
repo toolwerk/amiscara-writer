@@ -354,7 +354,7 @@ feiertage:
 | `monate` | ja | Liste der Monate in der Reihenfolge des Jahres, je mit `name` und `tage` |
 | `zusatztage` | nein | Tage außerhalb der Monate: je Block `name`, `nach_monat` (Nummer des Monats, hinter dem er liegt) und `anzahl` |
 | `schaltregel` | nein | `teilbar` als Liste aus `durch` und `schalt` (`true` oder `false`) und `tag_am_ende_von_monat` (Nummer des Monats, der im Schaltjahr einen Tag mehr hat); ohne Schaltregel gibt es keine Schaltjahre |
-| `woche` | nein | `tage` als Liste der Wochentage, je mit `name` und auf Wunsch `auch` (andere Namen desselben Tages), und `anker`: ein `datum` und der Wochentag (`tag`) an diesem Datum; ohne Woche kennt Writer keine Wochentage |
+| `woche` | nein | `tage` als Liste der Wochentage, je mit `name` und auf Wunsch `auch` (andere Namen desselben Tages), und `anker`: ein `datum` und der Wochentag (`tag`, ein Name aus `name` oder `auch`) an diesem Datum; ohne Woche kennt Writer keine Wochentage |
 | `feiertage` | nein | Liste der Feiertage, siehe unten |
 
 Mehrere Blöcke Zusatztage hinter demselben Monat folgen in der Reihenfolge der Liste. Eine Schaltregel liest Writer so: Von den Regeln, deren `durch` die Jahreszahl teilt, entscheidet die letzte in der Liste; teilt keine, ist das Jahr kein Schaltjahr. Im gregorianischen Kalender heißt das: durch 4 ja, durch 100 nein, durch 400 wieder ja.

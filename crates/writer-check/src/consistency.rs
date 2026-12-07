@@ -1,0 +1,402 @@
+//! Ages and lifetimes of figures.
+//!
+//! Writer reports only certain contradictions: a date that falls into the vagueness of
+//! a birth or death, such as `1939` or `2024-07`, gives no finding. A chapter counts as
+//! an appearance of a figure if it links it with `[[Name]]`; its date is the story time
+//! of the chapter, without one that of the book.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use writer_model::{
+    ALMANAC, BOOKS, Calendar, DateSpan, Entry, EntryDetails, EntryKind, HistoryKind, LinkSource,
+    MANUSCRIPT, Precision, Resolution, SeriesFolder, StoryTime,
+};
+
+use crate::finding::{Finding, FindingKind};
+
+/// The statement of a history line that holds an age.
+const AGE: &str = "alter";
+
+/// Checks the ages and lifetimes of the figures of `folder`.
+///
+/// Without a readable calendar there are no findings. The findings are sorted by path,
+/// then by line, findings about a file as a whole first.
+#[must_use]
+pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
+    let Some(calendar) = &folder.calendar else {
+        return Vec::new();
+    };
+    let mut findings = Vec::new();
+    let mut lives = HashMap::new();
+    for entry in &folder.entries {
+        let EntryDetails::Figure(figure) = &entry.details else {
+            continue;
+        };
+        let path = entry_path(EntryKind::Figure, &entry.id);
+        let birth = lifetime_date(
+            folder,
+            "geburt",
+            figure.birth.as_deref(),
+            &path,
+            &mut findings,
+        );
+        let mut death = lifetime_date(folder, "tod", figure.death.as_deref(), &path, &mut findings);
+        let mut checked = true;
+        if let (Some(b), Some(d)) = (&birth, &death)
+            && b.span.first > d.span.last
+        {
+            findings.push(Finding {
+                kind: FindingKind::Lifetime,
+                path: path.clone(),
+                line: None,
+                message: "Der Tod liegt vor der Geburt.".to_owned(),
+            });
+            death = None;
+            checked = false;
+        }
+        let life = Life {
+            name: &entry.name,
+            birth,
+            death,
+        };
+        ages(folder, calendar, entry, &life, &path, &mut findings);
+        if checked {
+            lives.insert(entry.id.as_str(), life);
+        }
+    }
+    chapters(folder, &lives, &mut findings);
+    events(folder, &lives, &mut findings);
+    findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+    findings
+}
+
+/// A date of birth or death, read and as written.
+struct LifeDate {
+    span: DateSpan,
+    text: String,
+}
+
+/// What Writer knows about the life of a figure.
+struct Life<'a> {
+    name: &'a str,
+    birth: Option<LifeDate>,
+    death: Option<LifeDate>,
+}
+
+impl Life<'_> {
+    /// Whether `span` lies wholly before the birth.
+    fn before_birth(&self, span: &DateSpan) -> bool {
+        self.birth
+            .as_ref()
+            .is_some_and(|b| !b.span.same_anchor(span) && span.last < b.span.first)
+    }
+
+    /// Whether `span` lies wholly after the death.
+    fn after_death(&self, span: &DateSpan) -> bool {
+        self.death
+            .as_ref()
+            .is_some_and(|d| !d.span.same_anchor(span) && span.first > d.span.last)
+    }
+
+    /// The finding for something `what` that happens at `span`, such as "Das Kapitel
+    /// spielt"; `None` if it happens during the life.
+    fn outside(&self, span: &DateSpan, what: &str) -> Option<String> {
+        if self.before_birth(span) {
+            let birth = self.birth.as_ref().map_or("", |b| b.text.as_str());
+            Some(format!(
+                "{what} vor der Geburt von {} (Geburt: {birth}).",
+                self.name
+            ))
+        } else if self.after_death(span) {
+            let death = self.death.as_ref().map_or("", |d| d.text.as_str());
+            Some(format!(
+                "{what} nach dem Tod von {} (Tod: {death}).",
+                self.name
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+/// `almanach/<kind>/<id>.md`.
+fn entry_path(kind: EntryKind, id: &str) -> PathBuf {
+    Path::new(ALMANAC)
+        .join(kind.folder())
+        .join(format!("{id}.md"))
+}
+
+/// The field `key` with the value `text` as a date; a date that cannot be read is a
+/// finding and does not count.
+fn lifetime_date(
+    folder: &SeriesFolder,
+    key: &str,
+    text: Option<&str>,
+    path: &Path,
+    findings: &mut Vec<Finding>,
+) -> Option<LifeDate> {
+    let text = text?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    match folder.date(text) {
+        Ok(span) => Some(LifeDate {
+            span,
+            text: text.to_owned(),
+        }),
+        Err(e) => {
+            findings.push(Finding {
+                kind: FindingKind::Lifetime,
+                path: path.to_owned(),
+                line: None,
+                message: format!("Feld `{key}`: {e} Writer prüft ohne diese Angabe."),
+            });
+            None
+        }
+    }
+}
+
+/// Checks the ages in the history of `entry` against its life, or without a birth
+/// against each other.
+fn ages(
+    folder: &SeriesFolder,
+    calendar: &Calendar,
+    entry: &Entry,
+    life: &Life<'_>,
+    path: &Path,
+    findings: &mut Vec<Finding>,
+) {
+    let Ok(history) = folder.history(entry) else {
+        return;
+    };
+    let mut finding = |kind, line, message| {
+        findings.push(Finding {
+            kind,
+            path: path.to_owned(),
+            line: Some(line),
+            message,
+        });
+    };
+    // Without a birth: the births each age allows, with their lines.
+    let mut births: Vec<(usize, DateSpan)> = Vec::new();
+    for line in &history {
+        if line.kind != HistoryKind::At || !line.statement.trim().eq_ignore_ascii_case(AGE) {
+            continue;
+        }
+        let Ok(age) = line.value.trim().parse::<i64>() else {
+            continue;
+        };
+        if life.before_birth(&line.start) {
+            finding(
+                FindingKind::Age,
+                line.line,
+                format!(
+                    "Die Altersangabe liegt vor der Geburt (Geburt: {}).",
+                    life.birth.as_ref().map_or("", |b| b.text.as_str())
+                ),
+            );
+            continue;
+        }
+        if life.after_death(&line.start) {
+            finding(
+                FindingKind::Lifetime,
+                line.line,
+                format!(
+                    "Die Altersangabe liegt nach dem Tod (Tod: {}).",
+                    life.death.as_ref().map_or("", |d| d.text.as_str())
+                ),
+            );
+            continue;
+        }
+        match &life.birth {
+            Some(birth) => {
+                let Ok((min, max)) = calendar.age_span(&birth.span, &line.start) else {
+                    continue;
+                };
+                if !(min..=max).contains(&age) {
+                    let expected = if min == max {
+                        min.to_string()
+                    } else {
+                        format!("{min} bis {max}")
+                    };
+                    finding(
+                        FindingKind::Age,
+                        line.line,
+                        format!(
+                            "Die Altersangabe {age} passt nicht zur Geburt ({}): Writer rechnet hier mit einem Alter von {expected}.",
+                            birth.text
+                        ),
+                    );
+                }
+            }
+            None => {
+                if let Ok(span) = calendar.birth_from_age(age, &line.start) {
+                    births.push((line.line, span));
+                }
+            }
+        }
+    }
+    if births.len() < 2 {
+        return;
+    }
+    let first = births
+        .iter()
+        .map(|(_, s)| s.first)
+        .max()
+        .unwrap_or_default();
+    let last = births.iter().map(|(_, s)| s.last).min().unwrap_or_default();
+    if first > last {
+        let lines: Vec<String> = births.iter().map(|(l, _)| l.to_string()).collect();
+        finding(
+            FindingKind::Age,
+            births[0].0,
+            format!(
+                "Die Altersangaben in den Zeilen {} lassen keine gemeinsame Geburt zu.",
+                enumerate(&lines)
+            ),
+        );
+    }
+}
+
+/// `1, 2 und 3`.
+fn enumerate(items: &[String]) -> String {
+    match items.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} und {last}", rest.join(", ")),
+        Some((last, _)) => last.clone(),
+        None => String::new(),
+    }
+}
+
+/// Chapters that link a figure before its birth or after its death; one finding for each
+/// chapter and figure, at the first link.
+fn chapters(folder: &SeriesFolder, lives: &HashMap<&str, Life<'_>>, findings: &mut Vec<Finding>) {
+    let mut seen = HashSet::new();
+    let mut dates: HashMap<(&str, &str), Option<DateSpan>> = HashMap::new();
+    for link in &folder.links {
+        let LinkSource::Chapter { book, file } = &link.from else {
+            continue;
+        };
+        let Resolution::Entry {
+            kind: EntryKind::Figure,
+            id,
+        } = &link.resolved
+        else {
+            continue;
+        };
+        let Some(life) = lives.get(id.as_str()) else {
+            continue;
+        };
+        if !seen.insert((book.as_str(), file.as_str(), id.as_str())) {
+            continue;
+        }
+        let date = dates
+            .entry((book.as_str(), file.as_str()))
+            .or_insert_with(|| chapter_date(folder, book, file));
+        let Some(span) = date else {
+            continue;
+        };
+        if let Some(message) = life.outside(span, "Das Kapitel spielt") {
+            findings.push(Finding {
+                kind: FindingKind::Lifetime,
+                path: Path::new(BOOKS).join(book).join(MANUSCRIPT).join(file),
+                line: Some(link.line),
+                message,
+            });
+        }
+    }
+}
+
+/// The story time of the chapter `file` in the book folder `book`, without one that of
+/// the book; `None` if neither has one that can be read.
+fn chapter_date(folder: &SeriesFolder, book: &str, file: &str) -> Option<DateSpan> {
+    let book = folder.books.iter().find(|b| b.folder == book)?;
+    let chapter = book.chapters.iter().find(|c| c.file == file)?;
+    let time = &chapter.chapter.story_time;
+    if time.start.is_some() || time.end.is_some() {
+        return story_span(folder, time);
+    }
+    // A book must not refer to another book; loading the series reports it.
+    story_span(folder, &book.book.as_ref()?.story_time).filter(|s| s.anchor.is_none())
+}
+
+/// A story time as one span from `beginn` to `ende`; if one is missing, the other stands
+/// for both. `None` if a date cannot be read or the end lies before the start.
+fn story_span(folder: &SeriesFolder, time: &StoryTime) -> Option<DateSpan> {
+    let read = |text: &Option<String>| text.as_deref().map(|t| folder.date(t).ok());
+    match (read(&time.start), read(&time.end)) {
+        (Some(Some(start)), Some(Some(end))) => {
+            if start == end {
+                Some(start)
+            } else {
+                span(&start, &end)
+            }
+        }
+        (Some(Some(one)), None) | (None, Some(Some(one))) => Some(one),
+        _ => None,
+    }
+}
+
+/// The span from the first day of `start` to the last day of `end`; `None` if it is empty.
+fn span(start: &DateSpan, end: &DateSpan) -> Option<DateSpan> {
+    (start.first <= end.last).then_some(DateSpan {
+        first: start.first,
+        last: end.last,
+        precision: Precision::Span,
+        about: start.about || end.about,
+        anchor: None,
+    })
+}
+
+/// Events with a figure among the participants before its birth or after its death.
+fn events(folder: &SeriesFolder, lives: &HashMap<&str, Life<'_>>, findings: &mut Vec<Finding>) {
+    for event in folder.events() {
+        let Some(date) = &event.date else {
+            continue;
+        };
+        let period = match &event.end {
+            Some(end) => span(date, end),
+            None => Some(date.clone()),
+        };
+        let Some(period) = period else {
+            continue;
+        };
+        let mut seen = HashSet::new();
+        for participant in &event.participants {
+            let Resolution::Entry {
+                kind: EntryKind::Figure,
+                id,
+            } = &participant.resolved
+            else {
+                continue;
+            };
+            let Some(life) = lives.get(id.as_str()) else {
+                continue;
+            };
+            if !seen.insert(id.as_str()) {
+                continue;
+            }
+            if let Some(message) = life.outside(&period, "Das Ereignis liegt") {
+                findings.push(Finding {
+                    kind: FindingKind::Lifetime,
+                    path: entry_path(EntryKind::Event, &event.id),
+                    line: None,
+                    message,
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enumerates_with_und() {
+        let items = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(enumerate(&items(&["4"])), "4");
+        assert_eq!(enumerate(&items(&["4", "7"])), "4 und 7");
+        assert_eq!(enumerate(&items(&["4", "7", "9"])), "4, 7 und 9");
+    }
+}

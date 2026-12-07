@@ -1042,7 +1042,7 @@ mod tests {
         let dir = TempDir::new("links-long-line");
         dir.write("Ziel.md", "");
         let count = 400_000 / "[[Ziel]] ".len();
-        dir.write("Von.md", &"[[Ziel]] ".repeat(count));
+        dir.write("Von.md", "[[Ziel]] ".repeat(count));
         let ws = open(&dir);
         let start = std::time::Instant::now();
         let found = ws.backlinks(Path::new("Ziel.md"));

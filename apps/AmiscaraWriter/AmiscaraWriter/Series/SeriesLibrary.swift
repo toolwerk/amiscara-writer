@@ -35,6 +35,8 @@ final class SeriesLibrary {
     @ObservationIgnored private var toRestore: [String]
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var pending: [String] = []
+    /// Folders opened from an address without the author opening them.
+    @ObservationIgnored private var unconfirmed = ExternalOpen.Unconfirmed()
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -46,6 +48,22 @@ final class SeriesLibrary {
     /// window, or brings an open one to the front.
     func open(path: String) {
         open(path: path, remember: true)
+    }
+
+    /// Opens the folder of an `amiscara-writer://` address (`ExternalOpen`):
+    /// a known folder right away, any other only after the author confirms
+    /// it, and then without remembering it.
+    func openFromAddress(path rawPath: String) {
+        let path = Self.normalized(rawPath)
+        let known = recentSeries + openSeries + toRestore
+        switch ExternalOpen.decision(for: path, known: known) {
+        case .open:
+            open(path: path, remember: false)
+        case .confirm:
+            guard Self.confirmFromAddress(path) else { return }
+            unconfirmed.openedFromAddress(path)
+            open(path: path, remember: false)
+        }
     }
 
     /// Asks for a series folder and opens it.
@@ -104,19 +122,6 @@ final class SeriesLibrary {
         saveOpen()
     }
 
-    /// The series folder of `amiscara-writer://open?path=<folder>`; `nil`
-    /// for any other address. Further values are passed over: jumps to a
-    /// place follow with #59.
-    nonisolated static func seriesPath(fromOpenURL url: URL) -> String? {
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme?.lowercased() == "amiscara-writer",
-              components.host?.lowercased() == "open",
-              let path = components.queryItems?.first(where: { $0.name == "path" })?.value,
-              !path.isEmpty
-        else { return nil }
-        return path
-    }
-
     /// Tilde expanded, `.`, `..` and symbolic links resolved, no slash at the
     /// end, so `/tmp/x` and `/private/tmp/x` share one window.
     nonisolated static func normalized(_ path: String) -> String {
@@ -142,6 +147,8 @@ final class SeriesLibrary {
     }
 
     private func remember(_ path: String) {
+        unconfirmed.openedByAuthor(path)
+        saveOpen()
         recentSeries.removeAll { $0 == path }
         recentSeries.insert(path, at: 0)
         if recentSeries.count > Self.maxRecent {
@@ -166,12 +173,28 @@ final class SeriesLibrary {
     }
 
     private func saveOpen() {
-        defaults.set(openSeries, forKey: Self.openKey)
+        defaults.set(unconfirmed.toKeep(openSeries), forKey: Self.openKey)
     }
 
     private static func isFolder(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    /// Asks whether to open a folder that came from an address. "Abbrechen"
+    /// is the default button, so Return does not open it.
+    private static func confirmFromAddress(_ path: String) -> Bool {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Reihe aus einer Adresse öffnen?")
+        alert.informativeText = String(
+            localized: "Eine Adresse von außen will diesen Ordner öffnen:\n\(path)\n\nÖffne ihn nur, wenn du ihm vertraust. Er wird nicht unter \"Zuletzt geöffnet\" gemerkt.")
+        let openButton = alert.addButton(withTitle: String(localized: "Öffnen"))
+        let cancelButton = alert.addButton(withTitle: String(localized: "Abbrechen"))
+        openButton.keyEquivalent = ""
+        cancelButton.keyEquivalent = "\r"
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     static func showError(_ error: Error) {

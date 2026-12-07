@@ -680,6 +680,15 @@ pub(crate) fn body(markdown: &str) -> (&str, usize) {
     (markdown, 1)
 }
 
+/// The bytes between the opening line of the front matter and its closing line, as
+/// [`body`] finds them; `None` without front matter.
+pub(crate) fn fields_span(markdown: &str) -> Option<std::ops::Range<usize>> {
+    front_matter(markdown)?;
+    let open = lines(markdown).next().map_or(0, str::len);
+    let (start, ..) = closing_line(&markdown[open..])?;
+    Some(open..open + start)
+}
+
 /// Start and end in bytes and the 0-based number of the first line `---` behind the
 /// fields in `text`, where their YAML document ends. A `---` in front of the fields only
 /// starts the document.

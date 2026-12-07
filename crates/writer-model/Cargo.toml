@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+writer-core = { path = "../writer-core" }
 writer-markdown = { path = "../writer-markdown" }
 yaml-rust2 = { version = "0.13", default-features = false }
 

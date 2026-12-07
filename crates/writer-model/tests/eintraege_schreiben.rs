@@ -1,0 +1,159 @@
+//! Creating almanac entries and saving changes to their files.
+
+use std::fs;
+use std::path::Path;
+
+use writer_model::{EditError, EntryFile, EntryFileError, EntryKind, EntryStage, FieldValue};
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    fs::write(path, text).expect("write");
+}
+
+#[test]
+fn a_new_entry_is_a_draft_with_its_name() {
+    let root = tempfile::tempdir().expect("dir");
+    let file = EntryFile::create(root.path(), EntryKind::Item, "Formular A38").expect("create");
+    let path = root.path().join("almanach/gegenstaende/formular-a38.md");
+    assert_eq!(file.path(), path);
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        "---\nname: Formular A38\nstand: entwurf\n---\n"
+    );
+    let entry = file.entry().value.expect("entry");
+    assert_eq!(
+        (entry.id.as_str(), entry.name.as_str(), entry.stage),
+        ("formular-a38", "Formular A38", Some(EntryStage::Draft))
+    );
+
+    let file =
+        EntryFile::create(root.path(), EntryKind::Place, "Reichszinnstraße: Ost").expect("create");
+    assert_eq!(
+        fs::read_to_string(file.path()).expect("read"),
+        "---\nname: \"Reichszinnstraße: Ost\"\nstand: entwurf\n---\n"
+    );
+    assert!(
+        file.path()
+            .ends_with("almanach/orte/reichszinnstrasse-ost.md")
+    );
+
+    assert_eq!(
+        EntryFile::create(root.path(), EntryKind::Place, "???").err(),
+        Some(EntryFileError::InvalidName)
+    );
+}
+
+#[test]
+fn an_existing_file_is_never_overwritten() {
+    let root = tempfile::tempdir().expect("dir");
+    write(
+        root.path(),
+        "almanach/orte/mole.MD",
+        "---\nname: Alte Mole\n---\nText.\n",
+    );
+    let found = EntryFile::create(root.path(), EntryKind::Place, "Mole").err();
+    assert!(
+        matches!(&found, Some(EntryFileError::Exists(path)) if path.ends_with("mole.MD")),
+        "{found:?}"
+    );
+    EntryFile::create(root.path(), EntryKind::Place, "MOLE").expect_err("exists");
+    assert_eq!(
+        fs::read_to_string(root.path().join("almanach/orte/mole.MD")).expect("read"),
+        "---\nname: Alte Mole\n---\nText.\n"
+    );
+    // Another kind has its own folder.
+    EntryFile::create(root.path(), EntryKind::Figure, "Mole").expect("create");
+}
+
+#[test]
+fn changes_are_saved_at_once_and_keep_the_rest() {
+    let root = tempfile::tempdir().expect("dir");
+    let text = "---\nname: Merle\n# Notiz\nart: Robbenvolk # vorläufig\neigenes: x\n---\nOben.\n\n## Verlauf\nA.\n";
+    write(root.path(), "almanach/figuren/merle.md", text);
+    let path = root.path().join("almanach/figuren/merle.md");
+    let file = EntryFile::open(&path, EntryKind::Figure).expect("open");
+    file.set_field("beruf", FieldValue::Text("Lotsin".into()))
+        .expect("field");
+    file.set_section("Aussehen", "Grau.").expect("section");
+    file.set_prose("Unten.").expect("prose");
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        "---\nname: Merle\n# Notiz\nart: Robbenvolk # vorläufig\nberuf: Lotsin\neigenes: x\n---\n\nUnten.\n\n## Aussehen\n\nGrau.\n\n## Verlauf\nA.\n"
+    );
+    assert_eq!(
+        file.set_field("name", FieldValue::Empty),
+        Err(EntryFileError::Edit(EditError::NameRequired))
+    );
+}
+
+#[test]
+fn line_endings_stay() {
+    let root = tempfile::tempdir().expect("dir");
+    write(
+        root.path(),
+        "almanach/lexikon/t.md",
+        "---\r\nname: T\r\n---\r\nText.\r\n",
+    );
+    let path = root.path().join("almanach/lexikon/t.md");
+    let file = EntryFile::open(&path, EntryKind::Term).expect("open");
+    file.set_field("modul", FieldValue::Text("M".into()))
+        .expect("field");
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        "---\r\nname: T\r\nmodul: M\r\n---\r\nText.\r\n"
+    );
+}
+
+#[test]
+fn a_file_changed_from_outside_is_left_alone() {
+    let root = tempfile::tempdir().expect("dir");
+    write(
+        root.path(),
+        "almanach/orte/mole.md",
+        "---\nname: Mole\n---\n",
+    );
+    let path = root.path().join("almanach/orte/mole.md");
+    let file = EntryFile::open(&path, EntryKind::Place).expect("open");
+    fs::write(&path, "---\nname: Mole\nart: Steg\n---\n").expect("write");
+    assert_eq!(
+        file.set_field("art", FieldValue::Text("Kai".into())),
+        Err(EntryFileError::ChangedOnDisk)
+    );
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        "---\nname: Mole\nart: Steg\n---\n"
+    );
+
+    fs::remove_file(&path).expect("remove");
+    assert_eq!(
+        file.set_section("Verlauf", "A."),
+        Err(EntryFileError::ChangedOnDisk)
+    );
+    assert!(!path.exists());
+
+    // An unchanged value writes nothing, not even over the change.
+    write(
+        root.path(),
+        "almanach/orte/hafen.md",
+        "---\nname: Hafen\n---\n",
+    );
+    let path = root.path().join("almanach/orte/hafen.md");
+    let file = EntryFile::open(&path, EntryKind::Place).expect("open");
+    fs::write(&path, "anders").expect("write");
+    file.set_field("name", FieldValue::Text("Hafen".into()))
+        .expect("unchanged");
+    assert_eq!(fs::read_to_string(&path).expect("read"), "anders");
+}
+
+#[test]
+fn large_files_are_refused() {
+    let root = tempfile::tempdir().expect("dir");
+    let size = usize::try_from(writer_model::MAX_MARKDOWN_BYTES).expect("size") + 1;
+    write(root.path(), "almanach/orte/gross.md", &"x".repeat(size));
+    let path = root.path().join("almanach/orte/gross.md");
+    assert_eq!(
+        EntryFile::open(&path, EntryKind::Place).err(),
+        Some(EntryFileError::TooLarge)
+    );
+}

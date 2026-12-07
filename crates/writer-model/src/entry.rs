@@ -4,6 +4,8 @@
 //! without a message. Dates stay text until the calendar reads them. [`crate::form`]
 //! says which fields and sections a kind has.
 
+use std::ops::Range;
+
 use crate::diagnostic::{Diagnostic, Read, push};
 use crate::form::Need;
 use crate::yaml::{self, Fields, lines};
@@ -350,16 +352,35 @@ fn split_text(
     known: &'static [&'static str],
     d: &mut Vec<Diagnostic>,
 ) -> (String, Vec<EntrySection>) {
+    let (prose, sections, _) = split_text_with_spans(body, first_line, known, d);
+    (prose, sections)
+}
+
+/// Like [`split_text`], with the span of every section in `body`: from the start of its
+/// heading to the start of the next heading `#` or `##`, or to the end of `body`.
+pub(crate) fn split_text_with_spans(
+    body: &str,
+    first_line: usize,
+    known: &'static [&'static str],
+    d: &mut Vec<Diagnostic>,
+) -> (String, Vec<EntrySection>, Vec<Range<usize>>) {
     let mut prose = String::new();
     let mut sections: Vec<EntrySection> = Vec::new();
+    let mut spans: Vec<Range<usize>> = Vec::new();
     // Whether the lines belong to the last section.
     let mut in_section = false;
     let mut code = Code::default();
+    let mut at = 0;
     for (number, line) in (first_line..).zip(lines(body)) {
+        let start = at;
+        at += line.len();
         let content = line.trim_end_matches(['\r', '\n']);
         if !code.holds(content)
             && let Some((level, title)) = heading(content)
         {
+            if in_section && let Some(span) = spans.last_mut() {
+                span.end = start;
+            }
             in_section = false;
             let name = known
                 .iter()
@@ -383,6 +404,7 @@ fn split_text(
                         line: number,
                         text: String::new(),
                     });
+                    spans.push(start..body.len());
                     in_section = true;
                     continue;
                 }
@@ -396,12 +418,12 @@ fn split_text(
     for section in &mut sections {
         section.text = without_blank_edges(&section.text).to_owned();
     }
-    (without_blank_edges(&prose).to_owned(), sections)
+    (without_blank_edges(&prose).to_owned(), sections, spans)
 }
 
 /// `text` from its first to its last line that is not blank, without the line break behind
 /// the last one.
-fn without_blank_edges(text: &str) -> &str {
+pub(crate) fn without_blank_edges(text: &str) -> &str {
     let mut start = None;
     let mut end = 0;
     let mut at = 0;

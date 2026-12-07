@@ -164,6 +164,11 @@ mod tests {
         let text = "<!-- a --> b <!-- c\nd\n-->\nWeiter <!-- e -->.\n";
         assert_eq!(found(text), ["<!-- a -->", "<!-- c\nd\n-->", "<!-- e -->"]);
         assert_eq!(found("<!-- a --> b <!-- c\nd\n"), ["<!-- a -->", "<!-- c"]);
+        // A comment inside the one that reaches behind the block is part of it.
+        assert_eq!(
+            found("<!-- a --> b <!-- c\nd <!-- e -->\n"),
+            ["<!-- a -->", "<!-- c\nd <!-- e -->"]
+        );
     }
 
     #[test]

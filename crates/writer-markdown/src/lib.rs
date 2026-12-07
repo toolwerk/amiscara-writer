@@ -1,5 +1,6 @@
 //! Markdown model of a document: headings, links, footnotes, tables and front matter,
 //! each with its position in the text, the comments `<!-- -->` ([`comments`]), the
+//! definitions of reference links ([`reference_definitions`]), the
 //! formatter ([`format`]), the linter ([`lint`]), the check of links and anchors
 //! ([`links`]), the targets of links as written for changing them ([`relink`]) and the
 //! checks of agent files ([`agents`]).
@@ -26,6 +27,7 @@ mod meta;
 mod model;
 mod parse;
 mod position;
+mod references;
 pub mod relink;
 mod section;
 pub mod toc;
@@ -39,5 +41,6 @@ pub use meta::front_matter_title;
 pub use model::{Alignment, Footnote, FrontMatter, Heading, Link, LinkKind, Model, Table};
 pub use parse::{fields_start, parse, trim_closing_line};
 pub use position::{Pos, Span};
+pub use references::{reference_definitions, unresolved_labels};
 pub use section::section_at;
 pub use toc::TextEdit;

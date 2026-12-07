@@ -46,3 +46,35 @@ fn the_test_series_loads_without_errors() {
         assert_eq!(entries, files, "{}", kind.folder());
     }
 }
+
+#[test]
+fn chapters_of_the_test_series_have_their_scenes() {
+    let folder = load_series(&reihe_pfad()).expect("test series");
+    let book = folder
+        .books
+        .iter()
+        .find(|b| b.folder == "01-steuerpruefung")
+        .expect("book");
+    let scenes: Vec<(&str, Vec<&str>)> = book
+        .chapters
+        .iter()
+        .map(|c| {
+            let openings = c.scenes.iter().map(|s| s.opening_text.as_str()).collect();
+            (c.file.as_str(), openings)
+        })
+        .collect();
+    assert_eq!(scenes[0].0, "00-prolog.md");
+    assert_eq!(scenes[0].1.len(), 1);
+    assert_eq!(scenes[1].0, "01-kapitel.md");
+    assert_eq!(scenes[1].1.len(), 2, "the notes are no third scene");
+    assert_eq!(
+        scenes[2],
+        (
+            "02-kapitel.md",
+            vec![
+                "Die erste Szene besteht nur aus Prüftext und verlinkt…",
+                "Die zweite Szene enthält den Genitiv Fafnirs und verweist…",
+            ]
+        )
+    );
+}

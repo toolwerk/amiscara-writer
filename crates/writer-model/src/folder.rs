@@ -17,6 +17,7 @@ use crate::calendar::{Anchors, Calendar, DateError, DateSpan, read_calendar};
 use crate::chapter::{Chapter, read_chapter};
 use crate::diagnostic::{Diagnostic, Severity, is_omitted, write_located};
 use crate::entry::{Entry, EntryKind, read_entry};
+use crate::scene::{Scene, read_scenes};
 use crate::series::{Series, read_series};
 use crate::yaml::{self, MAX_YAML_BYTES};
 
@@ -75,6 +76,8 @@ pub struct ChapterFile {
     pub file: String,
     /// The front matter; empty if the file was not read.
     pub chapter: Chapter,
+    /// The scenes of the text ([`read_scenes`]); empty if the file was not read.
+    pub scenes: Vec<Scene>,
 }
 
 /// A message about a file or folder of the series, in German for the author.
@@ -564,17 +567,18 @@ impl Loader<'_> {
         for child in self.markdown_files(manuscript) {
             let path = manuscript.join(&child.name);
             // A chapter stays in the list even if its file is not read.
-            let chapter = match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
+            let (chapter, scenes) = match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
                 Some(text) => {
                     let read = read_chapter(&text);
                     self.diagnostics(&path, read.diagnostics);
-                    read.value.unwrap_or_default()
+                    (read.value.unwrap_or_default(), read_scenes(&text))
                 }
-                None => Chapter::default(),
+                None => (Chapter::default(), Vec::new()),
             };
             chapters.push(ChapterFile {
                 file: child.name,
                 chapter,
+                scenes,
             });
         }
         chapters

@@ -403,6 +403,33 @@ impl Loader<'_> {
             return (!refused).then(Calendar::gregorian);
         };
         let path = PathBuf::from(file);
+        // A link anywhere on the way would lead out of the series folder.
+        let mut way = PathBuf::new();
+        let parts: Vec<_> = path.components().collect();
+        for (i, part) in parts.iter().enumerate() {
+            way.push(part);
+            if i + 1 == parts.len() {
+                break;
+            }
+            match probe(&self.root.join(&way)) {
+                Ok(Some(Kind::Folder)) => {}
+                Ok(Some(Kind::Link)) => {
+                    self.error(&way, LINK);
+                    return None;
+                }
+                Ok(_) => {
+                    self.error(
+                        &path,
+                        "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.",
+                    );
+                    return None;
+                }
+                Err(e) => {
+                    self.not_readable(&way, &e);
+                    return None;
+                }
+            }
+        }
         let kind = match probe(&self.root.join(&path)) {
             Ok(Some(Kind::Link)) => {
                 self.error(&path, LINK);
@@ -446,7 +473,15 @@ impl Loader<'_> {
     fn story_time(&mut self, folder: &SeriesFolder, path: &Path, time: &StoryTime) {
         for (key, value) in [("beginn", &time.start), ("ende", &time.end)] {
             let Some(value) = value else { continue };
-            if let Err(e) = folder.date(value) {
+            if let Err(e) = folder.date(value).and_then(|span| {
+                // A book must not refer to another book; a chapter may.
+                match (&span.anchor, &folder.calendar) {
+                    (Some(_), Some(c)) if path.ends_with(BOOK_FILE) => {
+                        c.parse_date(value, &Anchors::default())
+                    }
+                    _ => Ok(span),
+                }
+            }) {
                 let field = format!("erzaehlzeit.{key}");
                 self.messages.push(Message {
                     path: path.to_owned(),

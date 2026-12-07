@@ -125,13 +125,13 @@ Fehler beim Laden sind außerdem:
 | "Die Datei `band.yml` fehlt, der Band erscheint nur mit seinem Ordnernamen." | Ein Ordner unter `baende/` hat keine `band.yml`. |
 | "Die Datei ist größer als 64 KB, Writer liest sie nicht." | `reihe.yml` oder `band.yml` ist zu groß. |
 | "Die Datei ist größer als 4 MB, Writer liest sie nicht." | Ein Kapitel, Eintrag oder die Kalenderdatei ist zu groß. |
-| "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender." | Unter dem Pfad aus `kalender` in `reihe.yml` liegt nichts. |
+| "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender." | Unter dem Pfad aus `kalender` in `reihe.yml` liegt nichts, oder ein Teil des Pfades ist kein Ordner. |
 | "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht." | Die Datei ist in einer anderen Zeichenkodierung gespeichert oder keine Textdatei. |
 | "Die Datei ist nicht lesbar: ..." | Die Datei lässt sich nicht öffnen oder lesen, die Meldung nennt den Grund. |
 | "Der Ordner ist nicht lesbar: ..." | Ein Ordner im Reihenordner lässt sich nicht öffnen. |
 | "Nicht lesbar: ..." | Writer kann nicht feststellen, was an diesem Pfad liegt. |
 | "Keine gewöhnliche Datei, Writer liest sie nicht." | An der Stelle liegt etwas anderes als eine Datei, etwa eine Pipe, oder statt `band.yml` ein Ordner. |
-| "Verknüpfung, Writer folgt ihr nicht." | Nur bei `reihe.yml`, `band.yml` und der Kalenderdatei ein Fehler, weil die Angaben dann fehlen. |
+| "Verknüpfung, Writer folgt ihr nicht." | Nur bei `reihe.yml`, `band.yml` und der Kalenderdatei ein Fehler, weil die Angaben dann fehlen; bei der Kalenderdatei auch, wenn ein Ordner auf dem Weg zu ihr eine Verknüpfung ist. |
 | "Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen." | Zwei Einträge eines Typs unterscheiden sich nur in der Schreibweise der Endung, zum Beispiel `mole.md` und `mole.MD`. Es gilt die erste in der Reihenfolge, hier `mole.MD`. |
 
 Fehlt die Kalenderdatei, ist sie nicht lesbar oder hat sie einen Fehler, rechnet Writer ohne Kalender: Er prüft keine Erzählzeiten und rechnet keine Daten, auch nicht gregorianisch. Dasselbe gilt, wenn `reihe.yml` nicht lesbar ist oder ihr `kalender` abgelehnt wird.

@@ -242,6 +242,11 @@ fn an_own_calendar_and_story_times_it_cannot_read() {
         "baende/02/band.yml",
         "band: 2\ntitel: C\nerzaehlzeit:\n  beginn: Mai 2026\n  ende: \"2027\"\n",
     );
+    write(
+        root,
+        "baende/03/band.yml",
+        "band: 3\ntitel: D\nerzaehlzeit:\n  beginn: Band 2\n",
+    );
     let folder = load_series(root).expect("series");
     assert_eq!(
         folder.calendar.as_ref().map(|c| c.name.as_str()),
@@ -263,6 +268,7 @@ fn an_own_calendar_and_story_times_it_cannot_read() {
                 "erzaehlzeit.ende"
             ),
             ("baende/02/band.yml", Severity::Hint, "erzaehlzeit.beginn"),
+            ("baende/03/band.yml", Severity::Hint, "erzaehlzeit.beginn"),
         ],
         "{found:?}"
     );
@@ -277,4 +283,63 @@ fn an_own_calendar_and_story_times_it_cannot_read() {
         found[0].3
     );
     assert!(found[3].3.contains("`Mai`"), "{}", found[3].3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_on_the_way_to_the_calendar_is_not_followed() {
+    use std::os::unix::fs::symlink;
+
+    let outside = TempDir::new().expect("temp folder");
+    write(outside.path(), "kalender.md", OWN);
+    for (reihe, link, file) in [
+        (
+            "almanach/zeit/kalender.md",
+            "almanach/zeit",
+            "almanach/zeit",
+        ),
+        ("almanach/zeit/kalender.md", "almanach", "almanach"),
+        ("zeit/kalender.md", "zeit/kalender.md", "zeit/kalender.md"),
+    ] {
+        let dir = series(&format!("titel: R\nkalender: {reihe}\n"));
+        let target = if file.ends_with(".md") {
+            outside.path().join("kalender.md")
+        } else {
+            outside.path().to_owned()
+        };
+        let place = dir.path().join(link);
+        fs::create_dir_all(place.parent().expect("parent")).expect("folder");
+        if link == "almanach" {
+            // `almanach/zeit/kalender.md` behind the link.
+            write(outside.path(), "zeit/kalender.md", OWN);
+        }
+        symlink(&target, &place).expect("link");
+        let folder = load_series(dir.path()).expect("series");
+        assert_eq!(folder.calendar, None, "{link}");
+        let errors: Vec<_> = messages(&dir)
+            .into_iter()
+            .filter(|m| m.1 == Severity::Error)
+            .collect();
+        assert_eq!(
+            errors,
+            [(
+                file.to_owned(),
+                Severity::Error,
+                None,
+                "Verknüpfung, Writer folgt ihr nicht.".to_owned()
+            )],
+            "{link}"
+        );
+    }
+}
+
+#[test]
+fn a_file_on_the_way_to_the_calendar_means_it_is_missing() {
+    let dir = series("titel: R\nkalender: zeit/kalender.md\n");
+    write(dir.path(), "zeit", "keine Ordner\n");
+    assert_eq!(load_series(dir.path()).expect("series").calendar, None);
+    let found = messages(&dir);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "zeit/kalender.md");
+    assert!(found[0].3.contains("fehlt"), "{}", found[0].3);
 }

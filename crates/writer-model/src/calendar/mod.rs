@@ -525,26 +525,38 @@ fn week(f: &Fields<'_>, calendar: &Calendar, d: &mut Vec<Diagnostic>) -> Option<
             return None;
         }
     };
-    let Some(anchor_index) = days
-        .iter()
-        .position(|w| w.name == day || w.also.contains(&day))
-    else {
-        error(
-            &anchor,
-            "tag",
-            format!(
-                "Den Wochentag `{}` gibt es in `woche.tage` nicht.",
-                shown(&day)
-            ),
-            d,
-        );
-        return None;
-    };
+    let anchor_index = weekday_index(&days, &anchor, "tag", &day, d)?;
     Some(Week {
         days,
         anchor: anchor_day,
         anchor_index,
     })
+}
+
+/// The index of the weekday `name` (its `name` or one from `auch`) in `days`; else an
+/// error at `key` of `f`.
+fn weekday_index(
+    days: &[Weekday],
+    f: &Fields<'_>,
+    key: &str,
+    name: &str,
+    d: &mut Vec<Diagnostic>,
+) -> Option<usize> {
+    let index = days
+        .iter()
+        .position(|w| w.name == name || w.also.iter().any(|a| a == name));
+    if index.is_none() {
+        error(
+            f,
+            key,
+            format!(
+                "Den Wochentag `{}` gibt es in `woche.tage` nicht.",
+                shown(name)
+            ),
+            d,
+        );
+    }
+    index
 }
 
 /// `feiertage`; those with an error are left out.
@@ -635,22 +647,7 @@ fn holiday_rule(
             );
             return None;
         };
-        let Some(index) = week
-            .days
-            .iter()
-            .position(|w| w.name == weekday || w.also.contains(&weekday))
-        else {
-            error(
-                h,
-                "wochentag",
-                format!(
-                    "Den Wochentag `{}` gibt es in `woche.tage` nicht.",
-                    shown(&weekday)
-                ),
-                d,
-            );
-            return None;
-        };
+        let index = weekday_index(&week.days, h, "wochentag", &weekday, d)?;
         return Some(Rule::Weekday {
             section: section?,
             weekday: index,

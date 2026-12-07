@@ -2,8 +2,8 @@
 //!
 //! A scene change is a thematic break (`---`, `***` or `___`) directly below the
 //! document. A part without a paragraph of its own (for example the head of a chapter
-//! with title, subtitle and motto) is no scene. A heading of level 2 starting with
-//! "Werkstatt" or "Anmerkungen" after the first scene ends the scenes of the chapter.
+//! with title, subtitle and motto) is no scene. The workshop of the chapter
+//! ([`workshop_start`], see [`crate::workshop`]) ends its scenes.
 //! Writer only reads scenes, it never writes them.
 
 use writer_markdown::{Block, BlockKind, Pos, blocks};

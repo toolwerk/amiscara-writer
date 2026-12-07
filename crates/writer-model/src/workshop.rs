@@ -8,7 +8,9 @@
 //! uses stay part of the manuscript text.
 //! Writer only reads the workshop, it never writes it.
 
-use writer_markdown::{LinkKind, Model, Pos, blocks, comments, hidden_blocks, parse};
+use writer_markdown::{
+    Model, Pos, blocks, comments, parse, reference_definitions, unresolved_labels,
+};
 
 use crate::scene::{span, workshop_start};
 
@@ -36,10 +38,13 @@ pub fn read_workshop(markdown: &str) -> Workshop {
 }
 
 /// The manuscript text of a chapter file: without byte order mark, front matter (with
-/// the line break of its closing line), comments and workshop. Footnote and reference
-/// definitions in or behind the workshop that the text before it uses stay: they follow
-/// at the end, each after a blank line, in their order in the file and without
-/// comments. Everything else stays byte for byte as it is. Never fails.
+/// the line break of its closing line), comments and workshop. Everything else stays
+/// byte for byte as it is. Definitions in or behind the workshop that the manuscript
+/// needs stay and follow at the end, each after a blank line: footnote definitions that
+/// the text before the workshop or a footnote kept this way refers to, in their order in
+/// the file and without comments, then the definitions of the reference links in all of
+/// it, as the parser reads them, written anew as `[label]: <target> "title"`. Never
+/// fails.
 #[must_use]
 pub fn manuscript_text(markdown: &str) -> String {
     let workshop = read_workshop(markdown);
@@ -48,6 +53,7 @@ pub fn manuscript_text(markdown: &str) -> String {
     if markdown.starts_with('\u{feff}') {
         cut.push((0, '\u{feff}'.len_utf8()));
     }
+    let mut body_start = cut.last().map_or(0, |c| c.1);
     if let Some(front) = &model.front_matter {
         let end = front.pos.bytes.end;
         let rest = &markdown[end..];
@@ -56,7 +62,8 @@ pub fn manuscript_text(markdown: &str) -> String {
             .into_iter()
             .find(|b| rest[blanks..].starts_with(b))
             .map_or(0, str::len);
-        cut.push((front.pos.bytes.start, end + blanks + brk));
+        body_start = end + blanks + brk;
+        cut.push((front.pos.bytes.start, body_start));
     }
     cut.extend(
         workshop
@@ -64,36 +71,46 @@ pub fn manuscript_text(markdown: &str) -> String {
             .iter()
             .map(|c| (c.bytes.start, c.bytes.end)),
     );
-    let kept = match workshop.section {
-        Some(section) => {
-            cut.push((section.bytes.start, markdown.len()));
-            used_definitions(markdown, &model, section.bytes.start)
-        }
-        None => Vec::new(),
+    let Some(section) = workshop.section else {
+        return without(markdown, 0, markdown.len(), cut);
     };
+    let start = section.bytes.start;
+    cut.push((start, markdown.len()));
     let mut out = without(markdown, 0, markdown.len(), cut);
-    if kept.is_empty() {
-        return out;
-    }
+
     let brk = if markdown.contains("\r\n") {
         "\r\n"
-    } else {
+    } else if markdown.contains('\n') || !markdown.contains('\r') {
         "\n"
+    } else {
+        "\r"
+    };
+    let separate = |out: &mut String| {
+        let blank = format!("{brk}{brk}");
+        if !out.is_empty() {
+            while !out.ends_with(&blank) {
+                out.push_str(brk);
+            }
+        }
     };
     let all = comments(markdown);
-    for (start, end) in kept {
-        while !(out.is_empty() || out.ends_with(&format!("{brk}{brk}"))) {
-            out.push_str(brk);
-        }
-        let inside = all
+    for (from, to) in used_footnotes(markdown, &model, start) {
+        separate(&mut out);
+        // The comments inside the definition; they do not overlap and are sorted.
+        let first = all.partition_point(|c| c.bytes.start < from);
+        let inside = all[first..]
             .iter()
-            .filter(|c| c.bytes.start >= start && c.bytes.end <= end)
+            .take_while(|c| c.bytes.end <= to)
             .map(|c| (c.bytes.start, c.bytes.end))
             .collect();
-        out.push_str(&without(markdown, start, end, inside));
-        if !out.ends_with(['\n', '\r']) {
-            out.push_str(brk);
-        }
+        out.push_str(&without(markdown, from, to, inside));
+    }
+    // What the manuscript and its footnotes refer to without a definition of their own.
+    let labels = unresolved_labels(&out);
+    for definition in reference_definitions(&markdown[body_start..], &labels) {
+        separate(&mut out);
+        out.push_str(&definition.replace('\n', brk));
+        out.push_str(brk);
     }
     out
 }
@@ -118,14 +135,15 @@ fn without(markdown: &str, from: usize, to: usize, mut cut: Vec<(usize, usize)>)
     out
 }
 
-/// Byte ranges of the footnote and reference definitions from `start` on that the text
-/// before `start` uses, each to the end of its last line, in their order in the file.
-fn used_definitions(markdown: &str, model: &Model, start: usize) -> Vec<(usize, usize)> {
-    let mut kept: Vec<(usize, usize)> = model
+/// Byte ranges, each to the end of its last line with the line break, of the footnote
+/// definitions from `start` on that the text before `start` refers to, directly or
+/// through other such definitions, in their order in the file.
+fn used_footnotes(markdown: &str, model: &Model, start: usize) -> Vec<(usize, usize)> {
+    // The definitions from `start` on, ordered by their start (as in the model).
+    let late: Vec<(usize, usize)> = model
         .footnotes
         .iter()
         .filter(|f| f.definition.bytes.start >= start)
-        .filter(|f| f.references.iter().any(|r| r.bytes.start < start))
         .map(|f| {
             (
                 f.definition.bytes.start,
@@ -133,93 +151,45 @@ fn used_definitions(markdown: &str, model: &Model, start: usize) -> Vec<(usize, 
             )
         })
         .collect();
-    // Labels of the reference links before `start`: `[text][label]`, `[label][]`, `[label]`.
-    let labels: Vec<String> = model
-        .links
-        .iter()
-        .filter(|l| matches!(l.kind, LinkKind::Link | LinkKind::Image))
-        .filter(|l| l.pos.bytes.start < start)
-        .filter_map(|l| reference_label(&markdown[l.pos.bytes.start..l.pos.bytes.end]))
-        .collect();
-    if !labels.is_empty() {
-        let rest = &markdown[start..];
-        let hidden = hidden_blocks(rest);
-        let mut at = start;
-        let mut lines = rest.split_inclusive('\n').enumerate().peekable();
-        while let Some((number, line)) = lines.next() {
-            let line_start = at;
-            at += line.len();
-            if hidden.iter().any(|h| h.lines.contains(&(number + 1))) {
-                continue;
+    let first_late = model.footnotes.len() - late.len();
+    // The late definition a reference stands in, if any.
+    let owner = |at: usize| {
+        let i = late.partition_point(|d| d.0 <= at);
+        (i > 0 && at < late[i - 1].1).then(|| i - 1)
+    };
+    // For each late definition the late definitions it refers to.
+    let mut refers: Vec<Vec<usize>> = vec![Vec::new(); late.len()];
+    let mut queue: Vec<usize> = Vec::new();
+    for (i, f) in model.footnotes[first_late..].iter().enumerate() {
+        for r in &f.references {
+            if r.bytes.start < start {
+                queue.push(i);
+            } else if let Some(o) = owner(r.bytes.start) {
+                refers[o].push(i);
             }
-            let Some(label) = definition_label(line) else {
-                continue;
-            };
-            if !labels.contains(&label) {
-                continue;
-            }
-            // A title may stand on the next line.
-            if let Some((_, next)) = lines.peek()
-                && next.trim_start().starts_with(['"', '\'', '('])
-                && next.starts_with([' ', '\t'])
-            {
-                at += next.len();
-                lines.next();
-            }
-            kept.push((line_start, at));
         }
     }
-    kept.sort_unstable();
-    kept.dedup();
-    kept
+    let mut kept = vec![false; late.len()];
+    while let Some(i) = queue.pop() {
+        if !kept[i] {
+            kept[i] = true;
+            queue.extend(refers[i].iter().copied());
+        }
+    }
+    late.into_iter()
+        .zip(kept)
+        .filter_map(|(range, keep)| keep.then_some(range))
+        .collect()
 }
 
-/// The end of the line that contains byte `at`, with its line break.
+/// The end of the line that contains byte `at`, behind its line break.
 fn line_end(markdown: &str, at: usize) -> usize {
-    match markdown[at..].find('\n') {
+    let rest = &markdown[at..];
+    match rest.find(['\n', '\r']) {
+        Some(i) if rest[i..].starts_with("\r\n") => at + i + 2,
         Some(i) => at + i + 1,
         None => markdown.len(),
     }
-}
-
-/// Labels compare without case and with runs of blanks as one blank.
-fn normalize(label: &str) -> String {
-    label
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-}
-
-/// The label of a reference link as written, `None` for an inline link or an autolink.
-fn reference_label(source: &str) -> Option<String> {
-    let source = source.strip_prefix('!').unwrap_or(source);
-    if !source.starts_with('[') || !source.ends_with(']') {
-        return None;
-    }
-    let text_end = source.find(']')?;
-    let text = &source[1..text_end];
-    let rest = &source[text_end + 1..];
-    let label = match rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-        Some(label) if !label.trim().is_empty() => label,
-        _ => text,
-    };
-    Some(normalize(label))
-}
-
-/// The label of a line that starts a reference definition `[label]: …`.
-fn definition_label(line: &str) -> Option<String> {
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    if indent > 3 {
-        return None;
-    }
-    let rest = line[indent..].strip_prefix('[')?;
-    if rest.starts_with('^') {
-        return None;
-    }
-    let end = rest.find("]:")?;
-    let label = &rest[..end];
-    (!label.contains(['[', ']']) && !label.trim().is_empty()).then(|| normalize(label))
 }
 
 #[cfg(test)]
@@ -263,25 +233,57 @@ mod tests {
 
     #[test]
     fn definitions_the_manuscript_uses_stay() {
-        let text = "Text[^1] und [Ort][a] und ![Bild][B c].\n\n## Anmerkungen\n\n\
-                    Notiz[^2] und [b].\n\n[^1]: Fußnote <!-- x -->eins.\n    Weiter.\n\n\
+        let text = "Text[^1], [Ort][a], [b], [c][], ![Bild][B c].\n\n## Anmerkungen\n\n\
+                    Notiz[^2] und [d].\n\n[^1]: Fußnote <!-- x -->eins.\n    Weiter.\n\n\
                     [^2]: Nur Werkstatt.\n\n[a]: https://example.org/a\n\n\
-                    [b]: https://example.org/b\n[b c]: bild.png\n  \"Titel\"\n";
+                    [b]: <https://example.org/b> \"B\"\n> [c]: http://zitat\n\n\
+                    [b c]:\n  bild.png\n  \"Titel\"\n\n[d]: http://nur-werkstatt\n";
         assert_eq!(
             manuscript_text(text),
-            "Text[^1] und [Ort][a] und ![Bild][B c].\n\n\
+            "Text[^1], [Ort][a], [b], [c][], ![Bild][B c].\n\n\
              [^1]: Fußnote eins.\n    Weiter.\n\n\
-             [a]: https://example.org/a\n\n\
-             [b c]: bild.png\n  \"Titel\"\n"
+             [a]: <https://example.org/a>\n\n[b]: <https://example.org/b> \"B\"\n\n\
+             [c]: <http://zitat>\n\n[B c]: <bild.png> \"Titel\"\n"
         );
     }
 
     #[test]
-    fn definitions_in_code_or_without_use_go() {
-        let text = "Text [a].\n\n## Werkstatt\n\n```\n[a]: x\n```\n";
-        assert_eq!(manuscript_text(text), "Text [a].\n\n");
-        let text = "Text.\r\n\r\n## Werkstatt\r\n\r\n[^1]: Ohne Verweis.\r\n";
-        assert_eq!(manuscript_text(text), "Text.\r\n\r\n");
+    fn footnotes_keep_what_they_refer_to() {
+        let text = "Text[^1].\n\n## Werkstatt\n\n[^1]: Siehe [a] und [^2].\n\n\
+                    [^2]: Zwei.\n\n[^3]: Frei[^1].\n\n[a]: http://x\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text[^1].\n\n[^1]: Siehe [a] und [^2].\n\n[^2]: Zwei.\n\n[a]: <http://x>\n"
+        );
+    }
+
+    #[test]
+    fn only_what_the_parser_reads_as_a_definition_stays() {
+        // A definition before the workshop wins over a note that looks like one.
+        let text = "Text [Ort].\n\n[Ort]: http://x\n\n## Werkstatt\n\n[Ort]: Name noch prüfen\n";
+        assert_eq!(manuscript_text(text), "Text [Ort].\n\n[Ort]: http://x\n\n");
+        // A line in a paragraph or in code is no definition.
+        let text = "Text [a].\n\n## Werkstatt\n\nNotiz:\n[a]: http://falsch\n\n\
+                    ```\n[a]: http://code\n```\n\n[a]: http://richtig\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text [a].\n\n[a]: <http://richtig>\n"
+        );
+        // Without a definition nothing comes along.
+        let text = "Text [a] und [^9].\n\n## Werkstatt\n\n```\n[a]: x\n```\n";
+        assert_eq!(manuscript_text(text), "Text [a] und [^9].\n\n");
+    }
+
+    #[test]
+    fn kept_definitions_use_the_line_breaks_of_the_file() {
+        let text = "Text[^1] [a].\r\n\r\n## Werkstatt\r\n\r\n[^1]: Fuß.\r\n\r\n\
+                    [a]: http://x \"zwei\r\nZeilen\"\r\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text[^1] [a].\r\n\r\n[^1]: Fuß.\r\n\r\n[a]: <http://x> \"zwei\r\nZeilen\"\r\n"
+        );
+        let text = "Text[^1].\r\r## Werkstatt\r\r[^1]: Fuß.\rNotiz.\r\rMehr.\r";
+        assert_eq!(manuscript_text(text), "Text[^1].\r\r[^1]: Fuß.\rNotiz.\r");
     }
 
     #[test]

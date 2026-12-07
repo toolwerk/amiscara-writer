@@ -43,6 +43,7 @@ final class SeriesLibrary {
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var pending: [String] = []
     @ObservationIgnored private var wantsStartWindow = false
+    @ObservationIgnored private var startWindowRequested = false
     /// Folders opened from an address without the author opening them.
     @ObservationIgnored private var unconfirmed = ExternalOpen.Unconfirmed()
 
@@ -173,8 +174,10 @@ final class SeriesLibrary {
     /// If no window has appeared yet in this run, the start window opens
     /// as at a normal start: it restores the series of the last quit, opens
     /// the waiting paths and closes itself once a series window is open.
+    /// At most one start window from here per run, even if the system hands
+    /// over the paths of one launch in more than one call.
     func showStartWindowIfNoWindow() {
-        guard openWindowAction == nil else { return }
+        guard openWindowAction == nil, !startWindowRequested else { return }
         wantsStartWindow = true
         showWantedStartWindow()
     }
@@ -182,7 +185,13 @@ final class SeriesLibrary {
     private func showWantedStartWindow() {
         guard wantsStartWindow, openWindowAction == nil, let openStartWindowAction else { return }
         wantsStartWindow = false
-        openStartWindowAction()
+        startWindowRequested = true
+        // Not during the update of the menu or the launch that set it.
+        Task { @MainActor in
+            // A window that appeared meanwhile takes the waiting paths.
+            guard self.openWindowAction == nil else { return }
+            openStartWindowAction()
+        }
     }
 
     private func flushPending() {

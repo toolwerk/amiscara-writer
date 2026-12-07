@@ -3,7 +3,9 @@
 //! A folder gets the right of the nearest folder above it (or itself) with
 //! an entry in `[mcp.folders]`; without one it is locked. The folders of
 //! the app are always locked, their parent folders for everything above
-//! reading. Paths are compared after resolving symbolic links and `..`.
+//! reading. The same holds for the folders of the sister app Amiscara Edit
+//! next to them ([`SISTER_NAMES`]). Paths are compared after resolving
+//! symbolic links and `..`.
 //!
 //! An entry grants only for exactly the same names as on disk. Locking
 //! (folders of the app, entries with `none`) also holds for names that
@@ -20,8 +22,16 @@ use std::path::{Component, Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 use writer_core::{AiFolder, AiRule, McpFolder, McpRight, SettingsError};
 
+/// Names of the folders of the sister app Amiscara Edit, which lie next to
+/// those of this app: `~/.config/amiscara-edit` and
+/// `~/Library/Application Support` and `~/Library/Caches` with
+/// `net.staude.amiscara.edit`. Its settings and log are as private as ours,
+/// so each name is locked next to each folder of the app.
+const SISTER_NAMES: [&str; 2] = ["amiscara-edit", "net.staude.amiscara.edit"];
+
 /// The three folders of the app (configuration, data, cache), passed by
-/// the shell. Agents never get access to them.
+/// the shell. Agents never get access to them, nor to the folders of the
+/// sister app next to them ([`SISTER_NAMES`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppFolders {
     pub config: PathBuf,
@@ -143,9 +153,16 @@ impl Rights {
                 })
             })
             .collect();
-        let app = [&app.config, &app.data, &app.cache]
-            .into_iter()
-            .flat_map(|folder| app_keys(folder))
+        let own = [&app.config, &app.data, &app.cache];
+        let sister = own
+            .iter()
+            .filter_map(|folder| folder.parent())
+            .flat_map(|parent| SISTER_NAMES.into_iter().map(move |name| parent.join(name)));
+        let app = own
+            .iter()
+            .map(|folder| folder.to_path_buf())
+            .chain(sister)
+            .flat_map(|folder| app_keys(&folder))
             .collect();
         Self {
             rules,
@@ -760,6 +777,62 @@ mod tests {
         } else {
             assert_eq!(access, Access::Denied(Denial::NoRule));
         }
+    }
+
+    #[test]
+    fn folders_of_the_sister_app_are_locked_too() {
+        let s = setup();
+        // Created like Amiscara Edit does, next to the folders of this app.
+        for name in ["amiscara-edit", "net.staude.amiscara.edit"] {
+            fs::create_dir_all(s.root.join(name)).expect("dir");
+            fs::write(s.root.join(name).join("settings.toml"), "").expect("file");
+        }
+        let rights = Rights::new(vec![folder(&s.root, McpRight::Manage)], &s.app);
+        for name in ["amiscara-edit", "net.staude.amiscara.edit"] {
+            for (path, needed) in [
+                (s.root.join(name).join("settings.toml"), McpRight::Read),
+                (
+                    s.root.join(name).join("mcp-log/2026-11-10.jsonl"),
+                    McpRight::Read,
+                ),
+                // Renaming it as a workspace.
+                (s.root.join(name), McpRight::Manage),
+            ] {
+                assert_eq!(
+                    rights.check(&path, needed),
+                    Access::Denied(Denial::AppFolder),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
+        // Also while missing, and in another case on the Mac and Windows.
+        let rights = Rights::new(
+            vec![folder(&s.root, McpRight::Manage)],
+            &AppFolders {
+                config: s.root.join("leer/config"),
+                ..s.app.clone()
+            },
+        );
+        assert_eq!(
+            rights.check(
+                &s.root.join("leer/amiscara-edit/settings.toml"),
+                McpRight::Read
+            ),
+            Access::Denied(Denial::AppFolder)
+        );
+        if cfg!(any(target_os = "macos", windows)) {
+            assert_eq!(
+                rights.check(&s.root.join("Amiscara-Edit/settings.toml"), McpRight::Read),
+                Access::Denied(Denial::AppFolder)
+            );
+        }
+        // Other folders next to it stay open.
+        assert!(
+            rights
+                .check(&s.root.join("notizen/offen"), McpRight::Manage)
+                .is_allowed()
+        );
     }
 
     #[test]

@@ -249,7 +249,7 @@ Die zweite Szene beginnt hier.
 - Ein Szenenwechsel ist eine Trennlinie auf einer eigenen Zeile: `---`, `***` oder `___`. Trennlinien in Zitaten und Listen und die Zeilen des Front Matter zählen nicht. Überschriften teilen keine Szenen.
 - Vor der Trennlinie muss eine Leerzeile stehen. Steht `---` direkt unter einer Textzeile, macht Markdown diese Zeile zur Überschrift, und es gibt dort keinen Szenenwechsel.
 - Ein Teil ohne eigenen Absatz Fließtext ist keine Szene und zählt nicht mit. So wird der Kopf eines Kapitels aus Titel, Untertitel und Motto vor der ersten Trennlinie keine eigene Szene; doppelte Trennlinien und eine Trennlinie am Ende ergeben keine leere Szene.
-- Eine Überschrift der zweiten Ebene, die mit `Werkstatt` oder `Anmerkungen` beginnt (groß oder klein), beendet die Szenen des Kapitels, wenn vorher schon eine Szene steht. Was danach folgt, ist keine Szene. Vor der ersten Szene beendet eine solche Überschrift nichts.
+- Die Werkstatt (siehe "Werkstatt und Kommentare") beendet die Szenen des Kapitels. Was danach folgt, ist keine Szene.
 - Szenen werden ab 1 gezählt. Die Gliederung zeigt eine Szene mit Nummer und ihren ersten Worten (höchstens etwa 60 Zeichen) unter dem Kapitel, aber nur bei Kapiteln mit mehr als einer Szene. Ein Klick setzt den Cursor an den Anfang ihres ersten Absatzes.
 
 ### Werkstatt und Kommentare

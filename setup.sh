@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Prüft die Werkzeuge, richtet das Repo ein und baut und testet den Kern.
+# Prüft die Werkzeuge, richtet das Repo samt Editor-Fläche ein und baut und
+# testet den Kern.
 set -euo pipefail
 
 nutzung() {
     cat <<'EOF'
 Nutzung: ./setup.sh [--git-identitaet] [-h|--help]
 
-Prüft die Werkzeuge (auf Macs mit Apple Silicon auch Xcode, xcodegen und das
-Rust-Ziel aarch64-apple-darwin), baut und testet den Rust-Kern.
+Prüft die Werkzeuge (Rust und Node, auf Macs mit Apple Silicon auch Xcode,
+xcodegen und das Rust-Ziel aarch64-apple-darwin), installiert die
+Abhängigkeiten der Editor-Fläche (editor/), baut und testet den Rust-Kern.
 
   --git-identitaet  setzt user.name und user.email des Maintainers nur in diesem Repo
   -h, --help        zeigt diese Hilfe
@@ -28,16 +30,6 @@ version_ab() {
     [ "$major" -gt "$2" ] || { [ "$major" -eq "$2" ] && [ "$minor" -ge "$3" ]; }
 }
 
-# wie "engines" in editor/package.json: ^22.12.0 || ^24.0.0 || >=26.0.0
-node_passt() {
-    case "${1%%.*}" in
-        22) version_ab "$1" 22 12 ;;
-        24) return 0 ;;
-        *) version_ab "$1" 26 0 ;;
-    esac
-}
-node_hinweis="Node installieren (22 ab 22.12, 24 oder ab 26): https://nodejs.org"
-
 git_identitaet=0
 for arg in "$@"; do
     case "$arg" in
@@ -55,6 +47,7 @@ done
 
 CDPATH='' cd -- "$(dirname -- "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
+. ./scripts/node-pruefung.sh
 
 command -v cargo >/dev/null 2>&1 ||
     fehler "cargo fehlt. Rust mit rustup installieren: https://rustup.rs"
@@ -103,22 +96,12 @@ if [ "$git_identitaet" -eq 1 ]; then
     echo "Git-Identität des Maintainers für dieses Repo gesetzt."
 fi
 
-if [ -f editor/package.json ]; then
-    command -v node >/dev/null 2>&1 ||
-        fehler "node fehlt. $node_hinweis"
-    command -v npm >/dev/null 2>&1 ||
-        fehler "npm fehlt. $node_hinweis"
-    node_ausgabe=$(node --version) ||
-        fehler "node lässt sich nicht ausführen. $node_hinweis"
-    node_version=${node_ausgabe#v}
-    node_passt "$node_version" ||
-        fehler "Node $node_version passt nicht zur Editor-Fläche. $node_hinweis"
-    echo "Node $node_version"
-    npm --prefix editor ci ||
-        fehler "Die Abhängigkeiten der Editor-Fläche ließen sich nicht installieren."
-else
-    echo "Editor-Fläche: übersprungen (#12)"
-fi
+[ -f editor/package.json ] ||
+    fehler "editor/package.json fehlt, der Checkout ist unvollständig. Wiederherstellen: git restore editor/package.json"
+node_pruefen || fehler "$node_fehler"
+echo "Node $node_version"
+npm --prefix editor ci ||
+    fehler "Die Abhängigkeiten der Editor-Fläche ließen sich nicht installieren."
 
 cargo build --workspace --locked ||
     fehler "Der Build des Kerns ist fehlgeschlagen."

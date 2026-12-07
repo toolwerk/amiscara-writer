@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use crate::book::{Book, StoryTime, read_book};
 use crate::calendar::{Anchors, Calendar, DateError, DateSpan, read_calendar};
 use crate::chapter::{Chapter, read_chapter};
-use crate::diagnostic::{Diagnostic, OMITTED, Severity, write_located};
+use crate::diagnostic::{Diagnostic, Severity, is_omitted, write_located};
 use crate::entry::{Entry, EntryKind, read_entry};
 use crate::series::{Series, read_series};
 use crate::yaml::{self, MAX_YAML_BYTES};
@@ -183,7 +183,7 @@ pub fn load_series(root: &Path) -> Result<SeriesFolder, LoadError> {
     let mut messages = loader.messages;
     // Stable: messages about the same line keep the order of the reader.
     messages.sort_by(|a, b| {
-        let place = |m: &Message| (m.message == OMITTED, m.line);
+        let place = |m: &Message| (is_omitted(&m.message), m.line);
         a.path.cmp(&b.path).then_with(|| place(a).cmp(&place(b)))
     });
     folder.messages = messages;

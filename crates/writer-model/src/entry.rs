@@ -4,7 +4,7 @@
 //! without a message. Dates stay text until the calendar reads them. [`crate::form`]
 //! says which fields and sections a kind has.
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use crate::diagnostic::{Diagnostic, Read, push};
 use crate::form::Need;
@@ -372,13 +372,13 @@ pub(crate) fn split_text_with_spans(
     let mut spans: Vec<Range<usize>> = Vec::new();
     // Whether the lines belong to the last section.
     let mut in_section = false;
-    let mut hidden = Hidden::default();
+    let hidden = Hidden::new(body);
     let mut at = 0;
-    for (number, line) in (first_line..).zip(lines(body)) {
+    for (index, (number, line)) in (first_line..).zip(lines(body)).enumerate() {
         let start = at;
         at += line.len();
         let content = line.trim_end_matches(['\r', '\n']);
-        if !hidden.holds(content)
+        if !hidden.holds(index)
             && let Some((level, title)) = heading(content)
         {
             if in_section && let Some(span) = spans.last_mut() {
@@ -472,167 +472,27 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     Some((level, title))
 }
 
-/// The code fences and comments `<!-- -->` of a text, followed line by line. The same rule
-/// decides which headings of an entry count and which lines of its history.
-#[derive(Default)]
+/// The lines of a text in comments `<!-- -->` and fenced code blocks, as `writer-markdown`
+/// reads them for outline, lint rules and formatting. The same rule decides which headings
+/// of an entry count and which lines of its history.
 pub(crate) struct Hidden {
-    code: Code,
-    comment: Comment,
+    lines: Vec<RangeInclusive<usize>>,
 }
 
 impl Hidden {
-    /// Whether `line`, the next one of the text without its line break, opens a code fence
-    /// or comment or lies in one.
-    pub(crate) fn holds(&mut self, line: &str) -> bool {
-        // Code fences do not open inside a comment, nor comments inside a fence.
-        let code_line = !self.comment.open && self.code.holds(line);
-        if !code_line && self.comment.holds(line) {
-            // Behind a comment no paragraph goes on.
-            self.code.ended = true;
-            return true;
+    pub(crate) fn new(text: &str) -> Self {
+        Self {
+            lines: writer_markdown::hidden_lines(text),
         }
-        code_line
     }
-}
 
-/// The code fences of a text, followed line by line, with the list items they lie in.
-#[derive(Default)]
-struct Code {
-    fence: Option<Fence>,
-    /// Columns at which the text of the open list items begins, the innermost last.
-    items: Vec<usize>,
-    /// Whether the line before ended a block, as a blank line or a closing fence do.
-    ended: bool,
-}
-
-#[derive(Clone, Copy)]
-struct Fence {
-    /// Mark and length.
-    run: (char, usize),
-    /// Column of the list item the fence lies in, 0 outside a list. A line with less
-    /// indentation ends the item and the fence with it.
-    column: usize,
-}
-
-impl Code {
-    /// Whether `line`, the next one of the text, opens a code fence or lies in one.
-    fn holds(&mut self, line: &str) -> bool {
-        let text = line.trim_start_matches([' ', '\t']);
-        let indent = column_behind(0, &line[..line.len() - text.len()]);
-        let blank = text.trim().is_empty();
-        let mut ended = std::mem::replace(&mut self.ended, blank);
-        if let Some(fence) = self.fence {
-            if blank || indent >= fence.column {
-                if indent <= fence.column + 3 && closes_fence(text, fence.run) {
-                    self.fence = None;
-                    self.ended = true;
-                }
-                return true;
-            }
-            self.fence = None;
-            ended = true;
-        }
-        if blank {
-            return false;
-        }
-        let rule = is_rule(text);
-        // A line of a paragraph continues the item, however far it is indented.
-        let goes_on =
-            !ended && !rule && opens_fence(text).is_none() && !text.starts_with(['#', '>']);
-        let marked = !rule && list_item(text).is_some();
-        if marked || !goes_on {
-            while self.items.last().is_some_and(|&column| indent < column) {
-                self.items.pop();
-            }
-        }
-        let mut column = self.items.last().copied().unwrap_or(0);
-        // Further in, the line is code of its own and opens nothing.
-        if indent > column + 3 {
-            return false;
-        }
-        let (mut text, mut at) = (text, indent);
-        while !rule && let Some(behind) = list_item(text) {
-            at = column_behind(at, &text[..text.len() - behind.len()]);
-            column = at;
-            self.items.push(column);
-            text = behind;
-        }
-        self.fence = opens_fence(text).map(|run| Fence { run, column });
-        self.fence.is_some()
+    /// Whether the line with the 0-based `index` in the text lies in a comment or code block.
+    pub(crate) fn holds(&self, index: usize) -> bool {
+        // The blocks do not overlap and come in order of their first line.
+        let line = index + 1;
+        let behind = self.lines.partition_point(|lines| *lines.start() <= line);
+        behind > 0 && self.lines[behind - 1].contains(&line)
     }
-}
-
-/// The comments `<!-- -->` of a text, followed line by line. A comment opens with a line
-/// that begins with `<!--` behind at most three blanks and reaches to the line with `-->`,
-/// or to the end of the text if there is none.
-#[derive(Default)]
-struct Comment {
-    open: bool,
-}
-
-impl Comment {
-    /// Whether `line`, the next one of the text outside code fences, opens a comment or
-    /// lies in one.
-    fn holds(&mut self, line: &str) -> bool {
-        if self.open {
-            self.open = !line.contains("-->");
-            return true;
-        }
-        let Some(rest) = indented(line).and_then(|text| text.strip_prefix("<!--")) else {
-            return false;
-        };
-        // `<!-->` and `<!--->` are comments of their own.
-        self.open = !(rest.starts_with('>') || rest.starts_with("->") || rest.contains("-->"));
-        true
-    }
-}
-
-/// The column behind `text` that begins at `column`; a tab reaches to the next fourth.
-fn column_behind(column: usize, text: &str) -> usize {
-    text.chars().fold(column, |at, c| match c {
-        '\t' => at / 4 * 4 + 4,
-        _ => at + 1,
-    })
-}
-
-/// The text behind the marker of a list item (`-`, `*`, `+`, `1.`, `1)`) that `text`
-/// begins with.
-fn list_item(text: &str) -> Option<&str> {
-    let number = text.trim_start_matches(|c: char| c.is_ascii_digit());
-    let behind = if number.len() < text.len() {
-        number.strip_prefix(['.', ')'])
-    } else {
-        text.strip_prefix(['-', '*', '+'])
-    };
-    let behind = behind.filter(|b| b.starts_with([' ', '\t']))?;
-    Some(behind.trim_start_matches([' ', '\t']))
-}
-
-/// Whether `text` is a rule like `---` or `* * *`.
-fn is_rule(text: &str) -> bool {
-    let mut marks = text.chars().filter(|c| !c.is_whitespace());
-    marks.next().is_some_and(|first| {
-        matches!(first, '-' | '*' | '_')
-            && marks.try_fold(1, |count, c| (c == first).then_some(count + 1)) >= Some(3)
-    })
-}
-
-/// Mark and length of the code fence that `line` opens.
-fn opens_fence(line: &str) -> Option<(char, usize)> {
-    let text = indented(line)?;
-    let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let rest = text.trim_start_matches(mark);
-    let length = text.len() - rest.len();
-    // Behind backticks, another one makes it inline code.
-    (length >= 3 && !(mark == '`' && rest.contains('`'))).then_some((mark, length))
-}
-
-/// Whether `line` closes the code fence of `length` times `mark`.
-fn closes_fence(line: &str, (mark, length): (char, usize)) -> bool {
-    indented(line).is_some_and(|text| {
-        let rest = text.trim_start_matches(mark);
-        text.len() - rest.len() >= length && rest.trim().is_empty()
-    })
 }
 
 #[cfg(test)]
@@ -1218,6 +1078,47 @@ mod tests {
                 section("Stimme", 9, "Rau."),
             ]
         );
+    }
+
+    #[test]
+    fn a_comment_in_a_list_item_ends_with_it() {
+        for list in [
+            "- Punkt\n  <!--\n",
+            "- <!--\n",
+            "1. Punkt\n\n   <!-- alt\n",
+            "> <!--\n",
+        ] {
+            let (prose, sections, _) =
+                text_of(EntryKind::Item, &format!("{list}## Verlauf\nA.\n-->\n"));
+            assert_eq!(prose, list.trim_end(), "{list}");
+            let found: Vec<_> = sections.iter().map(|s| s.2.as_str()).collect();
+            assert_eq!(found, ["A.\n-->"], "{list}");
+        }
+    }
+
+    /// The headings that count are those the Markdown outline knows: the same cases
+    /// checked on both sides.
+    #[test]
+    fn sections_follow_the_markdown_outline() {
+        for body in [
+            "<!--\n## Verlauf\n-->\n## Verlauf\nA.\n",
+            "- Punkt\n  <!--\n## Verlauf\nA.\n",
+            "- ```\n  ## Verlauf\n  ```\n## Verlauf\nA.\n",
+            "- Punkt\n\n ```\n## Verlauf\n```\n## Verlauf\nA.\n",
+            "Text\n<!-- x -->\n## Verlauf\nA.\n",
+            "   <!--\n```\n## Verlauf\n-->\n## Verlauf\nA.\n",
+            "> <!--\n## Verlauf\nA.\n",
+        ] {
+            let outline: Vec<_> = writer_markdown::parse(body)
+                .headings
+                .iter()
+                .filter(|h| h.level == 2 && h.text == "Verlauf")
+                .map(|h| body[..h.pos.bytes.start].lines().count() + 4)
+                .collect();
+            let (_, sections, _) = text_of(EntryKind::Item, body);
+            let lines: Vec<_> = sections.iter().map(|s| s.1).collect();
+            assert_eq!(lines, outline[..1], "{body}");
+        }
     }
 
     #[test]

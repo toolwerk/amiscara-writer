@@ -18,6 +18,7 @@
 pub mod agents;
 mod blocks;
 mod format;
+mod hidden;
 pub mod links;
 mod lint;
 mod meta;
@@ -30,6 +31,7 @@ pub mod toc;
 
 pub use blocks::{Block, BlockKind, blocks};
 pub use format::{Bullet, FormatOutcome, FormatRule, FormatRules, HeadingStyle, format};
+pub use hidden::hidden_lines;
 pub use lint::{LintHint, LintRule, LintRules, lint};
 pub use meta::front_matter_title;
 pub use model::{Alignment, Footnote, FrontMatter, Heading, Link, LinkKind, Model, Table};

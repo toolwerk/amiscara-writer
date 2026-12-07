@@ -776,8 +776,11 @@ fn trim_closing_line(markdown: &str) -> Cow<'_, str> {
 /// Why [`front_matter`] finds none in `markdown`. `None` if the closing line stands
 /// directly behind the opening one and nothing follows: that front matter is only empty.
 pub(crate) fn no_front_matter_reason(markdown: &str) -> Option<&'static str> {
-    const NOT_CLOSED: &str = "Es fehlt die schließende Zeile, in der nur `---` steht.";
-    let only_cr = |line: &str| line == "---\r";
+    const NOT_CLOSED: &str = "Es fehlt die schließende Zeile `---`.";
+    let only_cr = |line: &str| {
+        line.strip_suffix('\r')
+            .is_some_and(|content| content.trim_end_matches([' ', '\t']) == "---")
+    };
     if let Some(open) = fields_start(markdown) {
         let mut behind = lines(&markdown[open..]);
         // The parser takes the line directly behind the opening one for no closing line.
@@ -1124,6 +1127,11 @@ mod tests {
                 "---\na: 1\n---\rText\n",
                 "schließende Zeile `---` endet nur",
             ),
+            (
+                "---\na: 1\n--- \rText\n",
+                "schließende Zeile `---` endet nur",
+            ),
+            ("--- \t\ra: 1\r", "am Anfang endet nur"),
         ] {
             assert_eq!(front_matter(text), None, "{text:?}");
             let reason = no_front_matter_reason(text).expect("reason");

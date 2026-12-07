@@ -59,11 +59,20 @@ final class SeriesSession {
     private(set) var choiceError: String?
     /// Whether a choice in a conflict or about a missing file runs.
     private(set) var isChoosing = false
-    /// While another chapter or the outline loads, nobody types.
-    private(set) var isSwitching = false
+    /// While another chapter loads, nobody types; counts the switches under way,
+    /// so one that is overtaken does not unlock the editor for a newer one.
+    private var switchesUnderWay = 0
+    var isSwitching: Bool { switchesUnderWay > 0 }
 
     @ObservationIgnored private var chapterRequest = 0
     @ObservationIgnored private var applyingSelection = false
+    /// Whether a chapter is shown, for the window: it keeps the editor then,
+    /// even if the outline no longer loads.
+    var showsChapter: Bool {
+        if case .text = chapterState { return true }
+        return false
+    }
+
     /// The chapter whose file is open, as chosen then.
     @ObservationIgnored private var openSelection: OutlineSelection?
     @ObservationIgnored private var document: ChapterDocument?
@@ -96,6 +105,12 @@ final class SeriesSession {
     /// Whether the author may type in the editor now.
     var isWritable: Bool {
         document != nil && !isSwitching && !isChoosing && saving.isWritable
+    }
+
+    /// Whether a chapter is open; closing and quitting then always ask the
+    /// surface for its text first, whatever the state says.
+    var hasOpenChapter: Bool {
+        document != nil
     }
 
     /// Whether closing or quitting has to save or ask first.
@@ -379,6 +394,9 @@ final class SeriesSession {
         switch result {
         case .success(let apply):
             apply(self)
+            // A version that arrived during the choice must not hide behind
+            // the clean state the choice left: look at the file once more.
+            await checkDisk()
         case .failure(DocumentFailure.ChangedOnDisk):
             // The file changed once more (or is back): look at it again. A
             // missing file back unchanged needs no choice any more.
@@ -478,10 +496,10 @@ final class SeriesSession {
             return
         }
         Task {
-            isSwitching = true
+            switchesUnderWay += 1
             editor?.setReadOnly(true)
             let saved = await flush()
-            isSwitching = false
+            switchesUnderWay -= 1
             log.debug("Kapitelwechsel: gesichert \(saved), neueste Wahl \(request == self.chapterRequest)")
             guard request == chapterRequest else { return }
             if saved {
@@ -496,6 +514,13 @@ final class SeriesSession {
     /// Opens the chosen chapter in the background; only the result for the
     /// latest choice counts. The open one must be saved before.
     private func loadChapter() {
+        // Never close a chapter with unsaved text or an open choice; a switch
+        // saves before, so this only catches input in a gap.
+        if document != nil, !saving.mayCloseDocument {
+            setSelection(openSelection)
+            editor?.setReadOnly(!isWritable)
+            return
+        }
         chapterRequest += 1
         let request = chapterRequest
         closeDocument()

@@ -41,10 +41,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Saves every open chapter first; if one cannot be saved, asks. Windows
+    /// Saves every open chapter first, after asking its surface for the
+    /// text; if one cannot be saved, asks. Windows
     /// that close from here on stay in the list for the next start.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard library.needsAttention else {
+        // With a chapter open, always ask the surface for its text first (with
+        // a time limit) instead of relying on the order of WebKit's messages.
+        guard library.hasOpenChapter else {
             library.isTerminating = true
             return .terminateNow
         }

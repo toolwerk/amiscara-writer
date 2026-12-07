@@ -142,9 +142,9 @@ final class SeriesLibrary {
         sessions.compactMap(\.session)
     }
 
-    /// Whether any open chapter holds unsaved text or waits for a decision.
-    var needsAttention: Bool {
-        liveSessions.contains(where: \.needsAttention)
+    /// Whether any window has a chapter open.
+    var hasOpenChapter: Bool {
+        liveSessions.contains(where: \.hasOpenChapter)
     }
 
     /// Saves every open chapter; returns the sessions that could not.

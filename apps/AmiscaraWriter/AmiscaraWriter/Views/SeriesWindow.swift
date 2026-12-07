@@ -22,7 +22,7 @@ struct SeriesWindow: View {
                     .navigationSplitViewColumnWidth(min: 240, ideal: 300)
             }
         } detail: {
-            if let loadError = session.loadError, !session.needsAttention {
+            if let loadError = session.loadError, !session.showsChapter {
                 VStack(spacing: 12) {
                     Text("Reihe nicht geladen")
                         .font(.title2)
@@ -35,7 +35,7 @@ struct SeriesWindow: View {
                 }
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if session.outline == nil, !session.needsAttention {
+            } else if session.outline == nil, !session.showsChapter {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -58,7 +58,7 @@ struct SeriesWindow: View {
                     library.unregister(session)
                     session.close()
                 },
-                needsAsking: { [session] in session.needsAttention },
+                needsAsking: { [session] in session.hasOpenChapter },
                 mayClose: { [session] in
                     await UnsavedChapters.settle({ await session.flush() ? [] : [session] }, quitting: false)
                 }

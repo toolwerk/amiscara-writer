@@ -255,6 +255,33 @@ _ = state.changed(version: 5)
 check(state.saved(version: 5, generation: oldGeneration) == .scheduleSave && state.hasUnsavedInput,
       "Sicherung der alten Seite soll Eingaben der neuen Seite nicht als gesichert zählen")
 
+// Schließen eines Kapitels nur ohne ungesicherte Eingabe und ohne offene Wahl
+state = ChapterSaveState()
+check(state.mayCloseDocument, "sauberes Kapitel darf geschlossen werden")
+_ = state.changed(version: 1)
+check(!state.mayCloseDocument, "ungesicherte Eingabe verbietet das Schließen")
+_ = state.startSave()
+check(!state.mayCloseDocument, "laufendes Sichern verbietet das Schließen")
+_ = state.saved(version: 1, generation: state.surfaceGeneration)
+check(state.mayCloseDocument, "nach dem Sichern darf geschlossen werden")
+_ = state.disk(.removed)
+check(!state.mayCloseDocument, "fehlende Datei verbietet das Schließen")
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.disk(.modified)
+check(!state.mayCloseDocument, "offener Konflikt verbietet das Schließen")
+
+// Nach einer Wahl: eine danach gefundene Fassung von außen wird wieder erkannt
+_ = state.resolved(version: 1)
+check(state.phase == .clean, "nach der Wahl sauber")
+check(state.disk(.modified) == .replaceFromDisk, "die erneute Prüfung nach der Wahl soll eine dritte Fassung finden")
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.disk(.modified)
+_ = state.changed(version: 2)
+check(state.resolved(version: 1) == .scheduleSave && state.hasUnsavedInput,
+      "Eingabe nach dem gewählten Stand soll nach der Wahl gesichert werden")
+
 // Zeitpunkt des Sicherns: zwei Sekunden Pause, höchstens zehn Sekunden nach der ersten Eingabe
 check(SaveTiming.delay(sinceFirstUnsaved: 0) == 2, "Pause von zwei Sekunden")
 check(SaveTiming.delay(sinceFirstUnsaved: 9) == 1, "spätestens zehn Sekunden nach der ersten Eingabe")

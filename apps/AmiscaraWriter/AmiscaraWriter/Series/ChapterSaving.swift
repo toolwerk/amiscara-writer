@@ -101,6 +101,12 @@ struct ChapterSaveState: Equatable, Sendable {
         hasUnsavedInput || phase != .clean
     }
 
+    /// Whether the open chapter may be closed without losing anything: no
+    /// unsaved input, no open decision, no save under way.
+    var mayCloseDocument: Bool {
+        !needsAttention
+    }
+
     /// `changed` from the editor.
     mutating func changed(version: Int) -> ChapterSaveAction {
         editorVersion = version

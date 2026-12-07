@@ -48,8 +48,10 @@ describe("createEditor", () => {
     const dispatch = vi.spyOn(view, "dispatch");
     editor.springeZu(60);
     expect(editor.getSelection()).toEqual({ cursor: 60, anchor: 60 });
-    const [spec] = dispatch.mock.calls[0] as [{ effects?: unknown }];
-    expect(spec.effects).toBeDefined();
+    // Die Wirkung selbst: genau ein Rollauftrag an die Stelle, die Zeile an den oberen Rand.
+    const [spec] = dispatch.mock.calls[0] as [{ effects?: { value?: { range?: { head: number }; y?: string } } }];
+    expect(spec.effects?.value?.range?.head).toBe(60);
+    expect(spec.effects?.value?.y).toBe("start");
   });
 
   test("meldet auch nach setText jede Änderung", () => {

@@ -4,6 +4,7 @@
 //! `yaml-rust2` 0.13 keeps no positions in its tree, so this module builds its own from
 //! the events of the parser.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::str::Chars;
 
@@ -644,8 +645,10 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// The front matter of a Markdown file and the number of lines before it.
+/// The front matter of a Markdown file and the number of lines before it. Blanks and tabs
+/// behind the closing line change nothing.
 pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
+    let markdown = &*trim_closing_line(markdown);
     let front = writer_markdown::parse(front_part(markdown)?).front_matter?;
     let before = markdown
         .get(..front.content.bytes.start)
@@ -681,8 +684,8 @@ pub(crate) fn body(markdown: &str) -> (&str, usize) {
 /// fields in `text`, where their YAML document ends. A `---` in front of the fields only
 /// starts the document.
 ///
-/// The Markdown parser may take the front matter further, to a rule in the text, if
-/// blanks follow that line or its line break differs.
+/// The Markdown parser may take the front matter further, to a rule in the text, if the
+/// line break of that line differs.
 fn closing_line(text: &str) -> Option<(usize, usize, usize)> {
     let mut at = 0;
     let mut fields = false;
@@ -719,33 +722,109 @@ pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// Length of the line break at the start of `text`, as the Markdown parser knows it.
+fn line_break(text: &str) -> Option<usize> {
+    ["\n", "\r\n"]
+        .into_iter()
+        .find(|b| text.starts_with(b))
+        .map(str::len)
+}
+
+/// `markdown` behind its byte order marks: the Markdown model and its parser each pass
+/// over one.
+fn without_bom(markdown: &str) -> &str {
+    let once = |text: &'_ str| {
+        text.strip_prefix('\u{feff}')
+            .map_or(0, |_| '\u{feff}'.len_utf8())
+    };
+    let rest = &markdown[once(markdown)..];
+    &rest[once(rest)..]
+}
+
+/// Where the line behind the opening line `---` starts, in bytes.
+fn fields_start(markdown: &str) -> Option<usize> {
+    let text = without_bom(markdown);
+    let open = 3 + line_break(text.strip_prefix("---")?)?;
+    Some(markdown.len() - text.len() + open)
+}
+
+/// `markdown` without the blanks and tabs behind its closing line `---`, which the
+/// Markdown parser does not accept. The closing line is the first one behind the fields, as
+/// in [`closing_line`], and without fields the first one. The line directly behind the
+/// opening one never closes.
+fn trim_closing_line(markdown: &str) -> Cow<'_, str> {
+    let Some(open) = fields_start(markdown) else {
+        return Cow::Borrowed(markdown);
+    };
+    let mut at = open;
+    let mut fields = false;
+    let mut closing = None;
+    for (number, line) in markdown[open..].split_inclusive('\n').enumerate() {
+        let content = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line);
+        if content.trim_end_matches([' ', '\t']) == "---" {
+            if number > 0 && (fields || closing.is_none()) {
+                closing = Some(at + 3..at + content.len());
+                if fields {
+                    break;
+                }
+            }
+        } else {
+            let content = content.trim_start();
+            fields |= !content.is_empty() && !content.starts_with('#');
+        }
+        at += line.len();
+    }
+    match closing {
+        Some(blanks) if !blanks.is_empty() => {
+            Cow::Owned([&markdown[..blanks.start], &markdown[blanks.end..]].concat())
+        }
+        _ => Cow::Borrowed(markdown),
+    }
+}
+
+/// Why [`front_matter`] finds none in `markdown`. `None` if the closing line stands
+/// directly behind the opening one: that front matter is only empty.
+pub(crate) fn no_front_matter_reason(markdown: &str) -> Option<&'static str> {
+    if let Some(open) = fields_start(markdown) {
+        let empty = lines(&markdown[open..])
+            .next()
+            .is_some_and(|line| line.trim_end() == "---");
+        return (!empty).then_some("Es fehlt die schließende Zeile, in der nur `---` steht.");
+    }
+    let first = lines(without_bom(markdown)).next().unwrap_or_default();
+    let content = first.trim_end_matches(['\n', '\r']);
+    Some(if content == "---" {
+        if first.ends_with('\r') {
+            "Die Zeile `---` am Anfang endet nur mit einem Wagenrücklauf (CR)."
+        } else {
+            "Es fehlt die schließende Zeile, in der nur `---` steht."
+        }
+    } else if content.trim_end() == "---" {
+        "In der ersten Zeile steht hinter `---` noch Leerraum."
+    } else {
+        "Die Datei beginnt nicht mit einer Zeile `---`."
+    })
+}
+
 /// The start of `markdown` up to the end of its front matter, found as the Markdown
 /// parser finds it. The parser gets only this part, because its time grows with the
 /// square of the length of a line full of links.
 fn front_part(markdown: &str) -> Option<&str> {
-    let line_break = |text: &str| {
-        ["\n", "\r\n"]
-            .into_iter()
-            .find(|b| text.starts_with(b))
-            .map(str::len)
-    };
-    // The Markdown model and its parser each pass over one byte order mark.
-    let skip = |text: &'_ str| text.len() - text.strip_prefix('\u{feff}').unwrap_or(text).len();
-    let first = skip(markdown);
-    let text = markdown.get(first + skip(markdown.get(first..)?)..)?;
-    let after_open = text.strip_prefix("---")?;
-    let open = 3 + line_break(after_open)?;
-    let rest = text.get(open..)?;
+    let open = fields_start(markdown)?;
+    let rest = markdown.get(open..)?;
     let close = ["\n---\r\n", "\n---\n", "\n---"]
         .into_iter()
         .find_map(|end| rest.find(end))?;
     let mut end = open + close + "\n---".len();
     // The break of the closing line is needed, one empty line behind it belongs to it.
-    if end < text.len() {
-        end += line_break(text.get(end..)?)?;
-        end += text.get(end..).and_then(line_break).unwrap_or(0);
+    if end < markdown.len() {
+        end += line_break(markdown.get(end..)?)?;
+        end += markdown.get(end..).and_then(line_break).unwrap_or(0);
     }
-    markdown.get(..markdown.len() - text.len() + end)
+    markdown.get(..end)
 }
 
 /// Line breaks of any kind (`\n`, `\r\n`, `\r`).
@@ -760,7 +839,10 @@ fn line_breaks(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fields, MAX_YAML_BYTES, Map, UNREADABLE, Value, document, front_matter, load};
+    use super::{
+        Fields, MAX_YAML_BYTES, Map, UNREADABLE, Value, document, front_matter, load,
+        no_front_matter_reason,
+    };
     use crate::diagnostic::Severity;
 
     fn map(text: &str) -> Map {
@@ -994,6 +1076,51 @@ mod tests {
                 .map(|f| (f.text, super::line_breaks(&text[..f.content.bytes.start])));
             assert_eq!(front_matter(text), whole, "{text:?}");
         }
+    }
+
+    #[test]
+    fn blanks_behind_the_closing_line_change_nothing() {
+        for (exact, blanks) in [
+            ("---\na: 1\n---\nText\n", "---\na: 1\n--- \nText\n"),
+            ("---\na: 1\n---\n\nText\n", "---\na: 1\n---\t \t\n\nText\n"),
+            (
+                "---\r\na: 1\r\n---\r\nText\r\n",
+                "---\r\na: 1\r\n---  \r\nText\r\n",
+            ),
+            ("---\na: 1\n---", "---\na: 1\n---  "),
+            (
+                "---\na: 1\n---\nText\n---\n",
+                "---\na: 1\n--- \nText\n---\n",
+            ),
+            ("\u{feff}---\na: 1\n---\n", "\u{feff}---\na: 1\n--- \n"),
+            ("---\n---\na: 1\n---\n", "---\n---\na: 1\n--- \n"),
+            ("---\n\n---\n", "---\n\n--- \n"),
+        ] {
+            assert!(front_matter(exact).is_some(), "{exact:?}");
+            assert_eq!(front_matter(blanks), front_matter(exact), "{blanks:?}");
+        }
+        assert_eq!(front_matter("---\na: 1\n--- x\n"), None);
+    }
+
+    #[test]
+    fn reason_for_missing_front_matter() {
+        for (text, part) in [
+            ("", "beginnt nicht"),
+            ("Text\n", "beginnt nicht"),
+            ("\n---\na: 1\n---\n", "beginnt nicht"),
+            ("----\na: 1\n---\n", "beginnt nicht"),
+            ("--- \na: 1\n---\n", "noch Leerraum"),
+            ("---\ra: 1\r---\r", "(CR)"),
+            ("---", "fehlt die schließende Zeile"),
+            ("---\n", "fehlt die schließende Zeile"),
+            ("---\na: 1\n", "fehlt die schließende Zeile"),
+            ("---\na: 1\n--- x\n", "fehlt die schließende Zeile"),
+        ] {
+            assert_eq!(front_matter(text), None, "{text:?}");
+            let reason = no_front_matter_reason(text).expect("reason");
+            assert!(reason.contains(part), "{text:?}: {reason}");
+        }
+        assert_eq!(no_front_matter_reason("---\n---\n"), None);
     }
 
     #[test]

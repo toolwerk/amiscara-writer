@@ -72,6 +72,8 @@ Writer meldet Probleme mit Zeile und, wo es um ein Feld geht, mit dem Feld, zum 
 
 Ein Byte Order Mark am Anfang einer Datei überliest Writer.
 
+Das Front Matter eines Kapitels oder Eintrags beginnt mit einer Zeile, in der nur `---` steht, und endet mit einer zweiten. Leerzeichen und Tabulatoren hinter der schließenden Zeile stören nicht, hinter der ersten Zeile darf nichts stehen.
+
 - **Fehler**: Die Datei oder ein Feld ist falsch. Ein falsches Feld bleibt leer. Fehlt ein Pflichtfeld oder ist das YAML nicht lesbar, lädt Writer die Datei nicht. Ausnahme sind Kapitel: Sie bleiben immer offen, auch mit unlesbarem Front Matter.
 - **Hinweis**: Etwas fehlt, ist unbekannt oder wird nicht geladen. Fehlt ein Feld oder ist es unbekannt, lädt Writer die Datei trotzdem und rechnet so, als stünde das Feld nicht da.
 
@@ -263,6 +265,8 @@ Alle Felder sind Text, außer `beteiligte` (Liste). In `wohnort`, `herkunft`, `l
 Pflicht ist bei allen Typen nur `name`. Fehlt ein empfohlenes Feld, meldet Writer eine Lücke als Hinweis und lädt den Eintrag trotzdem. `alter_angabe` hält ein erzähltes Alter fest, solange es kein Geburtsdatum gibt.
 
 ### Prosa und Abschnitte
+
+Erkennt Writer bei einem Eintrag kein Front Matter, lädt er ihn nicht und nennt statt des fehlenden `name` die Ursache, zum Beispiel "Writer erkennt kein Front Matter. Es fehlt die schließende Zeile, in der nur `---` steht."
 
 Alles unter dem Front Matter ist Freitext. Einige Abschnitte mit einer Überschrift `##` gehören zum Formular des Typs, Writer führt sie getrennt vom übrigen Freitext:
 

@@ -2,7 +2,7 @@
 
 Diese Referenz beschreibt die Dateien einer Reihe so, dass ein Autor sie von Hand anlegen kann. Alle Dateien sind reines Markdown oder YAML. Writer liest sie, schreibt aber nichts hinein, was der Autor nicht selbst sieht. Hintergrund und Begriffe stehen in [`konzept.md`](konzept.md), Abschnitt "Datenmodell".
 
-Feldnamen und Werte sind deutsch und ohne Umlaute geschrieben (`ueberarbeitung`, `gegenstaende`). Datumsangaben bleiben Text im Kalender der Reihe, zum Beispiel `1488-04-01`; Writer rechnet erst mit ihnen, wenn der Kalender sie liest.
+Feldnamen und Werte sind deutsch und ohne Umlaute geschrieben (`ueberarbeitung`, `gegenstaende`). Datumsangaben stehen im Kalender der Reihe, zum Beispiel `1488-04-01`. Welche Formen Writer versteht und wie ein eigener Kalender aussieht, steht unter "Kalender".
 
 ## Aufbau des Reihenordners
 
@@ -37,7 +37,8 @@ Geladen werden:
 
 - `reihe.yml`,
 - jeder Unterordner von `baende/` als Band, mit seiner `band.yml` und den Markdown-Dateien direkt in `manuskript/` als Kapitel,
-- die Markdown-Dateien direkt in den Typ-Ordnern unter `almanach/` als Einträge.
+- die Markdown-Dateien direkt in den Typ-Ordnern unter `almanach/` als Einträge,
+- die Kalenderdatei, die `kalender` in `reihe.yml` nennt.
 
 Eine Markdown-Datei ist eine Datei mit der Endung `.md`, Groß- oder Kleinschreibung egal. Alle Ordner dürfen fehlen. Pflicht ist nur `reihe.yml`.
 
@@ -48,7 +49,7 @@ Ohne Meldung übergeht Writer:
 - alles Weitere direkt im Reihenordner, zum Beispiel `ausgabe/`,
 - im Ordner eines Bandes alles außer `band.yml` und `manuskript/`,
 - Dateien direkt in `baende/` und Dateien ohne die Endung `.md` direkt in `almanach/`,
-- `almanach/zeit/`: Den Kalender liest Writer an dieser Stelle noch nicht und prüft auch nicht, ob die Datei aus `kalender` da ist.
+- `almanach/zeit/` beim Laden der Einträge: Er hält keine Einträge. Den Kalender liest Writer aus der Datei, die `kalender` nennt, wo immer sie im Reihenordner liegt.
 
 Verknüpfungen (symbolischen Links) innerhalb des Reihenordners folgt Writer nicht, er meldet sie an den Stellen, die er sonst lesen würde. Der Reihenordner selbst darf eine Verknüpfung sein.
 
@@ -62,7 +63,8 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 |---|---|---|
 | `reihe.yml` und `band.yml` | 64 KB | Fehler, Writer liest die Datei nicht |
 | Front Matter eines Kapitels oder Eintrags | 64 KB | Fehler, das Front Matter gilt als nicht lesbar |
-| Markdown-Datei eines Kapitels oder Eintrags | 4 MB | Fehler, Writer liest die Datei nicht |
+| Markdown-Datei eines Kapitels, Eintrags oder Kalenders | 4 MB | Fehler, Writer liest die Datei nicht |
+| Front Matter eines Kalenders | 64 KB | Fehler, Writer rechnet ohne Kalender |
 
 Ein KB sind 1024 Byte.
 
@@ -122,14 +124,17 @@ Fehler beim Laden sind außerdem:
 |---|---|
 | "Die Datei `band.yml` fehlt, der Band erscheint nur mit seinem Ordnernamen." | Ein Ordner unter `baende/` hat keine `band.yml`. |
 | "Die Datei ist größer als 64 KB, Writer liest sie nicht." | `reihe.yml` oder `band.yml` ist zu groß. |
-| "Die Datei ist größer als 4 MB, Writer liest sie nicht." | Ein Kapitel oder Eintrag ist zu groß. |
+| "Die Datei ist größer als 4 MB, Writer liest sie nicht." | Ein Kapitel, Eintrag oder die Kalenderdatei ist zu groß. |
+| "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender." | Unter dem Pfad aus `kalender` in `reihe.yml` liegt nichts. |
 | "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht." | Die Datei ist in einer anderen Zeichenkodierung gespeichert oder keine Textdatei. |
 | "Die Datei ist nicht lesbar: ..." | Die Datei lässt sich nicht öffnen oder lesen, die Meldung nennt den Grund. |
 | "Der Ordner ist nicht lesbar: ..." | Ein Ordner im Reihenordner lässt sich nicht öffnen. |
 | "Nicht lesbar: ..." | Writer kann nicht feststellen, was an diesem Pfad liegt. |
 | "Keine gewöhnliche Datei, Writer liest sie nicht." | An der Stelle liegt etwas anderes als eine Datei, etwa eine Pipe, oder statt `band.yml` ein Ordner. |
-| "Verknüpfung, Writer folgt ihr nicht." | Nur bei `reihe.yml` und `band.yml` ein Fehler, weil die Angaben dann fehlen. |
+| "Verknüpfung, Writer folgt ihr nicht." | Nur bei `reihe.yml`, `band.yml` und der Kalenderdatei ein Fehler, weil die Angaben dann fehlen. |
 | "Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen." | Zwei Einträge eines Typs unterscheiden sich nur in der Schreibweise der Endung, zum Beispiel `mole.md` und `mole.MD`. Es gilt die erste in der Reihenfolge, hier `mole.MD`. |
+
+Fehlt die Kalenderdatei, ist sie nicht lesbar oder hat sie einen Fehler, rechnet Writer ohne Kalender: Er prüft keine Erzählzeiten und rechnet keine Daten, auch nicht gregorianisch. Dasselbe gilt, wenn `reihe.yml` nicht lesbar ist oder ihr `kalender` abgelehnt wird.
 
 Ein Kapitel, dessen Datei Writer nicht liest, bleibt in der Gliederung, ohne Angaben aus dem Front Matter. Ein Band ohne lesbare `band.yml` bleibt mit seinem Ordnernamen und seinen Kapiteln in der Gliederung. Ein Eintrag, dessen Datei Writer nicht liest, fehlt. Ist `reihe.yml` nicht lesbar, lädt Writer Bände und Einträge trotzdem.
 
@@ -142,6 +147,7 @@ Hinweise beim Laden sind außerdem:
 | "Die Datei liegt in keinem Typ-Ordner und wird nicht geladen." | Eine Markdown-Datei liegt direkt in `almanach/`. |
 | "Unterordner, sein Inhalt wird nicht geladen." | In einem Typ-Ordner oder in `manuskript/` liegt ein Ordner. |
 | "Der Name ist kein gültiges UTF-8, wird nicht geladen." | Der Datei- oder Ordnername ist in einer anderen Zeichenkodierung gespeichert. |
+| "Feld `erzaehlzeit.beginn`: ..." (ebenso `erzaehlzeit.ende`) | Der Kalender kann die Erzählzeit eines Bandes oder Kapitels nicht lesen, die Meldung nennt den Grund. Sie nennt keine Zeile. |
 
 ## reihe.yml
 
@@ -306,3 +312,95 @@ Seit dem Frühjahr 1488 fährt sie auch als Lotsin.
 - Leerzeilen am Anfang und Ende des Freitexts und der Abschnitte fallen weg.
 
 Den Verlauf führt Writer als Text; Zustände über die Zeit wertet er noch nicht aus.
+
+## Kalender
+
+Der Kalender einer Reihe steht im Front Matter einer Markdown-Datei, meist `almanach/zeit/kalender.md`; `reihe.yml` nennt sie unter `kalender`. Ohne `kalender` rechnet Writer gregorianisch, ohne Jahreskürzel. Unter dem Front Matter darf beliebiger Text stehen.
+
+```markdown
+---
+name: Kalender der Kanzlei
+zaehlung: { kuerzel: n.A., erstes_jahr: 1 }
+monate:
+  - { name: Januar, tage: 30 }
+  - { name: Februar, tage: 30 }
+  # ... bis zum zwölften Monat
+zusatztage:
+  - { name: Abschlusstage, nach_monat: 12, anzahl: 5 }
+schaltregel:
+  teilbar:
+    - { durch: 4, schalt: true }
+    - { durch: 100, schalt: false }
+  tag_am_ende_von_monat: 12
+woche:
+  tage:
+    - { name: Bescheidstag, auch: [Montag] }
+    - { name: Ruhetag, auch: [Sonntag] }
+    # ... weitere Wochentage
+  anker: { datum: 2026-01-01, tag: Bescheidstag }
+feiertage:
+  - { name: Steuertag, monat: 2, tag: letzter }
+  - { name: Reichsweihnachten, monat: 12, tag: 24, dauer: 3 }
+  - { name: Prüfsonntag, monat: 5, wochentag: Ruhetag, nummer: 2 }
+  - { name: Aktenosten, daten: [2026-04-05, 2027-03-28] }
+---
+# Kalender der Kanzlei
+```
+
+| Feld | Pflicht | Inhalt |
+|---|---|---|
+| `name` | ja | Name des Kalenders |
+| `zaehlung` | nein | `kuerzel` der Jahreszählung (zum Beispiel `n.A.`, ohne Angabe keines) und `erstes_jahr` (ohne Angabe `1`) |
+| `monate` | ja | Liste der Monate in der Reihenfolge des Jahres, je mit `name` und `tage` |
+| `zusatztage` | nein | Tage außerhalb der Monate: je Block `name`, `nach_monat` (Nummer des Monats, hinter dem er liegt) und `anzahl` |
+| `schaltregel` | nein | `teilbar` als Liste aus `durch` und `schalt` (`true` oder `false`) und `tag_am_ende_von_monat` (Nummer des Monats, der im Schaltjahr einen Tag mehr hat); ohne Schaltregel gibt es keine Schaltjahre |
+| `woche` | nein | `tage` als Liste der Wochentage, je mit `name` und auf Wunsch `auch` (andere Namen desselben Tages), und `anker`: ein `datum` und der Wochentag (`tag`) an diesem Datum; ohne Woche kennt Writer keine Wochentage |
+| `feiertage` | nein | Liste der Feiertage, siehe unten |
+
+Mehrere Blöcke Zusatztage hinter demselben Monat folgen in der Reihenfolge der Liste. Eine Schaltregel liest Writer so: Von den Regeln, deren `durch` die Jahreszahl teilt, entscheidet die letzte in der Liste; teilt keine, ist das Jahr kein Schaltjahr. Im gregorianischen Kalender heißt das: durch 4 ja, durch 100 nein, durch 400 wieder ja.
+
+Jeder Feiertag hat einen `name` und genau eine dieser Formen:
+
+| Form | Felder | Beispiel |
+|---|---|---|
+| fester Tag | `monat` und `tag` (Zahl oder `letzter`), auf Wunsch `dauer` in Tagen (ohne Angabe 1) | `{ name: Reichsweihnachten, monat: 12, tag: 24, dauer: 3 }` |
+| Wochentag im Monat | `monat`, `wochentag` (Name oder ein Name aus `auch`) und `nummer` (1 bis 5 oder `letzter`) | `{ name: Prüfsonntag, monat: 5, wochentag: Ruhetag, nummer: 2 }` |
+| Liste je Jahr | `daten` als Liste genauer Tage | `{ name: Aktenosten, daten: [2026-04-05, 2027-03-28] }` |
+
+Ein mehrtägiger Feiertag darf über das Monats- und Jahresende reichen. Ein Feiertag auf dem Schalttag gilt nur in Schaltjahren. Gibt es den n-ten Wochentag in einem Monat nicht, entfällt der Feiertag in diesem Jahr. Feiertage ohne festen Tag, etwa ein Fest nach dem Mond, stehen als Liste je Jahr.
+
+### Grenzen
+
+| Was | Erlaubt |
+|---|---|
+| Monate, Blöcke Zusatztage, Wochentage | je höchstens 1.000 |
+| Tage eines Monats oder Blocks Zusatztage | 1 bis 100.000 |
+| `durch` | 1 bis 10.000; das kleinste gemeinsame Vielfache aller `durch` höchstens 10.000 |
+| `erstes_jahr` | 1 bis 1.000.000 |
+| `dauer` eines Feiertags | 1 bis 366 Tage |
+| Jahre, mit denen Writer rechnet | `erstes_jahr` bis 1.000.000 |
+
+Jahre vor dem ersten Jahr der Zählung und die Umrechnung zwischen zwei Zählungen kennt Writer noch nicht.
+
+### Meldungen zum Kalender
+
+Fehler im Kalender meldet Writer wie bei den anderen Dateien mit Zeile und Feld; in Listen zählt das Feld ab 0, zum Beispiel `monate[2].tage` für den dritten Monat. Typische Fehler sind ein fehlender Monat, eine Zahl außerhalb der Grenzen, ein `anker`, der kein genauer Tag ist, ein Wochentag, den `woche.tage` nicht kennt, ein Feiertag mit Feldern aus zwei Formen und ein Datum unter `daten`, das es im Kalender nicht gibt. Unbekannte Felder ergeben einen Hinweis. Hat der Kalender einen Fehler, rechnet Writer ohne Kalender (siehe "Meldungen beim Laden des Reihenordners").
+
+### Datumsformen
+
+Ein Datum, etwa in `erzaehlzeit`, `geburt` oder `datum`, steht in einer dieser Formen. Beim Laden prüft Writer bisher nur die `erzaehlzeit` von Bänden und Kapiteln.
+
+| Form | Beispiel | Bedeutung |
+|---|---|---|
+| `JJJJ` | `1991` | das ganze Jahr |
+| `JJJJ-MM` | `1991-05` | der ganze Monat |
+| `JJJJ-MM-TT` | `1991-05-07` | ein Tag |
+| `T. Monat JJJJ` | `7. Mai 1991` | ein Tag; statt des Monats auch der Name eines Blocks Zusatztage |
+| `Monat JJJJ` | `Mai 1991` | der ganze Monat oder Block Zusatztage |
+| `um` davor | `um 1991`, `um Mai 1991` | eine Einheit mehr nach beiden Seiten: ein Jahr, ein Monat (Zusatztage dazwischen zählen mit) oder ein Tag |
+| `Band <n>` | `Band 2` | der Beginn der Erzählzeit des Bandes mit `band: 2` |
+| `Ende Band <n>` | `Ende Band 1` | das Ende seiner Erzählzeit |
+
+Hinter dem Jahr darf das Kürzel der Zählung stehen, zum Beispiel `1991 n.A.`. Monatsnamen sind unabhängig von Groß- und Kleinschreibung. Ein ungenaues Datum ist für Writer ein Zeitraum: `1991` reicht vom ersten bis zum letzten Tag des Jahres. Daraus folgen Alter und Abstände als kleinster und größter Wert, zum Beispiel "34 bis 35 Jahre". Ein Geburtstag am Schalttag zählt in Jahren ohne Schalttag am Folgetag. `Band <n>` und `Ende Band <n>` gelten als fester Zeitpunkt: Zwischen `Band 2` und `Band 2` liegen null Tage, auch wenn die Erzählzeit nur auf den Monat genau bekannt ist.
+
+Ein Datum, das es nicht gibt (`2027-02-29`, `31. April 2027`, ein Jahr vor dem ersten Jahr der Zählung oder nach 1.000.000), ein unbekannter Monat und ein `Band <n>` ohne passenden Band oder ohne lesbare Erzählzeit ergeben eine Meldung mit Grund. In der `erzaehlzeit` eines Bandes darf kein `Band <n>` stehen, in der eines Kapitels schon.

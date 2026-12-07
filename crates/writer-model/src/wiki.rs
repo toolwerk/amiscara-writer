@@ -95,7 +95,7 @@ pub fn resolve(entries: &[Entry], target: &str) -> Resolution {
         let Some((folder, id)) = path.split_once('/') else {
             return Resolution::Missing;
         };
-        let Some(kind) = EntryKind::ALL.into_iter().find(|k| k.folder() == folder) else {
+        let Some(kind) = EntryKind::from_folder(folder) else {
             return Resolution::Missing;
         };
         entries

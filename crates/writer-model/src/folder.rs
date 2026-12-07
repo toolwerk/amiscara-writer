@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 use crate::book::{Book, StoryTime, read_book};
 use crate::calendar::{Anchors, Calendar, DateError, DateSpan, read_calendar};
 use crate::chapter::{Chapter, read_chapter};
-use crate::diagnostic::{Diagnostic, Severity, is_omitted, write_located};
+use crate::diagnostic::{Diagnostic, Severity, is_omitted, push, write_located};
 use crate::entry::{Entry, EntryKind, read_entry};
+use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, state_at};
 use crate::series::{Series, read_series};
 use crate::yaml::{self, MAX_YAML_BYTES};
 
@@ -184,7 +185,8 @@ fn load_within(root: &Path, budget: u64) -> Result<SeriesFolder, LoadError> {
     let series = loader.series(series_kind);
     let calendar = series.as_ref().and_then(|s| loader.calendar(s));
     let books = loader.books();
-    let entries = loader.entries();
+    let anchors = anchors(&books);
+    let entries = loader.entries(calendar.as_ref().map(|c| (c, &anchors)));
     let mut folder = SeriesFolder {
         root: root.to_owned(),
         series,
@@ -212,21 +214,54 @@ impl SeriesFolder {
     ///
     /// If the series has no readable calendar or the date cannot be read.
     pub fn date(&self, text: &str) -> Result<DateSpan, DateError> {
-        let Some(calendar) = &self.calendar else {
-            return Err(DateError(
+        self.readable_calendar()?.parse_date(text, &self.anchors())
+    }
+
+    /// The readable lines of the history of `entry`, empty without a section `Verlauf`.
+    /// Messages about the lines are left out; loading the series reports them.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar.
+    pub fn history(&self, entry: &Entry) -> Result<Vec<HistoryLine>, DateError> {
+        let calendar = self.readable_calendar()?;
+        let section = entry.sections.iter().find(|s| s.title == HISTORY_SECTION);
+        Ok(section
+            .and_then(|s| read_history(s, calendar, &self.anchors()).value)
+            .unwrap_or_default())
+    }
+
+    /// What holds for `entry` at the date `date`, after its history; see [`state_at`].
+    /// For `Band <n>` that is the start of the story time of the book.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar or the date cannot be read.
+    pub fn state(&self, entry: &Entry, date: &str) -> Result<Vec<StateLine>, DateError> {
+        let on = self.date(date)?;
+        Ok(state_at(&self.history(entry)?, &on))
+    }
+
+    fn readable_calendar(&self) -> Result<&Calendar, DateError> {
+        self.calendar.as_ref().ok_or_else(|| {
+            DateError(
                 "Die Reihe hat keinen lesbaren Kalender, Writer rechnet ohne Kalender.".to_owned(),
-            ));
-        };
-        calendar.parse_date(text, &self.anchors())
+            )
+        })
     }
 
     /// The story times of the books that have a `band`.
     fn anchors(&self) -> Anchors {
-        Anchors::new(self.books.iter().filter_map(|b| {
-            let book = b.book.as_ref()?;
-            Some((book.number.clone()?, book.story_time.clone()))
-        }))
+        anchors(&self.books)
     }
+}
+
+/// The story times of the books that have a `band`.
+fn anchors(books: &[BookFolder]) -> Anchors {
+    Anchors::new(books.iter().filter_map(|b| {
+        let book = b.book.as_ref()?;
+        Some((book.number.clone()?, book.story_time.clone()))
+    }))
 }
 
 /// What lies at a path, without following a link.
@@ -622,7 +657,8 @@ impl Loader<'_> {
         chapters
     }
 
-    fn entries(&mut self) -> Vec<Entry> {
+    /// The entries of the almanac; with a calendar also the messages about their history.
+    fn entries(&mut self, dates: Option<(&Calendar, &Anchors)>) -> Vec<Entry> {
         let almanac = Path::new(ALMANAC);
         let mut entries = Vec::new();
         if !self.folder(almanac) {
@@ -662,8 +698,19 @@ impl Loader<'_> {
                     continue;
                 };
                 let read = read_entry(kind, id, &text);
-                self.diagnostics(&path, read.diagnostics);
-                entries.extend(read.value.filter(|e| self.new_id(&mut ids, &path, e)));
+                let mut diagnostics = read.diagnostics;
+                let entry = read.value.filter(|e| self.new_id(&mut ids, &path, e));
+                let history = entry
+                    .iter()
+                    .flat_map(|e| &e.sections)
+                    .find(|s| s.title == HISTORY_SECTION);
+                if let (Some(section), Some((calendar, anchors))) = (history, dates) {
+                    for d in read_history(section, calendar, anchors).diagnostics {
+                        push(&mut diagnostics, d);
+                    }
+                }
+                self.diagnostics(&path, diagnostics);
+                entries.extend(entry);
             }
         }
         entries

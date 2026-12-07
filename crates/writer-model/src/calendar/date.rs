@@ -5,7 +5,7 @@ use crate::book::StoryTime;
 use crate::yaml::shown;
 
 /// How exactly a date is given.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Precision {
     Day,
     /// A month or a block of extra days.

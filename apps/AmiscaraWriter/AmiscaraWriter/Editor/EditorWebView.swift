@@ -81,9 +81,10 @@ final class EditorController {
         }
     }
 
-    /// Asks for the whole text; it comes as `onText`.
-    func requestText() {
-        send(["type": "getText"])
+    /// Asks for the whole text; it comes as `onText` before `done` runs
+    /// (the surface answers before its `receive` returns).
+    func requestText(done: @escaping @MainActor () -> Void) {
+        send(["type": "getText"], done: done)
     }
 
     /// Replaces the text as one undoable step if the editor is still at
@@ -222,6 +223,11 @@ struct EditorWebView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {}
+
+    /// Takes the space offered; the height of the page inside does not count.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: WKWebView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 400, height: 300))
+    }
 }
 
 extension QuoteStyle {

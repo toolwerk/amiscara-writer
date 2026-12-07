@@ -10,13 +10,13 @@ struct ChapterPane: View {
     @State private var editor = EditorController()
 
     var body: some View {
-        VStack(spacing: 0) {
-            bar
-            ZStack {
-                EditorWebView(controller: editor)
-                notice
-            }
+        ZStack {
+            EditorWebView(controller: editor)
+            notice
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Not a VStack: the bar must never take its height from the web view.
+        .safeAreaInset(edge: .top, spacing: 0) { bar }
         .onAppear {
             session.attach(editor: editor)
             editor.onReady = Self.readyAction(for: editor, session: session)
@@ -162,14 +162,17 @@ private struct ChoiceBar<Buttons: View>: View {
                     .foregroundStyle(.orange)
                 Text(title)
                     .font(.headline)
+                    .lineLimit(1)
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                buttons()
-                    .disabled(busy)
             }
             detail
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(4)
+            HStack {
+                buttons()
+                    .disabled(busy)
+            }
             if let error {
                 Text(error)
                     .foregroundStyle(.red)
@@ -178,6 +181,7 @@ private struct ChoiceBar<Buttons: View>: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.bar)
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 
 /// The text of the chosen chapter.
 enum ChapterState: Equatable {
@@ -45,7 +46,13 @@ final class SeriesSession {
     /// Counts every successful `reload`.
     private(set) var outlineRevision = 0
     /// Saving of the open chapter.
-    private(set) var saving = ChapterSaveState()
+    private(set) var saving = ChapterSaveState() {
+        didSet {
+            guard saving.phase != oldValue.phase else { return }
+            log.debug("Sichern: \(String(describing: oldValue.phase), privacy: .public) -> \(String(describing: self.saving.phase), privacy: .public), Editor \(self.saving.editorVersion), gesichert \(String(describing: self.saving.savedVersion), privacy: .public)")
+        }
+    }
+    @ObservationIgnored private let log = Logger(subsystem: "net.staude.amiscara.writer", category: "saving")
     /// What the author should know after a choice, e.g. where a copy lies.
     var info: String?
     /// The reason the last choice in a conflict or about a missing file failed.
@@ -125,6 +132,7 @@ final class SeriesSession {
     }
 
     private func editorText(_ text: EditorText) {
+        log.debug("Text der Fläche, Version \(text.version)")
         perform(saving.text(text))
     }
 
@@ -151,16 +159,17 @@ final class SeriesSession {
         }
     }
 
-    /// The text in the editor now: asks the surface and waits up to two
-    /// seconds for its answer, else the last text it sent.
+    /// The text in the editor now: asks the surface and waits for its
+    /// answer, at most two seconds, else the last text it sent. Waiting for
+    /// the answer itself matters: arriving later, it would pass for the
+    /// answer to a `replace` that follows.
     private func currentText() async -> EditorText? {
         guard let editor, editor.status == .ready else { return saving.latestText }
-        let wanted = saving.editorVersion
-        editor.requestText()
+        var answered = false
+        editor.requestText { answered = true }
         let deadline = Date().addingTimeInterval(2)
-        while Date() < deadline {
-            if let latest = saving.latestText, latest.version >= wanted { return latest }
-            try? await Task.sleep(for: .milliseconds(20))
+        while !answered, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return saving.latestText
     }
@@ -214,6 +223,7 @@ final class SeriesSession {
 
     private func diskChanged(_ change: DiskChangeKind, in changed: ChapterDocument) {
         guard changed === document else { return }
+        log.debug("Datei von außen: \(String(describing: change), privacy: .public)")
         perform(saving.disk(change == .removed ? .removed : .modified))
     }
 
@@ -255,6 +265,7 @@ final class SeriesSession {
             saving.replaceNotNeeded()
             return
         }
+        log.debug("Ersetzen ab Version \(before.version)")
         editor.replace(text: theirs, version: before.version)
     }
 
@@ -324,6 +335,7 @@ final class SeriesSession {
         isChoosing = true
         defer { isChoosing = false }
         choiceError = nil
+        info = nil
         guard let text = await currentText() ?? editorTextFallback() else {
             choiceError = String(localized: "Der Text im Editor ist nicht zu lesen.")
             return
@@ -334,9 +346,12 @@ final class SeriesSession {
         case .success(let apply):
             apply(self)
         case .failure(DocumentFailure.ChangedOnDisk):
-            // Yet another version arrived: ask again with it.
-            choiceError = String(localized: "Die Datei hat sich inzwischen noch einmal geändert. Bitte erneut wählen.")
-            perform(saving.disk(FileManager.default.fileExists(atPath: document.path()) ? .modified : .removed))
+            // The file changed once more (or is back): look at it again. A
+            // missing file back unchanged needs no choice any more.
+            await checkDisk()
+            if saving.phase == .conflict || saving.phase == .missing {
+                choiceError = String(localized: "Die Datei hat sich inzwischen noch einmal geändert. Bitte erneut wählen.")
+            }
         case .failure(let error):
             choiceError = documentFailureText(error)
         }

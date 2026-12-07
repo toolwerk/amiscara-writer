@@ -129,7 +129,8 @@ pub fn set_field(
                 range.start + 1
             };
             droppable = comments((first..range.end).map(|l| lines.line(l)));
-            let rendered = render(field, &wanted, Some((&lines, range.clone())));
+            let comment = head_comment(key, &text[lines.bytes(range.clone())])?;
+            let rendered = render(field, &wanted, Some((&lines, range.clone())), comment);
             replace(text, lines.bytes(range), &rendered)
         }
         _ if map.get(key).is_some() => return Err(EditError::UnusualFrontMatter),
@@ -142,7 +143,7 @@ pub fn set_field(
                 return Err(EditError::UnusualFrontMatter);
             }
             let at = insertion(kind, field, &map, &lines);
-            replace(text, at..at, &render(field, &wanted, None))
+            replace(text, at..at, &render(field, &wanted, None, ""))
         }
     };
     check_field(kind, text, &changed, field, &wanted)?;
@@ -382,16 +383,17 @@ impl<'a> Lines<'a> {
 
     /// The lines of the field whose key is in line `i`: up to the next line that starts
     /// with something other than blanks or a list item in column 1, a comment in column 1
-    /// included, without blank lines and comment lines at its end.
+    /// included, without blank lines and comment lines at its end. In a block scalar
+    /// (`|` or `>`) a line with `#` is text and stays in the field.
     fn field(&self, i: usize) -> Range<usize> {
         let mut end = i + 1;
         while end < self.spans.len() && continues(self.line(end)) {
             end += 1;
         }
+        let block = (i..end).any(|l| opens_block_scalar(self.line(l), l == i));
         while end > i + 1 && {
-            let line = self.line(end - 1);
-            let content = line.trim_start();
-            content.is_empty() || content.starts_with('#')
+            let content = self.line(end - 1).trim_start();
+            content.is_empty() || (!block && content.starts_with('#'))
         } {
             end -= 1;
         }
@@ -407,6 +409,21 @@ impl<'a> Lines<'a> {
             .map_or(self.end, |span| span.start);
         start..end
     }
+}
+
+/// Whether `line`, the key line of a field or a line in it, starts a block scalar: its
+/// value (behind `key:` or `- `) begins with `|` or `>`.
+fn opens_block_scalar(line: &str, key_line: bool) -> bool {
+    let value = if key_line {
+        line.split_once(':').map_or("", |(_, rest)| rest)
+    } else {
+        let item = line.trim_start();
+        match item.strip_prefix('-') {
+            Some(rest) if rest.is_empty() || rest.starts_with([' ', '\t']) => rest,
+            _ => return false,
+        }
+    };
+    value.trim_start().starts_with(['|', '>'])
 }
 
 /// Whether `line` still belongs to the field above it.
@@ -448,16 +465,9 @@ fn render(
     field: &FormField,
     value: &FieldValue,
     old: Option<(&Lines<'_>, Range<usize>)>,
+    comment: &str,
 ) -> String {
     let key = field.key;
-    let comment = old.as_ref().map_or("", |(lines, range)| {
-        let head = lines.line(range.start);
-        if range.len() == 1 {
-            comment(key, head)
-        } else {
-            behind(head, key.len() + 1)
-        }
-    });
     match value {
         FieldValue::Empty => String::new(),
         FieldValue::Text(t) => format!("{key}: {}{comment}\n", scalar(t)),
@@ -527,17 +537,55 @@ fn split_comment<'a>(key: &str, line: &'a str) -> (&'a str, &'a str) {
     (line, "")
 }
 
+/// The comment behind the key line of a field whose lines are `field`, with the blanks
+/// in front of it, or `""`. A ` #` counts if the field without it has the same value;
+/// one that cannot be checked that way refuses the change.
+fn head_comment<'a>(key: &str, field: &'a str) -> Result<&'a str, EditError> {
+    let (head, rest) = field.split_at(lines(field).next().map_or(0, str::len));
+    if rest.is_empty() {
+        return Ok(comment(key, head));
+    }
+    let head = head.trim_end_matches(['\r', '\n']);
+    let starts: Vec<_> = head
+        .char_indices()
+        .filter(|&(i, c)| c == '#' && i > key.len() && head[..i].ends_with([' ', '\t']))
+        .map(|(i, _)| i)
+        .collect();
+    if starts.is_empty() {
+        return Ok("");
+    }
+    let value = |text: &str| parse(text).and_then(|map| map.get(key).map(|n| n.value.clone()));
+    let Some(whole) = value(field) else {
+        return Err(EditError::NotKept);
+    };
+    for at in starts {
+        let before = head[..at].trim_end();
+        if value(&format!("{before}\n{rest}")).is_some_and(|v| same(&v, &whole)) {
+            return Ok(&head[before.len()..]);
+        }
+    }
+    Ok("")
+}
+
 /// The comment in `line` behind column `from`, with the blanks in front of it, or `""`:
-/// a `#` behind a blank outside quotes.
+/// a `#` behind a blank outside quotes. A quote opens only where a value begins (behind
+/// `:`, `[`, `{`, `,`, `-`, `?` or at the start); `\"` and `''` stay inside.
 fn behind(line: &str, from: usize) -> &str {
     let line = line.trim_end_matches(['\r', '\n']);
     let mut quote = None;
-    for (i, c) in line.char_indices().filter(|(i, _)| *i >= from) {
+    let mut chars = line.char_indices().filter(|(i, _)| *i >= from).peekable();
+    while let Some((i, c)) = chars.next() {
         match quote {
+            Some('"') if c == '\\' => {
+                chars.next();
+            }
+            Some('\'') if c == '\'' && chars.peek().is_some_and(|&(_, n)| n == '\'') => {
+                chars.next();
+            }
             Some(q) if c == q => quote = None,
             Some(_) => {}
             None => match c {
-                '"' | '\'' => quote = Some(c),
+                '"' | '\'' if starts_value(&line[..i]) => quote = Some(c),
                 '#' if i == 0 || line[..i].ends_with([' ', '\t']) => {
                     return &line[line[..i].trim_end().len()..];
                 }
@@ -546,6 +594,12 @@ fn behind(line: &str, from: usize) -> &str {
         }
     }
     ""
+}
+
+/// Whether a value may begin behind `before`.
+fn starts_value(before: &str) -> bool {
+    let before = before.trim_end();
+    before.is_empty() || before.ends_with([':', '[', '{', ',', '-', '?'])
 }
 
 /// The comments in `lines`, without the blanks around them: whole comment lines and
@@ -1199,13 +1253,15 @@ mod tests {
 
     #[test]
     fn a_change_that_would_lose_more_is_refused() {
-        // A comment line in column 1 inside a block list ends the field there.
+        // A comment line in column 1 inside a block list ends the field there; the rest of
+        // the list would change its value, which `check_field` refuses.
         let text_ = "---\nname: N\naliase:\n# Kommentar\n  - a\n---\n";
         assert_eq!(
             set_field(EntryKind::Figure, text_, "aliase", list(&["b"])),
             Err(EditError::NotKept)
         );
-        // The comment check on its own.
+        // `check_comments` on its own: in `set_field` the field range and the kept comment
+        // of the key line leave it nothing to find, it guards against mistakes in them.
         assert_eq!(
             super::check_comments("---\nname: N\n# weg\n---\n", "---\nname: N\n---\n", vec![]),
             Err(EditError::NotKept)
@@ -1264,5 +1320,82 @@ mod tests {
                 "{text_}"
             );
         }
+    }
+
+    #[test]
+    fn lines_with_a_hash_in_a_block_scalar_are_text() {
+        for head in ["art: |", "art: >-", "art: | # Notiz"] {
+            let text_ = format!("---\nname: N\n{head}\n  a\n  # kein Kommentar\nberuf: B\n---\n");
+            let comment = head
+                .split_once(" #")
+                .map_or(String::new(), |(_, c)| format!(" #{c}"));
+            assert_eq!(
+                set_field(EntryKind::Figure, &text_, "art", text("X")).expect("change"),
+                format!("---\nname: N\nart: X{comment}\nberuf: B\n---\n"),
+                "{head}"
+            );
+            assert_eq!(
+                set_field(EntryKind::Figure, &text_, "art", FieldValue::Empty).expect("change"),
+                "---\nname: N\nberuf: B\n---\n",
+                "{head}"
+            );
+        }
+        // A block scalar as list item.
+        let text_ = "---\nname: N\naliase:\n  - |\n    a\n    # kein Kommentar\nart: X\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", list(&["b"])).expect("change"),
+            "---\nname: N\naliase:\n  - b\nart: X\n---\n"
+        );
+    }
+
+    #[test]
+    fn the_comment_of_the_key_line_is_checked_against_the_value() {
+        // An apostrophe inside a plain value opens no quote.
+        let text_ = "---\nname: N\naliase: [Merle's, # erste\n  b]\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", list(&["c"])).expect("change"),
+            "---\nname: N\naliase: [c] # erste\n---\n"
+        );
+        // ` #` inside a quoted value of several lines is text, not a comment.
+        let text_ = "---\nname: N\nart: \"a \\\" # b\n  c\"\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "art", text("X")).expect("change"),
+            "---\nname: N\nart: X\n---\n"
+        );
+        let text_ = "---\nname: N\nart: 'it''s # b\n  c' # echt\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "art", text("X")).expect("change"),
+            "---\nname: N\nart: X\n---\n"
+        );
+        // A comment that cannot be checked alone refuses the change.
+        let text_ = "---\nname: &n N\naliase: [*n, # c\n  b]\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", list(&["c"])),
+            Err(EditError::NotKept)
+        );
+        // The same rules when looking for comments.
+        let found = super::comments(
+            [
+                "aliase: [Merle's, # c\n",
+                "art: \"a \\\" # b\" # d\n",
+                "rolle: 'it''s # x' # e\n",
+                "beruf: O'Brien # f\n",
+            ]
+            .into_iter(),
+        );
+        assert_eq!(found, ["# c", "# d", "# e", "# f"]);
+    }
+
+    #[test]
+    fn block_lists_without_indentation() {
+        let text_ = "---\nname: N\naliase:\n- a\n- b\nart: X\n---\n";
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", list(&["c"])).expect("change"),
+            "---\nname: N\naliase:\n- c\nart: X\n---\n"
+        );
+        assert_eq!(
+            set_field(EntryKind::Figure, text_, "aliase", FieldValue::Empty).expect("change"),
+            "---\nname: N\nart: X\n---\n"
+        );
     }
 }

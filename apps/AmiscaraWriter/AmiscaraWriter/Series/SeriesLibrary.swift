@@ -21,14 +21,16 @@ final class SeriesLibrary {
     private(set) var openSeries: [String] = []
 
     /// Opens the window of a series; set by the first window that appears.
-    /// Paths that arrive before (an `amiscara-writer://` URL at launch) wait,
-    /// see `showStartWindowIfNoWindow`.
+    /// Paths that arrive before (an `amiscara-writer://` URL or a folder at
+    /// launch) wait, see `showStartWindowIfNoWindow`.
     var openWindowAction: ((String) -> Void)? {
         didSet { flushPending() }
     }
 
     /// Opens the start window; set by the menu (`SeriesCommands`), which
-    /// exists from launch on, also when no window does.
+    /// exists from launch on, also when no window does. Set again at every
+    /// evaluation of the menu; `StartWindowGate` keeps that from opening
+    /// more than one start window.
     @ObservationIgnored var openStartWindowAction: (() -> Void)? {
         didSet { showWantedStartWindow() }
     }
@@ -42,8 +44,7 @@ final class SeriesLibrary {
     @ObservationIgnored private var toRestore: [String]
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var pending: [String] = []
-    @ObservationIgnored private var wantsStartWindow = false
-    @ObservationIgnored private var startWindowRequested = false
+    @ObservationIgnored private var startWindowGate = StartWindowGate()
     /// Folders opened from an address without the author opening them.
     @ObservationIgnored private var unconfirmed = ExternalOpen.Unconfirmed()
 
@@ -170,22 +171,23 @@ final class SeriesLibrary {
         }
     }
 
-    /// A start by an `amiscara-writer://` URL shows no window of its own.
-    /// If no window has appeared yet in this run, the start window opens
-    /// as at a normal start: it restores the series of the last quit, opens
-    /// the waiting paths and closes itself once a series window is open.
-    /// At most one start window from here per run, even if the system hands
-    /// over the paths of one launch in more than one call.
+    /// A start by an `amiscara-writer://` URL or a folder (Finder, Dock)
+    /// shows no window of its own. If no window has appeared yet in this
+    /// run, the start window opens as at a normal start: it restores the
+    /// series of the last quit, opens the waiting paths and closes itself
+    /// once a series window is open. At most one start window from here per
+    /// run, even if the system hands over the paths of one launch in more
+    /// than one call.
+    /// The rules are in `StartWindowGate`.
     func showStartWindowIfNoWindow() {
-        guard openWindowAction == nil, !startWindowRequested else { return }
-        wantsStartWindow = true
+        startWindowGate.want(hasWindow: openWindowAction != nil)
         showWantedStartWindow()
     }
 
     private func showWantedStartWindow() {
-        guard wantsStartWindow, openWindowAction == nil, let openStartWindowAction else { return }
-        wantsStartWindow = false
-        startWindowRequested = true
+        guard startWindowGate.take(hasWindow: openWindowAction != nil, canOpen: openStartWindowAction != nil),
+              let openStartWindowAction
+        else { return }
         // Not during the update of the menu or the launch that set it.
         Task { @MainActor in
             // A window that appeared meanwhile takes the waiting paths.

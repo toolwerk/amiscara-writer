@@ -269,7 +269,7 @@ Diese Passage kürzen?
 ```
 
 - Die Werkstatt beginnt genau dort, wo die Szenen enden: bei der ersten Überschrift der zweiten Ebene, die mit `Werkstatt` oder `Anmerkungen` beginnt (groß oder klein, auch kursiv oder mit Zusatz wie `## Werkstatt-Anmerkungen (intern)`), wenn vorher schon ein Absatz Fließtext steht. Sie reicht bis zum Dateiende. Vor dem ersten Absatz beginnt eine solche Überschrift keine Werkstatt, ebenso wenig in Zitaten, Listen, Code oder Kommentaren.
-- Ein Kommentar ist `<!-- ... -->`, als eigener Block auf eigenen Zeilen oder mitten im Satz. Er reicht bis einschließlich zum nächsten `-->`; Text dahinter auf derselben Zeile ist wieder Manuskript. In Code bleibt `<!--` Text.
+- Ein Kommentar ist `<!-- ... -->`, als eigener Block, der mit `<!--` beginnt, oder mitten im Satz. In anderem HTML, etwa zwischen `<div>` und `</div>`, bleibt er Teil dieses HTML. Er reicht bis einschließlich zum nächsten `-->`; Text dahinter auf derselben Zeile ist wieder Manuskript. In Code bleibt `<!--` Text.
 - Fehlt bei einem Kommentar auf eigenen Zeilen das `-->`, reicht er bis zum Ende seines Blocks: bis zum Dateiende oder, in einem Listenpunkt oder Zitat, bis zu dessen Ende. Alles darin, auch Überschriften, ist Kommentar. Mitten im Satz ohne `-->` ist `<!--` dagegen Text.
 - Der Editor zeigt die Werkstatt ab ihrer Überschrift zurückgenommen, mit einer Linie links der Spalte, Kommentare gedämpft. Beides bleibt bearbeitbar.
 - Export und Statistik nehmen nur den Manuskripttext: das Kapitel ohne Front Matter, Werkstatt und Kommentare. Alles andere bleibt Zeichen für Zeichen gleich.

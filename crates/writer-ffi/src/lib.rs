@@ -135,6 +135,19 @@ pub struct ChapterOutline {
     pub title: Option<String>,
     /// `stand` from the front matter.
     pub stage: Option<ChapterStage>,
+    /// The scenes of the text, in order; empty if the file was not read.
+    pub scenes: Vec<SceneOutline>,
+}
+
+/// A scene of a chapter.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SceneOutline {
+    /// From 1.
+    pub number: u32,
+    /// The first words of its first paragraph, shortened with `…`.
+    pub opening: String,
+    /// Start of its first paragraph in editor units (UTF-16, a line break counts as one).
+    pub cursor: u64,
 }
 
 /// A message about a file or folder of the series.
@@ -259,6 +272,17 @@ impl From<writer_model::ChapterFile> for ChapterOutline {
             number: file.chapter.number,
             title: file.chapter.title,
             stage: file.chapter.stage.map(Into::into),
+            scenes: file.scenes.into_iter().map(SceneOutline::from).collect(),
+        }
+    }
+}
+
+impl From<writer_model::Scene> for SceneOutline {
+    fn from(scene: writer_model::Scene) -> Self {
+        Self {
+            number: scene.number,
+            opening: scene.opening_text,
+            cursor: scene.opening.editor.start as u64,
         }
     }
 }

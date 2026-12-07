@@ -33,6 +33,12 @@ fn the_outline_matches_the_core() {
             assert_eq!(chapter.number, file.chapter.number);
             assert_eq!(chapter.title, file.chapter.title);
             assert_eq!(chapter.stage, file.chapter.stage.map(Into::into));
+            assert_eq!(chapter.scenes.len(), file.scenes.len());
+            for (scene, core_scene) in chapter.scenes.iter().zip(&file.scenes) {
+                assert_eq!(scene.number, core_scene.number);
+                assert_eq!(scene.opening, core_scene.opening_text);
+                assert_eq!(scene.cursor, core_scene.opening.editor.start as u64);
+            }
         }
     }
     let shape: Vec<_> = outline
@@ -48,6 +54,12 @@ fn the_outline_matches_the_core() {
             ("07-heldenquest", 1)
         ]
     );
+    let scenes: Vec<_> = outline.books[0]
+        .chapters
+        .iter()
+        .map(|c| c.scenes.len())
+        .collect();
+    assert_eq!(scenes, [1, 2, 2]);
 
     assert_eq!(outline.messages.len(), core.messages.len());
     for (message, core_message) in outline.messages.iter().zip(&core.messages) {

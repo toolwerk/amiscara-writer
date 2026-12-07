@@ -22,7 +22,7 @@ swiftc -O -swift-version 6 -I "$SLICE/Headers" -L "$SLICE" -lwriter_ffi \
 RESULT="$("$OUT/ffi-smoke" "$ROOT/testdaten/reich")"
 echo "$RESULT"
 
-EXPECTED="writer-ffi ok: 3 Bände, 6 Kapitel"
+EXPECTED="writer-ffi ok: 3 Bände, 6 Kapitel, 9 Szenen"
 if [[ "$RESULT" != "$EXPECTED" ]]; then
     echo "ffi-smoke.sh: erwartet \"$EXPECTED\"." >&2
     exit 1

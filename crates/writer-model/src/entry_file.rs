@@ -1,8 +1,9 @@
 //! The file of an almanac entry: create it, read it and save every change at once.
 //!
-//! Writing goes through [`writer_core::Document`], so encoding, line endings and the
-//! rights of the file stay. A file changed or removed from outside since it was read is
-//! never overwritten.
+//! Writing goes through [`writer_core::Document`], so encoding and the rights of the file
+//! stay, and so do its line endings unless it mixes them: then every line gets the most
+//! frequent one. A file changed or removed from outside since it was read is never
+//! overwritten.
 
 use std::fmt;
 use std::fs;
@@ -20,10 +21,9 @@ use crate::folder::MAX_MARKDOWN_BYTES;
 const MAX_ID_CHARS: usize = 80;
 
 /// The file name (without extension) of an entry called `name` (composed first, NFC):
-/// in small letters, `ä`,
-/// `ö`, `ü` and `ß` as `ae`, `oe`, `ue` and `ss`, every other character that is no letter
-/// or digit as `-`, without `-` at the edges or twice in a row, at most 80 characters.
-/// `None` if nothing is left.
+/// in small letters, `ä`, `ö`, `ü` and `ß` as `ae`, `oe`, `ue` and `ss`, every other
+/// character that is no letter or digit as `-`, without `-` at the edges or twice in a
+/// row, at most 80 characters. `None` if nothing is left.
 #[must_use]
 pub fn file_id(name: &str) -> Option<String> {
     let mut id = String::new();
@@ -156,8 +156,12 @@ impl EntryFile {
     /// # Errors
     ///
     /// [`EntryFileError::InvalidName`] if the name gives no file name,
-    /// [`EntryFileError::Exists`] if a Markdown file of the same name (in any case) is
-    /// there, [`EntryFileError::Write`] if the folder or file cannot be created.
+    /// [`EntryFileError::UnusualFolder`] if `almanach/` or the folder of the kind is there
+    /// in another case or as a link, [`EntryFileError::Exists`] if a Markdown file of the
+    /// same name (in any case) is there, [`EntryFileError::Read`] if the folder cannot be
+    /// listed, [`EntryFileError::Write`] if the folder or file cannot be created or
+    /// written, [`EntryFileError::ChangedOnDisk`] if the new file changed before its first
+    /// save.
     pub fn create(root: &Path, kind: EntryKind, name: &str) -> Result<Self, EntryFileError> {
         let name = name.trim();
         let id = file_id(name).ok_or(EntryFileError::InvalidName)?;

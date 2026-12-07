@@ -118,6 +118,23 @@ fn footnote_with_several_references_and_a_long_definition() {
 }
 
 #[test]
+fn of_two_definitions_with_one_label_the_first_takes_the_references() {
+    let text = "Text[^a] und[^a].\n\n[^a]: Erste.\n\n[^a]: Zweite.\n";
+    let m = parse(text);
+    let first = m
+        .footnotes
+        .iter()
+        .position(|f| bytes(text, f.definition) == "[^a]: Erste.");
+    let first = first.expect("erste Definition");
+    assert_eq!(m.footnotes[first].references.len(), 2);
+    for (i, f) in m.footnotes.iter().enumerate() {
+        if i != first {
+            assert!(f.references.is_empty(), "{:?}", bytes(text, f.definition));
+        }
+    }
+}
+
+#[test]
 fn footnote_without_reference_is_not_seen() {
     let m = parse("Text.\n\n[^lose]: Niemand verweist darauf.\n");
     assert!(m.footnotes.is_empty());

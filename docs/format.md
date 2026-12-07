@@ -65,6 +65,7 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Front Matter eines Kapitels oder Eintrags | 64 KB | Fehler, das Front Matter gilt als nicht lesbar |
 | Markdown-Datei eines Kapitels, Eintrags oder Kalenders | 4 MB | Fehler, Writer liest die Datei nicht |
 | Front Matter eines Kalenders | 64 KB | Fehler, Writer rechnet ohne Kalender |
+| Zeilen mit `- ` oder `* ` im Verlauf eines Eintrags | 1000 | Hinweis, Writer liest die übrigen nicht |
 
 Ein KB sind 1024 Byte.
 
@@ -330,7 +331,7 @@ Im Abschnitt `Verlauf` hält eine Zeile fest, was ab wann gilt:
 - Das Datum steht in einer der Datumsformen des Kalenders der Reihe (siehe "Datumsformen"), auch `um 1488` oder `Band 2`.
 - `ab` hält einen Zustand fest. Er gilt bis zur nächsten Zeile mit derselben Aussage oder bis zum Datum nach `bis`; der Tag, Monat oder das Jahr nach `bis` gehört noch dazu. Je Aussage gilt ein Wert zur Zeit, eine spätere Zeile löst die frühere ab. Groß- und Kleinschreibung der Aussage spielt keine Rolle.
 - `am` hält eine Angabe zu einem Zeitpunkt fest, etwa ein Alter. Sie zählt nicht zum Stand und hat kein `bis`.
-- Was nicht mit `- ` oder `* ` beginnt, ist Freitext und bleibt ohne Meldung stehen, zum Beispiel ein Satz oder eine nummerierte Liste. Zeilen in einem Kommentar `<!-- ... -->` oder einem Codeblock (drei Backticks oder Tilden) zählen ebenfalls nicht, auch wenn sie über mehrere Zeilen reichen.
+- Was nicht mit `- ` oder `* ` beginnt, ist Freitext und bleibt ohne Meldung stehen, zum Beispiel ein Satz oder eine nummerierte Liste. Ebenso zählen Zeilen in einem Kommentar, der am Anfang einer Zeile mit `<!--` beginnt, und in einem Codeblock (drei Backticks oder Tilden) nicht, auch wenn sie über mehrere Zeilen reichen. Ein Kommentar hinter einer Verlauf-Zeile gehört zu ihrem letzten Teil.
 
 Aus den Zeilen mit `ab` nennt Writer den Stand eines Eintrags zu einem Datum oder zu `Band <n>`, dem Beginn der Erzählzeit des Bandes: je Aussage den Wert, der dann gilt. Ist ein Datum ungenau, etwa `2024-07` oder `um 1984`, und fällt der gefragte Zeitpunkt in diese Unschärfe, heißt der Wert "unsicher". Hat der jüngste Wert dann vielleicht noch nicht begonnen, nennt Writer auch den vorigen, beide als unsicher. Zwei Daten mit demselben `Band <n>` gelten als derselbe Zeitpunkt.
 
@@ -339,7 +340,8 @@ Hinweise zum Verlauf meldet Writer beim Laden mit Datei und Zeile, ohne Kalender
 | Meldung | Ursache |
 |---|---|
 | "Die Verlauf-Zeile ist nicht lesbar und zählt nicht: ..." | Die Zeile beginnt nicht mit `ab` oder `am`, hat zu wenige oder zu viele Teile, ein leeres Datum, eine leere Aussage oder einen leeren Wert, ein Datum, das der Kalender nicht lesen kann, ein `bis` nach `am` oder ein Ende vor dem Beginn. Die Meldung nennt den Grund, die übrigen Zeilen gelten weiter. |
-| "Widerspruch: `Aussage` ab `Datum` steht schon in Zeile n." | Zwei Zeilen derselben Art (`ab` oder `am`) haben dieselbe Aussage und denselben Beginn. Verglichen wird das gelesene Datum, `Band 2` und `2027-04` sind also gleich, wenn der Band im April 2027 beginnt; zwei verschiedene Bände sind nie gleich. Beide Zeilen bleiben stehen. |
+| "Widerspruch: `Aussage` ab `Datum` steht schon in Zeile n." (bei `am`-Zeilen "am") | Zwei Zeilen derselben Art (`ab` oder `am`) haben dieselbe Aussage und denselben Beginn. Verglichen wird das gelesene Datum mit seiner Genauigkeit: `Band 2` und `2027-04` sind gleich, wenn in der `erzaehlzeit` des Bandes `beginn: 2027-04` steht, bei `beginn: 2027-04-15` nicht. Zwei verschiedene Bände sind nie gleich. Beide Zeilen bleiben stehen. |
+| "Der Verlauf hat mehr als 1000 Zeilen, Writer liest die übrigen nicht." | Der Verlauf hat mehr als 1000 Zeilen mit `- ` oder `* `. |
 
 Mehrere Werte einer Aussage zur gleichen Zeit, etwa Wissen oder Besitz, kennt Writer noch nicht.
 

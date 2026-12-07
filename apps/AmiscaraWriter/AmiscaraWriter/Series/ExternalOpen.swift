@@ -31,10 +31,18 @@ enum ExternalOpen {
         return path
     }
 
-    /// What to do with the normalized `path` from an address, given the
-    /// normalized folders the author opened before.
+    /// Tilde expanded, `.`, `..` and symbolic links resolved, no slash at the
+    /// end, so `/tmp/x` and `/private/tmp/x` count as one folder.
+    static func normalized(_ path: String) -> String {
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            .standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    /// What to do with the `path` from an address, given the normalized
+    /// folders the author opened before. The path is normalized first, so
+    /// a link or a detour to a known folder counts as that folder.
     static func decision(for path: String, known: [String]) -> Decision {
-        known.contains(path) ? .open : .confirm
+        known.contains(normalized(path)) ? .open : .confirm
     }
 
     /// Folders opened from an address that the author has not opened

@@ -125,8 +125,7 @@ final class SeriesLibrary {
     /// Tilde expanded, `.`, `..` and symbolic links resolved, no slash at the
     /// end, so `/tmp/x` and `/private/tmp/x` share one window.
     nonisolated static func normalized(_ path: String) -> String {
-        URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-            .standardizedFileURL.resolvingSymlinksInPath().path
+        ExternalOpen.normalized(path)
     }
 
     private func open(path rawPath: String, remember: Bool) {
@@ -140,7 +139,8 @@ final class SeriesLibrary {
             case .failure(let error):
                 // A restored series that no longer loads is not tried again
                 // at the next start.
-                if !remember { self.forgetOpen(path) }
+                // A folder whose window is still open stays in that list.
+                if !remember && !self.openSeries.contains(path) { self.forgetOpen(path) }
                 Self.showError(error)
             }
         }

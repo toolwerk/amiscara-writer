@@ -41,6 +41,35 @@ check(ExternalOpen.decision(for: "/Users/a/reihe/unter", known: known) == .confi
 check(ExternalOpen.decision(for: "/Users/a/reihe", known: []) == .confirm,
       "ohne bekannte Ordner soll jede Adresse nachfragen")
 
+// Umwege, Schrägstrich am Ende und Links zählen als der Ordner, auf den sie zeigen
+let temp = FileManager.default.temporaryDirectory
+    .appendingPathComponent("amiscara-writer-app-logic-\(ProcessInfo.processInfo.processIdentifier)")
+let knownFolder = temp.appendingPathComponent("bekannt")
+let otherFolder = temp.appendingPathComponent("fremd")
+let linkToKnown = temp.appendingPathComponent("link-bekannt")
+let linkToOther = temp.appendingPathComponent("link-fremd")
+do {
+    try FileManager.default.createDirectory(at: knownFolder, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: otherFolder, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: linkToKnown, withDestinationURL: knownFolder)
+    try FileManager.default.createSymbolicLink(at: linkToOther, withDestinationURL: otherFolder)
+} catch {
+    FileHandle.standardError.write(Data("app-logic: Testordner nicht angelegt: \(error)\n".utf8))
+    exit(1)
+}
+let knownNormalized = [ExternalOpen.normalized(knownFolder.path)]
+check(ExternalOpen.decision(for: knownFolder.path + "/", known: knownNormalized) == .open,
+      "Schrägstrich am Ende soll den bekannten Ordner treffen")
+check(ExternalOpen.decision(for: otherFolder.path + "/../bekannt", known: knownNormalized) == .open,
+      "Umweg über .. soll den bekannten Ordner treffen")
+check(ExternalOpen.decision(for: linkToKnown.path, known: knownNormalized) == .open,
+      "Link auf den bekannten Ordner soll ihn treffen")
+check(ExternalOpen.decision(for: linkToOther.path, known: knownNormalized) == .confirm,
+      "Link auf einen fremden Ordner soll nachfragen")
+check(ExternalOpen.decision(for: knownFolder.path + "/../fremd", known: knownNormalized) == .confirm,
+      "Umweg aus dem bekannten Ordner hinaus soll nachfragen")
+try? FileManager.default.removeItem(at: temp)
+
 // Gemerkt für den nächsten Start wird nur, was der Autor selbst geöffnet hat
 var unconfirmed = ExternalOpen.Unconfirmed()
 unconfirmed.openedFromAddress("/Users/a/fremd")

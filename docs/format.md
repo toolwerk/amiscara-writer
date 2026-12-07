@@ -252,6 +252,28 @@ Die zweite Szene beginnt hier.
 - Eine Überschrift der zweiten Ebene, die mit `Werkstatt` oder `Anmerkungen` beginnt (groß oder klein), beendet die Szenen des Kapitels, wenn vorher schon eine Szene steht. Was danach folgt, ist keine Szene. Vor der ersten Szene beendet eine solche Überschrift nichts.
 - Szenen werden ab 1 gezählt. Die Gliederung zeigt eine Szene mit Nummer und ihren ersten Worten (höchstens etwa 60 Zeichen) unter dem Kapitel, aber nur bei Kapiteln mit mehr als einer Szene. Ein Klick setzt den Cursor an den Anfang ihres ersten Absatzes.
 
+### Werkstatt und Kommentare
+
+Notizen, Lektoratsvermerke und Kommentare dürfen im Kapitel stehen. Sie gehören zur Werkstatt und nicht zum Manuskript: Sie gehen nie in Druck, Export oder Wortzahl.
+
+```markdown
+Die zweite Szene beginnt hier. <!-- Name prüfen -->
+
+<!--
+Diese Passage kürzen?
+-->
+
+## Anmerkungen zum Kapitel
+
+- Stil-Check am Ende.
+```
+
+- Die Werkstatt beginnt genau dort, wo die Szenen enden: bei der ersten Überschrift der zweiten Ebene, die mit `Werkstatt` oder `Anmerkungen` beginnt (groß oder klein, auch kursiv oder mit Zusatz wie `## Werkstatt-Anmerkungen (intern)`), wenn vorher schon ein Absatz Fließtext steht. Sie reicht bis zum Dateiende. Vor dem ersten Absatz beginnt eine solche Überschrift keine Werkstatt, ebenso wenig in Zitaten, Listen, Code oder Kommentaren.
+- Ein Kommentar ist `<!-- ... -->`, als eigener Block auf eigenen Zeilen oder mitten im Satz. Er reicht bis einschließlich zum nächsten `-->`; Text dahinter auf derselben Zeile ist wieder Manuskript. In Code bleibt `<!--` Text.
+- Fehlt bei einem Kommentar auf eigenen Zeilen das `-->`, reicht er bis zum Ende seines Blocks: bis zum Dateiende oder, in einem Listenpunkt oder Zitat, bis zu dessen Ende. Alles darin, auch Überschriften, ist Kommentar. Mitten im Satz ohne `-->` ist `<!--` dagegen Text.
+- Der Editor zeigt die Werkstatt ab ihrer Überschrift zurückgenommen, mit einer Linie links der Spalte, Kommentare gedämpft. Beides bleibt bearbeitbar.
+- Export und Statistik nehmen nur den Manuskripttext: das Kapitel ohne Front Matter, Werkstatt und Kommentare. Alles andere bleibt Zeichen für Zeichen gleich.
+
 ## Almanach-Einträge
 
 Ein Eintrag ist eine Markdown-Datei im Ordner seines Typs. Der Dateiname ohne `.md` ist die Kennung des Eintrags und innerhalb des Typs eindeutig. Unter dem Front Matter steht der Freitext zum Eintrag, siehe "Prosa und Abschnitte".

@@ -99,7 +99,8 @@ Hinweise sind:
 - eine Lücke: ein empfohlenes Feld fehlt,
 - ein Abschnitt eines Eintrags, der doppelt steht (der zweite bleibt im Freitext),
 - ein zweites YAML-Dokument hinter einer Zeile `---` ("Nur das erste YAML-Dokument wird gelesen, der Rest nach `---` nicht."),
-- eine Zeile im Verlauf, die Writer nicht lesen kann oder die einer früheren widerspricht (siehe "Verlauf").
+- eine Zeile im Verlauf, die Writer nicht lesen kann oder die einer früheren widerspricht (siehe "Verlauf"),
+- bei Ereignissen ein Datum, Name oder eine Quelle, mit denen Writer nichts anfangen kann (siehe "Ereignisse").
 
 Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
 
@@ -284,7 +285,7 @@ Andere Felder bleiben erhalten und werden ohne Meldung übergangen.
 
 ### Typen und ihre Felder
 
-Alle Felder sind Text, außer `beteiligte` (Liste). In `wohnort`, `herkunft`, `liegt_in`, `sitz`, `ort` und `beteiligte` steht der Name eines Eintrags, in `beteiligte` je Listenpunkt einer. Writer prüft noch nicht, ob es den Eintrag gibt.
+Alle Felder sind Text, außer `beteiligte` (Liste). In `wohnort`, `herkunft`, `liegt_in`, `sitz`, `ort` und `beteiligte` steht der Name eines Eintrags, in `beteiligte` je Listenpunkt einer. Bei Ereignissen sucht Writer den Eintrag zu `ort` und `beteiligte` (siehe "Ereignisse"), bei den anderen Feldern prüft er noch nicht, ob es ihn gibt.
 
 | Typ | `typ` | Ordner | Weitere Felder | Empfohlen |
 |---|---|---|---|---|
@@ -372,6 +373,46 @@ Hinweise zum Verlauf meldet Writer beim Laden mit Datei und Zeile, ohne Kalender
 | "Der Verlauf hat mehr als 1000 Zeilen, Writer liest die übrigen nicht." | Der Verlauf hat mehr als 1000 Zeilen mit `- ` oder `* `. |
 
 Mehrere Werte einer Aussage zur gleichen Zeit, etwa Wissen oder Besitz, kennt Writer noch nicht.
+
+### Ereignisse
+
+Ein Ereignis hält fest, was wann und wo geschieht, wer dabei ist und wo davon erzählt wird. Pflicht ist nur `name`; fehlt `datum`, meldet Writer wie oben eine Lücke.
+
+```markdown
+---
+name: Sturmflut
+datum: 1488-04-02
+ende: 1488-04-03
+ort: Mole
+beteiligte: [Merle Fanholt, Hafenmeister]
+quelle: ["Band 1, Prolog", "Band 1, Kapitel 3"]
+---
+Das Wasser steht bis zur zweiten Stufe.
+```
+
+**Datum und Zeitraum.** `datum` allein nennt den Zeitpunkt. Mit `ende` ist das Ereignis ein Zeitraum, der Tag, Monat oder das Jahr in `ende` gehört noch dazu. Beide stehen in einer der Datumsformen des Kalenders (siehe "Datumsformen"), auch `um 1488` oder `Band 2`.
+
+**Ort und Beteiligte.** In `ort` und je Listenpunkt von `beteiligte` steht, wie in einem Verweis, Kennung, Name, Alias oder Pfad eines Eintrags, aber ohne die Klammern `[[` und `]]` (siehe "Verweise"). Ein Name, zu dem es keinen Eintrag gibt, bleibt ohne Meldung offen. Rückverweise entstehen daraus nicht.
+
+**Quelle.** Writer findet Band und Kapitel in diesen Formen:
+
+| Quelle | führt zu |
+|---|---|
+| `Band 2` | dem Band mit `band: 2` |
+| `Band 2, Kapitel 1` | dem Kapitel mit `kapitel: 1` in diesem Band |
+| `Band 1, Prolog` | dem Kapitel mit `kapitel: Prolog`, Groß- und Kleinschreibung egal |
+
+Eine Quelle in der Liste steht in Anführungszeichen, wenn sie ein Komma enthält. Jede andere Schreibweise, etwa `Hafenbuch, Blatt 3`, bleibt freier Text. Ein Band ohne `band` in seiner `band.yml` ist so nicht zu finden.
+
+Hinweise zu Ereignissen meldet Writer beim Laden mit Datei und Feld, ohne Zeile. Das Ereignis lädt trotzdem. Ohne Kalender prüft Writer `datum` und `ende` nicht.
+
+| Meldung | Ursache |
+|---|---|
+| "Feld `datum`: ..." (ebenso `ende`) | Der Kalender kann das Datum nicht lesen, die Meldung nennt den Grund. Ohne lesbares `datum` zählt auch `ende` nicht, und Writer prüft es nicht. |
+| "Feld `ende`: Ohne `datum` zählt das Ende nicht." | Es gibt ein `ende`, aber kein `datum`. |
+| "Feld `ende`: Das Ende liegt vor dem Datum." | Das ganze `ende` liegt vor `datum`; das Ende zählt dann nicht. |
+| "Feld `ort`: `Name` passt zu mehreren Einträgen: ... Writer ordnet keinen zu." (ebenso `beteiligte`) | Ein Name passt zu mehr als einem Eintrag. Ein Pfad wie `figuren/konrad` macht ihn eindeutig. |
+| "Feld `quelle`: `Band 3` führt zu keinem Band oder Kapitel der Reihe." | Eine Quelle beginnt mit `Band`, aber den Band oder das Kapitel gibt es nicht, oder sie hat eine andere Form als oben. Diesen Hinweis gibt es nur bei Ereignissen. |
 
 ### Verweise
 
@@ -504,7 +545,7 @@ Fehler im Kalender meldet Writer wie bei den anderen Dateien mit Zeile und Feld;
 
 ### Datumsformen
 
-Ein Datum, etwa in `erzaehlzeit`, `geburt`, `datum` oder im Verlauf, steht in einer dieser Formen. Beim Laden prüft Writer bisher nur die `erzaehlzeit` von Bänden und Kapiteln und die Daten im Verlauf.
+Ein Datum, etwa in `erzaehlzeit`, `geburt`, `datum` oder im Verlauf, steht in einer dieser Formen. Beim Laden prüft Writer bisher nur die `erzaehlzeit` von Bänden und Kapiteln, die Daten im Verlauf und `datum` und `ende` von Ereignissen.
 
 | Form | Beispiel | Bedeutung |
 |---|---|---|

@@ -16,6 +16,7 @@
 //! `docs/...` and to issue numbers in this crate mean that repository.
 
 pub mod agents;
+mod blocks;
 mod format;
 pub mod links;
 mod lint;
@@ -27,6 +28,7 @@ pub mod relink;
 mod section;
 pub mod toc;
 
+pub use blocks::{Block, BlockKind, blocks};
 pub use format::{Bullet, FormatOutcome, FormatRule, FormatRules, HeadingStyle, format};
 pub use lint::{LintHint, LintRule, LintRules, lint};
 pub use meta::front_matter_title;

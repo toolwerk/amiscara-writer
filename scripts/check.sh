@@ -151,7 +151,8 @@ schritt "Workflows" pruefe_workflows
 # spikes/ hat eigene Cargo-Workspaces und wird hier nicht geprüft.
 schritt "Kern: Format" cargo fmt --all --check
 # Muss nach "Kern: Format" stehen: Dort halten die Proben ihre Kopie dieses
-# Skripts an, sonst riefe es sich darin selbst auf.
+# Skripts an. Stünde der Schritt davor, scheiterte die Kopie an ihm, weil ihr
+# das Probenskript fehlt.
 schritt "Prüfskripte: Proben" scripts/pruefskript-proben.sh
 schritt "Kern: Clippy" \
     cargo clippy --workspace --all-targets --locked -- -D warnings

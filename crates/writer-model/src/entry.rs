@@ -1093,6 +1093,7 @@ mod tests {
             "   <!--\n## Verlauf\n-->",
             "<!--\n```\n## Verlauf\n-->",
             "Vorweg.\n<!--\n\n## Verlauf\n\nAlt.\n-- -->",
+            "<!--\n## Verlauf\n--> Rest",
         ] {
             let body = format!("{comment}\n\n## Verlauf\nNeu.\n");
             let (prose, sections, messages) = text_of(EntryKind::Figure, &body);
@@ -1111,6 +1112,7 @@ mod tests {
             "<!-- Notiz -->",
             "<!-->",
             "<!--->",
+            "<!---->",
             "Text <!--",
             "    <!--",
             "## Aussehen <!--",
@@ -1119,6 +1121,12 @@ mod tests {
             let (_, sections, _) = text_of(EntryKind::Figure, &body);
             assert_eq!(sections.last().map(|s| s.2.as_str()), Some("A."), "{line}");
         }
+        // Lines may end with `\r\n`.
+        let (_, sections, _) = text_of(
+            EntryKind::Figure,
+            "<!--\r\n## Verlauf\r\n-->\r\n## Verlauf\r\nA.\r\n",
+        );
+        assert_eq!(sections, vec![section("Verlauf", 7, "A.")]);
         // In a code fence `<!--` opens no comment.
         let (_, sections, _) = text_of(EntryKind::Figure, "```\n<!--\n```\n## Verlauf\nA.\n");
         assert_eq!(sections, vec![section("Verlauf", 7, "A.")]);

@@ -20,7 +20,7 @@ use crate::diagnostic::{
     Diagnostic, MAX_MESSAGES, OMITTED, Severity, is_omitted, push, write_located,
 };
 use crate::entry::{Entry, EntryDetails, EntryKind, read_entry};
-use crate::event::{Named, SeriesEvent, SourcePlace, event_dates, names_book, source_place};
+use crate::event::{BookIndex, Named, SeriesEvent, SourcePlace, event_dates, names_book};
 use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, state_at};
 use crate::scene::{Scene, read_scenes};
 use crate::series::{Series, read_series};
@@ -266,6 +266,7 @@ impl SeriesFolder {
     #[must_use]
     pub fn events(&self) -> Vec<SeriesEvent> {
         let anchors = self.anchors();
+        let books = BookIndex::new(&self.books);
         // Most events name the same few entries; each name is resolved once.
         let mut known: HashMap<String, Resolution> = HashMap::new();
         let mut named = |text: &String| {
@@ -303,7 +304,7 @@ impl SeriesFolder {
                         .iter()
                         .map(|s| s.trim())
                         .filter(|s| !s.is_empty())
-                        .map(|s| (s.to_owned(), self.source(s)))
+                        .map(|s| (s.to_owned(), books.place(s)))
                         .collect(),
                 })
             })
@@ -315,7 +316,7 @@ impl SeriesFolder {
     /// chapter the series does not have.
     #[must_use]
     pub fn source(&self, text: &str) -> Option<SourcePlace> {
-        source_place(&self.books, text)
+        BookIndex::new(&self.books).place(text)
     }
 
     fn readable_calendar(&self) -> Result<&Calendar, DateError> {
@@ -884,6 +885,7 @@ impl Loader<'_> {
     ) -> Vec<Entry> {
         let almanac = Path::new(ALMANAC);
         let mut entries = Vec::new();
+        let books = BookIndex::new(books);
         if !self.folder(almanac) {
             return entries;
         }
@@ -934,7 +936,7 @@ impl Loader<'_> {
                 }
                 match &entry {
                     Some(e) => {
-                        let (named, notes) = event_fields(e, books, dates);
+                        let (named, notes) = event_fields(e, &books, dates);
                         self.entry_links.push(FileLinks {
                             path: path.clone(),
                             from: LinkSource::Entry {
@@ -976,7 +978,7 @@ type FieldTexts = Vec<(&'static str, String)>;
 /// and sources; nothing for other entries.
 fn event_fields(
     entry: &Entry,
-    books: &[BookFolder],
+    books: &BookIndex<'_>,
     dates: Option<(&Calendar, &Anchors)>,
 ) -> (FieldTexts, FieldTexts) {
     let EntryDetails::Event(event) = &entry.details else {
@@ -1000,7 +1002,10 @@ fn event_fields(
     let lost = entry
         .sources
         .iter()
-        .filter(|s| names_book(s) && source_place(books, s).is_none());
+        .filter(|s| names_book(s) && books.place(s).is_none())
+        // One more than is shown tells that some are left out; the notes of all files are
+        // held until the links are resolved.
+        .take(MAX_MESSAGES + 1);
     notes.extend(lost.map(|s| {
         let reason = format!(
             "`{}` führt zu keinem Band oder Kapitel der Reihe.",

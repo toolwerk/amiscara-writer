@@ -6,6 +6,8 @@
 //! `Band 2, Kapitel 1`. The form is described for authors in `docs/format.md`, section
 //! "Ereignisse".
 
+use std::collections::HashMap;
+
 use crate::calendar::{Anchors, Calendar, DateSpan};
 use crate::entry::Event;
 use crate::folder::BookFolder;
@@ -58,46 +60,74 @@ pub(crate) fn names_book(source: &str) -> bool {
     source.split_whitespace().next() == Some(BOOK)
 }
 
-/// The place `text` names: `Band <n>`, `Band <n>, Kapitel <k>` or `Band <n>, <k>` with the
-/// values of `band` in `band.yml` and `kapitel` in the chapter. `None` for any other text
-/// and if there is no such book or chapter.
-pub(crate) fn source_place(books: &[BookFolder], text: &str) -> Option<SourcePlace> {
-    let (book, chapter) = match text.split_once(',') {
-        Some((book, chapter)) => (book, Some(chapter.trim())),
-        None => (text, None),
-    };
-    let number = book.trim().strip_prefix(BOOK)?;
-    if !number.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let number = number.trim();
-    let book = books.iter().find(|b| {
-        b.book
-            .as_ref()
-            .and_then(|b| b.number.as_deref())
-            .is_some_and(|n| n.trim() == number)
-    })?;
-    let chapter = match chapter {
-        None => None,
-        Some(chapter) => {
-            let wanted = chapter
-                .strip_prefix("Kapitel ")
-                .unwrap_or(chapter)
-                .trim()
-                .to_lowercase();
-            let found = book.chapters.iter().find(|c| {
-                c.chapter
-                    .number
-                    .as_deref()
-                    .is_some_and(|n| n.trim().to_lowercase() == wanted)
-            })?;
-            Some(found.file.clone())
+/// The books and chapters of a series by the numbers sources name them with. Built once,
+/// so that many sources do not each search all chapters.
+pub(crate) struct BookIndex<'a> {
+    /// By the value of `band`.
+    books: HashMap<&'a str, IndexedBook<'a>>,
+}
+
+struct IndexedBook<'a> {
+    folder: &'a str,
+    /// File names by the value of `kapitel` in lower case.
+    chapters: HashMap<String, &'a str>,
+}
+
+impl<'a> BookIndex<'a> {
+    /// Of two books or two chapters of a book with the same number the first counts.
+    pub(crate) fn new(books: &'a [BookFolder]) -> Self {
+        let mut index = HashMap::new();
+        for folder in books {
+            let Some(number) = folder.book.as_ref().and_then(|b| b.number.as_deref()) else {
+                continue;
+            };
+            index.entry(number.trim()).or_insert_with(|| {
+                let mut chapters = HashMap::new();
+                for c in &folder.chapters {
+                    if let Some(number) = &c.chapter.number {
+                        chapters
+                            .entry(number.trim().to_lowercase())
+                            .or_insert(c.file.as_str());
+                    }
+                }
+                IndexedBook {
+                    folder: &folder.folder,
+                    chapters,
+                }
+            });
         }
-    };
-    Some(SourcePlace {
-        book: book.folder.clone(),
-        chapter,
-    })
+        Self { books: index }
+    }
+
+    /// The place `text` names: `Band <n>`, `Band <n>, Kapitel <k>` or `Band <n>, <k>` with
+    /// the values of `band` in `band.yml` and `kapitel` in the chapter. `None` for any
+    /// other text and if there is no such book or chapter.
+    pub(crate) fn place(&self, text: &str) -> Option<SourcePlace> {
+        let (book, chapter) = match text.split_once(',') {
+            Some((book, chapter)) => (book, Some(chapter.trim())),
+            None => (text, None),
+        };
+        let number = book.trim().strip_prefix(BOOK)?;
+        if !number.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let book = self.books.get(number.trim())?;
+        let chapter = match chapter {
+            None => None,
+            Some(chapter) => {
+                let wanted = chapter
+                    .strip_prefix("Kapitel ")
+                    .unwrap_or(chapter)
+                    .trim()
+                    .to_lowercase();
+                Some((*book.chapters.get(&wanted)?).to_owned())
+            }
+        };
+        Some(SourcePlace {
+            book: book.folder.to_owned(),
+            chapter,
+        })
+    }
 }
 
 /// `datum` and `ende` of an event in `calendar`, and for what cannot be used the field and
@@ -139,7 +169,7 @@ pub(crate) fn event_dates(
 
 #[cfg(test)]
 mod tests {
-    use super::{SourcePlace, event_dates, names_book, source_place};
+    use super::{BookIndex, SourcePlace, event_dates, names_book};
     use crate::book::{StoryTime, read_book};
     use crate::calendar::{Anchors, Calendar};
     use crate::chapter::read_chapter;
@@ -187,6 +217,7 @@ mod tests {
     #[test]
     fn a_source_names_a_book_or_a_chapter() {
         let books = books();
+        let index = BookIndex::new(&books);
         for (text, expected) in [
             ("Band 1, Kapitel 1", place("01-flut", Some("01.md"))),
             ("  Band  1 ,1 ", place("01-flut", Some("01.md"))),
@@ -195,13 +226,14 @@ mod tests {
             ("Band 1", place("01-flut", None)),
             ("Band Q4, Kapitel 9.5", place("02-ebbe", Some("01.md"))),
         ] {
-            assert_eq!(source_place(&books, text), expected, "{text}");
+            assert_eq!(index.place(text), expected, "{text}");
         }
     }
 
     #[test]
     fn other_sources_lead_nowhere() {
         let books = books();
+        let index = BookIndex::new(&books);
         for text in [
             "Band 3",
             "Band 1, Kapitel 7",
@@ -214,7 +246,7 @@ mod tests {
             "Hafenbuch, Blatt 3",
             "",
         ] {
-            assert_eq!(source_place(&books, text), None, "{text}");
+            assert_eq!(index.place(text), None, "{text}");
         }
         assert!(names_book(" Band 3"));
         assert!(!names_book("Bandit"));

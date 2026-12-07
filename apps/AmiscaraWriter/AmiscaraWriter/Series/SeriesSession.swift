@@ -137,12 +137,13 @@ final class SeriesSession {
     /// The file as UTF-8 text without a byte order mark, and whether it had one.
     nonisolated static func readChapter(at file: URL) throws -> (text: String, hadByteOrderMark: Bool) {
         let data = try Data(contentsOf: file)
-        guard var text = String(data: data, encoding: .utf8) else {
+        // Exactly one byte order mark is cut off, as in the core; a second one
+        // stays text. Decoded without Foundation, which would drop it as well.
+        let hadByteOrderMark = data.starts(with: [0xEF, 0xBB, 0xBF])
+        let body = hadByteOrderMark ? data.dropFirst(3) : data[...]
+        guard let text = String(validating: body, as: UTF8.self) else {
             throw ChapterReadError.notUTF8
         }
-        // Foundation drops a leading byte order mark itself, so look at the bytes.
-        let hadByteOrderMark = data.starts(with: [0xEF, 0xBB, 0xBF])
-        if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() }
         return (text, hadByteOrderMark)
     }
 

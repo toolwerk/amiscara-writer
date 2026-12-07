@@ -54,10 +54,18 @@ pub struct SourcePlace {
 /// The word a source begins with to name a book.
 const BOOK: &str = "Band";
 
+/// What follows the word `Band` at the start of `source`; `None` if it does not begin
+/// with that word.
+fn behind_book(source: &str) -> Option<&str> {
+    let rest = source.trim_start().strip_prefix(BOOK)?;
+    let ends = |c: char| c.is_whitespace() || c == ',';
+    (rest.is_empty() || rest.starts_with(ends)).then_some(rest)
+}
+
 /// Whether `source` is written as a place in the books, whether there is such a place or
 /// not.
 pub(crate) fn names_book(source: &str) -> bool {
-    source.split_whitespace().next() == Some(BOOK)
+    behind_book(source).is_some()
 }
 
 /// The books and chapters of a series by the numbers sources name them with. Built once,
@@ -103,14 +111,11 @@ impl<'a> BookIndex<'a> {
     /// the values of `band` in `band.yml` and `kapitel` in the chapter. `None` for any
     /// other text and if there is no such book or chapter.
     pub(crate) fn place(&self, text: &str) -> Option<SourcePlace> {
-        let (book, chapter) = match text.split_once(',') {
-            Some((book, chapter)) => (book, Some(chapter.trim())),
-            None => (text, None),
+        let rest = behind_book(text)?;
+        let (number, chapter) = match rest.split_once(',') {
+            Some((number, chapter)) => (number, Some(chapter.trim())),
+            None => (rest, None),
         };
-        let number = book.trim().strip_prefix(BOOK)?;
-        if !number.starts_with(char::is_whitespace) {
-            return None;
-        }
         let book = self.books.get(number.trim())?;
         let chapter = match chapter {
             None => None,
@@ -243,13 +248,17 @@ mod tests {
             "Band 1 Kapitel 1",
             "Band1",
             "Band",
+            "Band, Kapitel 1",
             "Bandit, Kapitel 1",
             "Hafenbuch, Blatt 3",
             "",
         ] {
             assert_eq!(index.place(text), None, "{text}");
         }
-        assert!(names_book(" Band 3"));
+        for text in [" Band 3", "Band", "Band, Kapitel 1", "Band,1"] {
+            assert!(names_book(text), "{text}");
+        }
+        assert!(!names_book("Band1"));
         assert!(!names_book("Bandit"));
         assert!(!names_book("Brief aus Band 1"));
     }

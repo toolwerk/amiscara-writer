@@ -95,7 +95,8 @@ Hinweise sind:
 - ein unbekanntes Feld in `reihe.yml` und `band.yml` (in Kapiteln und Einträgen bleiben eigene Felder ohne Meldung erhalten),
 - ein unbekannter Wert in Feldern mit fester Auswahl,
 - eine Lücke: ein empfohlenes Feld fehlt,
-- ein Abschnitt eines Eintrags, der doppelt steht (der zweite bleibt im Freitext).
+- ein Abschnitt eines Eintrags, der doppelt steht (der zweite bleibt im Freitext),
+- eine Zeile im Verlauf, die Writer nicht lesen kann oder die einer früheren widerspricht (siehe "Verlauf").
 
 Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
 
@@ -301,7 +302,10 @@ Zählt die Wellen, bevor sie antwortet.
 
 ## Verlauf
 
-Seit dem Frühjahr 1488 fährt sie auch als Lotsin.
+- ab 1170-03-01 | geboren | Nebelmoor | Kirchenbuch
+- ab 1488 | Beruf | Leuchtturmwärterin
+- ab um März 1488 bis 1490 | Nebenamt | Lotsin | Hafenbuch, Blatt 3
+- am Band 1 | Alter | um die dreißig
 ```
 
 - Alle Abschnitte sind freiwillig, die Reihenfolge ist frei. Groß- und Kleinschreibung der Namen spielt keine Rolle.
@@ -312,7 +316,32 @@ Seit dem Frühjahr 1488 fährt sie auch als Lotsin.
 - Steht ein Abschnitt doppelt, gilt der erste. Der zweite bleibt im Freitext, Writer meldet dazu einen Hinweis.
 - Leerzeilen am Anfang und Ende des Freitexts und der Abschnitte fallen weg.
 
-Den Verlauf führt Writer als Text; Zustände über die Zeit wertet er noch nicht aus.
+### Verlauf
+
+Im Abschnitt `Verlauf` hält eine Zeile fest, was ab wann gilt:
+
+```markdown
+- ab <Datum> | Aussage | Wert | Quelle
+- ab <Datum> bis <Datum> | Aussage | Wert | Quelle
+- am <Datum> | Aussage | Wert | Quelle
+```
+
+- Eine Zeile beginnt mit `- ` oder `* `, dann `ab` oder `am`. Datum, Aussage, Wert und Quelle trennt `|`, Leerzeichen um die Teile zählen nicht. Die Quelle ist freiwillig, etwa Datei und Abschnitt oder Band und Kapitel.
+- Das Datum steht in einer der Datumsformen des Kalenders der Reihe (siehe "Datumsformen"), auch `um 1488` oder `Band 2`.
+- `ab` hält einen Zustand fest. Er gilt bis zur nächsten Zeile mit derselben Aussage oder bis zum Datum nach `bis`; der Tag, Monat oder das Jahr nach `bis` gehört noch dazu. Je Aussage gilt ein Wert zur Zeit, eine spätere Zeile löst die frühere ab. Groß- und Kleinschreibung der Aussage spielt keine Rolle.
+- `am` hält eine Angabe zu einem Zeitpunkt fest, etwa ein Alter. Sie zählt nicht zum Stand und hat kein `bis`.
+- Was nicht mit `- ` oder `* ` beginnt, ist Freitext und bleibt ohne Meldung stehen, zum Beispiel ein Satz, ein Kommentar `<!-- ... -->` oder eine nummerierte Liste.
+
+Aus den Zeilen mit `ab` nennt Writer den Stand eines Eintrags zu einem Datum oder zu `Band <n>`, dem Beginn der Erzählzeit des Bandes: je Aussage den Wert, der dann gilt. Ist ein Datum ungenau, etwa `2024-07` oder `um 1984`, und fällt der gefragte Zeitpunkt in diese Unschärfe, heißt der Wert "unsicher". Hat der jüngste Wert dann vielleicht noch nicht begonnen, nennt Writer auch den vorigen, beide als unsicher. Zwei Daten mit demselben `Band <n>` gelten als derselbe Zeitpunkt.
+
+Hinweise zum Verlauf meldet Writer beim Laden mit Datei und Zeile, ohne Kalender gar nicht:
+
+| Meldung | Ursache |
+|---|---|
+| "Die Verlauf-Zeile ist nicht lesbar und zählt nicht: ..." | Die Zeile beginnt nicht mit `ab` oder `am`, hat zu wenige oder zu viele Teile, ein leeres Datum, eine leere Aussage oder einen leeren Wert, ein Datum, das der Kalender nicht lesen kann, ein `bis` nach `am` oder ein Ende vor dem Beginn. Die Meldung nennt den Grund, die übrigen Zeilen gelten weiter. |
+| "Widerspruch: `Aussage` ab `Datum` steht schon in Zeile n." | Zwei Zeilen derselben Art (`ab` oder `am`) haben dieselbe Aussage und denselben Beginn. Verglichen wird das gelesene Datum, `Band 2` und `2027-04` sind also gleich, wenn der Band im April 2027 beginnt; zwei verschiedene Bände sind nie gleich. Beide Zeilen bleiben stehen. |
+
+Mehrere Werte einer Aussage zur gleichen Zeit, etwa Wissen oder Besitz, kennt Writer noch nicht.
 
 ### Einträge anlegen und ändern
 
@@ -428,7 +457,7 @@ Fehler im Kalender meldet Writer wie bei den anderen Dateien mit Zeile und Feld;
 
 ### Datumsformen
 
-Ein Datum, etwa in `erzaehlzeit`, `geburt` oder `datum`, steht in einer dieser Formen. Beim Laden prüft Writer bisher nur die `erzaehlzeit` von Bänden und Kapiteln.
+Ein Datum, etwa in `erzaehlzeit`, `geburt`, `datum` oder im Verlauf, steht in einer dieser Formen. Beim Laden prüft Writer bisher nur die `erzaehlzeit` von Bänden und Kapiteln und die Daten im Verlauf.
 
 | Form | Beispiel | Bedeutung |
 |---|---|---|

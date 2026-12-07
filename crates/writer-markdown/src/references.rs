@@ -1,7 +1,7 @@
 //! Reference links and their definitions `[label]: target "title"`, as the parser reads
 //! them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use comrak::nodes::NodeValue;
@@ -56,8 +56,8 @@ pub fn unresolved_labels(text: &str) -> Vec<String> {
 }
 
 /// The definitions that `text` (without front matter) gives the reference labels
-/// `labels`, each written anew as `[label]: <target> "title"` with the label as given
-/// and `\n` for line breaks in the title.
+/// `labels`, each written anew as `[label]: <target> "title"` with the label as given,
+/// `\n` for line breaks in label and title and `\` before `&`, `<`, `>` and `"`.
 /// The parser decides what a definition is, so a definition on several lines, in a quote
 /// or list counts, and text that only looks like one does not; of several definitions
 /// of a label the first counts. A label without a definition is left out. Never fails.
@@ -68,9 +68,14 @@ pub fn reference_definitions(text: &str, labels: &[String]) -> Vec<String> {
         return Vec::new();
     }
     // Each label as a reference of its own in front of the text: definitions count for
-    // the whole document, wherever they stand.
+    // the whole document, wherever they stand. A label is found by the line its paragraph
+    // starts on; one that the parser reads as more than a paragraph is left out.
     let mut probe = String::new();
-    for label in labels {
+    let mut starts: HashMap<usize, usize> = HashMap::with_capacity(labels.len());
+    let mut line = 1;
+    for (i, label) in labels.iter().enumerate() {
+        starts.insert(line, i);
+        line += breaks(label) + 2;
         probe.push('[');
         probe.push_str(label);
         probe.push_str("]\n\n");
@@ -81,21 +86,42 @@ pub fn reference_definitions(text: &str, labels: &[String]) -> Vec<String> {
     let arena = Arena::new();
     let root = parse_document(&arena, &probe, &o);
     let mut out = Vec::new();
-    for (label, block) in labels.iter().zip(root.children()) {
+    for block in root.children() {
+        let data = block.data();
+        if data.sourcepos.start.line >= line {
+            break;
+        }
+        let Some(&i) = starts.get(&data.sourcepos.start.line) else {
+            continue;
+        };
+        if !matches!(data.value, NodeValue::Paragraph) {
+            continue;
+        }
         let Some(link) = block.first_child() else {
             continue;
         };
         if let NodeValue::Link(l) = &link.data().value {
-            let url = escape(&l.url, &['\\', '<', '>']);
-            let mut line = format!("[{label}]: <{url}>");
+            let label = one_break(&labels[i]);
+            let url = escape(&l.url, &['\\', '<', '>', '&']);
+            let mut entry = format!("[{label}]: <{url}>");
             if !l.title.is_empty() {
-                let title = l.title.replace("\r\n", "\n").replace('\r', "\n");
-                line.push_str(&format!(" \"{}\"", escape(&title, &['\\', '"'])));
+                let title = escape(&one_break(&l.title), &['\\', '"', '&']);
+                entry.push_str(&format!(" \"{title}\""));
             }
-            out.push(line);
+            out.push(entry);
         }
     }
     out
+}
+
+/// Line breaks of any kind in `text`.
+fn breaks(text: &str) -> usize {
+    one_break(text).matches('\n').count()
+}
+
+/// `text` with `\n` for every line break.
+fn one_break(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 fn escape(text: &str, special: &[char]) -> String {
@@ -141,6 +167,24 @@ mod tests {
                 "[d]: <http://folge> \"Titel über\nzwei\"",
                 "[Straße]: <a b> \"T \\\"x\\\" \\\\\"",
             ]
+        );
+    }
+
+    #[test]
+    fn line_breaks_in_labels_become_one_kind_and_ampersands_stay_literal() {
+        let text = "[von\r\nSalzburg]: /&amp;copy; \"A &amp;amp; B\"\r\n";
+        assert_eq!(
+            reference_definitions(text, &labels(&["von\r\nSalzburg"])),
+            ["[von\nSalzburg]: </\\&copy;> \"A \\&amp; B\""]
+        );
+    }
+
+    #[test]
+    fn a_label_the_parser_reads_as_more_than_a_paragraph_is_left_out() {
+        let text = "[x]: http://x\n[y]: http://y\n";
+        assert_eq!(
+            reference_definitions(text, &labels(&["a\n===\nb", "x", "y"])),
+            ["[x]: <http://x>", "[y]: <http://y>"]
         );
     }
 

@@ -258,6 +258,23 @@ mod tests {
     }
 
     #[test]
+    fn a_note_behind_a_kept_footnote_keeps_nothing() {
+        let text = "Text[^1].\n\n## Werkstatt\n\n[^1]: Eins.\n\nNotiz[^2].\n\n[^2]: Zwei.\n";
+        assert_eq!(manuscript_text(text), "Text[^1].\n\n[^1]: Eins.\n");
+    }
+
+    #[test]
+    fn a_label_over_two_lines_keeps_the_line_breaks_of_the_file() {
+        let text = "Text [Hafen][von\r\nSalzburg].\r\n\r\n## Werkstatt\r\n\r\n\
+                    [von Salzburg]: https://example.org/s\r\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text [Hafen][von\r\nSalzburg].\r\n\r\n\
+             [von\r\nSalzburg]: <https://example.org/s>\r\n"
+        );
+    }
+
+    #[test]
     fn only_what_the_parser_reads_as_a_definition_stays() {
         // A definition before the workshop wins over a note that looks like one.
         let text = "Text [Ort].\n\n[Ort]: http://x\n\n## Werkstatt\n\n[Ort]: Name noch prüfen\n";

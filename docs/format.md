@@ -313,7 +313,7 @@ Writer legt einen Eintrag als Entwurf an und ändert ihn Feld für Feld. Alles, 
 
 **Anlegen**
 
-- Der Eintrag entsteht im Ordner seines Typs, zum Beispiel `almanach/gegenstaende/`, mit `name` und `stand: entwurf`. Fehlt der Ordner, legt Writer ihn an.
+- Der Eintrag entsteht im Ordner seines Typs, zum Beispiel `almanach/gegenstaende/`, mit `name` und `stand: entwurf`. Fehlt der Ordner, legt Writer ihn an. Steht `almanach/` oder der Ordner des Typs anders geschrieben da, etwa `Orte/`, oder ist er eine Verknüpfung, legt Writer nichts an und meldet das, weil er Einträge dort nicht lädt.
 - Den Dateinamen bildet Writer aus dem Namen: klein geschrieben, `ä`, `ö`, `ü` und `ß` als `ae`, `oe`, `ue` und `ss`, jedes andere Zeichen außer Buchstaben und Ziffern als Bindestrich, mehrere Bindestriche als einer, keiner am Anfang oder Ende, höchstens 80 Zeichen. Aus `Formular A38` wird `formular-a38.md`, aus `Reichszinnstraße` wird `reichszinnstrasse.md`. Bleibt nichts übrig, etwa bei `???`, legt Writer nichts an.
 - Gibt es im Ordner schon eine Markdown-Datei mit diesem Namen, auch in anderer Groß- und Kleinschreibung, meldet Writer das und legt nichts an. Eine vorhandene Datei wird nie überschrieben.
 

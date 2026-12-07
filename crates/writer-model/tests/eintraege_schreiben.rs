@@ -157,3 +157,33 @@ fn large_files_are_refused() {
         Some(EntryFileError::TooLarge)
     );
 }
+
+#[test]
+fn folders_in_another_case_or_as_links_are_refused() {
+    let root = tempfile::tempdir().expect("dir");
+    fs::create_dir_all(root.path().join("almanach/Orte")).expect("folder");
+    let found = EntryFile::create(root.path(), EntryKind::Place, "Mole").err();
+    assert!(
+        matches!(&found, Some(EntryFileError::UnusualFolder(path)) if path.ends_with("Orte")),
+        "{found:?}"
+    );
+    assert_eq!(
+        fs::read_dir(root.path().join("almanach/Orte"))
+            .expect("read")
+            .count(),
+        0
+    );
+
+    #[cfg(unix)]
+    {
+        let elsewhere = tempfile::tempdir().expect("dir");
+        std::os::unix::fs::symlink(elsewhere.path(), root.path().join("almanach/figuren"))
+            .expect("link");
+        let found = EntryFile::create(root.path(), EntryKind::Figure, "Merle").err();
+        assert!(
+            matches!(found, Some(EntryFileError::UnusualFolder(_))),
+            "{found:?}"
+        );
+        assert_eq!(fs::read_dir(elsewhere.path()).expect("read").count(), 0);
+    }
+}

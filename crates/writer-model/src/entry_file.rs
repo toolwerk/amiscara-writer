@@ -49,6 +49,9 @@ pub fn file_id(name: &str) -> Option<String> {
 pub enum EntryFileError {
     /// The name gives no file name.
     InvalidName,
+    /// `almanach/` or the folder of the kind is there in another case or as a link, so
+    /// the entry would not be loaded; nothing was written.
+    UnusualFolder(PathBuf),
     /// An entry of the kind has this file name already, in any case; nothing was written.
     Exists(PathBuf),
     /// The file is larger than [`MAX_MARKDOWN_BYTES`].
@@ -65,6 +68,11 @@ pub enum EntryFileError {
 impl fmt::Display for EntryFileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::UnusualFolder(path) => write!(
+                f,
+                "Der Ordner `{}` ist anders geschrieben oder eine Verknüpfung, Writer würde den Eintrag dort nicht laden.",
+                path.display()
+            ),
             Self::InvalidName => {
                 f.write_str("Aus dem Namen lässt sich kein Dateiname bilden.")
             }
@@ -109,8 +117,30 @@ impl From<DocumentError> for EntryFileError {
     }
 }
 
-/// The file of an entry, open for changes.
-#[derive(Debug, Clone)]
+/// The folder `name` in `parent`, created if missing. A folder of the name in another
+/// case or a link is refused, the series loader would not read it.
+fn folder_in(parent: &Path, name: &str) -> Result<PathBuf, EntryFileError> {
+    let path = parent.join(name);
+    if let Ok(children) = fs::read_dir(parent) {
+        for child in children.flatten() {
+            let file = child.file_name();
+            let Some(found) = file.to_str() else {
+                continue;
+            };
+            if found.eq_ignore_ascii_case(name)
+                && (found != name || child.file_type().is_ok_and(|t| !t.is_dir()))
+            {
+                return Err(EntryFileError::UnusualFolder(child.path()));
+            }
+        }
+    }
+    fs::create_dir_all(&path).map_err(|e| EntryFileError::Write(e.to_string()))?;
+    Ok(path)
+}
+
+/// The file of an entry, open for changes. Every change reads the text and saves it in
+/// turn; use one `EntryFile` per file at a time.
+#[derive(Debug)]
 pub struct EntryFile {
     kind: EntryKind,
     document: Document,
@@ -129,8 +159,8 @@ impl EntryFile {
     pub fn create(root: &Path, kind: EntryKind, name: &str) -> Result<Self, EntryFileError> {
         let name = name.trim();
         let id = file_id(name).ok_or(EntryFileError::InvalidName)?;
-        let folder = root.join("almanach").join(kind.folder());
-        fs::create_dir_all(&folder).map_err(|e| EntryFileError::Write(e.to_string()))?;
+        let almanac = folder_in(root, "almanach")?;
+        let folder = folder_in(&almanac, kind.folder())?;
         let read = fs::read_dir(&folder).map_err(|e| EntryFileError::Read(e.to_string()))?;
         for child in read.flatten() {
             let file = child.file_name();

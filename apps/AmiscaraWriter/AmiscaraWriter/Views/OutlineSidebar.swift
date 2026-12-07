@@ -1,13 +1,16 @@
 import SwiftUI
 
 /// The outline of a series as a tree: the series, its books (open at
-/// first) and their chapters, with stage and status in German. Below, the
+/// first), their chapters and the scenes of chapters with more than one
+/// (closed at first), with stage and status in German. Below, the
 /// count of errors and hints of the core; a click shows them.
 struct OutlineSidebar: View {
     @Bindable var session: SeriesSession
     let outline: SeriesOutline
     @State private var seriesExpanded = true
     @State private var collapsedBooks: Set<String> = []
+    /// Chapters whose scenes are shown; not kept.
+    @State private var expandedChapters: Set<ChapterRef> = []
     @State private var showsMessages = false
 
     var body: some View {
@@ -16,8 +19,7 @@ struct OutlineSidebar: View {
                 ForEach(outline.books, id: \.folder) { book in
                     DisclosureGroup(isExpanded: expanded(book.folder)) {
                         ForEach(book.chapters, id: \.file) { chapter in
-                            row(chapter.label, detail: chapter.stage?.label)
-                                .tag(ChapterRef(bookFolder: book.folder, file: chapter.file))
+                            chapterRow(chapter, ref: ChapterRef(bookFolder: book.folder, file: chapter.file))
                         }
                     } label: {
                         row(book.label, detail: book.status?.label)
@@ -32,6 +34,36 @@ struct OutlineSidebar: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             footer
         }
+    }
+
+    @ViewBuilder private func chapterRow(_ chapter: ChapterOutline, ref: ChapterRef) -> some View {
+        let tag = OutlineSelection(chapter: ref, scene: nil)
+        if chapter.listsScenes {
+            DisclosureGroup(isExpanded: expanded(ref)) {
+                ForEach(chapter.scenes, id: \.number) { scene in
+                    row(scene.label, detail: nil)
+                        .tag(OutlineSelection(chapter: ref, scene: scene.number))
+                }
+            } label: {
+                row(chapter.label, detail: chapter.stage?.label)
+                    .tag(tag)
+            }
+        } else {
+            row(chapter.label, detail: chapter.stage?.label)
+                .tag(tag)
+        }
+    }
+
+    private func expanded(_ chapter: ChapterRef) -> Binding<Bool> {
+        Binding(
+            get: { expandedChapters.contains(chapter) },
+            set: { isExpanded in
+                if isExpanded {
+                    expandedChapters.insert(chapter)
+                } else {
+                    expandedChapters.remove(chapter)
+                }
+            })
     }
 
     private func expanded(_ folder: String) -> Binding<Bool> {

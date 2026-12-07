@@ -42,6 +42,18 @@ describe("createEditor", () => {
     expect(view.scrollDOM.scrollTop).toBe(0);
   });
 
+  test("springeZu setzt den Cursor und rollt seine Zeile nach oben", () => {
+    const { editor, view } = setup();
+    editor.setText("Zeile\n".repeat(50));
+    const dispatch = vi.spyOn(view, "dispatch");
+    editor.springeZu(60);
+    expect(editor.getSelection()).toEqual({ cursor: 60, anchor: 60 });
+    // Die Wirkung selbst: genau ein Rollauftrag an die Stelle, die Zeile an den oberen Rand.
+    const [spec] = dispatch.mock.calls[0] as [{ effects?: { value?: { range?: { head: number }; y?: string } } }];
+    expect(spec.effects?.value?.range?.head).toBe(60);
+    expect(spec.effects?.value?.y).toBe("start");
+  });
+
   test("meldet auch nach setText jede Änderung", () => {
     const { editor, changed, type } = setup();
     editor.setText("a");

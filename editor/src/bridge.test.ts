@@ -22,6 +22,9 @@ function fakeEditor() {
     setCursor: vi.fn((position: number) => {
       selection = { cursor: position, anchor: position };
     }),
+    springeZu: vi.fn((position: number) => {
+      selection = { cursor: position, anchor: position };
+    }),
     focus: vi.fn(),
     setTypografie: vi.fn(),
     setSchreibschutz: vi.fn(),
@@ -119,14 +122,48 @@ describe("load", () => {
   test.each([
     [undefined, 0],
     [0, 0],
-    [3, 3],
-    [7, 7],
-    [8, 7],
     [-1, 0],
-  ])("begrenzt cursor %s auf %i", (cursor, expected) => {
+  ])("setzt cursor %s an den Anfang, ohne zu rollen", (cursor, expected) => {
     const { editor, bridge } = setup();
     bridge.receive({ type: "load", text: "Kapitel", cursor });
     expect(editor.setCursor).toHaveBeenLastCalledWith(expected);
+    expect(editor.springeZu).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [3, 3],
+    [7, 7],
+    [8, 7],
+  ])("springt zu cursor %s, begrenzt auf %i", (cursor, expected) => {
+    const { editor, bridge } = setup();
+    bridge.receive({ type: "load", text: "Kapitel", cursor });
+    expect(editor.springeZu).toHaveBeenLastCalledWith(expected);
+    expect(editor.setCursor).not.toHaveBeenCalled();
+  });
+});
+
+describe("select", () => {
+  test.each([
+    [4, 4],
+    [0, 0],
+    [99, 7],
+    [-2, 0],
+  ])("springt zu cursor %s, begrenzt auf %i, ohne den Text zu ändern", (cursor, expected) => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "load", text: "Kapitel" });
+    bridge.receive({ type: "select", cursor });
+    expect(editor.springeZu).toHaveBeenLastCalledWith(expected);
+    expect(editor.setText).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
+  test("behält die Version, Getipptes bleibt", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "load", text: "Kapitel" });
+    editor.type("!");
+    bridge.receive({ type: "select", cursor: 2 });
+    bridge.receive({ type: "getText" });
+    expect(sent.at(-1)).toEqual({ type: "text", version: 1, text: "Kapitel!", cursor: 2, anchor: 2 });
   });
 });
 

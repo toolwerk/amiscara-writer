@@ -117,6 +117,9 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     setCursor(position) {
       view.dispatch({ selection: { anchor: position }, scrollIntoView: true });
     },
+    springeZu(position) {
+      view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: "start" }) });
+    },
     setTypografie(regeln) {
       typografieStand = regeln;
       view.dispatch({ effects: typografieFach.reconfigure(typografieConfig.of(regeln)) });

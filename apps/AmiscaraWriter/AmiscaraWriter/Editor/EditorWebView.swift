@@ -10,7 +10,7 @@ import WebKit
 @Observable
 final class EditorController {
     /// Protocol version of the surface this app speaks.
-    static let expectedProtocol = 3
+    static let expectedProtocol = 4
 
     enum Status: Equatable {
         case loading
@@ -58,9 +58,15 @@ final class EditorController {
         ])
     }
 
-    /// Shows `text` with an empty history.
-    func load(text: String) {
-        send(["type": "load", "text": text])
+    /// Shows `text` with an empty history, the cursor at `cursor` (UTF-16
+    /// units); a cursor after the start rolls its line to the top.
+    func load(text: String, cursor: UInt64 = 0) {
+        send(["type": "load", "text": text, "cursor": cursor])
+    }
+
+    /// Puts the cursor at `cursor` and rolls its line to the top; the text stays.
+    func select(cursor: UInt64) {
+        send(["type": "select", "cursor": cursor])
     }
 
     private func send(_ message: [String: Any]) {

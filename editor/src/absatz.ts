@@ -7,14 +7,16 @@ import { frontMatterEnde } from "./typografie";
  * Absatzsatz: Ab dem zweiten von aufeinanderfolgenden Absätzen ist die erste
  * Zeile eingezogen, die Leerzeile dazwischen wird schmal gezeichnet.
  * Blockzitate stehen abgesetzt, Fußnotendefinitionen kleiner und ohne
- * Einzug; der Absatz danach zählt, als stünde die Definition nicht da. Nur
- * Klassen an den Zeilen, der Text bleibt.
+ * Einzug; der Absatz danach zählt, als stünde die Definition nicht da. Ein
+ * Trenner (Szenenwechsel) steht abgesetzt in der Mitte. Nur Klassen an den
+ * Zeilen, der Text bleibt.
  */
 
 const einzug = Decoration.line({ class: "cm-absatz-einzug" });
 const luecke = Decoration.line({ class: "cm-absatz-luecke" });
 const zitat = Decoration.line({ class: "cm-zitat" });
 const fussnote = Decoration.line({ class: "cm-fussnote" });
+const szenenwechsel = Decoration.line({ class: "cm-szenenwechsel" });
 
 function dekorationen(state: EditorState): DecorationSet {
   const { doc } = state;
@@ -36,6 +38,8 @@ function dekorationen(state: EditorState): DecorationSet {
           if (zeile.text.trim() === "" && !fussnotenZeilen.has(n)) ranges.push(luecke.range(zeile.from));
         }
         ranges.push(einzug.range(erste.from));
+      } else if (name === "HorizontalRule") {
+        ranges.push(szenenwechsel.range(doc.lineAt(from).from));
       } else if (name === "Blockquote") {
         const letzte = doc.lineAt(to).number;
         for (let n = doc.lineAt(from).number; n <= letzte; n++) ranges.push(zitat.range(doc.line(n).from));
@@ -63,7 +67,7 @@ const absatzFeld = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/** Zeilenklassen für Absatzeinzug, schmale Leerzeilen und Blockzitate. */
+/** Zeilenklassen für Absatzeinzug, schmale Leerzeilen, Blockzitate und Szenenwechsel. */
 export function absatzsatz(): Extension {
   return absatzFeld;
 }

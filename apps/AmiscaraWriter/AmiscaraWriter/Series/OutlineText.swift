@@ -11,12 +11,24 @@ extension BookOutline {
 }
 
 extension ChapterOutline {
+    /// Whether the outline shows its scenes as rows of their own.
+    var listsScenes: Bool {
+        OutlineSelection.listsScenes(sceneCount: scenes.count)
+    }
+
     /// "<nummer> <titel>"; without number only the title, without title
     /// the file name.
     var label: String {
         let name = (title?.isEmpty == false ? title : nil) ?? file
         guard let number, !number.isEmpty else { return name }
         return "\(number) \(name)"
+    }
+}
+
+extension SceneOutline {
+    /// "<nummer>. <erste Worte>".
+    var label: String {
+        "\(number). \(opening)"
     }
 }
 

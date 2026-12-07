@@ -11,6 +11,8 @@ export interface BridgeEditor {
   getSelection(): { cursor: number; anchor: number };
   /** Setzt den Cursor; `position` liegt zwischen 0 und der Länge des Textes. */
   setCursor(position: number): void;
+  /** Setzt den Cursor und rollt seine Zeile an den oberen Rand; `position` wie bei `setCursor`. */
+  springeZu(position: number): void;
   focus(): void;
   /** Setzt die Typografie-Regeln; sie gelten auch nach `setText`. */
   setTypografie(typografie: Typografie): void;
@@ -44,6 +46,9 @@ export function createBridge(
     timer = undefined;
   };
 
+  /** Begrenzt eine Stelle auf den Text. */
+  const begrenzt = (position: number) => Math.min(Math.max(position, 0), editor.getText().length);
+
   /** Meldet den ganzen Text; eine ausstehende Meldung ist damit erledigt. */
   const sendText = () => {
     cancelTimer();
@@ -72,10 +77,15 @@ export function createBridge(
           cancelTimer();
           editor.setText(message.text);
           version = 0;
-          const length = editor.getText().length;
-          editor.setCursor(Math.min(Math.max(message.cursor ?? 0, 0), length));
+          const position = begrenzt(message.cursor ?? 0);
+          // Eine Stelle mitten im Text (z. B. eine Szene) steht oben im Fenster.
+          if (position > 0) editor.springeZu(position);
+          else editor.setCursor(position);
           break;
         }
+        case "select":
+          editor.springeZu(begrenzt(message.cursor));
+          break;
         case "replace":
           // Wurde inzwischen getippt, bleibt der Text. Die Antwort zeigt der Hülle den Stand.
           if (message.version === version) editor.replaceText(message.text);

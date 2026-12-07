@@ -99,6 +99,15 @@ body {
   padding: 0 calc(var(--spaltenrand) + 2 * var(--grundschrift));
 }
 
+/* Szenenwechsel: der Trenner gedämpft in der Mitte, mit Abstand davor und danach. */
+#editor .cm-line.cm-szenenwechsel {
+  text-align: center;
+  text-indent: 0;
+  opacity: 0.55;
+  padding-top: 0.6em;
+  padding-bottom: 0.6em;
+}
+
 /* Fußnotendefinition: kleiner und ohne Einzug, auch wenn sie zwischen Absätzen steht. */
 #editor .cm-line.cm-fussnote {
   font-size: 0.85em;

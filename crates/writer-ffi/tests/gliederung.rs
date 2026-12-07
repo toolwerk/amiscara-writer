@@ -33,6 +33,13 @@ fn the_outline_matches_the_core() {
             assert_eq!(chapter.number, file.chapter.number);
             assert_eq!(chapter.title, file.chapter.title);
             assert_eq!(chapter.stage, file.chapter.stage.map(Into::into));
+            assert_eq!(chapter.scenes.len(), file.scenes.len());
+            for (scene, core_scene) in chapter.scenes.iter().zip(&file.scenes) {
+                assert_eq!(scene.number, core_scene.number);
+                assert_eq!(scene.opening, core_scene.opening_text);
+                let mark = u64::from(file.byte_order_mark);
+                assert_eq!(scene.cursor + mark, core_scene.opening.editor.start as u64);
+            }
         }
     }
     let shape: Vec<_> = outline
@@ -48,6 +55,12 @@ fn the_outline_matches_the_core() {
             ("07-heldenquest", 1)
         ]
     );
+    let scenes: Vec<_> = outline.books[0]
+        .chapters
+        .iter()
+        .map(|c| c.scenes.len())
+        .collect();
+    assert_eq!(scenes, [1, 2, 2]);
 
     assert_eq!(outline.messages.len(), core.messages.len());
     for (message, core_message) in outline.messages.iter().zip(&core.messages) {
@@ -158,4 +171,39 @@ fn a_read_error_keeps_the_reason() {
         }
     );
     assert_eq!(err.to_string(), core.to_string());
+}
+
+/// The app loads a chapter without its byte order mark; the cursor of a scene must point
+/// at the same place in that text, while the core counts the mark as one unit.
+#[test]
+fn scene_cursors_count_the_text_without_a_byte_order_mark() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::write(root.join("reihe.yml"), "titel: Reihe\n").expect("write");
+    let manuscript = root.join("baende/01-band/manuskript");
+    std::fs::create_dir_all(&manuscript).expect("folders");
+    std::fs::write(root.join("baende/01-band/band.yml"), "titel: Band\n").expect("write");
+    let body = "# Ä\r\n\r\nEins.\r\n\r\n---\r\n\r\nZwei 😀.\r\n\r\n***\r\n\r\nDrei.\r\n";
+    std::fs::write(manuscript.join("mit.md"), format!("\u{feff}{body}")).expect("write");
+    std::fs::write(manuscript.join("ohne.md"), body).expect("write");
+
+    let outline = load_series(path_string(root)).expect("wrapper");
+    let chapters = &outline.books[0].chapters;
+    assert_eq!(chapters.len(), 2);
+    // What the editor sees: line breaks as one unit, UTF-16, no byte order mark.
+    let editor_text: Vec<u16> = body.replace("\r\n", "\n").encode_utf16().collect();
+    for chapter in chapters {
+        let cursors: Vec<u64> = chapter.scenes.iter().map(|s| s.cursor).collect();
+        let expected: Vec<u64> = ["Eins.", "Zwei", "Drei."]
+            .iter()
+            .map(|word| {
+                let needle: Vec<u16> = word.encode_utf16().collect();
+                editor_text
+                    .windows(needle.len())
+                    .position(|w| w == needle.as_slice())
+                    .expect("word") as u64
+            })
+            .collect();
+        assert_eq!(cursors, expected, "{}", chapter.file);
+    }
 }

@@ -77,4 +77,5 @@ do {
 try? FileManager.default.removeItem(at: temp)
 
 let chapters = outline.books.reduce(0) { $0 + $1.chapters.count }
-print("writer-ffi ok: \(outline.books.count) Bände, \(chapters) Kapitel")
+let scenes = outline.books.reduce(0) { $0 + $1.chapters.reduce(0) { $0 + $1.scenes.count } }
+print("writer-ffi ok: \(outline.books.count) Bände, \(chapters) Kapitel, \(scenes) Szenen")

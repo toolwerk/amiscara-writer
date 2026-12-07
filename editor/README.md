@@ -9,6 +9,7 @@ Die Markdown-Zeichen bleiben sichtbar. Die Schrift hat Serifen, der Text steht i
 Absatzsatz, Zitate und Fußnotendefinitionen sind nur Klassen an den Zeilen (`src/absatz.ts`) und ändern den Text nicht. Kursiv, Fett und Typografie schreiben dagegen Markdown-Zeichen bzw. Anführungszeichen und Striche in den Text, der Text bleibt dabei reines Markdown.
 
 - **Absatzsatz:** Ab dem zweiten von aufeinanderfolgenden Absätzen ist die erste Zeile eingezogen, die Leerzeile dazwischen wird schmal gezeichnet. Nach Überschrift, Zitat, Trenner, Liste und Front Matter gibt es keinen Einzug. Flattersatz ohne Silbentrennung, damit beim Tippen nichts springt.
+- **Szenenwechsel:** Ein Trenner (`---`, `***`, `___`) im Text steht gedämpft in der Mitte, mit Abstand davor und danach; die Zeichen bleiben sichtbar. Trenner in Zitaten, Listen und im Front Matter bleiben ohne diese Klasse.
 - **Zitate:** Blockzitate stehen links und rechts eingerückt und etwas kleiner, das `>` bleibt sichtbar.
 - **Fußnoten** (`src/fussnoten.ts`): Verweise `[^1]` stehen kleiner und erhöht, Definitionen `[^1]: Text` kleiner und ohne Einzug; die Zeichen bleiben sichtbar. Folgezeilen und weitere Absätze einer Definition sind um vier Spalten eingerückt, eine Folgezeile direkt nach Text auch ohne. Ein Absatz nach einer Definition wird eingezogen, als stünde sie nicht da. ⌘⌥J springt vom Verweis an den Anfang des Fußnotentexts und aus der Definition zurück hinter ihren ersten Verweis; ohne Gegenstück passiert nichts. ⌘⌥N setzt einen Verweis mit der nächsten Nummer an den Cursor (größte Zahl unter den Labels plus 1, Labels mit Buchstaben zählen nicht) und legt die Definition direkt unter dem aktuellen Absatz an, hinter dort schon stehende Definitionen; der Cursor steht danach im Text der Definition, ein Schritt Rückgängig nimmt beides zurück. Steht direkt unter der Einfügestelle Text, etwa ein Absatz unter einer Überschrift, trennt ihn eine Leerzeile von der Definition. In Code, Front Matter, HTML-Blöcken, Kommentaren, Link-Adressen und -Titeln, Referenzdefinitionen, Definitionen, Trennern, direkt vor oder hinter `#` und `-` am Zeilenanfang, vor `>` und auf Leerzeilen (auch `>` allein im Zitat) tut ⌘⌥N nichts, ebenso in einem Absatz, auf den eingerückter Code folgt: Die neue Definition läse ihn sonst als ihren Text.
 - **Kursiv und Fett** (`src/auszeichnung.ts`): ⌘I schaltet `*` um die Auswahl um, ⌘B `**`; Leerraum am Rand der Auswahl bleibt außerhalb. Ohne Auswahl fügen sie das Paar ein und setzen den Cursor dazwischen. `*` oder `_` bei markiertem Text umschließen die Auswahl.
@@ -54,7 +55,8 @@ Stellen im Text (`cursor`, `anchor`) zählen in UTF-16-Einheiten. Die Fläche re
 
 | `type` | Felder | Wirkung |
 |---|---|---|
-| `load` | `text` (String), optional `cursor` (ganze Zahl) | Ersetzt den Inhalt, leert den Verlauf (kein Rückgängig auf den alten Text) und setzt `version` auf 0. Der Cursor kommt an `cursor`, auf 0 bis zur Länge des Textes begrenzt, ohne das Feld an den Anfang. Keine Meldung; eine noch ausstehende `text`-Meldung zum alten Text entfällt. |
+| `load` | `text` (String), optional `cursor` (ganze Zahl) | Ersetzt den Inhalt, leert den Verlauf (kein Rückgängig auf den alten Text) und setzt `version` auf 0. Der Cursor kommt an `cursor`, auf 0 bis zur Länge des Textes begrenzt, ohne das Feld an den Anfang; liegt er nach dem Begrenzen hinter dem Anfang, rollt seine Zeile an den oberen Rand. Keine Meldung; eine noch ausstehende `text`-Meldung zum alten Text entfällt. |
+| `select` | `cursor` (ganze Zahl) | Setzt den Cursor an `cursor`, auf 0 bis zur Länge des Textes begrenzt, und rollt seine Zeile an den oberen Rand (Sprung zu einer Szene). Text, Verlauf und `version` bleiben, eine ausstehende `text`-Meldung auch. Keine Antwort. |
 | `replace` | `text` (String), `version` (ganze Zahl) | Ersetzt den Inhalt als ein Schritt für Rückgängig, geändert wird nur der Teil zwischen gleichem Anfang und gleichem Ende. Nur wenn `version` die aktuelle ist; sonst wurde inzwischen getippt, und der Text bleibt. Bei geändertem Text kommt `changed`, danach in beiden Fällen sofort `text`. |
 | `getText` | - | Antwortet sofort mit `text`; eine ausstehende Meldung ist damit erledigt. |
 | `focus` | - | Gibt dem Editor den Fokus. Keine Antwort. |
@@ -88,10 +90,11 @@ Lädt die Webansicht die Seite neu (etwa nach einem Absturz ihres Prozesses), ko
 
 ## Protokollversionen
 
-`PROTOCOL_VERSION` (`src/protocol.ts`) ist `3` (#86) und zählt unabhängig von anderen Brücken. Jede Änderung an den Nachrichten erhöht die Zahl und ergänzt diesen Abschnitt und die Tabellen.
+`PROTOCOL_VERSION` (`src/protocol.ts`) ist `4` (#16) und zählt unabhängig von anderen Brücken. Jede Änderung an den Nachrichten erhöht die Zahl und ergänzt diesen Abschnitt und die Tabellen.
 
 | Version | Inhalt |
 |---|---|
 | 1 | `load`, `replace`, `getText`, `focus`; `ready`, `changed`, `text`, `error` |
 | 2 | dazu `settings` mit `typografie` |
 | 3 | dazu `schreibgeschuetzt` in `settings` |
+| 4 | dazu `select`; `load` mit `cursor` rollt dessen Zeile nach oben |

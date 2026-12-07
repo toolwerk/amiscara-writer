@@ -11,6 +11,7 @@ OUT="$ROOT/target/app-logic"
 mkdir -p "$OUT"
 swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/ExternalOpen.swift" \
+    "$APP/AmiscaraWriter/Series/OutlineSelection.swift" \
     "$APP/Tests/AppLogic/main.swift" \
     -o "$OUT/app-logic"
 

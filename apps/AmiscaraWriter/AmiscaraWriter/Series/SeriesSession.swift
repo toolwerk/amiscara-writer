@@ -1,13 +1,6 @@
 import Foundation
 import Observation
 
-/// A chapter in the outline: folder of its book under `baende/` and file
-/// name in `manuskript/`.
-struct ChapterRef: Hashable, Sendable {
-    let bookFolder: String
-    let file: String
-}
-
 /// The text of the chosen chapter.
 enum ChapterState: Equatable {
     /// No chapter chosen.
@@ -28,14 +21,20 @@ final class SeriesSession {
     /// The text of the core if the last load failed.
     private(set) var loadError: String?
     private(set) var isLoading = false
-    var selection: ChapterRef? {
+    var selection: OutlineSelection? {
         didSet {
-            if selection != oldValue { loadChapter() }
+            switch OutlineSelection.change(from: oldValue, to: selection) {
+            case .none: break
+            case .load: loadChapter()
+            case .jump: jumpRevision += 1
+            }
         }
     }
     private(set) var chapterState: ChapterState = .none
     /// Counts every text read into `chapterState`, also the same text again.
     private(set) var chapterRevision = 0
+    /// Counts every change of the scene within the chapter already shown.
+    private(set) var jumpRevision = 0
     /// Counts every successful `reload`.
     private(set) var outlineRevision = 0
     @ObservationIgnored private var chapterRequest = 0
@@ -72,9 +71,14 @@ final class SeriesSession {
             self.outline = outline
             loadError = nil
             outlineRevision += 1
-            if let selection, chapter(selection) == nil {
+            if let selection, chapter(selection.chapter) == nil {
                 self.selection = nil
             } else {
+                if let selection, selection.scene != nil {
+                    let numbers = chapter(selection.chapter)?.scenes.map(\.number) ?? []
+                    let kept = OutlineSelection.keptScene(selection.scene, among: numbers)
+                    if kept != selection.scene { self.selection?.scene = kept }
+                }
                 loadChapter()
             }
         case .failure(let error):
@@ -95,9 +99,9 @@ final class SeriesSession {
         }
         chapterState = .loading
         let file = URL(fileURLWithPath: path, isDirectory: true)
-            .appending(components: "baende", selection.bookFolder, "manuskript", selection.file)
+            .appending(components: "baende", selection.chapter.bookFolder, "manuskript", selection.chapter.file)
         Task {
-            let result = await Task.detached { Result(catching: { try Self.readChapter(at: file) }) }.value
+            let result = await Task.detached { Result(catching: { try ChapterText.read(at: file) }) }.value
             guard request == chapterRequest else { return }
             switch result {
             case .success(let text):
@@ -109,14 +113,18 @@ final class SeriesSession {
         }
     }
 
-    /// The file as UTF-8 text without a byte order mark.
-    nonisolated static func readChapter(at file: URL) throws -> String {
-        let data = try Data(contentsOf: file)
-        guard var text = String(data: data, encoding: .utf8) else {
-            throw ChapterReadError.notUTF8
-        }
-        if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() }
-        return text
+    /// Where the editor puts the cursor: at the start of the chosen scene as
+    /// the outline knows it, without a scene at the start of the text.
+    var cursor: UInt64 {
+        guard let selection, let number = selection.scene,
+            let scene = scene(number, of: selection.chapter)
+        else { return 0 }
+        // Counted in the text without byte order mark, as `ChapterText` reads it.
+        return scene.cursor
+    }
+
+    func scene(_ number: UInt32, of ref: ChapterRef) -> SceneOutline? {
+        chapter(ref)?.scenes.first { $0.number == number }
     }
 
     func book(folder: String) -> BookOutline? {
@@ -128,13 +136,3 @@ final class SeriesSession {
     }
 }
 
-/// Why a chapter file has no text.
-enum ChapterReadError: LocalizedError {
-    case notUTF8
-
-    var errorDescription: String? {
-        switch self {
-        case .notUTF8: String(localized: "Die Datei ist kein gültiger UTF-8-Text.")
-        }
-    }
-}

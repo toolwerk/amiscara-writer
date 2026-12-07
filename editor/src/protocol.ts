@@ -1,5 +1,5 @@
 /** Version der Brücke zwischen Editor-Fläche und Hülle. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Zulässige Werte der Typografie-Regeln einer Reihe. */
 export const ANFUEHRUNGSZEICHEN = ["aus", "deutsch", "franzoesisch", "schweizerisch"] as const;
@@ -18,6 +18,8 @@ export const TYPOGRAFIE_AUS: Typografie = Object.freeze({ anfuehrungszeichen: "a
 export type HostMessage =
   /** Neuer Text mit leerem Verlauf. `cursor`: Stelle in UTF-16-Einheiten (Standard: Anfang). */
   | { type: "load"; text: string; cursor?: number }
+  /** Setzt den Cursor an `cursor` (UTF-16-Einheiten) und rollt die Zeile nach oben; der Text bleibt. */
+  | { type: "select"; cursor: number }
   /** Ersetzt den Text, nur wenn `version` noch die aktuelle ist. */
   | { type: "replace"; text: string; version: number }
   | { type: "getText" }
@@ -65,6 +67,11 @@ export function parseHostMessage(raw: unknown): ParseResult {
         return { error: "load braucht cursor als ganze Zahl" };
       }
       return { message: { type, text, cursor } };
+    case "select":
+      if (!isInteger(cursor)) {
+        return { error: "select braucht cursor als ganze Zahl" };
+      }
+      return { message: { type, cursor } };
     case "replace":
       if (typeof text !== "string") {
         return { error: "replace braucht das Feld text als String" };

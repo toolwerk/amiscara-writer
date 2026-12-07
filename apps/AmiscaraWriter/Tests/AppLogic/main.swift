@@ -1,5 +1,6 @@
-// Prüft die Regeln der App ohne AppKit, derzeit das Öffnen von Reihen über
-// Adressen von außen (ExternalOpen). Aufruf über scripts/app-logic-test.sh.
+// Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
+// von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection)
+// und das Lesen einer Kapiteldatei (ChapterText). Aufruf über scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -81,6 +82,39 @@ unconfirmed.openedByAuthor("/Users/a/fremd")
 check(unconfirmed.toKeep(["/Users/a/reihe", "/Users/a/fremd"]) == ["/Users/a/reihe", "/Users/a/fremd"],
       "selbst geöffneter Ordner soll wieder gemerkt werden")
 check(unconfirmed.paths.isEmpty, "selbst geöffneter Ordner bleibt als unbestätigt stehen")
+
+// Auswahl in der Gliederung: anderes Kapitel lädt, andere Szene springt nur
+let kapitelA = ChapterRef(bookFolder: "01", file: "a.md")
+let kapitelB = ChapterRef(bookFolder: "01", file: "b.md")
+let a1 = OutlineSelection(chapter: kapitelA, scene: 1)
+let a2 = OutlineSelection(chapter: kapitelA, scene: 2)
+let aKapitel = OutlineSelection(chapter: kapitelA, scene: nil)
+let b1 = OutlineSelection(chapter: kapitelB, scene: 1)
+check(OutlineSelection.change(from: a1, to: a1) == .none, "gleiche Auswahl soll nichts auslösen")
+check(OutlineSelection.change(from: a1, to: a2) == .jump, "andere Szene im Kapitel soll nur springen")
+check(OutlineSelection.change(from: a2, to: aKapitel) == .jump, "Kapitelzeile im selben Kapitel soll nur springen")
+check(OutlineSelection.change(from: a1, to: b1) == .load, "anderes Kapitel soll laden")
+check(OutlineSelection.change(from: nil, to: a1) == .load, "erste Auswahl soll laden")
+check(OutlineSelection.change(from: a1, to: nil) == .load, "keine Auswahl soll den Text leeren")
+
+// Szenenzeilen erst ab zwei Szenen
+check(!OutlineSelection.listsScenes(sceneCount: 0), "ohne Szenen keine Szenenzeilen")
+check(!OutlineSelection.listsScenes(sceneCount: 1), "eine Szene ist das Kapitel selbst")
+check(OutlineSelection.listsScenes(sceneCount: 2), "ab zwei Szenen Szenenzeilen")
+
+// Nach dem Neuladen bleibt eine Szene nur, wenn die Gliederung sie noch zeigt
+check(OutlineSelection.keptScene(2, among: [1, 2, 3]) == 2, "vorhandene Szene soll gewählt bleiben")
+check(OutlineSelection.keptScene(3, among: [1, 2]) == nil, "verschwundene Szene soll entfallen")
+check(OutlineSelection.keptScene(1, among: [1]) == nil, "Szene eines Kapitels mit nur einer Szene soll entfallen")
+check(OutlineSelection.keptScene(nil, among: [1, 2]) == nil, "ohne Szene bleibt keine")
+
+// Kapiteldatei lesen: genau ein Byte Order Mark fällt weg, wie im Kern
+let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+check((try? ChapterText.decode(Data(Array("A\r\nB".utf8)))) == "A\r\nB", "Text ohne Byte Order Mark soll bleiben")
+check((try? ChapterText.decode(Data(bom + Array("A".utf8)))) == "A", "ein Byte Order Mark soll wegfallen")
+check((try? ChapterText.decode(Data(bom + bom + Array("A".utf8)))) == "\u{FEFF}A",
+      "ein zweites Byte Order Mark soll Text bleiben")
+check((try? ChapterText.decode(Data([0xFF, 0x41]))) == nil, "ungültiges UTF-8 soll ein Fehler sein")
 
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))

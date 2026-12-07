@@ -33,6 +33,7 @@ const MANUSCRIPT: &str = "manuskript";
 const CALENDAR: &str = "zeit";
 
 const LINK: &str = "Verknüpfung, Writer folgt ihr nicht.";
+const CALENDAR_MISSING: &str = "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.";
 const SUBFOLDER: &str = "Unterordner, sein Inhalt wird nicht geladen.";
 
 /// Everything read from a series folder.
@@ -418,10 +419,7 @@ impl Loader<'_> {
                     return None;
                 }
                 Ok(_) => {
-                    self.error(
-                        &path,
-                        "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.",
-                    );
+                    self.error(&path, CALENDAR_MISSING);
                     return None;
                 }
                 Err(e) => {
@@ -437,10 +435,7 @@ impl Loader<'_> {
             }
             Ok(Some(kind)) => kind,
             Ok(None) => {
-                self.error(
-                    &path,
-                    "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.",
-                );
+                self.error(&path, CALENDAR_MISSING);
                 return None;
             }
             Err(e) => {

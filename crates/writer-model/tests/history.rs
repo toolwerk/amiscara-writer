@@ -288,6 +288,13 @@ fn free_text_stays_without_a_message() {
         "Seit dem Frühjahr 1488 fährt sie als Lotsin.\n\n<!-- Kommentar -->\n| ab | Aussage |\n1. ab 1488 | Beruf | Lotsin\n",
     );
     assert!(read.is_empty(), "{read:?}");
+
+    // Lines in comments and code fences over several lines do not count either.
+    let read = lines(
+        "<!--\n- ab 1990 | Beruf | Köchin\n-->\n```\n- ab 1990 | Beruf | Köchin\n``\n- ab\n```\n~~~~ text\n- am\n~~~~\n<!-- kurz --> - ab 1 | x | y\n- ab 2000 | Beruf | Koch\n",
+    );
+    let found: Vec<_> = read.iter().map(|l| (l.line, l.value.as_str())).collect();
+    assert_eq!(found, [(17, "Koch")]);
 }
 
 /// Messages about `history` as `(line, message)`, and the number of lines read.

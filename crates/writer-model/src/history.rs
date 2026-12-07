@@ -82,8 +82,12 @@ pub fn read_history(
     let mut found: Vec<HistoryLine> = Vec::new();
     let mut starts = Starts::default();
     let mut d = Vec::new();
+    let mut aside = Aside::default();
     for (number, text) in (section.text_line..).zip(lines(&section.text)) {
         let text = text.trim();
+        if aside.holds(text) {
+            continue;
+        }
         let Some(rest) = text.strip_prefix("- ").or_else(|| text.strip_prefix("* ")) else {
             continue;
         };
@@ -122,6 +126,42 @@ pub fn read_history(
     Read {
         value: Some(found),
         diagnostics: d,
+    }
+}
+
+/// Comments `<!-- ... -->` and code fences over several lines, followed line by line.
+#[derive(Default)]
+struct Aside {
+    comment: bool,
+    /// Mark and length of the open code fence.
+    fence: Option<(char, usize)>,
+}
+
+impl Aside {
+    /// Whether the trimmed line `text` opens, closes or lies in a comment or code fence.
+    fn holds(&mut self, text: &str) -> bool {
+        if self.comment {
+            self.comment = !text.contains("-->");
+            return true;
+        }
+        let run = |mark: char| text.len() - text.trim_start_matches(mark).len();
+        if let Some((mark, length)) = self.fence {
+            if run(mark) >= length && text.trim_start_matches(mark).trim().is_empty() {
+                self.fence = None;
+            }
+            return true;
+        }
+        if let Some(rest) = text.strip_prefix("<!--") {
+            self.comment = !rest.contains("-->");
+            return true;
+        }
+        for mark in ['`', '~'] {
+            if run(mark) >= 3 {
+                self.fence = Some((mark, run(mark)));
+                return true;
+            }
+        }
+        false
     }
 }
 

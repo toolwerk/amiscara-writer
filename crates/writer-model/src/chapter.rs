@@ -132,6 +132,30 @@ mod tests {
     }
 
     #[test]
+    fn blanks_behind_the_closing_line_change_nothing() {
+        for closing in ["--- ", "---\t", "--- \t  "] {
+            for end in ["\n", "\r\n"] {
+                // The rule further down must not end the front matter.
+                let text = [
+                    "---",
+                    "titel: Flut",
+                    closing,
+                    "Text: [",
+                    "",
+                    "---",
+                    "Ende.",
+                    "",
+                ]
+                .join(end);
+                let read = read_chapter(&text);
+                assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+                let title = read.value.expect("chapter").title;
+                assert_eq!(title.as_deref(), Some("Flut"), "{text:?}");
+            }
+        }
+    }
+
+    #[test]
     fn existing_style_reads_without_error() {
         let read = read_chapter(
             "---\ntags: [gischt, brandung]\nstatus: zwischenhalt\ndate: 2031-09-14\ntyp: langes-kapitel\nbuch: Q4\nkapitel: 9.5\nwortzahl: ca. 3.750\npov: Merle Fanholt und Oskar Lindquist\nrandnotiz: \"Vermerk am Rand: mit Doppelpunkt\"\n---\nText.\n",

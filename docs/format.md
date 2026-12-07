@@ -81,6 +81,7 @@ Fehler sind:
 - unlesbares YAML, zum Beispiel ein Wert mit Doppelpunkt und Leerzeichen ohne Anführungszeichen (`randnotiz: Kielwasser: tief` statt `randnotiz: "Kielwasser: tief"`), ein Tabulator in der Einrückung, ein nicht geschlossenes Anführungszeichen oder eine Zeile, die mit `%` beginnt (YAML-Angaben wie `%TAG` werden nicht unterstützt),
 - eine oberste Ebene, die nicht aus Feldern der Form `name: wert` besteht,
 - ein fehlendes oder leeres Pflichtfeld,
+- bei Almanach-Einträgen ein Front Matter, das Writer nicht erkennt; statt des fehlenden `name` nennt die Meldung die Ursache, zum Beispiel "Writer erkennt kein Front Matter. Es fehlt die schließende Zeile `---`.",
 - ein Wert der falschen Art, zum Beispiel eine Liste, wo Text stehen soll, oder `90.000` oder `-3`, wo eine ganze Zahl ab 0 ohne Punkt, Komma und Vorzeichen stehen soll (`90000`); ein Pflichtfeld oder empfohlenes Feld mit Wert der falschen Art meldet nur diesen Fehler, nicht zusätzlich "fehlt",
 - ein Feld, das doppelt steht (es gilt das erste),
 - ein Verweis mit `*` auf einen Anker (wird nicht unterstützt, der Wert bleibt leer); ein Anker mit `&` allein ist erlaubt und wird übergangen,
@@ -189,7 +190,7 @@ ziel_woerter: 90000
 
 ## Kapitel
 
-Ein Kapitel ist eine Markdown-Datei unter `manuskript/`. Das Front Matter steht zwischen zwei Zeilen `---` am Anfang. Es ist ganz freiwillig: Ein Kapitel ohne Front Matter ist gültig.
+Ein Kapitel ist eine Markdown-Datei unter `manuskript/`. Das Front Matter steht zwischen zwei Zeilen `---` am Anfang. Es ist ganz freiwillig: Ein Kapitel ohne Front Matter ist gültig. Hinter der ersten Zeile `---` darf nichts stehen, hinter der schließenden stören Leerzeichen und Tabulatoren nicht; das gilt auch für Almanach-Einträge.
 
 ```markdown
 ---

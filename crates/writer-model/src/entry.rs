@@ -208,7 +208,18 @@ pub struct Rule {
 /// and the text under it.
 #[must_use]
 pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
-    let (text, offset) = yaml::fields_before_body(markdown).unwrap_or_default();
+    let front = yaml::fields_before_body(markdown);
+    if front.is_none()
+        && let Some(reason) = yaml::no_front_matter_reason(markdown)
+    {
+        // The missing `name` would only be what follows from this.
+        let message = format!("Writer erkennt kein Front Matter. {reason}");
+        return Read {
+            value: None,
+            diagnostics: vec![Diagnostic::error(1, None, None, message)],
+        };
+    }
+    let (text, offset) = front.unwrap_or_default();
     let (map, line, mut d) = match yaml::document(&text, offset) {
         Ok(doc) => doc,
         Err(diagnostics) => {
@@ -740,11 +751,41 @@ mod tests {
     }
 
     #[test]
+    fn blanks_behind_the_closing_line_change_nothing() {
+        let exact = read_entry(EntryKind::Term, "x", "---\nname: N\n---\nText.\n");
+        for closing in ["--- ", "---\t", "--- \t  "] {
+            for end in ["\n", "\r\n"] {
+                let text = ["---", "name: N", closing, "Text.", ""].join(end);
+                let read = read_entry(EntryKind::Term, "x", &text);
+                assert!(read.diagnostics.is_empty(), "{text:?}");
+                assert_eq!(read.value, exact.value, "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn unrecognized_front_matter_names_the_cause() {
+        for (text, cause) in [
+            ("Nur Text.\n", "beginnt nicht mit einer Zeile `---`"),
+            ("--- \nname: N\n---\n", "noch Leerraum"),
+            ("---\nname: N\n", "fehlt die schließende Zeile"),
+        ] {
+            let read = read_entry(EntryKind::Place, "x", text);
+            assert!(read.value.is_none(), "{text:?}");
+            assert_eq!(read.diagnostics.len(), 1, "{text:?}");
+            let d = &read.diagnostics[0];
+            assert_eq!((d.severity, d.line), (Severity::Error, 1), "{text:?}");
+            assert!(d.message.contains("kein Front Matter"), "{}", d.message);
+            assert!(d.message.contains(cause), "{}", d.message);
+        }
+    }
+
+    #[test]
     fn missing_or_empty_name_is_an_error() {
         for text in [
             "---\nart: Küstenort\n---\n",
             "---\nname: \"  \"\n---\n",
-            "Nur Text.\n",
+            "---\n---\n",
         ] {
             let read = read_entry(EntryKind::Place, "x", text);
             assert!(read.value.is_none(), "{text}");
@@ -1041,7 +1082,7 @@ mod tests {
         // A `---` in front of the fields starts their document and ends nothing.
         for text in [
             "---\n---\nname: N\n---\nText.\n",
-            "---\n# Notiz\n\n--- \nname: N\n---\nText.\n",
+            "---\n--- \nname: N\n---\nText.\n",
         ] {
             let read = read_entry(EntryKind::Term, "x", text);
             assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);

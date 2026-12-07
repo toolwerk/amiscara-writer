@@ -1000,7 +1000,7 @@ mod tests {
     use crate::diagnostic::Severity;
     use crate::diagnostic::{MAX_MESSAGES, OMITTED};
     use crate::entry::{EntryKind, read_entry};
-    use crate::wiki::LinkSource;
+    use crate::wiki::{LinkSource, Resolution};
     use crate::yaml::MAX_YAML_BYTES;
 
     fn write(root: &Path, path: &str, content: impl AsRef<[u8]>) {
@@ -1701,7 +1701,11 @@ mod tests {
         let root = dir.path();
         write(root, "baende/01/band.yml", "titel: B\n");
         write(root, "baende/01/notizen.md", "---\ntitel: [a]\n---\n");
-        write(root, "baende/01/manuskript/a.md", "---\ntitel: A\n---\n");
+        write(
+            root,
+            "baende/01/manuskript/a.md",
+            "---\ntitel: A\n---\n[[A]], [[orte/a|A]] und [[Notiz]].\n",
+        );
         write(root, "baende/01/manuskript/karte.png", b"\x89PNG");
         write(root, "baende/01/manuskript/.entwurf.md", b"\xff");
         write(root, "baende/.papierkorb/band.yml", "x: [\n");
@@ -1721,7 +1725,48 @@ mod tests {
         assert_eq!(folder.books.len(), 1);
         assert_eq!(folder.books[0].chapters.len(), 1);
         assert_eq!(folder.entries.len(), 1);
+        let targets: Vec<_> = folder
+            .links
+            .iter()
+            .map(|l| (l.target.as_str(), l.resolved.clone()))
+            .collect();
+        let a = Resolution::Entry {
+            kind: EntryKind::Place,
+            id: "a".to_owned(),
+        };
+        assert_eq!(
+            targets,
+            [
+                ("A", a.clone()),
+                ("orte/a", a),
+                ("Notiz", Resolution::Missing)
+            ]
+        );
+        assert_eq!(folder.backlinks(&folder.entries[0]).len(), 2);
         assert_eq!(snapshot(root), before);
+    }
+
+    #[test]
+    fn an_entry_that_is_not_loaded_brings_no_links() {
+        let dir = series();
+        write(
+            dir.path(),
+            "almanach/orte/x.md",
+            "---\nname: X\nart: y\n---\n",
+        );
+        // Without `name` the entry is not loaded.
+        write(
+            dir.path(),
+            "almanach/orte/kaputt.md",
+            "---\nart: y\n---\n[[X]]\n",
+        );
+        let folder = load(&dir);
+        assert_eq!(folder.entries.len(), 1);
+        assert!(folder.links.is_empty(), "{:?}", folder.links);
+        assert!(folder.backlinks(&folder.entries[0]).is_empty());
+        assert!(folder.messages.iter().any(
+            |m| m.path == Path::new("almanach/orte/kaputt.md") && m.severity == Severity::Error
+        ));
     }
 
     #[cfg(unix)]

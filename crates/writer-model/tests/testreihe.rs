@@ -5,9 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use writer_model::testdaten::reihe_pfad;
-use writer_model::{EntryKind, Read, Severity, read_book, read_chapter, read_entry, read_series};
+use writer_model::{
+    EntryKind, Read, Severity, read_book, read_calendar, read_chapter, read_entry, read_series,
+};
 
-/// Calendar of the series; the schema does not read calendars yet.
+/// Calendar of the series.
 const CALENDAR: &str = "almanach/zeit/kalender.md";
 /// Note on the rights, not part of the series.
 const RIGHTS: &str = "RECHTE.md";
@@ -83,7 +85,8 @@ fn every_file_matches_the_schema() {
                 }
                 check(file, &read, &mut problems);
             }
-            _ if file == CALENDAR || file == RIGHTS => {}
+            _ if file == CALENDAR => check(file, &read_calendar(&text(&root, file)), &mut problems),
+            _ if file == RIGHTS => {}
             _ => match entry(file) {
                 Some((kind, id)) => check(
                     file,

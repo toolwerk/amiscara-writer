@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lokale Prüfung vor jedem PR: Workflows, Rust-Kern, auf Macs mit Apple Silicon
-# die Swift-Anbindung und die Mac-App, dazu die Editor-Fläche.
+# die Swift-Anbindung, die Regeln und den Bau der Mac-App, dazu die Editor-Fläche.
 # Bricht beim ersten Fehler ab.
 set -euo pipefail
 
@@ -166,6 +166,7 @@ if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
         abbruch "xcodegen fehlt. Installieren: brew install xcodegen"
     schritt "Mac: Kern als XCFramework" scripts/build-ffi.sh debug
     schritt "Mac: Probelauf Swift-Anbindung" scripts/ffi-smoke.sh
+    schritt "Mac: Regeln der App" scripts/app-logic-test.sh
     schritt "Mac: Xcode-Projekt erzeugen" \
         bash -c 'cd apps/AmiscaraWriter && xcodegen generate --quiet'
     schritt "Mac: App bauen" \

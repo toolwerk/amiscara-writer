@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Prüft die Regeln der Mac-App, die ohne AppKit auskommen (z. B. das Öffnen
+# von Reihen über Adressen von außen), mit einem kleinen Testprogramm.
+set -euo pipefail
+
+ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+APP="$ROOT/apps/AmiscaraWriter"
+OUT="$ROOT/target/app-logic"
+mkdir -p "$OUT"
+swiftc -swift-version 6 \
+    "$APP/AmiscaraWriter/Series/ExternalOpen.swift" \
+    "$APP/Tests/AppLogic/main.swift" \
+    -o "$OUT/app-logic"
+
+"$OUT/app-logic"

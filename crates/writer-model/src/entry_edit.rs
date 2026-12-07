@@ -681,7 +681,7 @@ fn quoted(text: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if c.is_control() || yaml::invisible(c) => {
+            c if c.is_control() || (yaml::invisible(c) && !emoji_part(c)) => {
                 let code = u32::from(c);
                 if code <= 0xFFFF {
                     out.push_str(&format!("\\u{code:04X}"));
@@ -694,6 +694,12 @@ fn quoted(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// Variation selectors and tag characters, which emoji are built from: they stay as
+/// written, so that a quoted value keeps its emoji readable.
+fn emoji_part(c: char) -> bool {
+    matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0020}'..='\u{e007f}')
 }
 
 /// Whether two values are equal, whatever their place in the text.
@@ -1396,6 +1402,20 @@ mod tests {
         assert_eq!(
             set_field(EntryKind::Figure, text_, "aliase", FieldValue::Empty).expect("change"),
             "---\nname: N\nart: X\n---\n"
+        );
+    }
+
+    #[test]
+    fn quoted_values_keep_emoji_and_escape_hidden_characters() {
+        assert_eq!(
+            super::quoted("Herz \u{2764}\u{fe0f}: X"),
+            "\"Herz \u{2764}\u{fe0f}: X\""
+        );
+        let flag = "\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}";
+        assert_eq!(super::quoted(flag), format!("\"{flag}\""));
+        assert_eq!(
+            super::quoted("a\u{202e}b\u{3164}c\u{e0001}"),
+            "\"a\\u202Eb\\u3164c\\U000E0001\""
         );
     }
 }

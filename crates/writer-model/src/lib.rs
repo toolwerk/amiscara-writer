@@ -7,7 +7,8 @@
 //! [`history`] reads the section `Verlauf` of an entry with it and says what holds at a
 //! date.
 //! [`scene`] reads the scenes of a chapter.
-//! [`folder`] loads a whole series folder. [`entry_edit`] changes the text of an entry
+//! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
+//! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes; it is the
 //! only module that writes files. Layout and fields are described for authors in
 //! `docs/format.md`.
@@ -27,6 +28,7 @@ pub mod history;
 pub mod scene;
 pub mod series;
 pub mod testdaten;
+pub mod wiki;
 mod yaml;
 
 pub use book::{Book, BookStatus, StoryTime, read_book};
@@ -49,6 +51,7 @@ pub use history::{
 };
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
+pub use wiki::{LinkSource, Resolution, WikiLink};
 pub use yaml::MAX_YAML_BYTES;
 
 /// Whether `diagnostic` says that the YAML of the file cannot be read at all.

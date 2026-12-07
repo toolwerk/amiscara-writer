@@ -153,6 +153,7 @@ Hinweise beim Laden sind außerdem:
 | "Unterordner, sein Inhalt wird nicht geladen." | In einem Typ-Ordner oder in `manuskript/` liegt ein Ordner. |
 | "Der Name ist kein gültiges UTF-8, wird nicht geladen." | Der Datei- oder Ordnername ist in einer anderen Zeichenkodierung gespeichert. |
 | "Feld `erzaehlzeit.beginn`: ..." (ebenso `erzaehlzeit.ende`) | Der Kalender kann die Erzählzeit eines Bandes oder Kapitels nicht lesen, die Meldung nennt den Grund. Sie nennt keine Zeile. |
+| "Der Verweis [[Name]] passt zu mehreren Einträgen: ... Writer zählt ihn bei keinem." | Ein Verweis im Text eines Kapitels oder Eintrags führt zu mehr als einem Eintrag, siehe "Verweise". Die Meldung nennt die Zeile und die passenden Einträge als `<typ-ordner>/<kennung>`, höchstens fünf, dazu wie viele es außerdem sind. |
 
 ## reihe.yml
 
@@ -371,6 +372,23 @@ Hinweise zum Verlauf meldet Writer beim Laden mit Datei und Zeile, ohne Kalender
 | "Der Verlauf hat mehr als 1000 Zeilen, Writer liest die übrigen nicht." | Der Verlauf hat mehr als 1000 Zeilen mit `- ` oder `* `. |
 
 Mehrere Werte einer Aussage zur gleichen Zeit, etwa Wissen oder Besitz, kennt Writer noch nicht.
+
+### Verweise
+
+Im Text eines Kapitels oder Eintrags verweist `[[Name]]` auf einen Eintrag des Almanachs. Ein Anzeigetext steht hinter `|`, ein Abschnitt hinter `#`; beides zählt für die Auflösung nicht: `[[Bernadette von Aktenberg|Bernadette]]` und `[[Bernadette#Verlauf]]` verweisen auf denselben Eintrag wie `[[Bernadette von Aktenberg]]`. Verweise in Feldern des Front Matter, etwa in `wohnort`, und Einbettungen `![[...]]` zählen nicht.
+
+Writer sucht den Eintrag in dieser Reihenfolge und nimmt die erste Stufe, die etwas findet:
+
+1. Pfad, wenn im Verweis ein `/` steht: `[[figuren/bernadette]]` oder `[[almanach/figuren/bernadette]]`. Der Pfad muss genau Typ-Ordner und Kennung nennen, sonst führt der Verweis zu keinem Eintrag; Name und Alias prüft Writer dann nicht.
+2. Kennung, also der Dateiname ohne `.md`: `[[bernadette]]`.
+3. Name aus `name`: `[[Bernadette von Aktenberg]]`.
+4. Alias aus `aliase`: `[[Bernadette]]`.
+
+Groß- und Kleinschreibung spielen keine Rolle, ein `.md` am Ende auch nicht. Umlaute gelten als gleich, egal wie sie gespeichert sind.
+
+Führt ein Verweis zu genau einem Eintrag, zählt er dort als Rückverweis: Zu jedem Eintrag kennt Writer die Kapitel und Einträge, die auf ihn verweisen, mit Zeile. Ein Eintrag, der auf sich selbst verweist, ist nicht sein eigener Rückverweis. Passen in der ersten Stufe mit Treffern mehrere Einträge, zum Beispiel zwei Einträge mit demselben Namen in `figuren/` und `lexikon/`, meldet Writer einen Hinweis mit Zeile und zählt den Verweis bei keinem; ein Pfad wie `[[figuren/konrad]]` macht ihn eindeutig. Ein Verweis, zu dem es keinen Eintrag gibt, etwa auf ein Kapitel oder eine Notiz, bleibt ohne Meldung offen.
+
+Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme, die Wiki-Links über den Dateinamen auflösen, finden nur Verweise per Pfad oder Kennung, nicht per Name oder Alias. Wer die Dateien auch dort lesen will, schreibt die Kennung und setzt den Namen als Anzeigetext: `[[figuren/bernadette|Bernadette]]` oder `[[bernadette|Bernadette von Aktenberg]]`.
 
 ### Einträge anlegen und ändern
 

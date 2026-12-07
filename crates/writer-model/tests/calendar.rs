@@ -123,11 +123,18 @@ fn distances_of_the_spike() {
 #[test]
 fn the_test_series_loads_its_calendar_without_a_message() {
     let folder = load_series(&reihe_pfad()).expect("series");
-    // Gaps and contradictions in the history are wanted in the test series.
+    // Gaps and contradictions in the history and the ambiguous link to Konrad are wanted
+    // in the test series.
     let other: Vec<_> = folder
         .messages
         .iter()
-        .filter(|m| !m.message.starts_with("Lücke") && !m.message.starts_with("Widerspruch:"))
+        .filter(|m| {
+            !m.message.starts_with("Lücke")
+                && !m.message.starts_with("Widerspruch:")
+                && !m
+                    .message
+                    .starts_with("Der Verweis [[Konrad von Aktenberg]]")
+        })
         .collect();
     assert!(other.is_empty(), "{other:?}");
     let calendar = folder.calendar.as_ref().expect("calendar");

@@ -116,6 +116,10 @@ pub fn set_field(
             if wanted == FieldValue::Empty {
                 return Ok(text.to_owned());
             }
+            // Without `name` in a line of its own the fields are not written line by line.
+            if lines.key_line("name").is_none() {
+                return Err(EditError::UnusualFrontMatter);
+            }
             let at = insertion(kind, field, &map, &lines);
             replace(text, at..at, &render(field, &wanted, None))
         }
@@ -663,15 +667,12 @@ fn prose_on_top(body: &str, spans: &[Range<usize>], prose: &str) -> String {
         out.push('\n');
     }
     for span in spans {
-        if !out.ends_with("\n\n") {
+        if out != "\n" && !out.ends_with("\n\n") {
             out.push('\n');
         }
         out.push_str(&body[span.clone()]);
-        if !out.ends_with('\n') {
-            out.push('\n');
-        }
     }
-    out
+    format!("\n{}", without_blank_end(&out[1..]))
 }
 
 /// `body` with `block` inserted at `at`, the start of a heading or the end, with one blank
@@ -961,6 +962,10 @@ mod tests {
             ),
             Err(EditError::UnusualFrontMatter)
         );
+        assert_eq!(
+            set_field(EntryKind::Term, "---\n{name: N}\n---\n", "modul", text("K")),
+            Err(EditError::UnusualFrontMatter)
+        );
         // The same value leaves the text as it is.
         assert_eq!(figure("beruf", text("Lotsin")), FIGURE);
     }
@@ -1044,7 +1049,7 @@ mod tests {
         // Otherwise it goes on top.
         assert_eq!(
             set_prose(EntryKind::Term, text_, "Wenige.").expect("change"),
-            "---\nname: N\n---\n\nWenige.\n\n## Verlauf\nA.\n\n"
+            "---\nname: N\n---\n\nWenige.\n\n## Verlauf\nA.\n"
         );
     }
 
@@ -1055,6 +1060,10 @@ mod tests {
         assert_eq!(
             set_prose(EntryKind::Figure, text_, "Alles.").expect("change"),
             "---\nname: N\n---\n\nAlles.\n\n## Aussehen\nGrau.\n\n## Verlauf\nA.\n"
+        );
+        assert_eq!(
+            set_prose(EntryKind::Figure, text_, "").expect("change"),
+            "---\nname: N\n---\n\n## Aussehen\nGrau.\n\n## Verlauf\nA.\n"
         );
         // A known heading in the prose would become a section.
         assert_eq!(

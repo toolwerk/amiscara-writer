@@ -489,7 +489,7 @@ fn text_links(text: &str) -> Vec<IndexedLink> {
 /// Line and UTF-16 range within the line of byte ranges of a text, asked
 /// in the order of their starts: every part of the text is read only once,
 /// and ranges in the same line share its text.
-struct LineCursor<'a> {
+pub(crate) struct LineCursor<'a> {
     text: &'a str,
     /// Number of the current line, from 1.
     line: usize,
@@ -505,7 +505,7 @@ struct LineCursor<'a> {
 }
 
 impl<'a> LineCursor<'a> {
-    fn new(text: &'a str) -> Self {
+    pub(crate) fn new(text: &'a str) -> Self {
         let (next_start, line_text) = read_line(text, 0);
         LineCursor {
             text,
@@ -520,7 +520,7 @@ impl<'a> LineCursor<'a> {
 
     /// Place and line of the bytes `start..end`; the end stops at the end
     /// of the line. `start` is never before that of the call before.
-    fn place(&mut self, start: usize, end: usize) -> (Place, Arc<str>) {
+    pub(crate) fn place(&mut self, start: usize, end: usize) -> (Place, Arc<str>) {
         let start = floor_char(self.text, start.min(self.text.len()));
         let end = floor_char(self.text, end.clamp(start, self.text.len()));
         while self.next_start <= start {
@@ -779,7 +779,7 @@ fn note_text(text: &str, anchor: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::test_support::{LONG_LINE_LIMIT, TempDir};
     use std::time::SystemTime;
 
     fn open(dir: &TempDir) -> Workspace {
@@ -1034,7 +1034,7 @@ mod tests {
         let last = &found[count - 1];
         assert_eq!((last.line, last.start), (1, 11 * (count - 1) + 2));
         assert!(Arc::ptr_eq(&found[0].line_text, &last.line_text));
-        assert!(took.as_secs() < 10, "took {took:?}");
+        assert!(took < LONG_LINE_LIMIT, "took {took:?}");
     }
 
     #[test]
@@ -1052,7 +1052,7 @@ mod tests {
             &found[0].line_text,
             &found[count - 1].line_text
         ));
-        assert!(took.as_secs() < 10, "took {took:?}");
+        assert!(took < LONG_LINE_LIMIT, "took {took:?}");
     }
 
     #[test]

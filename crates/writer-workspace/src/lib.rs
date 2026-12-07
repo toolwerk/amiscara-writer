@@ -190,6 +190,11 @@ type EntryMap = HashMap<PathBuf, EntryKind>;
 pub(crate) mod test_support {
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    /// Limit of the tests with very long lines: far above what linear time
+    /// needs in a debug build, far below what quadratic time takes there.
+    pub const LONG_LINE_LIMIT: Duration = Duration::from_secs(10);
 
     /// Temporary folder that is removed on drop.
     pub struct TempDir(pub PathBuf);

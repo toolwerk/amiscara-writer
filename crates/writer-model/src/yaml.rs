@@ -774,19 +774,18 @@ fn trim_closing_line(markdown: &str) -> Cow<'_, str> {
 }
 
 /// Why [`front_matter`] finds none in `markdown`. `None` if the closing line stands
-/// directly behind the opening one and no fields follow: that front matter is only empty.
+/// directly behind the opening one and nothing follows: that front matter is only empty.
 pub(crate) fn no_front_matter_reason(markdown: &str) -> Option<&'static str> {
     const NOT_CLOSED: &str = "Es fehlt die schließende Zeile, in der nur `---` steht.";
     let only_cr = |line: &str| line == "---\r";
     if let Some(open) = fields_start(markdown) {
         let mut behind = lines(&markdown[open..]);
-        if behind.next().is_some_and(|line| line.trim_end() == "---")
-            && behind.all(|line| {
-                let content = line.trim_start();
-                content.is_empty() || content.starts_with('#')
-            })
-        {
-            return None;
+        // The parser takes the line directly behind the opening one for no closing line.
+        if behind.next().is_some_and(|line| line.trim_end() == "---") {
+            let nothing = behind.all(|line| line.trim().is_empty());
+            return (!nothing).then_some(
+                "Zwischen den ersten beiden Zeilen `---` steht kein Feld, und danach fehlt eine schließende Zeile.",
+            );
         }
         return Some(if lines(&markdown[open..]).skip(1).any(only_cr) {
             "Die schließende Zeile `---` endet nur mit einem Wagenrücklauf (CR)."
@@ -1118,7 +1117,9 @@ mod tests {
             ("---\n", "fehlt die schließende Zeile"),
             ("---\na: 1\n", "fehlt die schließende Zeile"),
             ("---\na: 1\n--- x\n", "fehlt die schließende Zeile"),
-            ("---\n---\na: 1\n", "fehlt die schließende Zeile"),
+            ("---\n---\na: 1\n", "steht kein Feld"),
+            ("---\n---\nText.\n", "steht kein Feld"),
+            ("---\n--- \nText.\n", "steht kein Feld"),
             (
                 "---\na: 1\n---\rText\n",
                 "schließende Zeile `---` endet nur",

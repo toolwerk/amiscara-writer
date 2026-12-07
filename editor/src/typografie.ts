@@ -78,14 +78,14 @@ const letzteUmwandlung = StateField.define<Umwandlung | null>({
 
 /**
  * Ende des Front Matters: Die erste Zeile ist genau `---`, das Ende ist das
- * Zeilenende der nächsten Zeile `---`, hinter der nur Leerzeichen und Tabulatoren
- * stehen dürfen. Ohne Schlusszeile -1.
+ * Zeilenende der nächsten Zeile, die genau `---` ist. Ab Zeile 3 dürfen dahinter
+ * Leerzeichen und Tabulatoren stehen, wie im Kern. Ohne Schlusszeile -1.
  */
 export function frontMatterEnde(doc: Text): number {
   if (doc.line(1).text !== "---") return -1;
   for (let n = 2; n <= doc.lines; n++) {
     const line = doc.line(n);
-    if (/^---[ \t]*$/.test(line.text)) return line.to;
+    if (line.text === "---" || (n > 2 && /^---[ \t]+$/.test(line.text))) return line.to;
   }
   return -1;
 }

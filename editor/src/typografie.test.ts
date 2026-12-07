@@ -264,6 +264,9 @@ describe("Ausnahmen", () => {
     expect(frontMatterEnde(view.state.doc)).toBe(14);
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "---\na: 1\n--- x\n" } });
     expect(frontMatterEnde(view.state.doc)).toBe(-1);
+    // Direkt unter der ersten Zeile beginnt eine solche Zeile nur das YAML-Dokument.
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "---\n--- \na: 1\n---" } });
+    expect(frontMatterEnde(view.state.doc)).toBe(17);
   });
 
   test("Eingefügtes und vorhandener Text bleiben", () => {

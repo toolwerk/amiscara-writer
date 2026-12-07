@@ -348,14 +348,22 @@ impl Trees<'_> {
         let new_rel = self.map(rel);
         let mut ambiguous = false;
         let mut changes = Vec::new();
+        // Targets are in document order, so lines are counted only once.
+        let (mut line, mut counted) = (1, 0);
         for target in targets(&text) {
+            let start = target.link.bytes.start.min(text.len());
+            line += text.as_bytes()[counted..start]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count();
+            counted = start;
             let insert = if target.kind.is_wiki() {
                 self.wiki(rel, &new_rel, &target)
             } else {
                 Ok(self.markdown(rel, &new_rel, &target))
             };
             match insert {
-                Ok(Some(insert)) => changes.push(change(&text, &target, insert)),
+                Ok(Some(insert)) => changes.push(change(&text, &target, line, insert)),
                 Ok(None) => {}
                 Err(Ambiguous) => ambiguous = true,
             }
@@ -450,8 +458,8 @@ impl Trees<'_> {
     }
 }
 
-/// The change of `target` in `text` to the path `insert`.
-fn change(text: &str, target: &Target, insert: String) -> RelinkChange {
+/// The change of `target`, in line `line` of `text`, to the path `insert`.
+fn change(text: &str, target: &Target, line: usize, insert: String) -> RelinkChange {
     let link = target.link.bytes;
     let path = target.path.bytes;
     let before = text
@@ -468,7 +476,7 @@ fn change(text: &str, target: &Target, insert: String) -> RelinkChange {
         after.replace_range(range, &insert);
     }
     RelinkChange {
-        line: text[..link.start.min(text.len())].matches('\n').count() + 1,
+        line,
         before,
         after,
         bytes: path,
@@ -677,6 +685,8 @@ mod tests {
         assert_eq!(first.changes[0].before, "[weiter](Kapitel%202.md#Ende)");
         assert_eq!(first.changes[0].after, "[weiter](Einleitung.md#Ende)");
         assert_eq!(first.changes[1].after, "[[Einleitung#Ende|Schluss]]");
+        let lines: Vec<_> = first.changes.iter().map(|c| c.line).collect();
+        assert_eq!(lines, [1, 3, 3]);
         assert!(outcomes.iter().all(|o| o.result.is_ok()));
         assert_eq!(
             read(&dir, "Notizen/Kapitel 1.md"),

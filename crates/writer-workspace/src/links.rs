@@ -103,7 +103,8 @@ pub(crate) struct IndexedLink {
     kind: BacklinkKind,
     target: String,
     line: usize,
-    line_text: String,
+    /// Shared by the links of one line.
+    line_text: Arc<str>,
     start: usize,
     end: usize,
 }
@@ -185,7 +186,7 @@ impl Workspace {
                     found.push(Backlink {
                         path: source.clone(),
                         line: link.line,
-                        line_text: link.line_text.clone(),
+                        line_text: link.line_text.to_string(),
                         start: link.start,
                         end: link.end,
                         kind: link.kind,
@@ -460,6 +461,7 @@ fn store(index: &mut LinkIndex, read: Vec<(PathBuf, Option<Arc<[IndexedLink]>>)>
 /// Wikilinks, embeds and Markdown links of `text` (without byte order
 /// mark), in document order.
 fn text_links(text: &str) -> Vec<IndexedLink> {
+    let mut cursor = LineCursor::new(text);
     parse(text)
         .links
         .into_iter()
@@ -470,44 +472,82 @@ fn text_links(text: &str) -> Vec<IndexedLink> {
                 LinkKind::Link => BacklinkKind::Link,
                 LinkKind::Image => return None,
             };
-            let place = line_place(text, link.pos.bytes.start, link.pos.bytes.end);
+            let (place, line_text) = cursor.place(link.pos.bytes.start, link.pos.bytes.end);
             Some(IndexedLink {
                 kind,
                 target: link.target,
-                line: place.place.line,
-                line_text: place.line_text,
-                start: place.place.start,
-                end: place.place.end,
+                line: place.line,
+                line_text,
+                start: place.start,
+                end: place.end,
             })
         })
         .collect()
 }
 
-struct LinePlace {
-    place: Place,
-    line_text: String,
+/// Line and UTF-16 range within the line of byte ranges of a text, asked
+/// in the order of their starts: every part of the text is read only once,
+/// and ranges in the same line share its text.
+struct LineCursor<'a> {
+    text: &'a str,
+    /// Number of the current line, from 1.
+    line: usize,
+    line_start: usize,
+    /// Start of the following line, past the end for the last one.
+    next_start: usize,
+    /// The current line, without line ending.
+    line_text: Arc<str>,
+    /// Byte in the current line up to which `units` counts.
+    at: usize,
+    /// UTF-16 code units between `line_start` and `at`.
+    units: usize,
 }
 
-/// Line and UTF-16 range within the line of the bytes `start..end` of
-/// `text`; the end stops at the end of the line.
-fn line_place(text: &str, start: usize, end: usize) -> LinePlace {
-    let start = floor_char(text, start.min(text.len()));
-    let end = floor_char(text, end.clamp(start, text.len()));
-    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[start..].find('\n').map_or(text.len(), |i| start + i);
-    let raw = &text[line_start..line_end];
-    let line_text = raw.strip_suffix('\r').unwrap_or(raw);
-    let content_end = line_start + line_text.len();
-    let begin = utf16_len(&text[line_start..start.min(content_end)]);
-    let stop = utf16_len(&text[line_start..end.min(content_end).max(line_start)]);
-    LinePlace {
-        place: Place {
-            line: text[..line_start].matches('\n').count() + 1,
-            start: begin,
-            end: stop.max(begin),
-        },
-        line_text: line_text.to_owned(),
+impl<'a> LineCursor<'a> {
+    fn new(text: &'a str) -> Self {
+        let (next_start, line_text) = read_line(text, 0);
+        LineCursor {
+            text,
+            line: 1,
+            line_start: 0,
+            next_start,
+            line_text,
+            at: 0,
+            units: 0,
+        }
     }
+
+    /// Place and line of the bytes `start..end`; the end stops at the end
+    /// of the line. `start` is never before that of the call before.
+    fn place(&mut self, start: usize, end: usize) -> (Place, Arc<str>) {
+        let start = floor_char(self.text, start.min(self.text.len()));
+        let end = floor_char(self.text, end.clamp(start, self.text.len()));
+        while self.next_start <= start {
+            self.line += 1;
+            self.line_start = self.next_start;
+            (self.next_start, self.line_text) = read_line(self.text, self.line_start);
+            (self.at, self.units) = (self.line_start, 0);
+        }
+        let content_end = self.line_start + self.line_text.len();
+        let from = start.min(content_end);
+        self.units += utf16_len(&self.text[self.at..from]);
+        self.at = from;
+        let to = end.min(content_end).max(from);
+        let place = Place {
+            line: self.line,
+            start: self.units,
+            end: self.units + utf16_len(&self.text[from..to]),
+        };
+        (place, Arc::clone(&self.line_text))
+    }
+}
+
+/// Start of the line after the one at `start` (past the end of the text for
+/// the last line) and that line without line ending.
+fn read_line(text: &str, start: usize) -> (usize, Arc<str>) {
+    let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
+    let line = &text[start..end];
+    (end + 1, line.strip_suffix('\r').unwrap_or(line).into())
 }
 
 fn floor_char(text: &str, mut at: usize) -> usize {
@@ -665,14 +705,15 @@ fn heading_key(text: &str) -> String {
 fn find_place(text: &str, anchor: &str) -> Option<Place> {
     if let Some(id) = anchor.strip_prefix('^') {
         let (start, end) = block_line(text, id)?;
-        return Some(line_place(text, start, end).place);
+        return Some(LineCursor::new(text).place(start, end).0);
     }
     let key = heading_key(anchor);
     let heading = parse(text)
         .headings
         .into_iter()
         .find(|h| heading_key(&h.text) == key || h.anchor == anchor)?;
-    Some(line_place(text, heading.pos.bytes.start, heading.pos.bytes.end).place)
+    let bytes = heading.pos.bytes;
+    Some(LineCursor::new(text).place(bytes.start, bytes.end).0)
 }
 
 /// Bytes of the first line ending in ` ^id` (blanks after it allowed),
@@ -958,6 +999,41 @@ mod tests {
             found[2].line_text,
             "[zurück](Kapitel%202.md) ![Bild](Kapitel%202.md)"
         );
+    }
+
+    #[test]
+    fn places_and_lines_of_links_across_lines() {
+        let found = text_links("ä [[a]] 😀 [b](c)\r\n\r\n[[d]] [lang\r\nzeile](e)\n[[f]]");
+        let got: Vec<_> = found
+            .iter()
+            .map(|l| (l.line, l.start, l.end, &*l.line_text))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (1, 2, 7, "ä [[a]] 😀 [b](c)"),
+                (1, 11, 17, "ä [[a]] 😀 [b](c)"),
+                (3, 0, 5, "[[d]] [lang"),
+                // A link over two lines ends at the end of its first line.
+                (3, 6, 11, "[[d]] [lang"),
+                (5, 0, 5, "[[f]]"),
+            ]
+        );
+    }
+
+    #[test]
+    fn many_links_in_one_line_share_it_and_take_linear_time() {
+        // About 400 KB in one line.
+        let count = 400_000 / "ä [[Ziel]] ".len();
+        let text = "ä [[Ziel]] ".repeat(count);
+        let start = std::time::Instant::now();
+        let found = text_links(&text);
+        let took = start.elapsed();
+        assert_eq!(found.len(), count);
+        let last = &found[count - 1];
+        assert_eq!((last.line, last.start), (1, 11 * (count - 1) + 2));
+        assert!(Arc::ptr_eq(&found[0].line_text, &last.line_text));
+        assert!(took.as_secs() < 10, "took {took:?}");
     }
 
     #[test]

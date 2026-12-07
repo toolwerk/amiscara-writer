@@ -408,7 +408,7 @@ Hinweise zu Ereignissen meldet Writer beim Laden mit Datei und Feld, ohne Zeile.
 
 | Meldung | Ursache |
 |---|---|
-| "Feld `datum`: ..." (ebenso `ende`) | Der Kalender kann das Datum nicht lesen, die Meldung nennt den Grund. Ohne lesbares `datum` zählt auch `ende` nicht. |
+| "Feld `datum`: ..." (ebenso `ende`) | Der Kalender kann das Datum nicht lesen, die Meldung nennt den Grund. Ohne lesbares `datum` zählt auch `ende` nicht, und Writer prüft es nicht. |
 | "Feld `ende`: Ohne `datum` zählt das Ende nicht." | Es gibt ein `ende`, aber kein `datum`. |
 | "Feld `ende`: Das Ende liegt vor dem Datum." | Das ganze `ende` liegt vor `datum`; das Ende zählt dann nicht. |
 | "Feld `ort`: `Name` passt zu mehreren Einträgen: ... Writer ordnet keinen zu." (ebenso `beteiligte`) | Ein Name passt zu mehr als einem Eintrag. Ein Pfad wie `figuren/konrad` macht ihn eindeutig. |

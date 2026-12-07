@@ -142,27 +142,28 @@ pub(crate) fn event_dates(
     Vec<(&'static str, String)>,
 ) {
     let mut problems = Vec::new();
-    let mut parse =
-        |field: &'static str, text: Option<&str>| match calendar.parse_date(text?, anchors) {
-            Ok(span) => Some(span),
-            Err(e) => {
-                problems.push((field, e.0));
-                None
-            }
-        };
-    let date = parse("datum", event.date.as_deref());
-    let mut end = parse("ende", event.end.as_deref());
+    let mut parse = |field: &'static str, text: &str| match calendar.parse_date(text, anchors) {
+        Ok(span) => Some(span),
+        Err(e) => {
+            problems.push((field, e.0));
+            None
+        }
+    };
+    let date = event.date.as_deref().and_then(|text| parse("datum", text));
+    // Without a readable date the end does not count and is not read, so that there is
+    // one message only.
+    let mut end = match (&date, event.end.as_deref()) {
+        (Some(_), Some(text)) => parse("ende", text),
+        _ => None,
+    };
     if event.date.is_none() && event.end.is_some() {
         problems.push(("ende", "Ohne `datum` zählt das Ende nicht.".to_owned()));
-        end = None;
     }
-    match (&date, &end) {
-        (None, _) => end = None,
-        (Some(date), Some(last)) if last.last < date.first => {
-            problems.push(("ende", "Das Ende liegt vor dem Datum.".to_owned()));
-            end = None;
-        }
-        _ => {}
+    if let (Some(date), Some(last)) = (&date, &end)
+        && last.last < date.first
+    {
+        problems.push(("ende", "Das Ende liegt vor dem Datum.".to_owned()));
+        end = None;
     }
     (date, end, problems)
 }
@@ -327,9 +328,7 @@ mod tests {
             dates(Some("1488-04-02"), Some("Band 7")),
             (Some(day), None, vec!["ende"])
         );
-        assert_eq!(
-            dates(Some("x"), Some("y")),
-            (None, None, vec!["datum", "ende"])
-        );
+        assert_eq!(dates(Some("x"), Some("y")), (None, None, vec!["datum"]));
+        assert_eq!(dates(None, Some("y")), (None, None, vec!["ende"]));
     }
 }

@@ -140,10 +140,10 @@ cargo fmt --version >/dev/null 2>&1 ||
     abbruch "cargo fmt fehlt. Installieren: rustup component add rustfmt (ohne rustup: https://rustup.rs)"
 cargo clippy --version >/dev/null 2>&1 ||
     abbruch "cargo clippy fehlt. Installieren: rustup component add clippy (ohne rustup: https://rustup.rs)"
-if [ -f editor/package.json ]; then
-    command -v npm >/dev/null 2>&1 ||
-        abbruch "npm fehlt. $node_hinweis"
-fi
+[ -f editor/package.json ] ||
+    abbruch "editor/package.json fehlt, der Checkout ist unvollständig. Wiederherstellen: git restore editor/package.json"
+command -v npm >/dev/null 2>&1 ||
+    abbruch "npm fehlt. $node_hinweis"
 
 schritt "Workflows" pruefe_workflows
 
@@ -175,14 +175,10 @@ else
     echo "==> Swift-Anbindung und Mac-App: übersprungen (nur auf einem Mac mit Apple Silicon)"
 fi
 
-if [ -f editor/package.json ]; then
-    if [ ! -d editor/node_modules ]; then
-        schritt "Editor-Fläche: Abhängigkeiten" npm --prefix editor ci
-    fi
-    schritt "Editor-Fläche: Build" npm --prefix editor run build
-    schritt "Editor-Fläche: Tests" npm --prefix editor test
-else
-    echo "==> Editor-Fläche: übersprungen (kommt mit #12)"
+if [ ! -d editor/node_modules ]; then
+    schritt "Editor-Fläche: Abhängigkeiten" npm --prefix editor ci
 fi
+schritt "Editor-Fläche: Build" npm --prefix editor run build
+schritt "Editor-Fläche: Tests" npm --prefix editor test
 
 echo "Alle Prüfungen bestanden."

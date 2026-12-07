@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Prüft die Werkzeuge, richtet das Repo ein und baut und testet den Kern.
+# Prüft die Werkzeuge, richtet das Repo samt Editor-Fläche ein und baut und
+# testet den Kern.
 set -euo pipefail
 
 nutzung() {
     cat <<'EOF'
 Nutzung: ./setup.sh [--git-identitaet] [-h|--help]
 
-Prüft die Werkzeuge (auf Macs mit Apple Silicon auch Xcode, xcodegen und das
-Rust-Ziel aarch64-apple-darwin), baut und testet den Rust-Kern.
+Prüft die Werkzeuge (Rust und Node, auf Macs mit Apple Silicon auch Xcode,
+xcodegen und das Rust-Ziel aarch64-apple-darwin), installiert die
+Abhängigkeiten der Editor-Fläche (editor/), baut und testet den Rust-Kern.
 
   --git-identitaet  setzt user.name und user.email des Maintainers nur in diesem Repo
   -h, --help        zeigt diese Hilfe
@@ -94,14 +96,12 @@ if [ "$git_identitaet" -eq 1 ]; then
     echo "Git-Identität des Maintainers für dieses Repo gesetzt."
 fi
 
-if [ -f editor/package.json ]; then
-    node_pruefen || fehler "$node_fehler"
-    echo "Node $node_version"
-    npm --prefix editor ci ||
-        fehler "Die Abhängigkeiten der Editor-Fläche ließen sich nicht installieren."
-else
-    echo "Editor-Fläche: übersprungen (#12)"
-fi
+[ -f editor/package.json ] ||
+    fehler "editor/package.json fehlt, der Checkout ist unvollständig. Wiederherstellen: git restore editor/package.json"
+node_pruefen || fehler "$node_fehler"
+echo "Node $node_version"
+npm --prefix editor ci ||
+    fehler "Die Abhängigkeiten der Editor-Fläche ließen sich nicht installieren."
 
 cargo build --workspace --locked ||
     fehler "Der Build des Kerns ist fehlgeschlagen."

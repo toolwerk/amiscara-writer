@@ -591,6 +591,34 @@ mod tests {
     }
 
     #[test]
+    fn settling_finds_a_version_written_after_the_own_save() {
+        let (_dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let theirs = writer_core::Document::open(&path).expect("second document");
+        theirs.save("meins\n", false).expect("save");
+        // A third version lands between the own save and settling.
+        fs::write(&path, b"dritte\n").expect("third");
+        assert_eq!(doc.settle_on(&theirs), Err(DocumentFailure::ChangedOnDisk));
+        assert_eq!(fs::read(&path).expect("read"), b"dritte\n");
+        // The document knows the third version now: nothing overwrites it silently.
+        assert_eq!(doc.text(), "dritte\n");
+    }
+
+    #[test]
+    fn failed_recreate_leaves_no_empty_chapter() {
+        let (_dir, path) = chapter(b"Gr\xfc\xdfe\n");
+        let doc = open(&path);
+        let (tx, _rx) = mpsc::channel();
+        fs::remove_file(&path).expect("remove");
+        // windows-1252 has no emoji: the save after claiming the path fails.
+        assert!(matches!(
+            doc.recreate("Grüße 😀\n".into(), Arc::new(Channel(tx))),
+            Err(DocumentFailure::Unencodable { .. })
+        ));
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn save_refuses_a_file_changed_from_outside() {
         let (_dir, path) = chapter(b"alt\n");
         let doc = open(&path);

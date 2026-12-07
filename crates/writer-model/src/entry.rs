@@ -472,18 +472,38 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     Some((level, title))
 }
 
-/// The lines of a text in comments `<!-- -->` and fenced code blocks, as `writer-markdown`
-/// reads them for outline, lint rules and formatting. The same rule decides which headings
-/// of an entry count and which lines of its history.
+/// The lines of a text in comments `<!-- -->` and fenced code blocks. Where such a block
+/// begins, `writer-markdown` decides as for the outline. A code block in a list item or
+/// quote ends with it at the latest; a comment always reaches to the line with `-->` or to
+/// the end of the text, so that nothing the author has commented out counts. The same rule
+/// decides which headings of an entry count and which lines of its history.
 pub(crate) struct Hidden {
     lines: Vec<RangeInclusive<usize>>,
 }
 
 impl Hidden {
     pub(crate) fn new(text: &str) -> Self {
-        Self {
-            lines: writer_markdown::hidden_lines(text),
+        let rows: Vec<&str> = lines(text).collect();
+        let mut hidden: Vec<RangeInclusive<usize>> = Vec::new();
+        for block in writer_markdown::hidden_blocks(text) {
+            let (start, mut end) = (*block.lines.start(), *block.lines.end());
+            if block.open_comment {
+                // The line behind the block is `rows[end]`.
+                end = rows
+                    .iter()
+                    .enumerate()
+                    .skip(end)
+                    .find(|(_, row)| row.contains("-->"))
+                    .map_or(rows.len().max(end), |(index, _)| index + 1);
+            }
+            match hidden.last_mut() {
+                Some(last) if start <= *last.end() => {
+                    *last = *last.start()..=end.max(*last.end());
+                }
+                _ => hidden.push(start..=end),
+            }
         }
+        Self { lines: hidden }
     }
 
     /// Whether the line with the 0-based `index` in the text lies in a comment or code block.
@@ -1080,34 +1100,43 @@ mod tests {
         );
     }
 
+    /// What the author has commented out stays hidden up to `-->`, also where the Markdown
+    /// outline ends the comment with its list item or quote.
     #[test]
-    fn a_comment_in_a_list_item_ends_with_it() {
+    fn a_comment_in_a_list_item_reaches_to_its_end_mark() {
         for list in [
             "- Punkt\n  <!--\n",
             "- <!--\n",
             "1. Punkt\n\n   <!-- alt\n",
             "> <!--\n",
         ] {
-            let (prose, sections, _) =
-                text_of(EntryKind::Item, &format!("{list}## Verlauf\nA.\n-->\n"));
-            assert_eq!(prose, list.trim_end(), "{list}");
-            let found: Vec<_> = sections.iter().map(|s| s.2.as_str()).collect();
-            assert_eq!(found, ["A.\n-->"], "{list}");
+            let body = format!("{list}## Verlauf\nA.\n-->\n## Aussehen\nGrau.\n");
+            let (prose, sections, _) = text_of(EntryKind::Figure, &body);
+            assert_eq!(prose, format!("{list}## Verlauf\nA.\n-->"), "{list}");
+            assert_eq!(
+                sections,
+                [section("Aussehen", 7 + list.lines().count(), "Grau.")],
+                "{list}"
+            );
         }
+        // Without `-->` the comment reaches to the end of the text.
+        let (prose, sections, _) = text_of(EntryKind::Item, "- Punkt\n  <!--\n## Verlauf\nA.\n");
+        assert_eq!(prose, "- Punkt\n  <!--\n## Verlauf\nA.");
+        assert!(sections.is_empty());
     }
 
-    /// The headings that count are those the Markdown outline knows: the same cases
-    /// checked on both sides.
+    /// Where comments are closed in their block, the headings that count are those the
+    /// Markdown outline knows: the same cases checked on both sides.
     #[test]
     fn sections_follow_the_markdown_outline() {
         for body in [
             "<!--\n## Verlauf\n-->\n## Verlauf\nA.\n",
-            "- Punkt\n  <!--\n## Verlauf\nA.\n",
             "- ```\n  ## Verlauf\n  ```\n## Verlauf\nA.\n",
             "- Punkt\n\n ```\n## Verlauf\n```\n## Verlauf\nA.\n",
             "Text\n<!-- x -->\n## Verlauf\nA.\n",
             "   <!--\n```\n## Verlauf\n-->\n## Verlauf\nA.\n",
-            "> <!--\n## Verlauf\nA.\n",
+            "- Punkt\n  <!-- x -->\n## Verlauf\nA.\n",
+            "> ```\n## Verlauf\nA.\n",
         ] {
             let outline: Vec<_> = writer_markdown::parse(body)
                 .headings
@@ -1117,7 +1146,7 @@ mod tests {
                 .collect();
             let (_, sections, _) = text_of(EntryKind::Item, body);
             let lines: Vec<_> = sections.iter().map(|s| s.1).collect();
-            assert_eq!(lines, outline[..1], "{body}");
+            assert_eq!(lines, outline, "{body}");
         }
     }
 

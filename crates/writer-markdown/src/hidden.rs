@@ -7,12 +7,20 @@ use comrak::{Arena, parse_document};
 
 use crate::parse::options;
 
-/// The lines of `text` that lie in a comment block `<!-- -->` or a fenced code block, as
-/// the other functions of this crate read them: 1-based, inclusive, ordered by their first
-/// line. Opening and closing lines count. A block in a list item or quote ends with it at
-/// the latest. `text` has no front matter: a first line `---` opens none.
+/// A comment block `<!-- -->` or a fenced code block of a text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenBlock {
+    /// 1-based and inclusive, with the opening and closing lines.
+    pub lines: RangeInclusive<usize>,
+    /// A comment that its list item, quote or the end of the text ended before a `-->`.
+    pub open_comment: bool,
+}
+
+/// The comment blocks `<!-- -->` and fenced code blocks of `text`, as the other functions
+/// of this crate read them, ordered by their first line. A block in a list item or quote
+/// ends with it at the latest. `text` has no front matter: a first line `---` opens none.
 #[must_use]
-pub fn hidden_lines(text: &str) -> Vec<RangeInclusive<usize>> {
+pub fn hidden_blocks(text: &str) -> Vec<HiddenBlock> {
     // Without these marks there is neither, and long texts need no parse.
     if !["<!--", "```", "~~~"]
         .iter()
@@ -24,34 +32,37 @@ pub fn hidden_lines(text: &str) -> Vec<RangeInclusive<usize>> {
     o.extension.front_matter_delimiter = None;
     let arena = Arena::new();
     let root = parse_document(&arena, text, &o);
-    let mut out: Vec<RangeInclusive<usize>> = root
+    let mut out: Vec<HiddenBlock> = root
         .descendants()
         .filter_map(|node| {
             let ast = node.data();
-            let hidden = match &ast.value {
+            let open_comment = match &ast.value {
                 // Type 2 is the comment `<!--` up to `-->`.
-                NodeValue::HtmlBlock(h) => h.block_type == 2,
-                NodeValue::CodeBlock(c) => c.fenced,
-                _ => false,
+                NodeValue::HtmlBlock(h) if h.block_type == 2 => !h.literal.contains("-->"),
+                NodeValue::CodeBlock(c) if c.fenced => false,
+                _ => return None,
             };
             let (start, end) = (ast.sourcepos.start.line, ast.sourcepos.end.line);
-            hidden.then_some(start..=end.max(start))
+            Some(HiddenBlock {
+                lines: start..=end.max(start),
+                open_comment,
+            })
         })
         .collect();
     // comrak moves footnote definitions to the end of the tree.
-    out.sort_by_key(|r| *r.start());
+    out.sort_by_key(|b| *b.lines.start());
     out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::hidden_lines;
+    use super::hidden_blocks;
 
     /// First and last line of each block.
     fn hidden(text: &str) -> Vec<(usize, usize)> {
-        hidden_lines(text)
+        hidden_blocks(text)
             .into_iter()
-            .map(|r| (*r.start(), *r.end()))
+            .map(|b| (*b.lines.start(), *b.lines.end()))
             .collect()
     }
 
@@ -75,5 +86,20 @@ mod tests {
     #[test]
     fn a_first_line_rule_opens_no_front_matter() {
         assert_eq!(hidden("---\n```\nx\n```\n---\n"), [(2, 4)]);
+    }
+
+    #[test]
+    fn blocks_in_footnotes_keep_the_order_of_the_text() {
+        let text = "Text[^1]\n\n[^1]: Fuß\n\n    ```\n    x\n    ```\n\n<!--\nA\n-->\n";
+        assert_eq!(hidden(text), [(5, 7), (9, 11)]);
+    }
+
+    #[test]
+    fn open_comments_are_marked() {
+        let open: Vec<_> = hidden_blocks("- <!--\n## A\n<!-- x -->\n```\n")
+            .into_iter()
+            .map(|b| b.open_comment)
+            .collect();
+        assert_eq!(open, [true, false, false]);
     }
 }

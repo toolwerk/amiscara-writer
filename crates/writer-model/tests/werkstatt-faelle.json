@@ -30,6 +30,11 @@
     "anfang": 7
   },
   {
+    "name": "Kommentar in der Überschrift",
+    "text": "Text.\n\n## <!-- intern --> Werkstatt\n",
+    "anfang": 7
+  },
+  {
     "name": "nach Trennlinie",
     "text": "Text.\n\n---\n\n## Werkstatt\n\nNotiz.\n",
     "anfang": 12

@@ -12,6 +12,8 @@
   --tok-quote: #5b5648;
   --tok-code: #7a3e1d;
   --tok-code-bg: #f0ece2;
+  /* Werkstatt: zwischen Text und Markierungen, gut lesbar und doch zurückgenommen. */
+  --werkstatt-text: #5e5a51;
   /*
    * Grundschrift und Spalte. Als Länge in rem, damit sie in kleiner gesetzten
    * Zeilen (Zitat) gleich bleiben; der Rand rechnet mit der Breite der Zeile.
@@ -35,6 +37,7 @@
     --tok-quote: #b3ad9d;
     --tok-code: #e0a880;
     --tok-code-bg: #2a2723;
+    --werkstatt-text: #a9a498;
   }
 }
 
@@ -112,6 +115,23 @@ body {
 #editor .cm-line.cm-fussnote {
   font-size: 0.85em;
   text-indent: 0;
+}
+
+/*
+ * Werkstatt: ab ihrer Überschrift bis zum Textende zurückgenommen, mit einer
+ * Linie links der Spalte. Schriftgröße und Einzüge bleiben, der Text bleibt
+ * bearbeitbar.
+ */
+#editor .cm-line.cm-werkstatt {
+  color: var(--werkstatt-text);
+  background-image: linear-gradient(var(--panel-border), var(--panel-border));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: calc(var(--spaltenrand) - 0.75rem) 0;
+}
+
+#editor .cm-line.cm-werkstatt .tok-heading {
+  color: var(--werkstatt-text);
 }
 
 /* Cursor und Auswahl zeichnet der Editor selbst, auch ihre Farben folgen dem System. */

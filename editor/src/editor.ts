@@ -10,6 +10,7 @@ import type { BridgeEditor } from "./bridge";
 import { fuegeFussnoteEin, fussnotenMarkdown, fussnoteTag, springeZuFussnote } from "./fussnoten";
 import { type Typografie, TYPOGRAFIE_AUS } from "./protocol";
 import { typografie, typografieConfig } from "./typografie";
+import { werkstatt } from "./werkstatt";
 
 /**
  * Hervorhebung im Quelltext: jedes Token bekommt eine Klasse `tok-<name>`,
@@ -73,6 +74,7 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
       ...searchKeymap,
     ]),
     fussnotenMarkdown(),
+    werkstatt(),
     typografie(),
     auszeichnungEingabe,
     absatzsatz(),

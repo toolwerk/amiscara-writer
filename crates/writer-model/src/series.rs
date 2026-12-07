@@ -343,4 +343,26 @@ mod tests {
         assert!(m.contains(&format!("`{}…`", "w".repeat(40))), "{m}");
         assert!(!m.contains(&value), "{m}");
     }
+
+    #[test]
+    fn long_keys_are_cut_in_field_paths() {
+        let key = "k".repeat(60);
+        let cut = format!("{}…", "k".repeat(40));
+        let read = read_series(&format!(
+            "titel: Reihe\n{key}: 1\ntypografie:\n  {key}: 1\n  {key}: 2\n"
+        ));
+        let fields: Vec<_> = read
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.line, d.field.clone().unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                (Severity::Error, 5, format!("typografie.{cut}")),
+                (Severity::Hint, 4, format!("typografie.{cut}")),
+                (Severity::Hint, 2, cut.clone()),
+            ]
+        );
+    }
 }

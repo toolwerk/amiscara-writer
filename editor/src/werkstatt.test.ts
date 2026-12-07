@@ -2,12 +2,12 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, test } from "vitest";
-import faelleText from "../../crates/writer-model/tests/werkstatt-faelle.json?raw";
+import faelleJson from "../../crates/writer-model/tests/werkstatt-faelle.json";
 import { fussnotenMarkdown } from "./fussnoten";
 import { werkstatt, werkstattAnfang } from "./werkstatt";
 
 /** Die Fälle, die auch der Kern prüft (`crates/writer-model/tests/werkstatt_faelle.rs`). */
-const faelle = JSON.parse(faelleText) as { name: string; text: string; anfang: number | null }[];
+const faelle = faelleJson as { name: string; text: string; anfang: number | null }[];
 
 function ansicht(doc: string): EditorView {
   const parent = document.body.appendChild(document.createElement("div"));

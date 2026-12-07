@@ -46,8 +46,8 @@ struct OutlineSidebar: View {
                 }
             } label: {
                 row(chapter.label, detail: chapter.stage?.label)
+                    .tag(tag)
             }
-            .tag(tag)
         } else {
             row(chapter.label, detail: chapter.stage?.label)
                 .tag(tag)

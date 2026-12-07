@@ -8,6 +8,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use unicode_normalization::UnicodeNormalization;
 use writer_core::{Document, DocumentError};
 
 use crate::diagnostic::Read;
@@ -18,14 +19,15 @@ use crate::folder::MAX_MARKDOWN_BYTES;
 /// Longest file name of an entry without extension, in characters.
 const MAX_ID_CHARS: usize = 80;
 
-/// The file name (without extension) of an entry called `name`: in small letters, `ä`,
+/// The file name (without extension) of an entry called `name` (composed first, NFC):
+/// in small letters, `ä`,
 /// `ö`, `ü` and `ß` as `ae`, `oe`, `ue` and `ss`, every other character that is no letter
 /// or digit as `-`, without `-` at the edges or twice in a row, at most 80 characters.
 /// `None` if nothing is left.
 #[must_use]
 pub fn file_id(name: &str) -> Option<String> {
     let mut id = String::new();
-    for c in name.chars().flat_map(char::to_lowercase) {
+    for c in name.nfc().flat_map(char::to_lowercase) {
         match c {
             'ä' => id.push_str("ae"),
             'ö' => id.push_str("oe"),
@@ -195,12 +197,17 @@ impl EntryFile {
     /// # Errors
     ///
     /// [`EntryFileError::TooLarge`] above [`MAX_MARKDOWN_BYTES`],
-    /// [`EntryFileError::Read`] if it cannot be read as text.
+    /// [`EntryFileError::Read`] if it is a link or cannot be read as text.
     pub fn open(path: &Path, kind: EntryKind) -> Result<Self, EntryFileError> {
-        let size = fs::metadata(path)
-            .map_err(|e| EntryFileError::Read(e.to_string()))?
-            .len();
-        if size > MAX_MARKDOWN_BYTES {
+        let metadata =
+            fs::symlink_metadata(path).map_err(|e| EntryFileError::Read(e.to_string()))?;
+        // The series loader passes over links, so no entry is read through one.
+        if metadata.file_type().is_symlink() {
+            return Err(EntryFileError::Read(
+                "Die Datei ist eine Verknüpfung, Writer ändert sie nicht.".into(),
+            ));
+        }
+        if metadata.len() > MAX_MARKDOWN_BYTES {
             return Err(EntryFileError::TooLarge);
         }
         let document = Document::open(path).map_err(|e| match e {
@@ -300,6 +307,7 @@ mod tests {
             ),
             ("  Die -- Mole!  ", Some("die-mole")),
             ("Café Nr. 7", Some("café-nr-7")),
+            ("A\u{308}rger", Some("aerger")),
             ("???", None),
             ("", None),
         ] {

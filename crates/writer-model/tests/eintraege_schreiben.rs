@@ -187,3 +187,19 @@ fn folders_in_another_case_or_as_links_are_refused() {
         assert_eq!(fs::read_dir(elsewhere.path()).expect("read").count(), 0);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_file_is_not_opened() {
+    let root = tempfile::tempdir().expect("dir");
+    let elsewhere = tempfile::tempdir().expect("dir");
+    let target = elsewhere.path().join("fremd.md");
+    fs::write(&target, "---\nname: Fremd\n---\n").expect("write");
+    let link = root.path().join("almanach/orte/fremd.md");
+    fs::create_dir_all(link.parent().expect("folder")).expect("folder");
+    std::os::unix::fs::symlink(&target, &link).expect("link");
+    assert!(matches!(
+        EntryFile::open(&link, EntryKind::Place),
+        Err(EntryFileError::Read(_))
+    ));
+}

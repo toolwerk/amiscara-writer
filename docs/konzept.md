@@ -62,6 +62,7 @@ reihe/
         00-prolog.md
         01-kapitel.md       Szenen als Abschnitte oder eigene Dateien
       werkstatt/            Notizen, Lektoratsprotokolle
+        konflikte/          Fassungen, die Writer bei einem Konflikt beiseitelegt
   ausgabe/                  Vorlagen für Export
 ```
 

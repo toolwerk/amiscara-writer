@@ -33,7 +33,12 @@ pub fn comments(text: &str) -> Vec<Pos> {
     for node in root.descendants() {
         let ast = node.data();
         let sp = ast.sourcepos;
-        let start = index.byte_at(sp.start.line, sp.start.column);
+        // On a character boundary: comrak counts columns in table cells with `\|` short.
+        let start = index
+            .pos(index.byte_at(sp.start.line, sp.start.column), 0)
+            .bytes
+            .start
+            - base;
         match &ast.value {
             // Type 2 is the comment `<!--` up to the line with `-->`.
             NodeValue::HtmlBlock(h) if h.block_type == 2 => {
@@ -55,11 +60,13 @@ pub fn comments(text: &str) -> Vec<Pos> {
             }
             NodeValue::HtmlInline(literal) if literal.starts_with(OPEN) => {
                 // The literal leaves out the marks of quotes and list items on the
-                // following lines; the source holds the `-->` that closed it.
-                if body[start..].starts_with(OPEN)
-                    && let Some(c) = body[start + 2..].find(CLOSE)
+                // following lines; the source holds the `-->` that closed it. In table
+                // cells with `\|` the column lies before the comment, so it is searched.
+                if let Some(o) = body[start..].find(OPEN)
+                    && let Some(c) = body[start + o + 2..].find(CLOSE)
                 {
-                    out.push(index.pos(start, start + 2 + c + CLOSE.len()));
+                    let open = start + o;
+                    out.push(index.pos(open, open + 2 + c + CLOSE.len()));
                 }
             }
             _ => {}
@@ -67,6 +74,7 @@ pub fn comments(text: &str) -> Vec<Pos> {
     }
     // comrak moves footnote definitions to the end of the tree.
     out.sort_by_key(|p| p.bytes.start);
+    out.dedup();
     out
 }
 
@@ -119,6 +127,19 @@ mod tests {
         assert_eq!(found("- Punkt <!-- x -->\n"), ["<!-- x -->"]);
         let text = "Text[^1] <!-- a -->\n\n[^1]: Fuß <!-- b -->\n\nEnde <!-- c -->\n";
         assert_eq!(found(text), ["<!-- a -->", "<!-- b -->", "<!-- c -->"]);
+    }
+
+    #[test]
+    fn comments_in_table_cells_with_escaped_pipes() {
+        assert_eq!(
+            found("| a |\n|---|\n| x \\| Ä<!-- n --> |\n"),
+            ["<!-- n -->"]
+        );
+        assert_eq!(
+            found("| a |\n|---|\n| x \\| \\| y <!-- n --> <!-- m --> |\n"),
+            ["<!-- n -->", "<!-- m -->"]
+        );
+        assert_eq!(found("a\n-|\n\\|Ä<!-->"), ["<!-->"]);
     }
 
     #[test]

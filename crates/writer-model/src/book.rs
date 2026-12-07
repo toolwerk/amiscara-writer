@@ -51,8 +51,9 @@ const STATUS: &[(&str, BookStatus)] = &[
 pub struct StoryTime {
     pub start: Option<String>,
     pub end: Option<String>,
-    /// Something is written that is no text: `erzaehlzeit` is no table of fields, or
-    /// `beginn` or `ende` is a list, a table or a reference with `*`.
+    /// Something is written that cannot be taken: `erzaehlzeit` is no table of fields, a
+    /// name of its fields is no text, or `beginn` or `ende` is a list, a table or a
+    /// reference with `*`.
     pub malformed: bool,
 }
 
@@ -108,7 +109,7 @@ pub(crate) fn story_time(f: &Fields<'_>, strict: bool, d: &mut Vec<Diagnostic>) 
     }
     let start = t.text("beginn", d);
     let end = t.text("ende", d);
-    let malformed = STORY_TIME_KEYS.iter().any(|key| t.is_no_text(key));
+    let malformed = t.map.unnamed || STORY_TIME_KEYS.iter().any(|key| t.is_no_text(key));
     StoryTime {
         start,
         end,

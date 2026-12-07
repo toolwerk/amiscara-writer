@@ -759,6 +759,7 @@ fn check_field(
                 .filter(|(k, _)| k.name != field.key)
                 .cloned()
                 .collect(),
+            unnamed: map.unnamed,
         };
         Some(same_maps(&others(&before), &others(&after)) && current(&after, field).0 == *wanted)
     };

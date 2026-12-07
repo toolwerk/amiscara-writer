@@ -58,6 +58,8 @@ pub(crate) struct Key {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Map {
     pub entries: Vec<(Key, Node)>,
+    /// A field was passed over because its name is no text.
+    pub unnamed: bool,
 }
 
 impl Map {
@@ -279,6 +281,7 @@ impl Builder<'_> {
                         "Ein Feldname muss Text sein, das Feld wird übergangen.",
                     ));
                     self.node(other, mark, path, depth + 1)?;
+                    map.unnamed = true;
                     None
                 }
             };

@@ -3,7 +3,8 @@
 //!
 //! This is the only module that reads files. It writes nothing, follows no link inside the
 //! folder, reads no file above [`MAX_YAML_BYTES`] (`.yml`) or [`MAX_MARKDOWN_BYTES`]
-//! (`.md`) and no more than [`MAX_SERIES_BYTES`] in all. The layout is described for authors in `docs/format.md`.
+//! (`.md`) and no more than [`MAX_SERIES_BYTES`] in all. The layout is described for
+//! authors in `docs/format.md`.
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -26,6 +27,9 @@ pub const MAX_MARKDOWN_BYTES: u64 = 4 * 1024 * 1024;
 /// All files of a series together; files beyond are not read. Far above a series of eight
 /// books with a large almanac, which needs a few dozen MB.
 pub const MAX_SERIES_BYTES: u64 = 256 * 1024 * 1024;
+
+// Ten times eight books of 2 MB and an almanac of 4 MB.
+const _: () = assert!(MAX_SERIES_BYTES >= 10 * (8 * 2 + 4) * 1024 * 1024);
 
 const SERIES_FILE: &str = "reihe.yml";
 const BOOK_FILE: &str = "band.yml";
@@ -787,8 +791,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        LoadError, Loader, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, Message, SeriesFolder,
-        load_series, load_within, natural,
+        LoadError, Loader, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, load_within,
+        natural,
     };
     use crate::chapter::Chapter;
     use crate::diagnostic::Severity;
@@ -1239,8 +1243,14 @@ mod tests {
             "Die Reihe ist zusammen größer als 256 MB, Writer liest diese Datei nicht mehr."
         );
 
-        // Short of the second chapter: it and every file after it are left out.
-        let folder = load_within(root, reihe + 9 + chapter.len() as u64).expect("series");
+        // A file that does not fit the rest is left out, a smaller one after it is read.
+        let long = "# Ankunft am Hafen\n";
+        let short = "# A\n";
+        write(root, "baende/01/manuskript/02.md", long);
+        write(root, "baende/01/manuskript/03.md", short);
+        let rest = (short.len() + 1) as u64;
+        let budget = reihe + 9 + chapter.len() as u64 + rest;
+        let folder = load_within(root, budget).expect("series");
         assert_eq!(
             found(&folder),
             vec![
@@ -1248,14 +1258,10 @@ mod tests {
                 error("baende/01/manuskript/02.md")
             ]
         );
-        assert_eq!(folder.books[0].chapters[1].chapter, Chapter::default());
-    }
-
-    #[test]
-    fn the_budget_holds_a_large_series() {
-        // Eight books of 2 MB and an almanac of 4 MB, generously counted.
-        let need = 8 * 2 * 1024 * 1024 + 4 * 1024 * 1024;
-        assert!(MAX_SERIES_BYTES >= 10 * need);
+        let chapters = &folder.books[0].chapters;
+        assert_eq!(chapters[1].chapter, Chapter::default());
+        assert_eq!(chapters.len(), 3);
+        assert!(long.len() as u64 > rest && (entry.len() as u64) > 1);
     }
 
     /// The Markdown parser would need many minutes for such a line.

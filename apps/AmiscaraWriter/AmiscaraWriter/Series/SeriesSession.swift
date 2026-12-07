@@ -8,6 +8,13 @@ struct ChapterRef: Hashable, Sendable {
     let file: String
 }
 
+/// What is chosen in the outline: a chapter and, if it has scenes, maybe
+/// one of them (`number` of the scene, from 1).
+struct OutlineSelection: Hashable, Sendable {
+    let chapter: ChapterRef
+    var scene: UInt32?
+}
+
 /// The text of the chosen chapter.
 enum ChapterState: Equatable {
     /// No chapter chosen.
@@ -28,14 +35,24 @@ final class SeriesSession {
     /// The text of the core if the last load failed.
     private(set) var loadError: String?
     private(set) var isLoading = false
-    var selection: ChapterRef? {
+    var selection: OutlineSelection? {
         didSet {
-            if selection != oldValue { loadChapter() }
+            guard selection != oldValue else { return }
+            if selection?.chapter != oldValue?.chapter {
+                loadChapter()
+            } else {
+                jumpRevision += 1
+            }
         }
     }
     private(set) var chapterState: ChapterState = .none
     /// Counts every text read into `chapterState`, also the same text again.
     private(set) var chapterRevision = 0
+    /// Counts every change of the scene within the chapter already shown.
+    private(set) var jumpRevision = 0
+    /// Whether the file of the text in `chapterState` began with a byte order
+    /// mark; the core counts it, the text has it removed.
+    @ObservationIgnored private var chapterHadByteOrderMark = false
     /// Counts every successful `reload`.
     private(set) var outlineRevision = 0
     @ObservationIgnored private var chapterRequest = 0
@@ -72,9 +89,12 @@ final class SeriesSession {
             self.outline = outline
             loadError = nil
             outlineRevision += 1
-            if let selection, chapter(selection) == nil {
+            if let selection, chapter(selection.chapter) == nil {
                 self.selection = nil
             } else {
+                if let selection, let number = selection.scene, scene(number, of: selection.chapter) == nil {
+                    self.selection?.scene = nil
+                }
                 loadChapter()
             }
         case .failure(let error):
@@ -95,13 +115,14 @@ final class SeriesSession {
         }
         chapterState = .loading
         let file = URL(fileURLWithPath: path, isDirectory: true)
-            .appending(components: "baende", selection.bookFolder, "manuskript", selection.file)
+            .appending(components: "baende", selection.chapter.bookFolder, "manuskript", selection.chapter.file)
         Task {
             let result = await Task.detached { Result(catching: { try Self.readChapter(at: file) }) }.value
             guard request == chapterRequest else { return }
             switch result {
-            case .success(let text):
-                chapterState = .text(text)
+            case .success(let read):
+                chapterHadByteOrderMark = read.hadByteOrderMark
+                chapterState = .text(read.text)
                 chapterRevision += 1
             case .failure(let error):
                 chapterState = .failed(error.localizedDescription)
@@ -109,14 +130,30 @@ final class SeriesSession {
         }
     }
 
-    /// The file as UTF-8 text without a byte order mark.
-    nonisolated static func readChapter(at file: URL) throws -> String {
+    /// The file as UTF-8 text without a byte order mark, and whether it had one.
+    nonisolated static func readChapter(at file: URL) throws -> (text: String, hadByteOrderMark: Bool) {
         let data = try Data(contentsOf: file)
         guard var text = String(data: data, encoding: .utf8) else {
             throw ChapterReadError.notUTF8
         }
-        if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() }
-        return text
+        let hadByteOrderMark = text.unicodeScalars.first == "\u{FEFF}"
+        if hadByteOrderMark { text.unicodeScalars.removeFirst() }
+        return (text, hadByteOrderMark)
+    }
+
+    /// Where the editor puts the cursor: at the start of the chosen scene as
+    /// the outline knows it, without a scene at the start of the text.
+    var cursor: UInt64 {
+        guard let selection, let number = selection.scene,
+            let scene = scene(number, of: selection.chapter)
+        else { return 0 }
+        // The core counts a byte order mark as one unit, the text has none.
+        let mark: UInt64 = chapterHadByteOrderMark ? 1 : 0
+        return scene.cursor >= mark ? scene.cursor - mark : 0
+    }
+
+    func scene(_ number: UInt32, of ref: ChapterRef) -> SceneOutline? {
+        chapter(ref)?.scenes.first { $0.number == number }
     }
 
     func book(folder: String) -> BookOutline? {

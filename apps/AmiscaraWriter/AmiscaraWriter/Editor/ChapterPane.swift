@@ -22,6 +22,9 @@ struct ChapterPane: View {
         .onChange(of: session.outlineRevision) {
             Self.sendSettings(to: editor, from: session)
         }
+        .onChange(of: session.jumpRevision) {
+            editor.select(cursor: session.cursor)
+        }
     }
 
     @ViewBuilder private var notice: some View {
@@ -75,7 +78,7 @@ struct ChapterPane: View {
 
     private static func sendText(to editor: EditorController, from session: SeriesSession) {
         if case .text(let text) = session.chapterState {
-            editor.load(text: text)
+            editor.load(text: text, cursor: session.cursor)
         }
     }
 }

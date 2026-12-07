@@ -20,6 +20,13 @@ extension ChapterOutline {
     }
 }
 
+extension SceneOutline {
+    /// "<nummer>. <erste Worte>".
+    var label: String {
+        "\(number). \(opening)"
+    }
+}
+
 extension ChapterStage {
     var label: String {
         switch self {

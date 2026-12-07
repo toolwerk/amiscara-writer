@@ -6,6 +6,8 @@
 //! [`calendar`] reads the calendar of a series and computes with dates in it;
 //! [`history`] reads the section `Verlauf` of an entry with it and says what holds at a
 //! date.
+//! [`event`] reads the events of a series with date or period, place, participants and
+//! sources.
 //! [`scene`] reads the scenes of a chapter.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
@@ -22,6 +24,7 @@ pub mod diagnostic;
 pub mod entry;
 pub mod entry_edit;
 pub mod entry_file;
+pub mod event;
 pub mod folder;
 pub mod form;
 pub mod history;
@@ -41,6 +44,7 @@ pub use diagnostic::{Diagnostic, Read, Severity};
 pub use entry::{Entry, EntryDetails, EntryKind, EntrySection, EntryStage, read_entry};
 pub use entry_edit::{EditError, FieldValue, set_field, set_prose, set_section};
 pub use entry_file::{EntryFile, EntryFileError, file_id};
+pub use event::{Named, SeriesEvent, SourcePlace};
 pub use folder::{
     BookFolder, ChapterFile, LoadError, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, Message,
     SeriesFolder, load_series,

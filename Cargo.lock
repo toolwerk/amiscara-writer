@@ -3057,6 +3057,7 @@ dependencies = [
 name = "writer-model"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tempfile",
  "unicode-normalization",
  "writer-core",

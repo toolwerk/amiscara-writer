@@ -1,6 +1,7 @@
 //! Reading a document with comrak.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use comrak::nodes::{AstNode, NodeValue, Sourcepos, TableAlignment};
 use comrak::{Anchorizer, Arena, Options, parse_document};
@@ -167,10 +168,18 @@ pub fn parse(text: &str) -> Model {
         }
     }
 
-    for (label, at) in references {
-        if let Some(f) = footnotes.iter_mut().find(|f| f.label == label) {
-            f.references.push(at);
-        }
+    // The first definition of a label takes its references, as before with a search.
+    let mut by_label: HashMap<&str, usize> = HashMap::with_capacity(footnotes.len());
+    for (i, f) in footnotes.iter().enumerate() {
+        by_label.entry(f.label.as_str()).or_insert(i);
+    }
+    let found: Vec<(usize, Pos)> = references
+        .into_iter()
+        .filter_map(|(label, at)| by_label.get(label.as_str()).map(|&i| (i, at)))
+        .collect();
+    drop(by_label);
+    for (i, at) in found {
+        footnotes[i].references.push(at);
     }
     model.footnotes = footnotes;
     // comrak moves footnote definitions to the end of the tree.

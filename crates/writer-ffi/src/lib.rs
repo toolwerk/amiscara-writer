@@ -2,10 +2,17 @@
 //!
 //! Passes on the outline of a series folder: series, books and chapters with title,
 //! number and stage, the typography rules of the series, and every message about the
-//! folder as German text. The logic stays
-//! in `writer-model`; this crate only converts its values. The almanac follows with M3.
+//! folder as German text, and the chapter file open in the editor (`chapter`). The logic
+//! stays in `writer-model` and `writer-core`; this crate only converts their values. The
+//! almanac follows with M3.
 
 use std::path::Path;
+
+mod chapter;
+
+pub use chapter::{
+    ChapterDocument, DiskChangeKind, DiskListener, DocumentFailure, write_conflict_copy,
+};
 
 uniffi::setup_scaffolding!();
 

@@ -15,7 +15,9 @@ workspace = true
 crate-type = ["lib", "staticlib", "cdylib"]
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 uniffi = "0.32.2"
+writer-core = { path = "../writer-core" }
 writer-model = { path = "../writer-model" }
 
 [dev-dependencies]

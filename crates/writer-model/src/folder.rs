@@ -362,6 +362,26 @@ struct FileLinks {
     diagnostics: Vec<Diagnostic>,
 }
 
+/// Markers sync services put into the name of a conflict copy, compared without case.
+const CONFLICT_MARKERS: [&str; 2] = [" (conflicted copy", " (konflikt"];
+
+/// The name of the original if `name` is the conflict copy of a sync service, e.g.
+/// `03-markt (conflicted copy 2026-12-07 101500).md` gives `03-markt.md`.
+fn conflict_copy_of(name: &str) -> Option<String> {
+    let bytes = name.as_bytes();
+    // The markers are ASCII, so a match starts on a char boundary.
+    let start = (0..bytes.len()).find(|&i| {
+        CONFLICT_MARKERS.iter().any(|marker| {
+            bytes
+                .get(i..i + marker.len())
+                .is_some_and(|part| part.eq_ignore_ascii_case(marker.as_bytes()))
+        })
+    })?;
+    let stem = name.get(..start)?;
+    let (_, extension) = name.rsplit_once('.')?;
+    Some(format!("{stem}.{extension}"))
+}
+
 struct Loader<'a> {
     root: &'a Path,
     messages: Vec<Message>,
@@ -737,6 +757,15 @@ impl Loader<'_> {
         let mut chapters = Vec::new();
         for child in self.markdown_files(manuscript) {
             let path = manuscript.join(&child.name);
+            if let Some(original) = conflict_copy_of(&child.name) {
+                // Stays a chapter: it holds text of the author.
+                self.hint(
+                    &path,
+                    format!(
+                        "Konfliktkopie von „{original}“ aus der Synchronisierung. Inhalt mit dem Original vergleichen und eine der beiden Dateien entfernen."
+                    ),
+                );
+            }
             // A chapter stays in the list even if its file is not read.
             let (chapter, scenes, byte_order_mark) =
                 match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
@@ -1241,6 +1270,65 @@ mod tests {
         assert_eq!(messages[99].line, Some(154));
         assert_eq!(messages[99].severity, Severity::Error);
         assert!(last.line < messages[99].line);
+    }
+
+    #[test]
+    fn conflict_copies_of_a_sync_service_are_hinted_and_stay_chapters() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/band.yml", "band: 1\ntitel: Eins\n");
+        write(root, "baende/01/manuskript/03-markt.md", "Text.\n");
+        write(
+            root,
+            "baende/01/manuskript/03-markt (conflicted copy 2026-12-07 101500).md",
+            "Anderer Text.\n",
+        );
+        write(
+            root,
+            "baende/01/manuskript/04-hafen (Konflikt mit Laptop).MD",
+            "Text.\n",
+        );
+        write(root, "baende/01/manuskript/07-der-konflikt.md", "Text.\n");
+        write(root, "baende/01/manuskript/08 (entwurf).md", "Text.\n");
+        let folder = load(&dir);
+        assert_eq!(folder.books[0].chapters.len(), 5);
+        let hints: Vec<_> = folder
+            .messages
+            .iter()
+            .map(|m| {
+                (
+                    m.path.to_string_lossy().into_owned(),
+                    m.severity,
+                    m.message.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            hints,
+            vec![
+                (
+                    "baende/01/manuskript/03-markt (conflicted copy 2026-12-07 101500).md".into(),
+                    Severity::Hint,
+                    "Konfliktkopie von „03-markt.md“ aus der Synchronisierung. Inhalt mit dem Original vergleichen und eine der beiden Dateien entfernen.".into()
+                ),
+                (
+                    "baende/01/manuskript/04-hafen (Konflikt mit Laptop).MD".into(),
+                    Severity::Hint,
+                    "Konfliktkopie von „04-hafen.MD“ aus der Synchronisierung. Inhalt mit dem Original vergleichen und eine der beiden Dateien entfernen.".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn conflict_copy_names() {
+        use super::conflict_copy_of;
+        assert_eq!(
+            conflict_copy_of("ä-ü (CONFLICTED COPY 1).md").as_deref(),
+            Some("ä-ü.md")
+        );
+        assert_eq!(conflict_copy_of("07-der-konflikt.md"), None);
+        assert_eq!(conflict_copy_of("a.md"), None);
     }
 
     #[test]

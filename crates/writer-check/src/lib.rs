@@ -9,5 +9,5 @@
 pub mod consistency;
 pub mod finding;
 
-pub use consistency::check_consistency;
+pub use consistency::{MAX_FINDINGS, check_consistency};
 pub use finding::{Finding, FindingKind};

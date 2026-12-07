@@ -435,7 +435,7 @@ Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihre
 | "Der Tod liegt vor der Geburt." | `lebenszeit` | `tod` liegt ganz vor `geburt`. Kapitel und Ereignisse prüft Writer für diese Figur dann nicht. |
 | "Feld `geburt`: ... Writer prüft ohne diese Angabe." (ebenso `tod`) | `lebenszeit` | Der Kalender kann das Datum nicht lesen; die Prüfung rechnet ohne es. |
 
-Die Art eines Funds bleibt gleich, auch wenn sich sein Text ändert. Die Hinweise beim Laden, etwa "Widerspruch" im Verlauf, bleiben daneben bestehen.
+Die Art eines Funds bleibt gleich, auch wenn sich sein Text ändert. Die Hinweise beim Laden, etwa "Widerspruch" im Verlauf, bleiben daneben bestehen. Namen und Daten stehen im Fund wie in den Meldungen beim Laden: Steuerzeichen und Zeilenumbrüche werden zu Leerzeichen, nach 40 Zeichen ist gekürzt. Nach 1000 Funden hört die Prüfung auf.
 
 ### Verweise
 

@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use writer_model::{
-    ALMANAC, BOOKS, Calendar, DateSpan, Entry, EntryDetails, EntryKind, HistoryKind, LinkSource,
-    MANUSCRIPT, Precision, Resolution, SeriesFolder, StoryTime,
+    ALMANAC, BOOKS, BookFolder, Calendar, ChapterFile, DateSpan, Entry, EntryDetails, EntryKind,
+    HistoryKind, LinkSource, MANUSCRIPT, Precision, Resolution, SeriesFolder, StoryTime, shown,
 };
 
 use crate::finding::{Finding, FindingKind};
@@ -18,10 +18,15 @@ use crate::finding::{Finding, FindingKind};
 /// The statement of a history line that holds an age.
 const AGE: &str = "alter";
 
+/// Most findings one check returns, so that a hostile series cannot fill the memory
+/// with them; the check stops once it has found that many.
+pub const MAX_FINDINGS: usize = 1000;
+
 /// Checks the ages and lifetimes of the figures of `folder`.
 ///
 /// Without a readable calendar there are no findings. The findings are sorted by path,
-/// then by line, findings about a file as a whole first.
+/// then by line, findings about a file as a whole first; there are at most
+/// [`MAX_FINDINGS`].
 #[must_use]
 pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
     let Some(calendar) = &folder.calendar else {
@@ -30,6 +35,9 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut lives = HashMap::new();
     for entry in &folder.entries {
+        if findings.len() >= MAX_FINDINGS {
+            break;
+        }
         let EntryDetails::Figure(figure) = &entry.details else {
             continue;
         };
@@ -56,7 +64,7 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
             checked = false;
         }
         let life = Life {
-            name: &entry.name,
+            name: shown(&entry.name),
             birth,
             death,
         };
@@ -67,24 +75,26 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
     }
     chapters(folder, &lives, &mut findings);
     events(folder, &lives, &mut findings);
+    findings.truncate(MAX_FINDINGS);
     findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     findings
 }
 
-/// A date of birth or death, read and as written.
+/// A date of birth or death, read and as written ([`shown`]).
 struct LifeDate {
     span: DateSpan,
     text: String,
 }
 
 /// What Writer knows about the life of a figure.
-struct Life<'a> {
-    name: &'a str,
+struct Life {
+    /// The name as shown in a message.
+    name: String,
     birth: Option<LifeDate>,
     death: Option<LifeDate>,
 }
 
-impl Life<'_> {
+impl Life {
     /// Whether `span` lies wholly before the birth.
     fn before_birth(&self, span: &DateSpan) -> bool {
         self.birth
@@ -143,7 +153,7 @@ fn lifetime_date(
     match folder.date(text) {
         Ok(span) => Some(LifeDate {
             span,
-            text: text.to_owned(),
+            text: shown(text),
         }),
         Err(e) => {
             findings.push(Finding {
@@ -163,7 +173,7 @@ fn ages(
     folder: &SeriesFolder,
     calendar: &Calendar,
     entry: &Entry,
-    life: &Life<'_>,
+    life: &Life,
     path: &Path,
     findings: &mut Vec<Finding>,
 ) {
@@ -180,6 +190,7 @@ fn ages(
     };
     // Without a birth: the births each age allows, with their lines.
     let mut births: Vec<(usize, DateSpan)> = Vec::new();
+    // At most one finding for each line of the history, which has a limit of its own.
     for line in &history {
         if line.kind != HistoryKind::At || !line.statement.trim().eq_ignore_ascii_case(AGE) {
             continue;
@@ -270,10 +281,22 @@ fn enumerate(items: &[String]) -> String {
 
 /// Chapters that link a figure before its birth or after its death; one finding for each
 /// chapter and figure, at the first link.
-fn chapters(folder: &SeriesFolder, lives: &HashMap<&str, Life<'_>>, findings: &mut Vec<Finding>) {
+fn chapters(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut Vec<Finding>) {
     let mut seen = HashSet::new();
     let mut dates: HashMap<(&str, &str), Option<DateSpan>> = HashMap::new();
+    let files: HashMap<(&str, &str), (&BookFolder, &ChapterFile)> = folder
+        .books
+        .iter()
+        .flat_map(|b| {
+            b.chapters
+                .iter()
+                .map(move |c| ((b.folder.as_str(), c.file.as_str()), (b, c)))
+        })
+        .collect();
     for link in &folder.links {
+        if findings.len() >= MAX_FINDINGS {
+            return;
+        }
         let LinkSource::Chapter { book, file } = &link.from else {
             continue;
         };
@@ -292,7 +315,10 @@ fn chapters(folder: &SeriesFolder, lives: &HashMap<&str, Life<'_>>, findings: &m
         }
         let date = dates
             .entry((book.as_str(), file.as_str()))
-            .or_insert_with(|| chapter_date(folder, book, file));
+            .or_insert_with(|| {
+                let (book, chapter) = files.get(&(book.as_str(), file.as_str()))?;
+                chapter_date(folder, book, chapter)
+            });
         let Some(span) = date else {
             continue;
         };
@@ -307,11 +333,13 @@ fn chapters(folder: &SeriesFolder, lives: &HashMap<&str, Life<'_>>, findings: &m
     }
 }
 
-/// The story time of the chapter `file` in the book folder `book`, without one that of
-/// the book; `None` if neither has one that can be read.
-fn chapter_date(folder: &SeriesFolder, book: &str, file: &str) -> Option<DateSpan> {
-    let book = folder.books.iter().find(|b| b.folder == book)?;
-    let chapter = book.chapters.iter().find(|c| c.file == file)?;
+/// The story time of `chapter` in `book`, without one that of the book; `None` if
+/// neither has one that can be read.
+fn chapter_date(
+    folder: &SeriesFolder,
+    book: &BookFolder,
+    chapter: &ChapterFile,
+) -> Option<DateSpan> {
     let time = &chapter.chapter.story_time;
     if time.start.is_some() || time.end.is_some() {
         return story_span(folder, time);
@@ -349,8 +377,11 @@ fn span(start: &DateSpan, end: &DateSpan) -> Option<DateSpan> {
 }
 
 /// Events with a figure among the participants before its birth or after its death.
-fn events(folder: &SeriesFolder, lives: &HashMap<&str, Life<'_>>, findings: &mut Vec<Finding>) {
+fn events(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut Vec<Finding>) {
     for event in folder.events() {
+        if findings.len() >= MAX_FINDINGS {
+            return;
+        }
         let Some(date) = &event.date else {
             continue;
         };

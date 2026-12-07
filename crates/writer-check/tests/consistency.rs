@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use writer_check::{Finding, FindingKind, check_consistency};
+use writer_check::{Finding, FindingKind, MAX_FINDINGS, check_consistency};
 use writer_model::{load_series, testdaten};
 
 fn write(root: &Path, path: &str, text: &str) {
@@ -341,4 +341,70 @@ fn the_test_series_has_one_wrong_age() {
             Some(20)
         )]
     );
+}
+
+#[test]
+fn an_event_before_the_birth_is_found() {
+    let root = series(&[
+        (HILDEGUNDE, HILDEGUNDE_TEXT),
+        (
+            "almanach/ereignisse/taufe.md",
+            "---\nname: Taufe\ndatum: 1930\nende: 1938-12\nbeteiligte: [Hildegunde Stempelfroh]\n---\n",
+        ),
+    ]);
+    let found = findings(root.path());
+    assert_eq!(
+        found.iter().map(|f| f.message.as_str()).collect::<Vec<_>>(),
+        ["Das Ereignis liegt vor der Geburt von Hildegunde Stempelfroh (Geburt: 1939)."]
+    );
+}
+
+#[test]
+fn names_and_dates_are_shown_on_one_line() {
+    let root = series(&[
+        (
+            HILDEGUNDE,
+            "---\nname: \"Hilde\\ndatei.md: Zeile 1: \\u202Everdreht und noch viel länger als vierzig Zeichen\"\ngeburt: 1939\ntod: 2024-07\n---\n",
+        ),
+        (
+            "baende/01-erster/manuskript/01-kapitel.md",
+            &chapter("", "[[figuren/hildegunde]]\n"),
+        ),
+    ]);
+    let found = findings(root.path());
+    assert_eq!(found.len(), 1, "{found:?}");
+    let message = &found[0].message;
+    assert!(
+        !message.contains('\n') && !message.contains('\u{202e}') && message.contains('…'),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_check_returns_no_more_than_the_limit() {
+    let count = MAX_FINDINGS + 5;
+    let names: Vec<String> = (0..count).map(|n| format!("Figur {n}")).collect();
+    let mut files: Vec<(String, String)> = names
+        .iter()
+        .enumerate()
+        .map(|(n, name)| {
+            (
+                format!("almanach/figuren/f{n}.md"),
+                format!("---\nname: {name}\ntod: 1900\n---\n"),
+            )
+        })
+        .collect();
+    files.push((
+        "almanach/ereignisse/fest.md".to_owned(),
+        format!(
+            "---\nname: Fest\ndatum: 2000\nbeteiligte: [{}]\n---\n",
+            names.join(", ")
+        ),
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let root = series(&files);
+    assert_eq!(findings(root.path()).len(), MAX_FINDINGS);
 }

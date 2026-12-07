@@ -309,7 +309,7 @@ Den Verlauf führt Writer als Text; Zustände über die Zeit wertet er noch nich
 
 ### Einträge anlegen und ändern
 
-Writer legt einen Eintrag als Entwurf an und ändert ihn Feld für Feld. Alles, was eine Änderung nicht berührt, bleibt Zeichen für Zeichen stehen: andere Felder, auch eigene, ihre Reihenfolge, Kommentarzeilen zwischen den Feldern und der Text darunter. Jede Änderung wird sofort gespeichert. Kodierung und Zeilenenden der Datei bleiben erhalten.
+Writer legt einen Eintrag als Entwurf an und ändert ihn Feld für Feld. Alles, was eine Änderung nicht berührt, bleibt Zeichen für Zeichen stehen: andere Felder, auch eigene, ihre Reihenfolge, Kommentarzeilen zwischen den Feldern und der Text darunter. Jede Änderung wird sofort gespeichert. Die Kodierung der Datei bleibt erhalten, ebenso ihre Zeilenenden, solange sie durchgehend dieselben sind. Mischt eine Datei verschiedene Zeilenenden, schreibt Writer beim Speichern alle Zeilen mit dem Zeilenende, das am häufigsten vorkommt, bei Gleichstand mit `\n`. Ein Zeichen, das es in der Kodierung der Datei nicht gibt, speichert Writer nicht und meldet das.
 
 **Anlegen**
 
@@ -327,9 +327,10 @@ stand: entwurf
 **Felder ändern**
 
 - Writer ändert nur Felder des Formulars. `typ` und eigene Felder bleiben, wie sie sind.
-- Ein geändertes Feld bleibt an seiner Stelle. Ein Kommentar hinter einem Wert auf derselben Zeile, etwa `art: Robbenvolk # vorläufig`, bleibt stehen. Kommentare innerhalb eines mehrzeiligen Werts, etwa hinter einzelnen Listenpunkten oder eingerückt darunter, fallen beim Ändern dieses Felds weg.
+- Ein geändertes Feld bleibt an seiner Stelle. Ein Kommentar hinter dem Feldnamen und Wert auf derselben Zeile, etwa `art: Robbenvolk # vorläufig` oder `beruf: | # Notiz`, bleibt stehen. Kommentarzeilen, die am Zeilenanfang beginnen, gehören zum nächsten Feld und bleiben ebenfalls. Nur Kommentare innerhalb eines mehrzeiligen Werts, etwa hinter einzelnen Listenpunkten, fallen beim Ändern dieses Felds mit dem alten Wert weg. Würde eine Änderung einen anderen Kommentar entfernen, speichert Writer nichts und meldet das.
+- Steht in einem Feld des Formulars ein Wert anderer Art, etwa eine Tabelle, wo das Formular Text erwartet, ändert Writer das Feld nicht und meldet das, statt den Wert zu überschreiben.
 - Ein neues Feld kommt hinter das letzte vorhandene Feld, das im Formular davor steht, sonst vor das erste vorhandene, das im Formular danach steht, und vor die Kommentarzeilen direkt darüber.
-- Ein geleertes Feld verschwindet samt seiner Zeile. `name` lässt sich nicht leeren.
+- Ein geleertes Feld verschwindet samt seiner Zeilen und dem Kommentar dahinter. `name` lässt sich nicht leeren.
 - Ein geänderter Name ändert nur das Feld `name`. Die Datei behält ihren Namen, er ist die Kennung des Eintrags. Verweise auf den alten Namen ändert Writer nicht mit.
 - Werte schreibt Writer ohne Anführungszeichen, wo sie so gelesen werden wie eingegeben, sonst in doppelten Anführungszeichen, zum Beispiel `"Reichszinnstraße: Ost"` oder `"true"` als Text.
 - Listen behalten ihre Form: eine Liste in eckigen Klammern bleibt in Klammern, eine Liste mit `-` je Zeile bleibt so. Eine neue Liste schreibt Writer in Klammern, `aliase: [Merle, die Fanholt]`. Leere Listenpunkte fallen weg.

@@ -1,17 +1,10 @@
 import Foundation
 
 /// Rules of the course of a figure through the books: where the points of
-/// its appearances lie on the line, which figure is chosen and what the
-/// texts say. Foundation only, so `scripts/app-logic-test.sh` tests them
-/// without the app; the core says where a figure appears and what holds for
-/// it in a book (`writer_model::course`).
-
-/// A figure in the list of the sheet, as the choice needs it.
-struct FigureCourseOption: Equatable, Sendable {
-    let id: String
-    /// Appearances in all books and beside them.
-    let appearances: Int
-}
+/// its appearances lie on the line, which figure the sheet asks for and what
+/// the texts say. Foundation only, so `scripts/app-logic-test.sh` tests them
+/// without the app; the core says where a figure appears, what holds for
+/// it in a book and which figure is shown (`writer_model::course`).
 
 enum FigureCourseLine {
     /// Where the points of `count` appearances lie on the part of the line
@@ -31,13 +24,18 @@ enum FigureCourseLine {
     }
 }
 
-enum FigureCourseChoice {
-    /// The figure that is chosen after the courses were loaded: the one
-    /// chosen before if it is still there, else the first with an
-    /// appearance, else the first. `nil` without figures.
-    static func keep(selected: String?, in figures: [FigureCourseOption]) -> String? {
-        if let selected, figures.contains(where: { $0.id == selected }) { return selected }
-        return (figures.first { $0.appearances > 0 } ?? figures.first)?.id
+/// What the sheet asks the core for.
+struct FigureCourseRequest: Hashable, Sendable {
+    /// Counts the loads of the outline; a new one asks again.
+    var revision: Int
+    /// Id of the figure the author chose; `nil` until they choose one, then
+    /// the core shows the first figure with an appearance.
+    var figure: String?
+
+    /// The figure to ask for: the one chosen, else the one shown, so a load
+    /// after a change of the files keeps the figure.
+    static func figure(chosen: String?, shown: String?) -> String? {
+        chosen ?? shown
     }
 }
 

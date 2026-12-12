@@ -1,11 +1,16 @@
 //! The course of a figure through the books of a series: where it appears and what holds
 //! for it in each book.
 //!
-//! [`crate::SeriesFolder::figure_courses`] gives every figure of the almanac one line over
-//! all books. The appearances are the items of the timeline that lie on the track of the
-//! figure ([`crate::timeline`]); the states come from the lines of its history and
-//! [`crate::history::state_at`]. Nothing is worked out a second time here. The rules are
-//! described for authors in `docs/format.md`, section "Figurenverlauf".
+//! [`crate::SeriesFolder::figure_course`] lists the figures of the almanac and gives one of
+//! them its line over all books. The appearances are the items of the timeline that lie
+//! on the track of the figure ([`crate::timeline`]); the states come from the lines of its
+//! history and [`crate::history::state_at`]. Nothing is worked out a second time here.
+//! The rules are described for authors in `docs/format.md`, section "Figurenverlauf".
+//!
+//! Only one figure gets its line at a time, and a book names the lines of the history by
+//! their place in [`FigureCourse::lines`] instead of repeating their text: so the result
+//! stays small against the files read, however many figures, books and lines a series
+//! has.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,6 +22,27 @@ use crate::history::{HistoryKind, HistoryLine, state_at};
 use crate::story::StorySpan;
 use crate::timeline::{ItemKind, Timeline, TimelineItem, TrackKind};
 
+/// The figures of a series and the course of one of them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FigureCourses {
+    /// Every figure of the almanac, in the order of [`SeriesFolder::entries`], also one
+    /// that appears nowhere.
+    pub figures: Vec<CourseFigure>,
+    /// The course of the figure asked for; `None` only without figures.
+    pub course: Option<FigureCourse>,
+}
+
+/// A figure to choose from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CourseFigure {
+    /// Id of the figure.
+    pub id: String,
+    /// Name of the figure.
+    pub name: String,
+    /// Number of its appearances: the items of the timeline on its track.
+    pub appearances: usize,
+}
+
 /// The line of one figure over all books.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FigureCourse {
@@ -24,6 +50,9 @@ pub struct FigureCourse {
     pub id: String,
     /// Name of the figure.
     pub name: String,
+    /// The readable lines of the history of the figure, in the order of the file; empty
+    /// without a readable calendar. The books refer to them by their index.
+    pub lines: Vec<CourseLine>,
     /// Every book of the series, in the order of [`SeriesFolder::books`], also one the
     /// figure does not appear in.
     pub books: Vec<CourseBook>,
@@ -52,10 +81,10 @@ pub struct CourseBook {
     /// What holds for the figure at the start of the book, after the lines `ab` of its
     /// history ([`state_at`]).
     pub states: Vec<CourseState>,
-    /// The lines of the history whose date lies within the story time of the book and
-    /// that are not among `states`, in the order of the file. A date written as
+    /// Indexes into [`FigureCourse::lines`], ascending: the lines whose date lies within
+    /// the story time of the book and that are not among `states`. A date written as
     /// `Band <n>` or `Ende Band <n>` lies in that book only.
-    pub within: Vec<CourseLine>,
+    pub within: Vec<usize>,
 }
 
 /// A chapter the figure appears in or an event it takes part in.
@@ -75,23 +104,22 @@ pub struct CourseAppearance {
 }
 
 /// A statement that holds for the figure at the start of a book.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CourseState {
-    pub statement: String,
-    pub value: String,
+    /// Index into [`FigureCourse::lines`] of the line that holds: its value, start and
+    /// source.
+    pub line: usize,
+    /// Index into [`FigureCourse::lines`] of the first line of the statement, whose
+    /// spelling of the statement is shown.
+    pub named: usize,
     /// `false` if Writer cannot say for sure that it holds at the start of the book.
     pub certain: bool,
     /// Whether the book before this one, the last with a known state, did not have this
     /// statement with this value. Always `false` in the first book with a known state.
     pub changed: bool,
-    /// The date as written behind `ab`.
-    pub start_text: String,
-    pub source: Option<String>,
-    /// 1-based line in the file of the figure.
-    pub line: usize,
 }
 
-/// A line of the history that falls into a book.
+/// A readable line of the history of a figure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CourseLine {
     pub kind: HistoryKind,
@@ -110,7 +138,8 @@ struct BookTime {
     span: DateSpan,
     /// The start of the book, as `Band <n>` if the book has a number.
     on: DateSpan,
-    /// `band` of the book, if it has one.
+    /// `band` of the book, if it has one and `Band <n>` means this book: of two books
+    /// with the same number that is the first.
     number: Option<String>,
 }
 
@@ -129,20 +158,49 @@ impl BookTime {
     }
 }
 
-impl SeriesFolder {
-    /// The course of every figure of the almanac, in the order of
-    /// [`SeriesFolder::entries`], also of a figure that appears nowhere. Never fails:
-    /// without a readable calendar no book has a known state, a series without figures
-    /// has no courses.
-    #[must_use]
-    pub fn figure_courses(&self) -> Vec<FigureCourse> {
-        let timeline = self.timeline();
-        let anchors = self.anchors();
-        let times: Vec<Option<BookTime>> = self
-            .books
+/// The lines of a history with what the books need to refer to them.
+struct Lines<'a> {
+    lines: &'a [HistoryLine],
+    /// Index of a line by its line in the file.
+    at: HashMap<usize, usize>,
+    /// Per line the index of the first line `ab` with the same statement without case;
+    /// its own index for a line `am`.
+    named: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(lines: &'a [HistoryLine]) -> Self {
+        let mut first: HashMap<String, usize> = HashMap::new();
+        let named = lines
             .iter()
-            .map(|book| self.book_time(book, &anchors))
+            .enumerate()
+            .map(|(index, line)| match line.kind {
+                HistoryKind::From => *first.entry(line.statement.to_lowercase()).or_insert(index),
+                HistoryKind::At => index,
+            })
             .collect();
+        Self {
+            lines,
+            // Of two lines in one line of the file there is none; the first would count.
+            at: lines
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(index, line)| (line.line, index))
+                .collect(),
+            named,
+        }
+    }
+}
+
+impl SeriesFolder {
+    /// The figures of the almanac and the course of one of them: of `figure` if a figure
+    /// has that id, else of the first figure with an appearance, else of the first
+    /// figure. Never fails: without a readable calendar no book has a known state, a
+    /// series without figures has no course.
+    #[must_use]
+    pub fn figure_course(&self, figure: Option<&str>) -> FigureCourses {
+        let timeline = self.timeline();
         let track_of: HashMap<&str, usize> = timeline
             .tracks
             .iter()
@@ -150,24 +208,51 @@ impl SeriesFolder {
             .filter(|(_, track)| track.kind == TrackKind::Figure)
             .map(|(at, track)| (track.id.as_str(), at))
             .collect();
-        self.entries
+        let mut on_track = vec![0_usize; timeline.tracks.len()];
+        for item in &timeline.items {
+            for &track in &item.tracks {
+                on_track[track] += 1;
+            }
+        }
+        let entries: Vec<&Entry> = self
+            .entries
             .iter()
             .filter(|entry| entry.kind == EntryKind::Figure)
-            .map(|figure| {
-                let track = track_of.get(figure.id.as_str()).copied();
-                self.figure_course(figure, track, &timeline, &times, &anchors)
+            .collect();
+        let figures: Vec<CourseFigure> = entries
+            .iter()
+            .map(|entry| CourseFigure {
+                id: entry.id.clone(),
+                name: entry.name.clone(),
+                appearances: track_of
+                    .get(entry.id.as_str())
+                    .map_or(0, |&track| on_track[track]),
             })
-            .collect()
+            .collect();
+        let chosen = figure
+            .and_then(|id| figures.iter().position(|f| f.id == id))
+            .or_else(|| figures.iter().position(|f| f.appearances > 0))
+            .or(if figures.is_empty() { None } else { Some(0) });
+        let course = chosen.map(|at| {
+            let entry = entries[at];
+            let track = track_of.get(entry.id.as_str()).copied();
+            self.course_of(entry, track, &timeline)
+        });
+        FigureCourses { figures, course }
     }
 
-    fn figure_course(
-        &self,
-        figure: &Entry,
-        track: Option<usize>,
-        timeline: &Timeline,
-        times: &[Option<BookTime>],
-        anchors: &Anchors,
-    ) -> FigureCourse {
+    fn course_of(&self, figure: &Entry, track: Option<usize>, timeline: &Timeline) -> FigureCourse {
+        let anchors = self.anchors();
+        // `Band <n>` means the first book with that number, so only that one owns it.
+        let mut numbers: HashSet<&str> = HashSet::new();
+        let times: Vec<Option<BookTime>> = self
+            .books
+            .iter()
+            .map(|book| {
+                let number = book_number(book).filter(|number| numbers.insert(number));
+                self.book_time(book, number, &anchors)
+            })
+            .collect();
         // The items on the track of the figure, in the order of the timeline.
         let on_track: Vec<&TimelineItem> = track.map_or_else(Vec::new, |track| {
             timeline
@@ -176,14 +261,15 @@ impl SeriesFolder {
                 .filter(|item| item.tracks.contains(&track))
                 .collect()
         });
-        let lines = self.history_with(figure, anchors).unwrap_or_default();
+        let history = self.history_with(figure, &anchors).unwrap_or_default();
+        let lines = Lines::new(&history);
 
-        // The states of the last book before with a known state.
-        let mut before: Option<HashSet<(String, String)>> = None;
+        // The states of the last book before with a known state: statement and value.
+        let mut before: Option<HashSet<(usize, &str)>> = None;
         let books = timeline
             .books
             .iter()
-            .zip(times)
+            .zip(&times)
             .map(|(book, time)| {
                 let mut appearances: Vec<CourseAppearance> = on_track
                     .iter()
@@ -230,28 +316,40 @@ impl SeriesFolder {
                 })
                 .map(|item| appearance(item))
                 .collect(),
+            lines: history
+                .iter()
+                .map(|line| CourseLine {
+                    kind: line.kind,
+                    statement: line.statement.clone(),
+                    value: line.value.clone(),
+                    start_text: line.start_text.clone(),
+                    source: line.source.clone(),
+                    line: line.line,
+                })
+                .collect(),
         }
     }
 
     /// The story time of `book` and its start; `None` without a readable calendar or a
-    /// readable story time.
-    fn book_time(&self, book: &BookFolder, anchors: &Anchors) -> Option<BookTime> {
+    /// readable story time. `number` is its `band` if `Band <n>` means this book.
+    fn book_time(
+        &self,
+        book: &BookFolder,
+        number: Option<&str>,
+        anchors: &Anchors,
+    ) -> Option<BookTime> {
         let StorySpan::Span(span) = self.book_story_span(book, anchors) else {
             return None;
         };
         // `Band <n>` is the same point in time as a line written with `ab Band <n>`.
-        let number = book
-            .book
-            .as_ref()
-            .and_then(|b| b.number.as_deref())
-            .map(str::trim)
-            .filter(|number| !number.is_empty())
-            .map(str::to_owned);
         let on = number
-            .as_deref()
             .and_then(|number| self.date_with(&format!("Band {number}"), anchors).ok())
             .unwrap_or_else(|| span.clone());
-        Some(BookTime { span, on, number })
+        Some(BookTime {
+            span,
+            on,
+            number: number.map(str::to_owned),
+        })
     }
 
     /// `span` for the author.
@@ -268,6 +366,15 @@ impl SeriesFolder {
     }
 }
 
+/// `band` of the book without blanks at its edges, if it has one.
+fn book_number(book: &BookFolder) -> Option<&str> {
+    book.book
+        .as_ref()
+        .and_then(|b| b.number.as_deref())
+        .map(str::trim)
+        .filter(|number| !number.is_empty())
+}
+
 fn appearance(item: &TimelineItem) -> CourseAppearance {
     CourseAppearance {
         kind: item.kind,
@@ -281,45 +388,37 @@ fn appearance(item: &TimelineItem) -> CourseAppearance {
 
 /// What holds at the start of a book and which lines fall into it. `before` holds the
 /// states of the last book with a known state and is replaced by those of this one.
-fn book_states(
-    lines: &[HistoryLine],
+fn book_states<'a>(
+    lines: &Lines<'a>,
     time: &BookTime,
-    before: &mut Option<HashSet<(String, String)>>,
-) -> (Vec<CourseState>, Vec<CourseLine>) {
-    let held = state_at(lines, &time.on);
-    let now: HashSet<(String, String)> = held
-        .iter()
-        .map(|state| (state.statement.to_lowercase(), state.value.clone()))
-        .collect();
-    let states: Vec<CourseState> = held
+    before: &mut Option<HashSet<(usize, &'a str)>>,
+) -> (Vec<CourseState>, Vec<usize>) {
+    let mut now: HashSet<(usize, &'a str)> = HashSet::new();
+    let states: Vec<CourseState> = state_at(lines.lines, &time.on)
         .into_iter()
-        .map(|state| CourseState {
-            changed: before.as_ref().is_some_and(|before| {
-                !before.contains(&(state.statement.to_lowercase(), state.value.clone()))
-            }),
-            statement: state.statement,
-            value: state.value,
-            certain: state.certain,
-            start_text: state.start_text,
-            source: state.source,
-            line: state.line,
+        // Every state is a line of `lines`, so its line in the file is known.
+        .filter_map(|state| Some((*lines.at.get(&state.line)?, state.certain)))
+        .map(|(line, certain)| {
+            let named = lines.named[line];
+            let key = (named, lines.lines[line].value.as_str());
+            now.insert(key);
+            CourseState {
+                line,
+                named,
+                certain,
+                changed: before.as_ref().is_some_and(|before| !before.contains(&key)),
+            }
         })
         .collect();
     *before = Some(now);
 
     let shown: HashSet<usize> = states.iter().map(|state| state.line).collect();
     let within = lines
+        .lines
         .iter()
-        .filter(|line| !shown.contains(&line.line))
-        .filter(|line| time.holds(&line.start))
-        .map(|line| CourseLine {
-            kind: line.kind,
-            statement: line.statement.clone(),
-            value: line.value.clone(),
-            start_text: line.start_text.clone(),
-            source: line.source.clone(),
-            line: line.line,
-        })
+        .enumerate()
+        .filter(|(index, line)| !shown.contains(index) && time.holds(&line.start))
+        .map(|(index, _)| index)
         .collect();
     (states, within)
 }

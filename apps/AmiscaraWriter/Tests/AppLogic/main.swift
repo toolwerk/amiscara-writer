@@ -894,16 +894,16 @@ do {
     check(FigureCourseLine.target(chapter: chapter) == OutlineSelection(chapter: chapter, scene: nil), "ein Auftritt mit Kapitel führt dorthin")
     check(FigureCourseLine.target(chapter: nil) == nil, "ein Auftritt ohne Kapitel führt nirgends hin")
 
-    let figures = [
-        FigureCourseOption(id: "ada", appearances: 0),
-        FigureCourseOption(id: "bo", appearances: 2),
-        FigureCourseOption(id: "cy", appearances: 1),
-    ]
-    check(FigureCourseChoice.keep(selected: nil, in: figures) == "bo", "ohne Wahl gilt die erste Figur mit Auftritt")
-    check(FigureCourseChoice.keep(selected: "ada", in: figures) == "ada", "die gewählte Figur bleibt, auch ohne Auftritt")
-    check(FigureCourseChoice.keep(selected: "weg", in: figures) == "bo", "eine entfernte Figur weicht der ersten mit Auftritt")
-    check(FigureCourseChoice.keep(selected: nil, in: [figures[0]]) == "ada", "ohne Auftritte gilt die erste Figur")
-    check(FigureCourseChoice.keep(selected: "ada", in: []) == nil, "ohne Figuren ist keine gewählt")
+    // Welche Figur das Blatt lädt
+    check(FigureCourseRequest.figure(chosen: nil, shown: nil) == nil, "ohne Wahl entscheidet der Kern")
+    check(FigureCourseRequest.figure(chosen: nil, shown: "bo") == "bo", "nach dem Neuladen bleibt die gezeigte Figur")
+    check(FigureCourseRequest.figure(chosen: "ada", shown: "bo") == "ada", "die Wahl gilt vor der gezeigten Figur")
+    check(FigureCourseRequest(revision: 1, figure: "ada") != FigureCourseRequest(revision: 2, figure: "ada"),
+          "eine neu geladene Gliederung lädt den Verlauf neu")
+    check(FigureCourseRequest(revision: 1, figure: "ada") != FigureCourseRequest(revision: 1, figure: "bo"),
+          "eine andere Figur lädt ihren Verlauf")
+    check(FigureCourseRequest(revision: 1, figure: "ada") == FigureCourseRequest(revision: 1, figure: "ada"),
+          "dieselbe Figur bei gleicher Gliederung lädt nicht neu")
 
     check(FigureCourseText.summary(inBooks: 0, elsewhere: 0, booksWith: 0, books: 3) == "Kein Auftritt", "ohne Auftritt")
     check(FigureCourseText.summary(inBooks: 3, elsewhere: 0, booksWith: 1, books: 3) == "3 Auftritte in 1 von 3 Bänden", "mehrere Auftritte")

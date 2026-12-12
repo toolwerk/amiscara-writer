@@ -1,11 +1,32 @@
-//! The course of every figure through the books for the Mac app: its appearances per
-//! book and what holds for it there. The rules stay in `writer_model::course`; this only
+//! The course of a figure through the books for the Mac app: the figures to choose from,
+//! and for one of them its appearances per book and what holds for it there. The rules stay in `writer_model::course`; this only
 //! loads the folder and passes the values on. Writes nothing.
 
 use std::path::Path;
 
 use crate::SeriesError;
 use crate::timeline::{TimelineItemKind, count};
+
+/// The figures of a series and the course of one of them, mirrors
+/// `writer_model::FigureCourses`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FigureCourses {
+    /// Every figure of the almanac, in its order.
+    pub figures: Vec<CourseFigure>,
+    /// The course of the figure asked for; `None` only without figures.
+    pub course: Option<FigureCourse>,
+}
+
+/// A figure to choose from.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CourseFigure {
+    /// Id of the figure.
+    pub id: String,
+    /// Name of the figure.
+    pub name: String,
+    /// Number of its appearances.
+    pub appearances: u32,
+}
 
 /// The line of one figure over all books, mirrors `writer_model::FigureCourse`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -14,6 +35,9 @@ pub struct FigureCourse {
     pub id: String,
     /// Name of the figure.
     pub name: String,
+    /// The readable lines of the history of the figure, in the order of the file. The
+    /// books refer to them by their index, so their text is passed on once.
+    pub lines: Vec<CourseLine>,
     /// Every book of the series, in the order of the outline.
     pub books: Vec<CourseBook>,
     /// Events the figure takes part in whose sources name no book of the series.
@@ -36,8 +60,9 @@ pub struct CourseBook {
     pub state_known: bool,
     /// What holds for the figure at the start of the book.
     pub states: Vec<CourseState>,
-    /// The lines of the history that fall into the book and are no state at its start.
-    pub within: Vec<CourseLine>,
+    /// Indexes into `FigureCourse::lines`: the lines that fall into the book and are no
+    /// state at its start.
+    pub within: Vec<u32>,
 }
 
 /// A chapter the figure appears in or an event it takes part in.
@@ -59,20 +84,18 @@ pub struct CourseAppearance {
 }
 
 /// A statement that holds for the figure at the start of a book.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct CourseState {
-    pub statement: String,
-    pub value: String,
+    /// Index into `FigureCourse::lines` of the line that holds: value, start and source.
+    pub line: u32,
+    /// Index into `FigureCourse::lines` of the line whose spelling of the statement is
+    /// shown.
+    pub named: u32,
     /// `false` if the core cannot say for sure that it holds at the start of the book.
     pub certain: bool,
     /// Whether the book before, the last with a known state, did not have this statement
     /// with this value.
     pub changed: bool,
-    /// The date as written behind `ab`.
-    pub start_text: String,
-    pub source: Option<String>,
-    /// 1-based line in the file of the figure.
-    pub line: u32,
 }
 
 /// Whether a line of the history says what holds from a date on or at one date, mirrors
@@ -85,7 +108,7 @@ pub enum CourseLineKind {
     At,
 }
 
-/// A line of the history that falls into a book.
+/// A readable line of the history of a figure.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CourseLine {
     pub kind: CourseLineKind,
@@ -127,17 +150,24 @@ impl From<writer_model::CourseBook> for CourseBook {
                 .states
                 .into_iter()
                 .map(|state| CourseState {
-                    statement: state.statement,
-                    value: state.value,
+                    line: count(state.line),
+                    named: count(state.named),
                     certain: state.certain,
                     changed: state.changed,
-                    start_text: state.start_text,
-                    source: state.source,
-                    line: count(state.line),
                 })
                 .collect(),
-            within: book
-                .within
+            within: book.within.into_iter().map(count).collect(),
+        }
+    }
+}
+
+impl From<writer_model::FigureCourse> for FigureCourse {
+    fn from(course: writer_model::FigureCourse) -> Self {
+        Self {
+            id: course.id,
+            name: course.name,
+            lines: course
+                .lines
                 .into_iter()
                 .map(|line| CourseLine {
                     kind: match line.kind {
@@ -151,32 +181,35 @@ impl From<writer_model::CourseBook> for CourseBook {
                     line: count(line.line),
                 })
                 .collect(),
-        }
-    }
-}
-
-impl From<writer_model::FigureCourse> for FigureCourse {
-    fn from(course: writer_model::FigureCourse) -> Self {
-        Self {
-            id: course.id,
-            name: course.name,
             books: course.books.into_iter().map(Into::into).collect(),
             elsewhere: course.elsewhere.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-/// Loads the series folder at `path` and returns the course of every figure of its
-/// almanac, in the order of the almanac. Writes nothing.
+/// Loads the series folder at `path` and returns the figures of its almanac and the
+/// course of one of them: of the figure with the id `figure`, without one or if it is
+/// gone of the first figure with an appearance, else of the first figure. Writes nothing.
 ///
 /// # Errors
 ///
 /// If `path` is not a folder, cannot be read or has no `reihe.yml`.
 #[uniffi::export]
-pub fn load_figure_courses(path: String) -> Result<Vec<FigureCourse>, SeriesError> {
-    Ok(writer_model::load_series(Path::new(&path))?
-        .figure_courses()
-        .into_iter()
-        .map(Into::into)
-        .collect())
+pub fn load_figure_course(
+    path: String,
+    figure: Option<String>,
+) -> Result<FigureCourses, SeriesError> {
+    let courses = writer_model::load_series(Path::new(&path))?.figure_course(figure.as_deref());
+    Ok(FigureCourses {
+        figures: courses
+            .figures
+            .into_iter()
+            .map(|figure| CourseFigure {
+                id: figure.id,
+                name: figure.name,
+                appearances: count(figure.appearances),
+            })
+            .collect(),
+        course: courses.course.map(Into::into),
+    })
 }

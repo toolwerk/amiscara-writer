@@ -325,24 +325,34 @@ do {
     fail("Zeitstrahl: unerwarteter Fehler \(error)")
 }
 
-// Figurenverlauf: jede Figur mit allen Bänden, Auftritten und dem Stand je Band.
+// Figurenverlauf: die Figuren zur Wahl und für eine ihre Bände, Auftritte und den Stand je Band.
 do {
-    let courses = try loadFigureCourses(path: seriesPath)
-    guard courses.count == 8, courses.allSatisfy({ $0.books.map(\.label) == ["Band 1", "Band 2", "Band 7"] }) else {
-        fail("Figurenverlauf: Figuren oder Bände weichen ab: \(courses.map(\.id))")
+    let courses = try loadFigureCourse(path: seriesPath, figure: "bernadette")
+    guard courses.figures.count == 8, courses.figures.first(where: { $0.id == "bernadette" })?.appearances == 3 else {
+        fail("Figurenverlauf: Figuren weichen ab: \(courses.figures)")
     }
-    guard let bernadette = courses.first(where: { $0.id == "bernadette" }) else { fail("Figurenverlauf: Bernadette fehlt") }
+    guard let bernadette = courses.course, bernadette.id == "bernadette",
+        bernadette.books.map(\.label) == ["Band 1", "Band 2", "Band 7"], bernadette.lines.count == 6
+    else { fail("Figurenverlauf: Bernadette weicht ab: \(String(describing: courses.course))") }
+    let lines = bernadette.lines
+    guard bernadette.books.allSatisfy({ book in
+        book.states.allSatisfy { Int($0.line) < lines.count && Int($0.named) < lines.count }
+            && book.within.allSatisfy { Int($0) < lines.count }
+    }) else { fail("Figurenverlauf: ein Verweis führt zu keiner Zeile") }
     let first = bernadette.books[0]
     guard first.appearances.map(\.name) == ["Prolog", "Platzhalter A", "Platzhalter B"],
         first.appearances.allSatisfy({ $0.kind == .chapter && $0.bookFolder == first.folder && $0.chapterFile != nil }),
         first.stateKnown, !first.dateText.isEmpty,
-        first.states.map(\.statement) == ["geboren", "Beruf"], first.states.allSatisfy({ $0.certain && !$0.changed }),
-        first.within.map(\.kind) == [.at, .at], first.within.map(\.value) == ["35", "31"]
+        first.states.map({ lines[Int($0.named)].statement }) == ["geboren", "Beruf"],
+        first.states.allSatisfy({ $0.certain && !$0.changed }),
+        first.within.map({ lines[Int($0)].kind }) == [.at, .at], first.within.map({ lines[Int($0)].value }) == ["35", "31"]
     else { fail("Figurenverlauf: Band 1 weicht ab: \(first)") }
     guard bernadette.books[1].appearances.isEmpty,
-        bernadette.books[1].states.contains(where: { $0.statement == "Beruf" && $0.changed && $0.line > 0 })
+        bernadette.books[1].states.contains(where: { lines[Int($0.named)].statement == "Beruf" && $0.changed && lines[Int($0.line)].line > 0 })
     else { fail("Figurenverlauf: Band 2 weicht ab: \(bernadette.books[1])") }
-    guard let adalbert = courses.first(where: { $0.id == "adalbert" }),
+
+    // Ohne Wahl zeigt der Kern die erste Figur mit Auftritt.
+    guard let adalbert = try loadFigureCourse(path: seriesPath, figure: nil).course, adalbert.id == "adalbert",
         adalbert.elsewhere.map(\.name) == ["Aktenfurt-Untersuchungskommission"],
         adalbert.elsewhere[0].kind == .event, adalbert.elsewhere[0].bookFolder == nil
     else { fail("Figurenverlauf: Ereignis ohne Band weicht ab") }
@@ -350,7 +360,7 @@ do {
     fail("Figurenverlauf nicht geladen: \(error)")
 }
 do {
-    _ = try loadFigureCourses(path: seriesPath + "/fehlt")
+    _ = try loadFigureCourse(path: seriesPath + "/fehlt", figure: nil)
     fail("Figurenverlauf eines fehlenden Ordners geladen")
 } catch SeriesError.NotAFolder(let message) {
     guard !message.isEmpty else { fail("leere Meldung beim Figurenverlauf eines fehlenden Ordners") }

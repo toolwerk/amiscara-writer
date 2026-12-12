@@ -8,15 +8,21 @@ import SwiftUI
 struct FigureCourseSheet: View {
     let session: SeriesSession
     @State private var state = LoadState.loading
-    /// Id of the figure shown.
-    @State private var selected: String?
+    /// Id of the figure the author chose in the list; `nil` until they do.
+    @State private var chosen: String?
     /// Whether the open chapter could not be saved before the last load.
     @State private var chapterUnsaved = false
 
     private enum LoadState {
         case loading
         case failed(String)
-        case loaded([FigureCourse])
+        case loaded(FigureCourses)
+    }
+
+    /// Id of the figure shown.
+    private var shown: String? {
+        if case .loaded(let courses) = state { return courses.course?.id }
+        return nil
     }
 
     var body: some View {
@@ -42,15 +48,16 @@ struct FigureCourseSheet: View {
         }
         .padding(20)
         .frame(minWidth: 760, idealWidth: 1000, minHeight: 440, idealHeight: 560)
-        // Loads again whenever the outline was loaded again.
-        .task(id: session.outlineRevision) {
-            let (saved, result) = await session.loadFigureCourses()
+        // Loads again whenever the outline was loaded again or another figure
+        // is chosen; only the figure shown is loaded.
+        .task(id: FigureCourseRequest(revision: session.outlineRevision, figure: chosen)) {
+            let figure = FigureCourseRequest.figure(chosen: chosen, shown: shown)
+            let (saved, result) = await session.loadFigureCourse(figure: figure)
             // A newer load is under way; its result counts.
             guard !Task.isCancelled else { return }
             chapterUnsaved = !saved
             switch result {
             case .success(let courses):
-                selected = FigureCourseChoice.keep(selected: selected, in: courses.map(\.option))
                 state = .loaded(courses)
             case .failure(let problem):
                 state = .failed(problem.text)
@@ -66,28 +73,24 @@ struct FigureCourseSheet: View {
         case .failed(let text):
             problem(text)
         case .loaded(let courses):
-            if courses.isEmpty {
+            if let course = courses.course {
+                HStack(alignment: .top, spacing: 12) {
+                    // The list shows the figure the core loaded; a choice asks for another.
+                    let selection = Binding<String?>(get: { course.id }, set: { if let id = $0 { chosen = id } })
+                    List(courses.figures, id: \.id, selection: selection) { figure in
+                        Text(figure.name)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .foregroundStyle(figure.appearances > 0 ? .primary : .secondary)
+                            .help(figure.name)
+                    }
+                    .frame(width: 220)
+                    FigureCourseDetail(session: session, course: course)
+                }
+            } else {
                 Text("Noch keine Figuren im Almanach.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                HStack(alignment: .top, spacing: 12) {
-                    List(courses, id: \.id, selection: $selected) { course in
-                        Text(course.name)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .foregroundStyle(course.option.appearances > 0 ? .primary : .secondary)
-                            .help(course.name)
-                    }
-                    .frame(width: 220)
-                    if let course = courses.first(where: { $0.id == selected }) {
-                        FigureCourseDetail(session: session, course: course)
-                    } else {
-                        Text("Keine Figur gewählt.")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
             }
         }
     }
@@ -132,7 +135,7 @@ private struct FigureCourseDetail: View {
                     // No spacing: the parts of the line join to one line.
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(Array(course.books.enumerated()), id: \.offset) { _, book in
-                            FigureCourseBookColumn(session: session, book: book)
+                            FigureCourseBookColumn(session: session, course: course, book: book)
                                 .frame(width: Self.bookWidth, alignment: .topLeading)
                         }
                     }
@@ -158,6 +161,7 @@ private struct FigureCourseDetail: View {
 /// appearances by name and what holds for the figure.
 private struct FigureCourseBookColumn: View {
     let session: SeriesSession
+    let course: FigureCourse
     let book: CourseBook
 
     private static let pointSize: CGFloat = 10
@@ -238,34 +242,40 @@ private struct FigureCourseBookColumn: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(book.states.enumerated()), id: \.offset) { _, state in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: FigureCourseText.state(statement: state.statement, value: state.value, certain: state.certain))
-                        .font(.callout)
-                        .foregroundStyle(state.certain ? .primary : .secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if state.changed {
-                        Text("Wechsel")
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.accentColor.opacity(0.2), in: Capsule())
+                if let line = course.line(state.line) {
+                    // The statement is spelt as in its first line.
+                    let statement = course.line(state.named)?.statement ?? line.statement
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(verbatim: FigureCourseText.state(statement: statement, value: line.value, certain: state.certain))
+                            .font(.callout)
+                            .foregroundStyle(state.certain ? .primary : .secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if state.changed {
+                            Text("Wechsel")
+                                .font(.caption2)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.accentColor.opacity(0.2), in: Capsule())
+                        }
                     }
+                    .help(FigureCourseText.origin(at: false, start: line.startText, source: line.source))
                 }
-                .help(FigureCourseText.origin(at: false, start: state.startText, source: state.source))
             }
             if !book.within.isEmpty {
                 Text("Im Band")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.top, 4)
-                ForEach(Array(book.within.enumerated()), id: \.offset) { _, line in
-                    Text(
-                        verbatim: FigureCourseText.line(
-                            at: line.kind == .at, start: line.startText, statement: line.statement, value: line.value)
-                    )
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(FigureCourseText.origin(at: line.kind == .at, start: line.startText, source: line.source))
+                ForEach(Array(book.within.enumerated()), id: \.offset) { _, index in
+                    if let line = course.line(index) {
+                        Text(
+                            verbatim: FigureCourseText.line(
+                                at: line.kind == .at, start: line.startText, statement: line.statement, value: line.value)
+                        )
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(FigureCourseText.origin(at: line.kind == .at, start: line.startText, source: line.source))
+                    }
                 }
             }
         }

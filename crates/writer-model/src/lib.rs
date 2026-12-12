@@ -54,7 +54,10 @@ pub use calendar::{
     read_calendar,
 };
 pub use chapter::{Chapter, ChapterStage, read_chapter};
-pub use course::{CourseAppearance, CourseBook, CourseLine, CourseState, FigureCourse};
+pub use course::{
+    CourseAppearance, CourseBook, CourseFigure, CourseLine, CourseState, FigureCourse,
+    FigureCourses,
+};
 pub use diagnostic::{Diagnostic, Read, Severity};
 pub use entry::{Entry, EntryDetails, EntryKind, EntrySection, EntryStage, read_entry};
 pub use entry_edit::{EditError, FieldValue, set_field, set_prose, set_section};

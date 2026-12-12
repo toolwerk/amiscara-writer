@@ -7,6 +7,7 @@ import { tags as t } from "@lezer/highlight";
 import { absatzsatz } from "./absatz";
 import { auszeichnungEingabe, fett, kursiv } from "./auszeichnung";
 import type { BridgeEditor } from "./bridge";
+import { funde, fundStelle, setzeFunde } from "./funde";
 import { fuegeFussnoteEin, fussnotenMarkdown, fussnoteTag, springeZuFussnote } from "./fussnoten";
 import { type Schreibmodus, SCHREIBMODUS_AUS, type Typografie, TYPOGRAFIE_AUS } from "./protocol";
 import { ohneZentrieren, schreibmodus, schreibmodusConfig, zentriere } from "./schreibmodus";
@@ -83,6 +84,7 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     auszeichnungEingabe,
     absatzsatz(),
     schreibmodus(),
+    funde(),
     schreibschutzFilter,
     EditorView.lineWrapping,
     syntaxHighlighting(markdownHighlight),
@@ -102,6 +104,12 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
       ],
     });
   const view = new EditorView({ state: createState(""), parent });
+
+  const springeZu = (position: number) => {
+    // Die Schreibmaschine hält auch die angesprungene Zeile in der Mitte.
+    const rollen = schreibmodusStand.schreibmaschine ? zentriere(position) : EditorView.scrollIntoView(position, { y: "start" });
+    view.dispatch({ selection: { anchor: position }, effects: rollen, annotations: ohneZentrieren.of(true) });
+  };
 
   return {
     getText: () => view.state.doc.toString(),
@@ -130,10 +138,13 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     setCursor(position) {
       view.dispatch({ selection: { anchor: position }, scrollIntoView: true });
     },
-    springeZu(position) {
-      // Die Schreibmaschine hält auch die angesprungene Zeile in der Mitte.
-      const rollen = schreibmodusStand.schreibmaschine ? zentriere(position) : EditorView.scrollIntoView(position, { y: "start" });
-      view.dispatch({ selection: { anchor: position }, effects: rollen, annotations: ohneZentrieren.of(true) });
+    springeZu,
+    springeZuZeile(zeile) {
+      // Die Zeile eines Funds ist seit dem Prüflauf vielleicht gewandert.
+      springeZu(fundStelle(view.state, zeile));
+    },
+    setFunde(liste) {
+      view.dispatch({ effects: setzeFunde.of(liste) });
     },
     setTypografie(regeln) {
       typografieStand = regeln;

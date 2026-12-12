@@ -1,5 +1,6 @@
 import {
   type EditorMessage,
+  type Fund,
   parseHostMessage,
   type Schreibmodus,
   SCHREIBMODUS_AUS,
@@ -20,6 +21,10 @@ export interface BridgeEditor {
   setCursor(position: number): void;
   /** Setzt den Cursor und rollt seine Zeile an den oberen Rand; `position` wie bei `setCursor`. */
   springeZu(position: number): void;
+  /** Setzt den Cursor an den Anfang der Zeile `zeile` (ab 1, auf den Text begrenzt) und rollt sie wie `springeZu`. */
+  springeZuZeile(zeile: number): void;
+  /** Markiert die Zeilen mit Funden und ersetzt die bisherigen; `setText` nimmt sie weg. Ändert keinen Text. */
+  setFunde(funde: readonly Fund[]): void;
   focus(): void;
   /** Setzt die Typografie-Regeln; sie gelten auch nach `setText`. */
   setTypografie(typografie: Typografie): void;
@@ -106,6 +111,12 @@ export function createBridge(
           break;
         case "focus":
           editor.focus();
+          break;
+        case "findings":
+          editor.setFunde(message.funde);
+          break;
+        case "selectLine":
+          editor.springeZuZeile(message.zeile);
           break;
         case "settings":
           // Fehlende Felder behalten ihren Stand, auch über `load` hinweg.

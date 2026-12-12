@@ -1,5 +1,5 @@
 /** Version der Brücke zwischen Editor-Fläche und Hülle. */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /** Zulässige Werte der Typografie-Regeln einer Reihe. */
 export const ANFUEHRUNGSZEICHEN = ["aus", "deutsch", "franzoesisch", "schweizerisch"] as const;
@@ -28,6 +28,17 @@ export type Schreibmodus = {
 /** Standard, solange die Hülle nichts festlegt: beide Modi aus. */
 export const SCHREIBMODUS_AUS: Schreibmodus = Object.freeze({ fokus: "aus", schreibmaschine: false });
 
+/** Ein Fund einer Prüfung an einer Zeile des Textes. */
+export type Fund = {
+  /** Zeile ab 1 im ganzen Text, samt Front Matter. */
+  zeile: number;
+  /** Was gefunden wurde; erscheint als Hinweis an der Zeile. */
+  text: string;
+};
+
+/** Mehr Funde nimmt die Fläche in einer Nachricht nicht an. */
+export const MAX_FUNDE = 1000;
+
 /** Nachrichten der Hülle an die Editor-Fläche. */
 export type HostMessage =
   /** Neuer Text mit leerem Verlauf. `cursor`: Stelle in UTF-16-Einheiten (Standard: Anfang). */
@@ -38,6 +49,10 @@ export type HostMessage =
   | { type: "replace"; text: string; version: number }
   | { type: "getText" }
   | { type: "focus" }
+  /** Markiert die Zeilen mit Funden und ersetzt die bisherigen Markierungen; der Text bleibt. */
+  | { type: "findings"; funde: Fund[] }
+  /** Setzt den Cursor an den Anfang der Zeile `zeile` (ab 1) und rollt sie nach oben; der Text bleibt. */
+  | { type: "selectLine"; zeile: number }
   /**
    * Einstellungen der Reihe. Vorhandene Felder ersetzen den bisherigen Stand, fehlende bleiben.
    * `schreibgeschuetzt`: Der Text lässt sich lesen, durchsuchen und kopieren, aber nicht ändern.
@@ -68,7 +83,10 @@ export function parseHostMessage(raw: unknown): ParseResult {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { error: "Nachricht ist kein Objekt" };
   }
-  const { type, text, cursor, version, typografie, schreibgeschuetzt, schreibmodus } = value as Record<string, unknown>;
+  const { type, text, cursor, version, typografie, schreibgeschuetzt, schreibmodus, funde, zeile } = value as Record<
+    string,
+    unknown
+  >;
   if (typeof type !== "string") {
     return { error: "Nachricht braucht das Feld type als String" };
   }
@@ -98,6 +116,16 @@ export function parseHostMessage(raw: unknown): ParseResult {
     case "getText":
     case "focus":
       return { message: { type } };
+    case "findings": {
+      const parsed = parseFunde(funde);
+      if ("error" in parsed) return parsed;
+      return { message: { type, funde: parsed.funde } };
+    }
+    case "selectLine":
+      if (!isInteger(zeile)) {
+        return { error: "selectLine braucht zeile als ganze Zahl" };
+      }
+      return { message: { type, zeile } };
     case "settings": {
       const message: Extract<HostMessage, { type: "settings" }> = { type };
       if (typografie !== undefined) {
@@ -121,6 +149,30 @@ export function parseHostMessage(raw: unknown): ParseResult {
     default:
       return { error: `Unbekannter Typ: ${type}` };
   }
+}
+
+function parseFunde(value: unknown): { funde: Fund[] } | { error: string } {
+  if (!Array.isArray(value)) {
+    return { error: "findings braucht das Feld funde als Liste" };
+  }
+  if (value.length > MAX_FUNDE) {
+    return { error: `findings nimmt höchstens ${MAX_FUNDE} Funde` };
+  }
+  const funde: Fund[] = [];
+  for (const eintrag of value as unknown[]) {
+    if (typeof eintrag !== "object" || eintrag === null || Array.isArray(eintrag)) {
+      return { error: "findings braucht jeden Fund als Objekt" };
+    }
+    const { zeile, text } = eintrag as Record<string, unknown>;
+    if (!isInteger(zeile) || zeile < 1) {
+      return { error: "findings braucht zeile als ganze Zahl ab 1" };
+    }
+    if (typeof text !== "string") {
+      return { error: "findings braucht text als String" };
+    }
+    funde.push({ zeile, text });
+  }
+  return { funde };
 }
 
 function parseTypografie(value: unknown): { typografie: Partial<Typografie> } | { error: string } {

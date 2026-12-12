@@ -309,6 +309,30 @@ Diese Passage kürzen?
   - Sonst fallen nur die Zeichen des Kommentars weg.
 - Fußnoten (`[^1]: …`) und Linkziele (`[name]: adresse`), die in der Werkstatt oder dahinter stehen, aber im Text davor benutzt werden, bleiben Teil des Manuskripttexts; ebenso, was eine so behaltene Fußnote benutzt. Sie folgen an seinem Ende: Fußnoten wie geschrieben, ohne Kommentare, Linkziele neu geschrieben als `[name]: <adresse> "Titel"`. Als Linkziel zählt nur, was Markdown als solches liest, nicht etwa eine Zeile `[name]: …` mitten in einem Absatz oder in Code. Steht ein Linkziel schon vor der Werkstatt, gilt dieses. Was nur die Werkstatt benutzt, fällt weg.
 
+### Manuskript-Export
+
+Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines einzelnen Kapitels als bearbeitbare Textdatei (RTF). Hinein geht nur der Manuskripttext (siehe "Werkstatt und Kommentare"): kein Front Matter, keine Werkstatt, keine Kommentare.
+
+- Ein Band enthält ein Titelblatt (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`. Jedes Kapitel beginnt auf einer neuen Seite; je nach Programm steht über seiner Überschrift eine Leerzeile mehr. Ein einzelnes Kapitel hat kein Titelblatt. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt im Band; hat es einen `titel`, steht er allein auf seiner Seite.
+- Beginnt ein Kapitel nicht mit einer Überschrift der ersten Ebene, steht sein `titel` aus dem Front Matter als Überschrift darüber.
+- Es gibt zwei Layouts, beide auf A4 in dicktengleicher Schrift mit 12 Punkt, linksbündig und ohne Silbentrennung:
+  - **Normseite**: 30 Zeilen zu höchstens 60 Zeichen je Seite, anderthalbzeilig. Szenenwechsel als zentriertes `***`.
+  - **Standardmanuskript**: zweizeilig, Ränder rundum 2,54 cm. Szenenwechsel als zentriertes `#`.
+- Die Kopfzeile jeder Seite außer dem Titelblatt nennt rechts Autor, Titel und Seitenzahl, ohne Angabe eines Autors nur Titel und Seitenzahl. Der Name des Autors steht nicht in der Reihe, er wird beim Export angegeben.
+- Ein Absatz, der auf einen Absatz folgt, beginnt mit einem Einzug von fünf Zeichen. Ohne Einzug beginnt der erste Absatz eines Kapitels und der nach einer Überschrift, einem Szenenwechsel, einem Zitat, einer Liste, Code oder einer Tabelle, ebenso jeder Absatz in Zitaten, Listen und Fußnoten.
+- Kursiv, fett und durchgestrichen bleiben erhalten. Fußnoten werden Fußnoten am Seitenfuß, jede an der ersten Stelle, die auf sie verweist; weitere Verweise auf dieselbe Fußnote und eine Fußnote in einer Fußnote entfallen. Verweise `[[Name]]` und Links erscheinen als ihr Text, Bilder, Einbettungen und HTML entfallen. Zitate und Listen sind eingerückt, höchstens sechs Stufen tief, Tabellen stehen zeilenweise mit Tabulatoren zwischen den Zellen.
+- Der Text steht im Manuskript, wie er in der Datei steht. Die Regeln unter `typografie` wirken beim Tippen, nicht beim Export.
+- Lässt sich ein Kapitel nicht lesen, entsteht kein Manuskript, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn das Kapitel oder alle Kapitel des Bands keinen Manuskripttext haben oder die Kapitel eines Bands zusammen größer als 256 MB sind.
+- Die Datei braucht eine Textverarbeitung, die Fußnoten und Seitenränder aus RTF liest. Ein Programm, das nur einen Teil von RTF liest, zeigt den Text, aber unter Umständen keine Fußnoten und keine Kopfzeile.
+
+Bis der Befehl `amiscara-writer` und die App den Export anbieten, erzeugt ein Probeaufruf im Repository die Datei:
+
+```bash
+cargo run -p writer-export --example manuskript -- <reihe> <band> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>] <ziel.rtf>
+```
+
+`<band>` ist der Name des Ordners unter `baende/`, `<datei>` der Dateiname des Kapitels. Ohne `--layout` gilt `normseite`.
+
 ### Wortzahl und Ziele
 
 Writer zählt die Wörter des Manuskripttexts, also ohne Front Matter, Werkstatt und Kommentare.

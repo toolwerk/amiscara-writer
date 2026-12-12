@@ -9,7 +9,10 @@ use comrak::{Anchorizer, Arena, Options, parse_document};
 use crate::model::{Alignment, Footnote, FrontMatter, Heading, Link, LinkKind, Model, Table};
 use crate::position::{LineIndex, Pos};
 
-pub(crate) fn options() -> Options<'static> {
+/// The options every part of Writer reads Markdown with, so that a tool that walks the
+/// tree itself (the export) reads a text the way the model does.
+#[must_use]
+pub fn options() -> Options<'static> {
     let mut o = Options::default();
     o.extension.strikethrough = true;
     o.extension.table = true;

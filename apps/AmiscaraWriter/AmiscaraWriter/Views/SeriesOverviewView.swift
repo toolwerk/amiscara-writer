@@ -12,11 +12,12 @@ struct SeriesOverviewView: View {
 
     var body: some View {
         ScrollView {
-            // Beside each other if the window is wide enough, else the day on top.
+            // Beside each other if the window is wide enough, else the day on top;
+            // the ideal width makes the switch independent of the texts.
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 24) {
                     main
-                        .frame(minWidth: 460, maxWidth: .infinity, alignment: .topLeading)
+                        .frame(minWidth: 460, idealWidth: 460, maxWidth: .infinity, alignment: .topLeading)
                     today
                         .frame(width: 240, alignment: .topLeading)
                 }

@@ -90,12 +90,15 @@ final class SeriesLibrary {
         open(path: url.path)
     }
 
-    /// Opens the series open at the last quit, once per start. Paths
-    /// without a folder leave both lists without a message.
+    /// Opens the series open at the last quit, once per start, unless the
+    /// author switched that off in the settings (`SettingsRules.restoreKey`).
+    /// Paths without a folder leave both lists without a message.
     func restore() {
         guard !restored else { return }
         restored = true
-        let paths = toRestore
+        let paths = SettingsRules.toRestore(toRestore, in: defaults)
+        // With the switch off the series of the last quit are not kept for a later start.
+        if paths.isEmpty, !toRestore.isEmpty { saveOpen() }
         toRestore = []
         var gone: [String] = []
         for path in paths {
@@ -120,6 +123,20 @@ final class SeriesLibrary {
     func clearRecent() {
         recentSeries = []
         defaults.set(recentSeries, forKey: Self.recentKey)
+    }
+
+    /// Takes one folder off "Zuletzt geöffnet"; the folder itself stays.
+    func forgetRecent(_ path: String) {
+        recentSeries.removeAll { $0 == path }
+        defaults.set(recentSeries, forKey: Self.recentKey)
+    }
+
+    /// Loads the folder of the open series at `path` again, after a setting
+    /// in its `reihe.yml` changed.
+    func reloadSeries(path: String) async {
+        for session in liveSessions where session.path == path {
+            await session.reloadAfterChange()
+        }
     }
 
     func windowOpened(path: String) {

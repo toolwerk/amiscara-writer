@@ -682,6 +682,16 @@ final class SeriesSession {
         await setGoal { try setBookWordGoal(seriesPath: path, bookFolder: folder, goal: goal) }
     }
 
+    /// Loads the folder again after a file of the series was changed by
+    /// Writer outside the editor (a goal, a setting in `reihe.yml`).
+    func reloadAfterChange() async {
+        // A load under way may have read the file before the change was written.
+        while isLoading || isReordering {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        await reload()
+    }
+
     private func setGoal(_ write: @escaping @Sendable () throws -> Void) async {
         guard !isSettingGoal else { return }
         isSettingGoal = true
@@ -690,11 +700,7 @@ final class SeriesSession {
         let result = await Task.detached { Result { try write() } }.value
         switch result {
         case .success:
-            // A load under way may have read the file before the goal was written.
-            while isLoading || isReordering {
-                try? await Task.sleep(for: .milliseconds(20))
-            }
-            await reload()
+            await reloadAfterChange()
         case .failure(let error):
             goalError = goalFailureText(error)
         }

@@ -30,5 +30,9 @@ struct AmiscaraWriterApp: App {
             SeriesCommands(library: appDelegate.library)
             WritingModeCommands()
         }
+        // "Einstellungen …" (⌘,) in the app menu.
+        Settings {
+            SettingsView(library: appDelegate.library)
+        }
     }
 }

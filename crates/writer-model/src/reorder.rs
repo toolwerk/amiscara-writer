@@ -998,6 +998,44 @@ mod tests {
     }
 
     #[test]
+    fn a_file_changed_from_outside_is_not_overwritten_and_the_rest_goes_back() {
+        let dir = tempfile::tempdir().expect("temp");
+        let folder = dir.path();
+        let texts = ["---\nkapitel: 1\n---\nA.\n", "---\nkapitel: 2\n---\nB.\n"];
+        let chapters: Vec<Renumbered> = ["01-a.md", "02-b.md"]
+            .iter()
+            .zip(texts)
+            .zip(["2", "1"])
+            .map(|((name, text), number)| {
+                fs::write(folder.join(name), text).expect("write");
+                let document = Document::open(folder.join(name)).expect("open");
+                let before = document.text();
+                let after = set_chapter_number(&before, number).expect("number");
+                Renumbered {
+                    name: (*name).to_owned(),
+                    document,
+                    before,
+                    after,
+                }
+            })
+            .collect();
+        // Planned, the first number saved; then the second file changes from outside.
+        save_chapter(folder, "01-a.md", &chapters[0].document, &chapters[0].after).expect("save");
+        fs::write(folder.join("02-b.md"), "Von außen.\n").expect("write");
+        let cause = save_chapter(folder, "02-b.md", &chapters[1].document, &chapters[1].after)
+            .expect_err("changed from outside");
+        assert_eq!(cause, ReorderError::ChangedOnDisk("02-b.md".into()));
+
+        assert_eq!(
+            take_back(folder, cause.clone(), &[&chapters[0]], &[]),
+            cause
+        );
+        let read = |name: &str| fs::read_to_string(folder.join(name)).expect("read");
+        assert_eq!(read("01-a.md"), texts[0]);
+        assert_eq!(read("02-b.md"), "Von außen.\n");
+    }
+
+    #[test]
     fn what_cannot_be_taken_back_is_named() {
         let dir = tempfile::tempdir().expect("temp");
         let folder = dir.path();

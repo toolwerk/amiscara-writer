@@ -72,7 +72,10 @@ extension SeriesSession {
     /// Saves the open chapter and marks the reordering as running. `false`
     /// if something else runs or the chapter cannot be saved.
     private func startReorder() async -> Bool {
-        guard beginReorder() else { return false }
+        guard beginReorder() else {
+            info = String(localized: "Gerade wird noch geladen oder gesichert. Bitte gleich noch einmal versuchen.")
+            return false
+        }
         info = nil
         if await flush(), !needsAttention { return true }
         endReorder()
@@ -166,17 +169,18 @@ extension SeriesSession {
 }
 
 /// The German text of the core for a `ReorderFailure`, and whether trying
-/// the same step again cannot help.
+/// the same step again can never help.
 func reorderFailure(_ error: Error) -> (text: String, final: Bool) {
     switch error {
-    // A file that cannot be read is most often gone; a step kept for it
-    // would block the ones before it.
-    case ReorderFailure.Refused(let message),
-         ReorderFailure.ChangedOnDisk(let message),
-         ReorderFailure.Read(let message),
+    // Final is what the files themselves rule out: another text or other
+    // chapters than the step left. A drive that is away, a name in the way
+    // or a file without rights may be put right, the step is kept for that.
+    case ReorderFailure.ChangedOnDisk(let message),
          ReorderFailure.Partial(let message):
         return (message, true)
-    case ReorderFailure.Write(let message):
+    case ReorderFailure.Refused(let message),
+         ReorderFailure.Read(let message),
+         ReorderFailure.Write(let message):
         return (message, false)
     default:
         return (String(localized: "Unerwarteter Fehler im Kern."), false)

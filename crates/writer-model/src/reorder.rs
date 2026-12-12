@@ -428,7 +428,15 @@ fn check_folder_writable(manuscript: &Path) -> Result<(), ReorderError> {
             .create_new(true)
             .open(&probe)
         {
-            Ok(_) => return fs::remove_file(&probe).map_err(denied),
+            Ok(_) => {
+                // Where files can be made but not removed, none can be renamed either.
+                return fs::remove_file(&probe).map_err(|e| {
+                    ReorderError::Write(format!(
+                        "Im Ordner „manuskript“ lassen sich keine Dateien entfernen ({e}). Dort liegt jetzt die leere Datei „{}“, sie kann gelöscht werden.",
+                        probe.file_name().unwrap_or_default().to_string_lossy()
+                    ))
+                });
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(denied(e)),
         }

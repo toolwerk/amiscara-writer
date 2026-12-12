@@ -493,6 +493,19 @@ mod tests {
     }
 
     #[test]
+    fn rename_folder_onto_empty_folder_fails() {
+        let dir = TempDir::new("ops-rename-folder-exists");
+        dir.write("alt/a.md", "");
+        fs::create_dir(dir.path().join("neu")).expect("dir");
+        let ws = open(&dir);
+        assert_eq!(
+            ws.rename(Path::new("alt"), "neu"),
+            Err(WorkspaceError::Exists)
+        );
+        assert!(dir.path().join("alt/a.md").exists());
+    }
+
+    #[test]
     fn rename_only_case() {
         let dir = TempDir::new("ops-rename-case");
         dir.write("kapitel.md", "x");

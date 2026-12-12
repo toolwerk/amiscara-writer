@@ -3,7 +3,7 @@ import { parseHostMessage, PROTOCOL_VERSION } from "./protocol";
 
 describe("parseHostMessage", () => {
   test("kennt Protokollversion 4", () => {
-    expect(PROTOCOL_VERSION).toBe(4);
+    expect(PROTOCOL_VERSION).toBe(5);
   });
 
   test.each([
@@ -24,6 +24,11 @@ describe("parseHostMessage", () => {
     { type: "settings", schreibgeschuetzt: true },
     { type: "settings", schreibgeschuetzt: false },
     { type: "settings", typografie: { gedankenstrich: "geviert" }, schreibgeschuetzt: true },
+    { type: "settings", schreibmodus: {} },
+    { type: "settings", schreibmodus: { fokus: "aus", schreibmaschine: false } },
+    { type: "settings", schreibmodus: { fokus: "absatz" } },
+    { type: "settings", schreibmodus: { fokus: "satz", schreibmaschine: true } },
+    { type: "settings", schreibgeschuetzt: false, schreibmodus: { schreibmaschine: true } },
   ])("liest $type als Objekt und als JSON-String", (message) => {
     expect(parseHostMessage(message)).toEqual({ message });
     expect(parseHostMessage(JSON.stringify(message))).toEqual({ message });
@@ -83,6 +88,24 @@ describe("parseHostMessage", () => {
       "unbekannter Gedankenstrich",
       { type: "settings", typografie: { anfuehrungszeichen: "deutsch", gedankenstrich: "lang" } },
       "typografie.gedankenstrich muss einer dieser Werte sein: aus, halbgeviert, geviert",
+    ],
+    ["schreibmodus als String", { type: "settings", schreibmodus: "satz" }, "settings braucht schreibmodus als Objekt"],
+    ["schreibmodus null", { type: "settings", schreibmodus: null }, "settings braucht schreibmodus als Objekt"],
+    ["schreibmodus als Liste", { type: "settings", schreibmodus: [] }, "settings braucht schreibmodus als Objekt"],
+    [
+      "unbekannte Stufe des Fokus",
+      { type: "settings", schreibmodus: { fokus: "wort" } },
+      "schreibmodus.fokus muss einer dieser Werte sein: aus, absatz, satz",
+    ],
+    [
+      "Fokus als Boolean",
+      { type: "settings", schreibmodus: { fokus: true } },
+      "schreibmodus.fokus muss einer dieser Werte sein: aus, absatz, satz",
+    ],
+    [
+      "Schreibmaschine als String",
+      { type: "settings", schreibmodus: { schreibmaschine: "an" } },
+      "schreibmodus.schreibmaschine muss ein Boolean sein",
     ],
     ["schreibgeschuetzt als String", { type: "settings", schreibgeschuetzt: "true" }, "settings braucht schreibgeschuetzt als Boolean"],
     ["schreibgeschuetzt als Zahl", { type: "settings", schreibgeschuetzt: 1 }, "settings braucht schreibgeschuetzt als Boolean"],

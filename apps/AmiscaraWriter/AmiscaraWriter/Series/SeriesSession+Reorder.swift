@@ -124,6 +124,8 @@ extension SeriesSession {
             return .done
         case .failure(let error):
             let failure = reorderFailure(error)
+            // Some files may have new names already: the findings no longer know which.
+            review.chaptersUncertain(inBook: bookFolder, files: before)
             await reloadAfterReorder()
             info = failure.text
             return .failed(text: failure.text, final: failure.final)

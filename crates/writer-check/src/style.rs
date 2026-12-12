@@ -542,6 +542,7 @@ impl Chapter<'_> {
                 path: self.path.to_owned(),
                 line,
                 message,
+                suggestion: None,
             });
         }
     }

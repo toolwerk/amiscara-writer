@@ -223,7 +223,8 @@ impl From<VersionError> for VersionFailure {
 /// # Errors
 ///
 /// `Invalid` for a bad name or scope and if the scope holds no file, `Read` if a file
-/// cannot be read, `Write` if the snapshot cannot be written; nothing is left behind.
+/// cannot be read, `Write` if the snapshot cannot be written; no part of the snapshot is
+/// left behind.
 #[uniffi::export]
 pub fn create_snapshot(
     series_path: String,

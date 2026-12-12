@@ -662,7 +662,7 @@ dateien: 3
 | `erstellt` | Datum und Uhrzeit in Ortszeit |
 | `dateien` | Zahl der kopierten Dateien |
 
-Writer liest aus `fassung.yml` nur diese einfache Form: je Zeile `feld: wert`, der Wert ohne oder in Anführungszeichen. Leere Zeilen und Zeilen, die mit `#` beginnen, sind erlaubt, unbekannte Felder übergeht Writer. Listen, verschachtelte Angaben und mehrzeilige Werte liest er nicht.
+Writer liest aus `fassung.yml` nur diese einfache Form: je Zeile `feld: wert`, der Wert ohne oder in Anführungszeichen. Leere Zeilen und Zeilen, die mit `#` beginnen, sind erlaubt, ebenso ein Kommentar mit Leerzeichen und `#` hinter einem Wert, unbekannte Felder übergeht Writer. Listen, verschachtelte Angaben und mehrzeilige Werte liest er nicht.
 
 Ein Ordner unter `fassungen/` ohne lesbare `fassung.yml` gilt nicht als Fassung, Writer übergeht ihn. Liegt auf dem Weg zu einer Datei eine Verknüpfung, im Reihenordner oder in einer Fassung, gilt die Datei als nicht vorhanden. Ist `fassungen` eine Verknüpfung, legt Writer dort nichts ab und liest dort nichts.
 

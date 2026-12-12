@@ -459,6 +459,26 @@ fn a_change_of_line_endings_only_is_said_so() {
 }
 
 #[test]
+fn a_change_beside_new_line_endings_still_shows() {
+    let dir = series();
+    let root = dir.path();
+    let file = "baende/01-eins/manuskript/01-anfang.md";
+    let snapshot =
+        create(root, &chapter("01-eins", "01-anfang.md"), None, at(9, 0)).expect("create");
+    write(root, file, "Erster Absatz.\n\nZweiter, neuer Absatz.\n");
+    let lines = diff(root, &Side::Snapshot(snapshot.id), &Side::Current, file).expect("diff");
+    assert_eq!(
+        kinds(&lines),
+        [
+            "… 1",
+            " ",
+            "-[Zweiter] Absatz.",
+            "+[Zweiter, neuer] Absatz."
+        ]
+    );
+}
+
+#[test]
 fn a_chapter_with_a_backslash_in_its_name_is_a_chapter_like_any_other() {
     if cfg!(windows) {
         return;

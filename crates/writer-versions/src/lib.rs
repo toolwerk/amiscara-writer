@@ -18,7 +18,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDateTime;
 use writer_model::{ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES};
@@ -490,6 +490,8 @@ fn scalar(value: &str) -> Option<String> {
         }
         return Some(inner.replace("''", "'"));
     }
+    // Plain: up to a comment, which starts with a blank and `#`.
+    let value = value.find(" #").map_or(value, |at| value[..at].trim_end());
     Some(value.to_owned())
 }
 
@@ -587,8 +589,8 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// # Errors
 ///
 /// `Invalid` for a bad name or scope and if the scope holds no file, `Read` if a file of
-/// the scope cannot be read, `Write` if the snapshot cannot be written. Nothing is left
-/// behind then.
+/// the scope cannot be read, `Write` if the snapshot cannot be written. No part of the
+/// snapshot is left behind then.
 pub fn create(
     root: &Path,
     scope: &Scope,
@@ -936,7 +938,11 @@ pub fn diff(
     if in_old && in_new && old != new && same_lines(&old, &new) {
         return Ok(vec![DiffLine::LineEndingsOnly]);
     }
-    Ok(diff_text(&old, &new))
+    // With `\r\n` on one side only, every line would count as changed.
+    Ok(diff_text(
+        &old.replace("\r\n", "\n"),
+        &new.replace("\r\n", "\n"),
+    ))
 }
 
 /// Whether two texts have the same lines, whatever ends them.
@@ -949,6 +955,8 @@ fn same_lines(old: &str, new: &str) -> bool {
 /// [`DiffLine::Truncated`].
 #[must_use]
 pub fn diff_text(old: &str, new: &str) -> Vec<DiffLine> {
+    // One limit for the lines and for what changed within them.
+    let deadline = Instant::now().checked_add(DIFF_TIMEOUT);
     let mut config = similar::TextDiff::configure();
     config.timeout(DIFF_TIMEOUT);
     let diff = config.diff_lines(old, new);
@@ -965,7 +973,7 @@ pub fn diff_text(old: &str, new: &str) -> Vec<DiffLine> {
         }
         for op in &group {
             at = op.old_range().end;
-            for change in diff.iter_inline_changes(op) {
+            for change in diff.iter_inline_changes_deadline(op, deadline) {
                 if lines.len() >= MAX_DIFF_LINES {
                     lines.push(DiffLine::Truncated);
                     return lines;
@@ -1092,7 +1100,7 @@ mod tests {
                 file: "a'b.md".into()
             }
         );
-        assert_eq!(snapshot.name.as_deref(), Some("Lektorat # zweite Runde"));
+        assert_eq!(snapshot.name.as_deref(), Some("Lektorat"));
         assert_eq!(snapshot.files, 0);
     }
 

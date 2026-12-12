@@ -1,7 +1,7 @@
 //! UniFFI wrapper of Amiscara Writer for the Mac app.
 //!
 //! Passes on the outline of a series folder: series, books and chapters with title,
-//! number and stage, the typography rules of the series, and every message about the
+//! number, stage and words, the typography rules and word goals of the series, and every message about the
 //! folder as German text, and the chapter file open in the editor (`chapter`). The outline
 //! logic stays in `writer-model`; `chapter` adds the steps of settling a conflict on top
 //! of `writer_core::Document` (conflict copies, keeping or taking a version). The almanac
@@ -10,10 +10,13 @@
 use std::path::Path;
 
 mod chapter;
+mod goals;
 
 pub use chapter::{
     ChapterDocument, DiskChangeKind, DiskListener, DocumentFailure, write_conflict_copy,
 };
+
+pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
 
 uniffi::setup_scaffolding!();
 
@@ -67,6 +70,8 @@ pub struct SeriesOutline {
     pub title: Option<String>,
     /// `typografie` from `reihe.yml`; everything off if the file does not load.
     pub typography: SeriesTypography,
+    /// `tagesziel_woerter` from `reihe.yml`.
+    pub daily_word_goal: Option<u64>,
     /// The books under `baende/`, in the order of their folder names.
     pub books: Vec<BookOutline>,
     /// Every message about the folder, in the order of the core.
@@ -128,6 +133,10 @@ pub struct BookOutline {
     pub title: Option<String>,
     /// `status` from `band.yml`.
     pub status: Option<BookStatus>,
+    /// `ziel_woerter` from `band.yml`.
+    pub word_goal: Option<u64>,
+    /// The words of the manuscript text of all its chapters.
+    pub words: u64,
     /// The chapters in `manuskript/`, in the order of their file names.
     pub chapters: Vec<ChapterOutline>,
 }
@@ -143,6 +152,9 @@ pub struct ChapterOutline {
     pub title: Option<String>,
     /// `stand` from the front matter.
     pub stage: Option<ChapterStage>,
+    /// The words of its manuscript text (without front matter, workshop and comments); 0
+    /// if the file was not read.
+    pub words: u64,
     /// The scenes of the text, in order; empty if the file was not read.
     pub scenes: Vec<SceneOutline>,
 }
@@ -248,6 +260,10 @@ impl From<writer_model::SeriesFolder> for SeriesOutline {
             .unwrap_or_default()
             .into();
         Self {
+            daily_word_goal: folder
+                .series
+                .as_ref()
+                .and_then(|series| series.daily_word_goal),
             title: folder.series.map(|series| series.title),
             typography,
             books: folder.books.into_iter().map(BookOutline::from).collect(),
@@ -258,15 +274,23 @@ impl From<writer_model::SeriesFolder> for SeriesOutline {
 
 impl From<writer_model::BookFolder> for BookOutline {
     fn from(folder: writer_model::BookFolder) -> Self {
-        let (number, title, status) = match folder.book {
-            Some(book) => (book.number, Some(book.title), book.status.map(Into::into)),
-            None => (None, None, None),
+        let words = folder.words();
+        let (number, title, status, word_goal) = match folder.book {
+            Some(book) => (
+                book.number,
+                Some(book.title),
+                book.status.map(Into::into),
+                book.word_goal,
+            ),
+            None => (None, None, None, None),
         };
         Self {
             folder: folder.folder,
             number,
             title,
             status,
+            word_goal,
+            words,
             chapters: folder
                 .chapters
                 .into_iter()
@@ -283,6 +307,7 @@ impl From<writer_model::ChapterFile> for ChapterOutline {
             number: file.chapter.number,
             title: file.chapter.title,
             stage: file.chapter.stage.map(Into::into),
+            words: file.words,
             scenes: file
                 .scenes
                 .into_iter()

@@ -1,7 +1,10 @@
-//! `reihe.yml`: title, language, calendar and typography of a series.
+//! `reihe.yml`: title, language, calendar, typography and daily word goal of a series.
 
 use crate::diagnostic::{Diagnostic, Read, push};
 use crate::yaml::{self, Fields};
+
+/// `tagesziel_woerter`, the key of the daily word goal.
+pub const DAILY_GOAL_KEY: &str = "tagesziel_woerter";
 
 /// The series as `reihe.yml` describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +19,8 @@ pub struct Series {
     pub calendar: Option<String>,
     /// `typografie`.
     pub typography: Typography,
+    /// `tagesziel_woerter`: the words the author wants to write a day.
+    pub daily_word_goal: Option<u64>,
 }
 
 /// Typography rules of the editor; everything is off unless set.
@@ -53,7 +58,7 @@ pub enum Dash {
     EmDash,
 }
 
-const KEYS: &[&str] = &["titel", "sprache", "kalender", "typografie"];
+const KEYS: &[&str] = &["titel", "sprache", "kalender", "typografie", DAILY_GOAL_KEY];
 const TYPOGRAPHY_KEYS: &[&str] = &["anfuehrungszeichen", "gedankenstrich"];
 
 /// Reads the text of a `reihe.yml`.
@@ -81,6 +86,7 @@ pub fn read_series(text: &str) -> Read<Series> {
         .table("typografie", &mut d)
         .map(|t| typography(&t, &mut d))
         .unwrap_or_default();
+    let daily_word_goal = f.count(DAILY_GOAL_KEY, &mut d);
     f.unknown(KEYS, &mut d);
     Read {
         value: title.map(|title| Series {
@@ -88,6 +94,7 @@ pub fn read_series(text: &str) -> Read<Series> {
             language,
             calendar,
             typography,
+            daily_word_goal,
         }),
         diagnostics: d,
     }

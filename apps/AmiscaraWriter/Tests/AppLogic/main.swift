@@ -1061,6 +1061,30 @@ do {
     check(RecoveryStore.isPlainName("01-band") && !RecoveryStore.isPlainName("a/b") && !RecoveryStore.isPlainName("..")
         && !RecoveryStore.isPlainName(".") && !RecoveryStore.isPlainName(""), "nur einfache Namen gelten")
 
+    // Verknüpfungen in der Ablage werden nicht gelesen
+    let linked = RecoveryEntry(series: series, bookFolder: "03-band", file: "01.md", text: "x", savedAt: early)
+    check(store.keep(linked, run: "lauf4"), "Eintrag für den Test nicht geschrieben")
+    let linkedName = store.entries(forSeriesAt: "/reihe/a").first { $0.entry == linked }?.name ?? ""
+    let elsewhere = temp.appendingPathComponent("woanders.json")
+    try? FileManager.default.moveItem(at: folder.appendingPathComponent(linkedName), to: elsewhere)
+    try? FileManager.default.createSymbolicLink(at: folder.appendingPathComponent(linkedName), withDestinationURL: elsewhere)
+    check(!linkedName.isEmpty && RecoveryStore.plainFile(at: folder.appendingPathComponent(linkedName)) == nil
+        && RecoveryStore.plainFile(at: elsewhere) != nil && RecoveryStore.plainFile(at: folder) == nil,
+          "nur gewöhnliche Dateien werden gelesen")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, newer, later], "eine Verknüpfung in der Ablage zählt nicht")
+    try? FileManager.default.removeItem(at: folder.appendingPathComponent(linkedName))
+
+    // Der Band eines Funds darf nicht aus der Reihe hinausführen
+    let seriesFolder = temp.appendingPathComponent("reihe-mit-link")
+    try? FileManager.default.createDirectory(
+        at: seriesFolder.appendingPathComponent("baende/01-band"), withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(
+        at: seriesFolder.appendingPathComponent("baende/hinaus"), withDestinationURL: temp)
+    check(RecoveryStore.bookLiesInSeries("01-band", seriesPath: seriesFolder.path), "ein gewöhnlicher Band liegt in der Reihe")
+    check(RecoveryStore.bookLiesInSeries("fehlt", seriesPath: seriesFolder.path), "ein fehlender Band führt nirgends hin")
+    check(!RecoveryStore.bookLiesInSeries("hinaus", seriesPath: seriesFolder.path), "ein Band als Verknüpfung führt hinaus")
+    check(!RecoveryStore.bookLiesInSeries("..", seriesPath: seriesFolder.path), "kein einfacher Name, kein Band")
+
     // Löschen: das eigene Fenster nimmt nur seine Datei, ein Fund geht einzeln
     store.drop(series: series, bookFolder: "01-band", file: "01-anfang.md", run: "lauf1")
     store.drop(series: series, bookFolder: "01-band", file: "01-anfang.md", run: "lauf1")

@@ -29,7 +29,10 @@ extension SeriesSession {
         let path = path
         recovered = await Task.detached {
             store.entries(forSeriesAt: path).filter { find in
-                let fileText = try? String(contentsOf: Self.chapterFile(of: find, seriesPath: path), encoding: .utf8)
+                // A book that leads out of the series is not read.
+                guard RecoveryStore.bookLiesInSeries(find.entry.bookFolder, seriesPath: path) else { return true }
+                let fileText = RecoveryStore.plainFile(at: Self.chapterFile(of: find, seriesPath: path))
+                    .flatMap { String(data: $0, encoding: .utf8) }
                 guard RecoveryRule.isObsolete(find.entry, fileText: fileText) else { return true }
                 store.drop(find)
                 return false
@@ -45,9 +48,15 @@ extension SeriesSession {
         defer { isRecovering = false }
         recoveryError = nil
         let store = recoveryStore
+        let path = path
         let chapterPath = Self.chapterFile(of: find, seriesPath: path).path
         let result = await Task.detached {
             Result { () throws -> String in
+                // The book of a find is data from disk: never follow it out of the series.
+                guard RecoveryStore.bookLiesInSeries(find.entry.bookFolder, seriesPath: path) else {
+                    throw DocumentFailure.Write(
+                        message: String(localized: "Der Ordner des Bandes führt aus der Reihe hinaus, Writer legt dort nichts ab."))
+                }
                 let copy = try writeConflictCopy(chapterPath: chapterPath, text: find.entry.text)
                 store.drop(find)
                 return copy

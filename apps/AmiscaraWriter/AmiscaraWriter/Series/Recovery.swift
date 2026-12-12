@@ -72,6 +72,29 @@ final class RecoveryStore: Sendable {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
     }
 
+    /// More than any chapter holds; larger files are not read.
+    static let maxBytes = 32 * 1024 * 1024
+
+    /// The content of the plain file at `url`, `nil` for a link, a folder
+    /// or a file larger than `maxBytes`: what lies in the store is data
+    /// from disk and is never followed elsewhere.
+    static func plainFile(at url: URL) -> Data? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+            attributes[.type] as? FileAttributeType == .typeRegular,
+            let size = attributes[.size] as? NSNumber, size.intValue <= maxBytes
+        else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// Whether the folder of the book `bookFolder` lies in the series at
+    /// `seriesPath` itself: a plain name, and no link that leads elsewhere.
+    static func bookLiesInSeries(_ bookFolder: String, seriesPath: String) -> Bool {
+        guard isPlainName(bookFolder) else { return false }
+        let books = URL(fileURLWithPath: key(seriesPath), isDirectory: true).appendingPathComponent("baende")
+        let book = books.appendingPathComponent(bookFolder)
+        return book.resolvingSymlinksInPath().standardizedFileURL.path == book.standardizedFileURL.path
+    }
+
     private static func fileName(_ entry: RecoveryEntry, run: String) -> String? {
         guard isPlainName(run), run.allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
         return prefix(series: entry.series, bookFolder: entry.bookFolder, file: entry.file) + "-" + run + ".json"
@@ -111,9 +134,10 @@ final class RecoveryStore: Sendable {
     }
 
     /// The entries of the series in the folder at `path`, oldest first.
-    /// Files that are not understood are skipped and stay, and so are
-    /// entries whose book or file is not a plain name: the file is data
-    /// from disk and must not lead to a place outside the series.
+    /// Files that are not understood, links and files larger than
+    /// `maxBytes` are skipped and stay, and so are entries whose book or
+    /// file is not a plain name: the file is data from disk and must not
+    /// lead to a place outside the series.
     func entries(forSeriesAt path: String) -> [RecoveryFind] {
         guard let folder,
             let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
@@ -123,7 +147,7 @@ final class RecoveryStore: Sendable {
         decoder.dateDecodingStrategy = .iso8601
         var found: [RecoveryFind] = []
         for name in names where name.hasSuffix(".json") {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
+            guard let data = Self.plainFile(at: folder.appendingPathComponent(name)),
                 let entry = try? decoder.decode(RecoveryEntry.self, from: data),
                 entry.series == series,
                 Self.isPlainName(entry.bookFolder), Self.isPlainName(entry.file),

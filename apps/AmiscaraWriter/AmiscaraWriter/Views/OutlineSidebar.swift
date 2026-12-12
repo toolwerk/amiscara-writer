@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The outline of a series as a tree: the series, its books (open at
+/// The outline of a series as a tree: on top "Übersicht", the way back to
+/// the series overview, then the series, its books (open at
 /// first), their chapters and the scenes of chapters with more than one
 /// (closed at first), with stage and status in German. Chapters can be
 /// dragged to another place in their book and scenes to another place in
@@ -16,6 +17,16 @@ struct OutlineSidebar: View {
 
     var body: some View {
         List(selection: $session.selection) {
+            Button {
+                session.showOverview()
+            } label: {
+                Label("Übersicht", systemImage: "square.grid.2x2")
+                    .fontWeight(session.selection == nil ? .semibold : .regular)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Reihenübersicht zeigen")
             DisclosureGroup(isExpanded: $seriesExpanded) {
                 ForEach(outline.books, id: \.folder) { book in
                     DisclosureGroup(isExpanded: expanded(book.folder)) {

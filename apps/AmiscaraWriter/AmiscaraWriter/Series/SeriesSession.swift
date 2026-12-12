@@ -24,7 +24,8 @@ enum SeriesScreen: Hashable, Sendable {
 /// if the folder no longer loads, the chosen chapter, its file and how far
 /// its saving is (`ChapterSaving.swift`), and the statistics: the words of
 /// the open chapter and its book, and those written in this session (since
-/// the window opened) and today (`WritingStats.swift`).
+/// the window opened) and today (`WritingStats.swift`), and what the series
+/// overview shows while no chapter is chosen (`SeriesOverview.swift`).
 ///
 /// The chapter saves itself after a pause in typing, before another chapter
 /// or "Neu laden", and when the window closes, the app quits or goes to the
@@ -131,6 +132,10 @@ final class SeriesSession {
     /// Whether a goal is being written.
     private(set) var isSettingGoal = false
     @ObservationIgnored private let logStore: WritingLogStore
+    /// When the app last saved a chapter in this window, as far as the
+    /// outline may not know it: a save during a load is newer than the time
+    /// the outline read and stays, older ones go (`RecentChapters.kept`).
+    private var savedAt: [ChapterRef: Date] = [:]
 
     init(path: String, logStore: WritingLogStore = .shared) {
         self.path = path
@@ -553,12 +558,14 @@ final class SeriesSession {
         await almanac.flush()
         almanacWritesSeen = almanac.writes
         let path = path
+        let loadStart = Date()
         let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
         await almanac.refresh()
         switch result {
         case .success(let outline):
             self.outline = outline
             booking.outlineLoaded()
+            savedAt = RecentChapters.kept(savedAt, afterLoadFrom: loadStart)
             loadError = nil
             outlineRevision += 1
             guard let selection else { return }
@@ -639,6 +646,8 @@ final class SeriesSession {
         let request = chapterRequest
         closeDocument()
         guard let selection else {
+            // No chapter is open any more: the bar below shows no book.
+            openSelection = nil
             chapterState = .none
             return
         }
@@ -718,6 +727,7 @@ final class SeriesSession {
     /// before counts for the session and the day.
     private func countSaved(_ text: String) {
         let delta = booking.saved(words: Int(clamping: manuscriptWordCount(text: text)))
+        if let chapter = openSelection?.chapter { savedAt[chapter] = Date() }
         guard delta != 0 else { return }
         writingLog = logStore.add(delta, on: WritingDay.key(for: Date()), forSeriesAt: path)
     }
@@ -742,6 +752,58 @@ final class SeriesSession {
     /// outline was loaded as its file holds it now.
     func words(of book: BookOutline) -> Int {
         booking.bookWords(folder: book.folder, chapters: book.chapters.map { ($0.file, $0.words) })
+    }
+
+    // MARK: Overview
+
+    /// One row of "Zuletzt bearbeitet".
+    struct RecentChapter: Identifiable, Equatable {
+        let chapter: ChapterRef
+        let bookLabel: String
+        let chapterLabel: String
+        let modified: Date
+        let words: Int
+        var id: ChapterRef { chapter }
+    }
+
+    /// The chapters of the series last worked on, newest first.
+    var recentChapters: [RecentChapter] {
+        guard let outline else { return [] }
+        let candidates = outline.books.flatMap { candidates(of: $0) }
+        return RecentChapters.newest(candidates).compactMap { candidate in
+            guard let book = book(folder: candidate.chapter.bookFolder),
+                let chapter = chapter(candidate.chapter), let modified = candidate.modified
+            else { return nil }
+            return RecentChapter(
+                chapter: candidate.chapter, bookLabel: book.label, chapterLabel: chapter.label,
+                modified: modified,
+                words: booking.chapterWords(folder: book.folder, file: chapter.file, outline: chapter.words))
+        }
+    }
+
+    /// The chapter the card of `book` opens: the one last worked on, else the first.
+    func entryChapter(of book: BookOutline) -> ChapterRef? {
+        RecentChapters.entry(of: candidates(of: book))
+    }
+
+    private func candidates(of book: BookOutline) -> [RecentChapters.Candidate] {
+        book.chapters.map { chapter in
+            let ref = ChapterRef(bookFolder: book.folder, file: chapter.file)
+            return RecentChapters.Candidate(
+                chapter: ref,
+                modified: RecentChapters.time(of: ref, outline: chapter.modified, saved: savedAt))
+        }
+    }
+
+    /// Opens `chapter` at its start, like a click in the outline.
+    func open(_ chapter: ChapterRef) {
+        selection = OutlineSelection(chapter: chapter, scene: nil)
+    }
+
+    /// Back to the series overview: no chapter chosen. The open chapter is
+    /// saved first, as before any other chapter; if that fails, it stays.
+    func showOverview() {
+        selection = nil
     }
 
     /// Writes the daily goal to `reihe.yml`; `nil` removes it.
@@ -821,6 +883,7 @@ final class SeriesSession {
             reorderHistory.push(.chapters(bookFolder: bookFolder, previousOrder: previousOrder))
         }
         guard !names.isEmpty else { return }
+        savedAt = RecentChapters.renamed(savedAt, inBook: bookFolder, names)
         chapterRenames = ChapterRenames(bookFolder: bookFolder, names: names)
         renameRevision += 1
         openSelection = openSelection?.renamed(inBook: bookFolder, names)

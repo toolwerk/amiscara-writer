@@ -187,9 +187,15 @@ struct WordBooking: Equatable, Sendable {
     /// saved since.
     func bookWords(folder: String, chapters: [(file: String, words: UInt64)]) -> Int {
         chapters.reduce(0) { sum, chapter in
-            let words = known[Self.key(bookFolder: folder, file: chapter.file)] ?? Int(clamping: chapter.words)
-            return sum.addingReportingOverflow(max(words, 0)).partialValue
+            let words = chapterWords(folder: folder, file: chapter.file, outline: chapter.words)
+            return sum.addingReportingOverflow(words).partialValue
         }
+    }
+
+    /// The words of one chapter: as the outline counted them (`outline`),
+    /// or the newer count if it was read or saved since. Never negative.
+    func chapterWords(folder: String, file: String, outline: UInt64) -> Int {
+        max(known[Self.key(bookFolder: folder, file: file)] ?? Int(clamping: outline), 0)
     }
 }
 

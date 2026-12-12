@@ -2,7 +2,7 @@ import SwiftUI
 
 /// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
 /// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R),
-/// "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
+/// "Reihenübersicht" (⌘0), "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
 /// series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
 /// reordering of chapters or scenes in the outline back; ⌘Z stays with the
 /// text in the editor. Menu "Darstellung": "Schreiben" (⌘1) and
@@ -16,6 +16,13 @@ struct SeriesCommands: Commands {
     private func openVersions(_ sheet: VersionsSheet) {
         guard let session, !session.hasOpenSheet else { return }
         session.versionsSheet = sheet
+    }
+
+    /// Whether "Reihenübersicht" may close the chosen chapter now.
+    @MainActor
+    private static func mayShowOverview(_ session: SeriesSession) -> Bool {
+        session.selection != nil && session.screen == .writing
+            && !session.hasOpenSheet
     }
 
     var body: some Commands {
@@ -58,6 +65,14 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("r")
             .disabled(session == nil)
+            // The overview is part of the writing screen; behind the almanac
+            // or a sheet the command would close the chapter unseen.
+            Button("Reihenübersicht") {
+                guard let session, Self.mayShowOverview(session) else { return }
+                session.showOverview()
+            }
+            .keyboardShortcut("0")
+            .disabled(session.map { !Self.mayShowOverview($0) } ?? true)
             Divider()
             Button("Schnappschuss anlegen …") { openVersions(.snapshot) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])

@@ -721,7 +721,7 @@ mod tests {
     use writer_core::Document;
 
     use super::{
-        Renumbered, ReorderError, move_scene_in, plan_names, rename_all, renumber,
+        Renumbered, ReorderError, move_scene_in, plan_names, rename_all, renumber, save_chapter,
         set_chapter_number, take_back,
     };
 

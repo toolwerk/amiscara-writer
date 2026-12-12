@@ -87,6 +87,12 @@ describe("satzUm", () => {
     expect(satz(text, text.length)).toBe("Ende.");
   });
 
+  test("lässt in der Marke eines Fußnotenverweises Satzzeichen zu", () => {
+    const text = "Satz.[^anm.1] Weiter![^S.12][^2] Ende.";
+    expect(satz(text, 2)).toBe("Satz.[^anm.1]");
+    expect(satz(text, 16)).toBe("Weiter![^S.12][^2]");
+  });
+
   test("trennt nicht, wo kein Leerraum folgt", () => {
     const text = "„Komm!“, rief er um 12.30 Uhr.";
     expect(satz(text, 2)).toBe(text);
@@ -105,7 +111,7 @@ describe("satzUm", () => {
   });
 
   test("bleibt bei vielen angefangenen Fußnotenverweisen nach Satzzeichen schnell", () => {
-    for (const stueck of [".[^a", ".[^a.b", ".[^a]"]) {
+    for (const stueck of [".[^a", ".[^a.b", ".[^a]", ".[^a][^b]", ".)*_"]) {
       const text = `${stueck.repeat(80_000)}x`;
       const beginn = performance.now();
       expect(satz(text, 5)).toBe(text);

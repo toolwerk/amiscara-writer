@@ -105,6 +105,37 @@ do {
     try? FileManager.default.removeItem(at: temp)
     fail("Kapiteldatei: unerwarteter Fehler \(error)")
 }
+
+// Fassungen: Schnappschuss des Kapitels, Liste, Vergleich mit dem aktuellen Stand.
+do {
+    let scope = SnapshotScope.chapter(book: "01", file: "01-kapitel.md")
+    let snapshot = try createSnapshot(seriesPath: temp.path, scope: scope, name: " Rohfassung ")
+    guard snapshot.name == "Rohfassung", snapshot.scope == scope, snapshot.files == 1,
+        try listSnapshots(seriesPath: temp.path) == [snapshot]
+    else { fail("Schnappschuss oder Liste der Fassungen weichen ab") }
+    let copy = temp.appendingPathComponent("fassungen/\(snapshot.id)/baende/01/manuskript/01-kapitel.md")
+    guard try Data(contentsOf: copy) == Data(contentsOf: chapterFile) else {
+        fail("Die Fassung hält das Kapitel nicht unverändert")
+    }
+    try Data("Danach\n".utf8).write(to: chapterFile)
+    let older = VersionSide.snapshot(id: snapshot.id)
+    let comparison = try compareVersions(seriesPath: temp.path, older: older, newer: .current)
+    guard comparison.changes == [VersionFileChange(path: "baende/01/manuskript/01-kapitel.md", kind: .changed)],
+        comparison.unchanged == 0
+    else { fail("Vergleich mit dem aktuellen Stand weicht ab") }
+    let lines = try diffVersionFile(
+        seriesPath: temp.path, older: older, newer: .current, path: comparison.changes[0].path)
+    guard lines.count == 2 else { fail("Vergleich der Datei hat \(lines.count) Zeilen statt 2") }
+    do {
+        _ = try compareVersions(seriesPath: temp.path, older: .current, newer: .current)
+        fail("Der aktuelle Stand ließ sich mit sich selbst vergleichen")
+    } catch VersionFailure.Invalid(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim Vergleich ohne Fassung") }
+    }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Fassungen: unerwarteter Fehler \(error)")
+}
 try? FileManager.default.removeItem(at: temp)
 
 let chapters = outline.books.reduce(0) { $0 + $1.chapters.count }

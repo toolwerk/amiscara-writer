@@ -58,9 +58,11 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("r")
             .disabled(session == nil)
+            // The overview is part of the writing screen; behind the almanac
+            // the command would close the chapter unseen.
             Button("Reihenübersicht") { session?.showOverview() }
                 .keyboardShortcut("0")
-                .disabled(session?.selection == nil)
+                .disabled(session?.selection == nil || session?.screen != .writing)
             Divider()
             Button("Schnappschuss anlegen …") { openVersions(.snapshot) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])

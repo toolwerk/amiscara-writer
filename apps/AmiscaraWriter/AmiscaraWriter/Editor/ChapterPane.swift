@@ -9,6 +9,9 @@ import SwiftUI
 struct ChapterPane: View {
     let session: SeriesSession
     @State private var editor = EditorController()
+    // The writing modes hold for all windows; the menu changes them.
+    @AppStorage(WritingMode.focusKey) private var focusRaw = FocusMode.off.rawValue
+    @AppStorage(WritingMode.typewriterKey) private var typewriter = false
 
     var body: some View {
         ZStack {
@@ -34,6 +37,9 @@ struct ChapterPane: View {
         }
         .onChange(of: session.jumpRevision) {
             editor.select(cursor: session.cursor)
+        }
+        .onChange(of: WritingMode(focusRaw: focusRaw, typewriter: typewriter)) { _, mode in
+            editor.setWritingMode(mode)
         }
     }
 
@@ -133,6 +139,8 @@ struct ChapterPane: View {
         { [weak editor] in
             guard let editor else { return }
             sendSettings(to: editor, from: session)
+            // Before the text, so that it appears in the chosen modes at once.
+            editor.setWritingMode(WritingMode.stored(in: .standard))
             sendText(session.textForReadySurface(), to: editor, from: session)
         }
     }

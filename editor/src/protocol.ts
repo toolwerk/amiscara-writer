@@ -1,5 +1,5 @@
 /** Version der Brücke zwischen Editor-Fläche und Hülle. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Zulässige Werte der Typografie-Regeln einer Reihe. */
 export const ANFUEHRUNGSZEICHEN = ["aus", "deutsch", "franzoesisch", "schweizerisch"] as const;
@@ -14,6 +14,20 @@ export type Typografie = {
 /** Standard, solange die Reihe nichts festlegt: Es wird nichts umgewandelt. */
 export const TYPOGRAFIE_AUS: Typografie = Object.freeze({ anfuehrungszeichen: "aus", gedankenstrich: "aus" });
 
+/** Stufen des Fokusmodus: was um den Cursor hervorgehoben bleibt. */
+export const FOKUS = ["aus", "absatz", "satz"] as const;
+
+/** Schreibmodi: Sie ändern nur die Darstellung, nie den Text. */
+export type Schreibmodus = {
+  /** Nimmt alles außer dem Absatz oder Satz mit dem Cursor zurück. */
+  fokus: (typeof FOKUS)[number];
+  /** Hält die Zeile mit dem Cursor in der Mitte des Fensters. */
+  schreibmaschine: boolean;
+};
+
+/** Standard, solange die Hülle nichts festlegt: beide Modi aus. */
+export const SCHREIBMODUS_AUS: Schreibmodus = Object.freeze({ fokus: "aus", schreibmaschine: false });
+
 /** Nachrichten der Hülle an die Editor-Fläche. */
 export type HostMessage =
   /** Neuer Text mit leerem Verlauf. `cursor`: Stelle in UTF-16-Einheiten (Standard: Anfang). */
@@ -27,8 +41,9 @@ export type HostMessage =
   /**
    * Einstellungen der Reihe. Vorhandene Felder ersetzen den bisherigen Stand, fehlende bleiben.
    * `schreibgeschuetzt`: Der Text lässt sich lesen, durchsuchen und kopieren, aber nicht ändern.
+   * `schreibmodus`: Fokus und Schreibmaschine, auch hier bleiben fehlende Felder.
    */
-  | { type: "settings"; typografie?: Partial<Typografie>; schreibgeschuetzt?: boolean };
+  | { type: "settings"; typografie?: Partial<Typografie>; schreibgeschuetzt?: boolean; schreibmodus?: Partial<Schreibmodus> };
 
 /** Nachrichten der Editor-Fläche an die Hülle. */
 export type EditorMessage =
@@ -53,7 +68,7 @@ export function parseHostMessage(raw: unknown): ParseResult {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { error: "Nachricht ist kein Objekt" };
   }
-  const { type, text, cursor, version, typografie, schreibgeschuetzt } = value as Record<string, unknown>;
+  const { type, text, cursor, version, typografie, schreibgeschuetzt, schreibmodus } = value as Record<string, unknown>;
   if (typeof type !== "string") {
     return { error: "Nachricht braucht das Feld type als String" };
   }
@@ -96,6 +111,11 @@ export function parseHostMessage(raw: unknown): ParseResult {
         }
         message.schreibgeschuetzt = schreibgeschuetzt;
       }
+      if (schreibmodus !== undefined) {
+        const parsed = parseSchreibmodus(schreibmodus);
+        if ("error" in parsed) return parsed;
+        message.schreibmodus = parsed.schreibmodus;
+      }
       return { message };
     }
     default:
@@ -122,6 +142,27 @@ function parseTypografie(value: unknown): { typografie: Partial<Typografie> } | 
     typografie.gedankenstrich = gedankenstrich;
   }
   return { typografie };
+}
+
+function parseSchreibmodus(value: unknown): { schreibmodus: Partial<Schreibmodus> } | { error: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { error: "settings braucht schreibmodus als Objekt" };
+  }
+  const { fokus, schreibmaschine } = value as Record<string, unknown>;
+  const schreibmodus: Partial<Schreibmodus> = {};
+  if (fokus !== undefined) {
+    if (!isOneOf(fokus, FOKUS)) {
+      return { error: `schreibmodus.fokus muss einer dieser Werte sein: ${FOKUS.join(", ")}` };
+    }
+    schreibmodus.fokus = fokus;
+  }
+  if (schreibmaschine !== undefined) {
+    if (typeof schreibmaschine !== "boolean") {
+      return { error: "schreibmodus.schreibmaschine muss ein Boolean sein" };
+    }
+    schreibmodus.schreibmaschine = schreibmaschine;
+  }
+  return { schreibmodus };
 }
 
 function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {

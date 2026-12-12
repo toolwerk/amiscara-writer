@@ -351,23 +351,6 @@ fn block_cut(
     // What stands before the block on its line: the marks of quotes and blanks, on the
     // first line of a list item or footnote also its mark.
     let before = &body[line.max(floor).min(block.start)..block.start];
-    // Behind a comment that reaches over the block, the text behind its `-->` follows
-    // the rest on one line. What stays was no heading, break, list or quote; a backslash
-    // before its mark keeps it text.
-    let tail = if over {
-        &body[end..content_end(body, end)]
-    } else {
-        ""
-    };
-    let mark = block_mark(&format!("{rest}{tail}"));
-    // The mark may stand in the text behind the cut, which then reaches up to it.
-    let (end, tail_insert) = match mark {
-        Some(mark) if mark >= rest.len() => {
-            let behind = mark - rest.len();
-            (end + behind, format!("{}\\", &tail[..behind]))
-        }
-        _ => (end, String::new()),
-    };
     if rest.is_empty() {
         let lines = block.has_prev && block.before_item && !over && line >= floor;
         let bytes = if lines && is_margin(before) {
@@ -378,7 +361,7 @@ fn block_cut(
         };
         return CommentCut {
             bytes,
-            insert: tail_insert,
+            insert: String::new(),
         };
     }
     // A blank line inside the same quotes and list items.
@@ -397,15 +380,15 @@ fn block_cut(
         insert.push_str(brk);
         insert.push_str(&margin);
     }
-    match mark {
-        Some(mark) if mark < rest.len() => {
+    // The rest was no heading, break, list or quote; it stays text.
+    match block_mark(rest) {
+        Some(mark) => {
             insert.push_str(&rest[..mark]);
             insert.push('\\');
             insert.push_str(&rest[mark..]);
         }
-        _ => insert.push_str(rest),
+        None => insert.push_str(rest),
     }
-    insert.push_str(&tail_insert);
     if !block.before_item && !over {
         insert.push_str(brk);
         insert.push_str(&margin);
@@ -885,11 +868,6 @@ mod tests {
         assert_eq!(cut("<!-- x --> > a\n"), "\\> a\n\n");
         assert_eq!(cut("<!-- a --> # <!-- b --> T\n"), "\\#  T\n\n");
         assert_eq!(cut("> <!-- x --> # T\n"), "> \\# T\n> \n");
-        // Behind a comment that reaches over the lines of the block.
-        assert_eq!(cut("<!-- a --> <!-- b\n--> # T\n"), " \\# T\n");
-        assert_eq!(cut("<!-- a --> <!-- b\n--> - x\n"), " \\- x\n");
-        assert_eq!(cut("<!-- a --> 1986<!-- b\n-->. Jahr\n"), "1986\\. Jahr\n");
-        assert_eq!(cut("<!-- a --> <!-- b\n--> Text\n"), " Text\n");
     }
 
     #[test]

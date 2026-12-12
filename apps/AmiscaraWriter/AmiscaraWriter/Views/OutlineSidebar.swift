@@ -3,7 +3,7 @@ import SwiftUI
 /// The outline of a series as a tree: the series, its books (open at
 /// first), their chapters and the scenes of chapters with more than one
 /// (closed at first), with stage and status in German. Below, the
-/// count of errors and hints of the core; a click shows them.
+/// messages of the core (`MessageFooter`).
 struct OutlineSidebar: View {
     @Bindable var session: SeriesSession
     let outline: SeriesOutline
@@ -11,7 +11,6 @@ struct OutlineSidebar: View {
     @State private var collapsedBooks: Set<String> = []
     /// Chapters whose scenes are shown; not kept.
     @State private var expandedChapters: Set<ChapterRef> = []
-    @State private var showsMessages = false
 
     var body: some View {
         List(selection: $session.selection) {
@@ -32,7 +31,7 @@ struct OutlineSidebar: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            footer
+            MessageFooter(messages: outline.messages)
         }
     }
 
@@ -92,13 +91,20 @@ struct OutlineSidebar: View {
             }
         }
     }
+}
+
+/// Below a sidebar: the count of errors and hints of the core; a click
+/// shows them.
+struct MessageFooter: View {
+    let messages: [SeriesMessage]
+    @State private var showsMessages = false
 
     private var errorCount: Int {
-        outline.messages.filter { $0.severity == .error }.count
+        messages.filter { $0.severity == .error }.count
     }
 
     private var hintCount: Int {
-        outline.messages.count - errorCount
+        messages.count - errorCount
     }
 
     private var summary: String {
@@ -109,11 +115,11 @@ struct OutlineSidebar: View {
         return "\(errors), \(hints)"
     }
 
-    @ViewBuilder private var footer: some View {
+    var body: some View {
         VStack(spacing: 0) {
             Divider()
             Group {
-                if outline.messages.isEmpty {
+                if messages.isEmpty {
                     Text("Keine Meldungen")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -130,7 +136,7 @@ struct OutlineSidebar: View {
                     }
                     .buttonStyle(.plain)
                     .popover(isPresented: $showsMessages, arrowEdge: .trailing) {
-                        MessageList(messages: outline.messages)
+                        MessageList(messages: messages)
                     }
                 }
             }

@@ -32,6 +32,8 @@ Unter dem Editor steht die Statistik: die Wörter des Kapitels und seines Bandes
 
 "Darstellung > Zeitstrahl" (⇧⌘T) zeigt die Kapitel und Ereignisse der Reihe auf Spuren je Figur und Strang, nach erzählter Zeit oder in der Erscheinungsreihenfolge; ein Klick öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Zeitstrahl".
 
+"Darstellung > Figurenverlauf" (⇧⌘L) zeigt für eine Figur eine Linie durch alle Bände: ihre Auftritte als Punkte und je Band, was aus ihrem Verlauf zu Beginn des Bandes gilt und was sich im Band ändert; ein Klick auf einen Auftritt öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Figurenverlauf".
+
 ## Editor-Fläche
 
 Die Schreibfläche für Kapitel ist eine Webkomponente in `editor/`. Welche Node-Versionen sie braucht, steht unter `engines` in `editor/package.json`:

@@ -5,11 +5,18 @@ import SwiftUI
 /// "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
 /// series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
 /// reordering of chapters or scenes in the outline back; ⌘Z stays with the
-/// text in the editor.
+/// text in the editor. Menu "Darstellung": "Schreiben" (⌘1) and
+/// "Almanach" (⌘2).
 struct SeriesCommands: Commands {
     let library: SeriesLibrary
     @FocusedValue(SeriesSession.self) private var session
     @Environment(\.openWindow) private var openWindow
+
+    /// One sheet at a time: not over the timeline.
+    private func openVersions(_ sheet: VersionsSheet) {
+        guard let session, !session.showsTimeline else { return }
+        session.versionsSheet = sheet
+    }
 
     var body: some Commands {
         // The menu exists before any window, so it opens the start window
@@ -41,7 +48,7 @@ struct SeriesCommands: Commands {
             Divider()
             Button("Sichern") {
                 guard let session else { return }
-                Task { await session.flush() }
+                Task { await session.saveAll() }
             }
             .keyboardShortcut("s")
             .disabled(session == nil)
@@ -52,11 +59,11 @@ struct SeriesCommands: Commands {
             .keyboardShortcut("r")
             .disabled(session == nil)
             Divider()
-            Button("Schnappschuss anlegen …") { session?.versionsSheet = .snapshot }
+            Button("Schnappschuss anlegen …") { openVersions(.snapshot) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(session?.outline == nil)
-            Button("Fassungen vergleichen …") { session?.versionsSheet = .compare }
-                .disabled(session?.outline == nil)
+                .disabled(session?.outline == nil || session?.showsTimeline == true)
+            Button("Fassungen vergleichen …") { openVersions(.compare) }
+                .disabled(session?.outline == nil || session?.showsTimeline == true)
         }
         CommandGroup(after: .undoRedo) {
             Button("Umordnen rückgängig") {
@@ -65,6 +72,22 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("z", modifiers: [.command, .option])
             .disabled(session?.canUndoReorder != true)
+        }
+        // The screens of the series in front, in the menu "Darstellung".
+        CommandGroup(before: .sidebar) {
+            Button("Schreiben") {
+                guard let session else { return }
+                Task { await session.show(.writing) }
+            }
+            .keyboardShortcut("1")
+            .disabled(session == nil)
+            Button("Almanach") {
+                guard let session else { return }
+                Task { await session.show(.almanac) }
+            }
+            .keyboardShortcut("2")
+            .disabled(session == nil)
+            Divider()
         }
     }
 }

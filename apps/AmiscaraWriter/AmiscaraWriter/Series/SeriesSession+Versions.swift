@@ -43,8 +43,12 @@ extension SeriesSession {
             created: snapshot.created, scope: label(of: VersionScope(snapshot.scope)))
     }
 
-    /// Saves the open chapter, so that the files hold what the editor shows.
+    /// Saves the form of the almanac and the open chapter, so that the files
+    /// hold what the window shows.
     private func saveFirst() async -> VersionProblem? {
+        guard await almanac.flush() else {
+            return VersionProblem(text: almanac.problem ?? String(localized: "Das Formular ließ sich nicht sichern."))
+        }
         if await flush() { return nil }
         return VersionProblem(text: String(localized: "Das offene Kapitel ist nicht gesichert. Sichere es oder wähle in der Leiste über dem Editor, dann geht es weiter."))
     }

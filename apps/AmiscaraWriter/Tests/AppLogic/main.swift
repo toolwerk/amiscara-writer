@@ -3,8 +3,10 @@
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
-// Schnappschüsse samt Vergleich zweier Fassungen (Versions) und das Umordnen
-// in der Gliederung (OutlineReorder). Aufruf über
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions), das Umordnen
+// in der Gliederung (OutlineReorder), die Lage der Einträge auf dem
+// Zeitstrahl (Timeline) und Liste und Formular des Almanachs
+// (AlmanacRules). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -690,6 +692,223 @@ do {
     check(history.steps.count == ReorderHistory.limit, "der Stapel soll begrenzt bleiben")
     check(history.steps.first == .chapters(bookFolder: "5", previousOrder: []), "die ältesten Schritte fallen weg")
 }
+
+// Zeitstrahl: Lage in beiden Sichten, Zeilen ohne Überdeckung, Sprungziel
+do {
+    func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+    let first = ChapterRef(bookFolder: "01", file: "01-a.md")
+    let entries = [
+        // Tage 0 bis 49 von 100, erster Platz
+        TimelineEntry(tracks: [0], days: 0...49, slot: 0, chapter: first),
+        // überdeckt den ersten in der erzählten Zeit, liegt auf zwei Spuren
+        TimelineEntry(tracks: [0, 1], days: 25...74, slot: 1, chapter: ChapterRef(bookFolder: "01", file: "02-b.md")),
+        // beginnt, wo der erste endet
+        TimelineEntry(tracks: [0], days: 50...99, slot: 1, chapter: nil),
+        // ohne Datum und ohne Platz
+        TimelineEntry(tracks: [1], days: nil, slot: nil, chapter: nil),
+    ]
+    check(TimelineLayout.extent(of: entries) == 0...99, "die Spanne reicht vom ersten bis zum letzten Tag")
+    check(TimelineLayout.extent(of: [entries[3]]) == nil, "ohne Datum gibt es keine Spanne")
+
+    let story = TimelineLayout.make(entries: entries, axis: .storyTime, trackCount: 2, slots: 2)
+    check(story.leftOut == 1, "ein Eintrag ohne Datum steht nicht in der erzählten Zeit")
+    check(story.rows == [2, 1], "zwei Zeilen auf der ersten Spur, eine auf der zweiten")
+    check(story.bars.map(\.entry) == [0, 1, 2, 1] && story.bars.map(\.track) == [0, 0, 0, 1],
+          "Balken je Spur von links nach rechts: \(story.bars)")
+    check(story.bars.map(\.row) == [0, 1, 0, 0], "wer überdeckt, rutscht eine Zeile tiefer; wer anschließt, nicht: \(story.bars)")
+    check(near(story.bars[0].start, 0) && near(story.bars[0].width, 0.5), "50 von 100 Tagen sind die halbe Achse")
+    check(near(story.bars[1].start, 0.25) && near(story.bars[2].start, 0.5), "der Beginn folgt dem ersten Tag")
+    for bar in story.bars {
+        for other in story.bars where other.track == bar.track && other.row == bar.row && other.entry != bar.entry {
+            check(bar.start + bar.width <= other.start + 1e-9 || other.start + other.width <= bar.start + 1e-9,
+                  "Balken einer Zeile überdecken sich: \(bar) und \(other)")
+        }
+    }
+
+    let publication = TimelineLayout.make(entries: entries, axis: .publication, trackCount: 2, slots: 2)
+    check(publication.leftOut == 1, "ein Eintrag ohne Platz steht nicht in der Erscheinungsreihenfolge")
+    check(publication.bars.allSatisfy { near($0.width, 0.5) }, "jeder Platz ist gleich breit")
+    check(publication.bars.filter { $0.track == 0 }.map(\.start) == [0, 0.5, 0.5], "der Beginn folgt dem Platz")
+    check(publication.rows == [2, 1], "zwei Einträge am selben Platz stehen untereinander")
+
+    // Ein einzelner Tag unter vielen bleibt breit genug und in der Achse
+    let wide = [
+        TimelineEntry(tracks: [0], days: 0...0, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 365_000_000...365_000_000, slot: nil, chapter: nil),
+    ]
+    let far = TimelineLayout.make(entries: wide, axis: .storyTime, trackCount: 1, slots: 0)
+    check(far.bars.count == 2 && far.bars.allSatisfy { near($0.width, TimelineLayout.minWidth) }, "Mindestbreite fehlt")
+    check(near(far.bars[1].start + far.bars[1].width, 1), "der letzte Balken ragt über die Achse")
+    check(far.rows == [1], "zwei weit entfernte Tage stehen in einer Zeile")
+    check(far.leftOut == 0, "datierte Einträge fehlen")
+
+    // Nur ein Tag insgesamt: keine Division durch null, der Balken füllt die Achse
+    let single = TimelineLayout.make(entries: [wide[0]], axis: .storyTime, trackCount: 1, slots: 0)
+    check(single.bars.count == 1 && near(single.bars[0].start, 0) && near(single.bars[0].width, 1), "ein einziger Tag: \(single.bars)")
+
+    // Ohne Kapitel hat nichts einen Platz; Spuren außerhalb werden übergangen
+    let none = TimelineLayout.make(entries: entries, axis: .publication, trackCount: 2, slots: 0)
+    check(none.bars.isEmpty && none.leftOut == 4 && none.rows == [1, 1], "ohne Plätze steht nichts auf der Achse")
+    let outside = TimelineLayout.make(
+        entries: [TimelineEntry(tracks: [5, -1], days: 0...1, slot: 0, chapter: nil)], axis: .storyTime, trackCount: 1, slots: 1)
+    check(outside.bars.isEmpty && outside.rows == [1], "eine unbekannte Spur ergibt keinen Balken")
+    let beyond = TimelineLayout.make(
+        entries: [TimelineEntry(tracks: [0], days: nil, slot: 3, chapter: nil)], axis: .publication, trackCount: 1, slots: 2)
+    check(beyond.bars.isEmpty && beyond.leftOut == 1, "ein Platz hinter dem letzten Kapitel steht nicht auf der Achse")
+    check(TimelineLayout.make(entries: [], axis: .storyTime, trackCount: 0, slots: 0) == TimelineLayout(bars: [], rows: [], leftOut: 0),
+          "ein leerer Zeitstrahl hat keine Balken")
+
+    // Marken der Achse
+    check(near(TimelineLayout.position(ofDay: 50, in: 0...99), 0.5), "Tag 50 von 100 liegt in der Mitte")
+    check(TimelineLayout.position(ofDay: -5, in: 0...99) == 0 && TimelineLayout.position(ofDay: 500, in: 0...99) == 1,
+          "ein Tag außerhalb liegt am Rand")
+    check(near(TimelineLayout.position(ofSlot: 3, slots: 6), 0.5) && TimelineLayout.position(ofSlot: 1, slots: 0) == 0,
+          "Platz 3 von 6 liegt in der Mitte, ohne Plätze am Anfang")
+
+    // Sprungziel: das Kapitel ohne Szene, sonst keins
+    check(TimelineLayout.target(of: entries[0]) == OutlineSelection(chapter: first, scene: nil), "ein Eintrag mit Kapitel führt dorthin")
+    check(TimelineLayout.target(of: entries[2]) == nil, "ein Eintrag ohne Kapitel führt nirgends hin")
+
+    check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
+          "Name, Datum und Fundstelle je in einer Zeile")
+    check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
+}
+
+// Almanach: Suche und Filter der Liste
+do {
+    let items = [
+        AlmanacItem(id: "konrad", name: "Konrad von Aktenberg", stage: "importiert", module: "Recht"),
+        AlmanacItem(id: "bernadette", name: "Bernadette von Aktenberg", aliases: ["Berni"], stage: "importiert",
+                    category: "Hauptfigur"),
+        AlmanacItem(id: "baer", name: "Bär", stage: "entwurf", module: "Wald", hasGaps: true),
+        AlmanacItem(id: "adalbert", name: "adalbert", hasGaps: true, checkKind: true),
+    ]
+    func ids(_ query: String, _ filter: AlmanacFilter = AlmanacFilter()) -> [String] {
+        AlmanacList.visible(items, query: query, filter: filter).map(\.id)
+    }
+    check(ids("") == ["adalbert", "baer", "bernadette", "konrad"], "ohne Suche alle Einträge nach Namen, ohne Groß- und Kleinschreibung")
+    check(ids("  ") == ["adalbert", "baer", "bernadette", "konrad"], "eine Suche nur aus Leerzeichen zeigt alle")
+    check(ids("AKTENBERG") == ["bernadette", "konrad"], "Suche im Namen ohne Groß- und Kleinschreibung")
+    check(ids("berni") == ["bernadette"], "Suche soll Aliase treffen")
+    check(ids("bar") == ["baer"], "Suche ohne Rücksicht auf Umlaute und Akzente")
+    check(ids("baer") == ["baer"], "Suche soll den Dateinamen treffen")
+    check(ids("von bern") == ["bernadette"], "mehrere Wörter müssen alle vorkommen")
+    check(ids("von xyz").isEmpty, "ein Wort ohne Treffer leert die Liste")
+
+    var filter = AlmanacFilter()
+    check(!filter.isActive, "ein neuer Filter ist nicht aktiv")
+    filter.stage = .named("importiert")
+    check(filter.isActive && ids("", filter) == ["bernadette", "konrad"], "Filter nach Stand")
+    check(ids("konrad", filter) == ["konrad"], "Suche und Filter gelten zusammen")
+    filter.stage = .none
+    check(ids("", filter) == ["adalbert"], "Filter nach Einträgen ohne Stand")
+    filter = AlmanacFilter(module: "Wald")
+    check(ids("", filter) == ["baer"], "Filter nach Modul")
+    filter = AlmanacFilter(category: "Hauptfigur")
+    check(ids("", filter) == ["bernadette"], "Filter nach Kategorie")
+    filter = AlmanacFilter(onlyGaps: true)
+    check(ids("", filter) == ["adalbert", "baer"], "Filter nur mit Lücken")
+    filter.onlyCheckKind = true
+    check(ids("", filter) == ["adalbert"], "Filter Typ prüfen zusammen mit Lücken")
+
+    check(AlmanacList.values(items, of: \.module) == ["Recht", "Wald"], "Module für das Filtermenü je einmal, sortiert")
+    check(AlmanacList.values(items, of: \.category) == ["Hauptfigur"], "Kategorien für das Filtermenü")
+    let stale = AlmanacFilter(stage: .named("fertig"), module: "Meer", category: "Hauptfigur", onlyGaps: true)
+    let kept = AlmanacList.kept(stale, for: items)
+    check(kept == AlmanacFilter(category: "Hauptfigur", onlyGaps: true),
+          "Filterwerte, die kein Eintrag mehr hat, sollen zurückgenommen werden")
+    let twins = [AlmanacItem(id: "b", name: "Konrad"), AlmanacItem(id: "a", name: "Konrad")]
+    check(AlmanacList.visible(twins, query: "", filter: AlmanacFilter()).map(\.id) == ["a", "b"],
+          "gleiche Namen nach Dateiname")
+}
+
+// Almanach: was das Formular schreibt
+do {
+    var file = EntryDraft()
+    file.add(field: "name", kind: .text, value: .text("Merle"))
+    file.add(field: "aliase", kind: .list, value: .list(["Merle F.", "Lotsin"]))
+    file.add(field: "beruf", kind: .text, value: .empty)
+    file.add(field: "typ_pruefen", kind: .flag, value: .empty)
+    file.addProse("Erste Zeile.\n\nZweite.")
+    file.add(section: "Verlauf", text: "")
+    check(file[.field("aliase")] == "Merle F.\nLotsin", "Listen stehen im Formular zeilenweise")
+    check(file.slots == [.field("name"), .field("aliase"), .field("beruf"), .field("typ_pruefen"), .prose, .section("Verlauf")],
+          "Reihenfolge des Formulars")
+
+    var draft = file
+    check(draft.changes(against: file).isEmpty && !draft.isDirty(against: file), "ohne Eingabe nichts zu schreiben")
+    draft[.field("name")] = "  Merle  "
+    draft[.field("aliase")] = "Merle F.\n\n  Lotsin \n"
+    draft[.prose] = "\n  \nErste Zeile.\n\nZweite.\n\n"
+    draft[.section("Verlauf")] = " \n"
+    check(draft.changes(against: file).isEmpty, "Leerraum an den Rändern und leere Listenzeilen sind keine Änderung")
+
+    draft[.field("beruf")] = " Lotsin "
+    draft[.field("aliase")] = "Lotsin"
+    draft[.field("typ_pruefen")] = EntryDraft.on
+    draft[.prose] = "  Eingerückt bleibt.\n"
+    draft[.section("Verlauf")] = "- ab 1488 | Beruf | Lotsin\n"
+    check(draft.changes(against: file) == [
+        .field(key: "aliase", value: .list(["Lotsin"])),
+        .field(key: "beruf", value: .text("Lotsin")),
+        .field(key: "typ_pruefen", value: .flag(true)),
+        .prose("  Eingerückt bleibt."),
+        .section(title: "Verlauf", text: "- ab 1488 | Beruf | Lotsin"),
+    ], "Änderungen in der Reihenfolge des Formulars, Werte ohne Leerraum an den Rändern")
+    check(draft.isDirty(against: file), "offene Eingabe erkannt")
+
+    var emptied = file
+    emptied[.field("name")] = " "
+    emptied[.field("aliase")] = "\n"
+    emptied[.prose] = ""
+    check(emptied.changes(against: file) == [
+        .field(key: "name", value: .empty), .field(key: "aliase", value: .empty), .prose(""),
+    ], "geleerte Felder werden als leer geschrieben")
+    var unknown = file
+    unknown[.field("fremd")] = "x"
+    check(unknown == file, "ein Platz außerhalb des Formulars nimmt keinen Text an")
+
+    // Die Datei hat sich geändert: Plätze ohne offene Eingabe übernehmen sie
+    var outside = EntryDraft()
+    outside.add(field: "name", kind: .text, value: .text("Merle Fanholt"))
+    outside.add(field: "aliase", kind: .list, value: .list(["Merle F.", "Lotsin"]))
+    outside.add(field: "beruf", kind: .text, value: .text("Hafenmeisterin"))
+    outside.add(field: "typ_pruefen", kind: .flag, value: .empty)
+    outside.addProse("Erste Zeile.\n\nZweite.")
+    outside.add(section: "Verlauf", text: "- ab 1490 | Wohnort | Mole")
+    var typing = file
+    typing[.field("beruf")] = "Lotsin"
+    typing[.prose] = "Erste Zeile.\n\nZweite.\n"
+    typing.rebase(from: file, onto: outside)
+    check(typing[.field("name")] == "Merle Fanholt", "ein Feld ohne Eingabe übernimmt den Wert von außen")
+    check(typing[.field("beruf")] == "Lotsin", "ein Feld mit offener Eingabe behält sie")
+    check(typing[.prose] == "Erste Zeile.\n\nZweite.\n", "ein Text, der schon dem neuen Stand entspricht, bleibt wie getippt")
+    check(typing[.section("Verlauf")] == "- ab 1490 | Wohnort | Mole", "ein Abschnitt ohne Eingabe übernimmt den Text von außen")
+    check(typing.changes(against: outside) == [.field(key: "beruf", value: .text("Lotsin"))],
+          "nach dem Umsetzen bleibt nur die offene Eingabe zu schreiben")
+
+    // Nach dem Sichern: getippter Text bleibt, auch mit Leerraum am Rand
+    var saved = file
+    saved[.field("beruf")] = "Lotsin "
+    var onDisk = EntryDraft()
+    onDisk.add(field: "name", kind: .text, value: .text("Merle"))
+    onDisk.add(field: "aliase", kind: .list, value: .list(["Merle F.", "Lotsin"]))
+    onDisk.add(field: "beruf", kind: .text, value: .text("Lotsin"))
+    onDisk.add(field: "typ_pruefen", kind: .flag, value: .empty)
+    onDisk.addProse("Erste Zeile.\n\nZweite.")
+    onDisk.add(section: "Verlauf", text: "")
+    saved.rebase(from: file, onto: onDisk)
+    check(saved[.field("beruf")] == "Lotsin " && !saved.isDirty(against: onDisk),
+          "nach dem Sichern bleibt der getippte Text stehen und gilt als gesichert")
+
+    check(EntryDraft.withoutBlankEdges("\n \n a \n\n b\n \n") == " a \n\n b", "nur leere Zeilen an den Rändern fallen weg")
+    check(EntryDraft.withoutBlankEdges(" \n") == "", "nur Leerraum ist leer")
+}
+
+// Almanach: Auftritte
+check(AppearanceText.detail(linkLines: [16], source: true) == "Verweis in Zeile 16, Quelle", "ein Verweis mit Zeile und Quelle")
+check(AppearanceText.detail(linkLines: [3, 9, 12], source: false) == "3 Verweise", "mehrere Verweise als Anzahl")
+check(AppearanceText.detail(linkLines: [], source: true) == "Quelle", "nur Quelle")
 
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))

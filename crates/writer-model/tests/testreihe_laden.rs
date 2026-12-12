@@ -220,3 +220,30 @@ fn an_ambiguous_link_is_a_hint_and_a_missing_one_is_not() {
             .any(|m| m.message.contains("Amt der Ämter"))
     );
 }
+
+#[test]
+fn chapters_and_books_of_the_test_series_have_their_words() {
+    let root = reihe_pfad();
+    let folder = load_series(&root).expect("load");
+    for book in &folder.books {
+        for chapter in &book.chapters {
+            let path = root
+                .join("baende")
+                .join(&book.folder)
+                .join("manuskript")
+                .join(&chapter.file);
+            let text = std::fs::read_to_string(&path).expect("chapter");
+            assert!(chapter.words > 0, "{}", path.display());
+            assert_eq!(
+                chapter.words,
+                writer_model::manuscript_words(&text),
+                "{}",
+                path.display()
+            );
+            // The whole file has at least the words of its manuscript text.
+            assert!(chapter.words <= writer_model::count_words(&text));
+        }
+        let sum: u64 = book.chapters.iter().map(|c| c.words).sum();
+        assert_eq!(book.words(), sum);
+    }
+}

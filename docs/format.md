@@ -166,6 +166,7 @@ kalender: almanach/zeit/kalender.md
 typografie:
   anfuehrungszeichen: deutsch
   gedankenstrich: halbgeviert
+tagesziel_woerter: 1000
 ```
 
 | Feld | Pflicht | Inhalt | Ohne Angabe |
@@ -174,6 +175,7 @@ typografie:
 | `sprache` | nein | Sprachkennung, zum Beispiel `de` oder `de-AT` | `de` |
 | `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner und in ihm, zum Beispiel `almanach/zeit/kalender.md`; Leerraum am Rand fällt weg | gregorianischer Kalender |
 | `typografie` | nein | Regeln des Editors, siehe unten | alles `aus` |
+| `tagesziel_woerter` | nein | Tagesziel in Wörtern als ganze Zahl ab 0, siehe "Wortzahl und Ziele" | kein Tagesziel |
 
 `typografie` hat zwei Felder. Ein unbekannter Wert ergibt einen Hinweis, dann gilt `aus`.
 
@@ -200,7 +202,7 @@ ziel_woerter: 90000
 | `titel` | ja | Titel des Bandes |
 | `status` | nein | `idee`, `planung`, `in-schreibung`, `rohfassung`, `ueberarbeitung` oder `abgeschlossen`; ein anderer Wert bleibt erhalten und ergibt einen Hinweis |
 | `erzaehlzeit` | nein | `beginn` und `ende` als Datum im Kalender der Reihe |
-| `ziel_woerter` | nein | Ziel-Umfang als ganze Zahl ab 0 |
+| `ziel_woerter` | nein | Ziel-Umfang in Wörtern als ganze Zahl ab 0, siehe "Wortzahl und Ziele" |
 
 ## Kapitel
 
@@ -275,6 +277,19 @@ Diese Passage kürzen?
 - Der Editor zeigt die Werkstatt ab ihrer Überschrift zurückgenommen, mit einer Linie links der Spalte, Kommentare gedämpft. Beides bleibt bearbeitbar.
 - Export und Statistik nehmen nur den Manuskripttext: das Kapitel ohne Front Matter, Werkstatt und Kommentare. Alles andere bleibt Zeichen für Zeichen gleich.
 - Fußnoten (`[^1]: …`) und Linkziele (`[name]: adresse`), die in der Werkstatt oder dahinter stehen, aber im Text davor benutzt werden, bleiben Teil des Manuskripttexts; ebenso, was eine so behaltene Fußnote benutzt. Sie folgen an seinem Ende: Fußnoten wie geschrieben, ohne Kommentare, Linkziele neu geschrieben als `[name]: <adresse> "Titel"`. Als Linkziel zählt nur, was Markdown als solches liest, nicht etwa eine Zeile `[name]: …` mitten in einem Absatz oder in Code. Steht ein Linkziel schon vor der Werkstatt, gilt dieses. Was nur die Werkstatt benutzt, fällt weg.
+
+### Wortzahl und Ziele
+
+Writer zählt die Wörter des Manuskripttexts, also ohne Front Matter, Werkstatt und Kommentare.
+
+- Ein Wort ist eine Zeichenfolge zwischen Leerraum (Leerzeichen, Tabulator, Zeilenumbruch), die mindestens einen Buchstaben oder eine Ziffer enthält. `Robben-Volk`, `1488` und `„Nein“,` zählen je einmal.
+- Satzzeichen für sich zählen nicht: ein Strich zwischen Leerzeichen, eine Trennlinie, das `#` einer Überschrift. Der Text der Überschrift zählt.
+- Fußnotenmarken wie `[^1]` zählen nicht, der Text der Fußnote zählt.
+- Die Wortzahl eines Bandes ist die Summe seiner Kapitel.
+
+Der Ziel-Umfang eines Bandes steht als `ziel_woerter` in seiner `band.yml`, das Tagesziel als `tagesziel_woerter` in der `reihe.yml`. Beide lassen sich in Writer einstellen. Writer ändert dabei nur die eine Zeile des Felds: Er ersetzt die Zahl, hängt die Zeile am Ende der Datei an, wenn sie fehlt, und entfernt sie, wenn das Ziel geleert wird. Ein Kommentar hinter der Zahl bleibt stehen. Steht das Feld doppelt in der Datei, reicht sein Wert über mehrere Zeilen, ist die Datei als eine Tabelle in geschweiften Klammern geschrieben oder hat sie gemischte Zeilenenden, ändert Writer nichts und meldet das; der Wert lässt sich dann von Hand eintragen.
+
+Wie viele Wörter in einer Sitzung und an einem Tag dazugekommen sind, merkt sich Writer auf dem Rechner und nicht im Reihenordner.
 
 ## Almanach-Einträge
 

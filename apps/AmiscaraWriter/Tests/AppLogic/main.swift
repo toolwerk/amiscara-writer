@@ -1,9 +1,10 @@
 // Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
 // von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
-// Kapitels samt Änderungen von außen (ChapterSaving), die Schreibmodi
-// (WritingMode) und Schnappschüsse samt Vergleich zweier Fassungen (Versions).
-// Aufruf über scripts/app-logic-test.sh.
+// Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
+// (WritingStats, WritingLogStore), die Schreibmodi (WritingMode) und
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions). Aufruf über
+// scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -313,6 +314,182 @@ do {
 
     var unasked = StartWindowGate()
     check(!unasked.take(hasWindow: false, canOpen: true), "ohne Pfade von außen soll kein Startfenster öffnen")
+}
+
+// Statistik: Tage als Schlüssel in Ortszeit
+do {
+    var berlin = Calendar(identifier: .gregorian)
+    berlin.timeZone = TimeZone(identifier: "Europe/Berlin")!
+    func date(_ iso: String) -> Date { ISO8601DateFormatter().date(from: iso)! }
+    check(WritingDay.key(for: date("2026-12-12T10:00:00Z"), calendar: berlin) == "2026-12-12", "Tag als JJJJ-MM-TT")
+    check(WritingDay.key(for: date("2026-12-12T23:30:00Z"), calendar: berlin) == "2026-12-13",
+          "kurz nach Mitternacht Ortszeit zählt der neue Tag")
+    check(WritingDay.key(for: date("2026-01-04T22:59:59Z"), calendar: berlin) == "2026-01-04",
+          "kurz vor Mitternacht Ortszeit zählt der alte Tag")
+    let recent = WritingDay.recent(3, until: date("2026-03-01T12:00:00Z"), calendar: berlin)
+        .map { WritingDay.key(for: $0, calendar: berlin) }
+    check(recent == ["2026-03-01", "2026-02-28", "2026-02-27"], "letzte Tage, neuester zuerst, über die Monatsgrenze")
+    check(WritingDay.recent(0, until: Date(), calendar: berlin).isEmpty, "null Tage sind keine")
+
+    // Verlauf je Tag
+    var log = WritingLog()
+    log.add(300, on: "2026-12-11")
+    log.add(120, on: "2026-12-12")
+    log.add(-20, on: "2026-12-12")
+    log.add(0, on: "2026-12-10")
+    check(log.words(on: "2026-12-12") == 100, "Saldo des Tages: Gelöschtes zieht ab")
+    check(log.words(on: "2026-12-11") == 300 && log.words(on: "2026-12-09") == 0, "andere Tage bleiben, fehlende sind 0")
+    check(log.days["2026-12-10"] == nil, "ein Sichern ohne Änderung legt keinen Tag an")
+    let rows = log.recent(4, until: date("2026-12-12T10:00:00Z"), calendar: berlin)
+    check(rows.map(\.words) == [100, 300, 0, 0], "Verlauf mit Tagen ohne Schreiben")
+    log.add(-500, on: "2026-12-13")
+    check(log.words(on: "2026-12-13") == -500, "ein Tag darf im Minus stehen")
+
+    // Höchstens 400 Tage, die ältesten gehen
+    var long = WritingLog()
+    for day in 0..<(WritingLog.keptDays + 5) {
+        long.add(1, on: String(format: "2000-%04d", day))
+    }
+    check(long.days.count == WritingLog.keptDays, "Verlauf wird auf die aufbewahrten Tage gekürzt")
+    check(long.words(on: "2000-0004") == 0 && long.words(on: "2000-0005") == 1, "die ältesten Tage gehen zuerst")
+
+    // Datei des Verlaufs: je Reihe, lesbar nach dem Schreiben, Unbekanntes scheitert sauber
+    var file = WritingLogFile()
+    file.series["/reihe"] = log
+    let data = try! JSONEncoder().encode(file)
+    check((try? JSONDecoder().decode(WritingLogFile.self, from: data)) == file, "Verlaufsdatei liest sich wie geschrieben")
+    check(String(data: data, encoding: .utf8)!.contains("\"reihen\""), "Verlaufsdatei nennt die Reihen")
+    check((try? JSONDecoder().decode(WritingLogFile.self, from: Data("[]".utf8))) == nil, "fremder Inhalt ist kein Verlauf")
+
+    // Wörter des offenen Kapitels von Sichern zu Sichern
+    var tracker = ChapterWordTracker()
+    check(tracker.words == nil, "ohne Kapitel keine Wortzahl")
+    check(tracker.saved(words: 50) == 0 && tracker.words == 50, "Sichern ohne geladenen Stand zählt nichts")
+    tracker.loaded(words: 1000)
+    check(tracker.saved(words: 1040) == 40, "neue Wörter zählen beim Sichern")
+    check(tracker.saved(words: 1040) == 0, "Sichern ohne Änderung zählt nichts")
+    check(tracker.saved(words: 1010) == -30, "gelöschte Wörter ziehen ab")
+    tracker.loaded(words: 5000)
+    check(tracker.saved(words: 5003) == 3, "eine Fassung von außen zählt nicht, erst was danach geschrieben wird")
+    tracker.closed()
+    check(tracker.words == nil, "nach dem Schließen keine Wortzahl")
+
+    // Ziele
+    check(WritingGoal.percent(words: 999, goal: 1000) == 99, "Prozent abgerundet, 100 erst am Ziel")
+    check(WritingGoal.percent(words: 1500, goal: 1000) == 150, "Prozent über dem Ziel")
+    check(WritingGoal.percent(words: Int.max, goal: 50) == Int.max, "riesige Wortzahl bricht die Prozente nicht ab")
+    check(WritingGoal.percent(words: -5, goal: 1000) == 0 && WritingGoal.percent(words: 5, goal: 0) == nil,
+          "Prozent nie unter 0, ohne Ziel keine")
+    check(WritingGoal.parse("") == .none && WritingGoal.parse("  ") == .none, "leeres Feld heißt kein Ziel")
+    check(WritingGoal.parse("90000") == .goal(90000) && WritingGoal.parse(" 0 ") == .goal(0), "Zahl als Ziel")
+    check(WritingGoal.parse("90.000") == .goal(90000) && WritingGoal.parse("1 500") == .goal(1500),
+          "Tausender mit Punkt oder Leerzeichen")
+    for wrong in ["viele", "-5", "+5", "1,5", "12a", ".", "5.", "١٢", "99999999999999999999", "100000001"] {
+        check(WritingGoal.parse(wrong) == .invalid, "„\(wrong)“ ist kein Ziel")
+    }
+    check(WritingGoal.parse("100000000") == .goal(WritingGoal.maximum), "das größte Ziel gilt noch")
+
+    // Buchung eines Fensters: Sitzung, offenes Kapitel, Bände
+    let chapters: [(file: String, words: UInt64)] = [("01.md", 100), ("02.md", 200), ("03.md", 300)]
+    let first = WordBooking.key(bookFolder: "01-band", file: "01.md")
+    let second = WordBooking.key(bookFolder: "01-band", file: "02.md")
+    var booking = WordBooking()
+    check(booking.session == 0 && booking.chapterWords == nil, "neues Fenster: Sitzung 0, kein Kapitel")
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 600, "Band als Summe der Gliederung")
+    booking.loaded(chapter: first, words: 100)
+    check(booking.saved(words: 600) == 500 && booking.session == 500 && booking.chapterWords == 600,
+          "Sichern bucht den Saldo auf die Sitzung")
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 1100, "Band mit dem Stand des offenen Kapitels")
+    booking.closed()
+    booking.loaded(chapter: second, words: 200)
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 1100,
+          "nach dem Kapitelwechsel behält der Band die Wörter des vorigen Kapitels")
+    check(booking.bookWords(folder: "02-band", chapters: chapters) == 600,
+          "gleiche Dateinamen in einem anderen Band bleiben beim Stand der Gliederung")
+    check(booking.saved(words: 180) == -20 && booking.session == 480, "Gelöschtes zieht von der Sitzung ab")
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 1080, "Band folgt jedem Sichern")
+    let reloaded: [(file: String, words: UInt64)] = [("01.md", 610), ("02.md", 150), ("03.md", 300)]
+    booking.outlineLoaded()
+    check(booking.bookWords(folder: "01-band", chapters: reloaded) == 1090,
+          "neu geladene Gliederung gilt, nur das offene Kapitel behält seinen Stand")
+    booking.closed()
+    booking.outlineLoaded()
+    check(booking.bookWords(folder: "01-band", chapters: reloaded) == 1060, "ohne offenes Kapitel gilt die Gliederung ganz")
+    check(booking.session == 480, "die Sitzung übersteht Schließen und Neuladen")
+
+    // Fassung von außen: zählt erst als Stand, wenn der Editor sie zeigt, und nie als geschrieben
+    var outside = WordBooking()
+    outside.loaded(chapter: first, words: 100)
+    outside.replacing(with: "von außen")
+    check(outside.chapterWords == 100, "vor der Antwort der Fläche gilt der alte Stand")
+    check(!outside.tookOutside("getippt"), "anderer Text der Fläche ist nicht die Fassung von außen")
+    check(outside.saved(words: 101) == 1 && outside.session == 1,
+          "Konflikt nach Eingabe: meine Fassung zählt gegen den Stand davor, nicht gegen die Fassung von außen")
+    outside.replacing(with: "von außen")
+    check(outside.tookOutside("von außen"), "die Fläche zeigt die Fassung von außen")
+    check(!outside.tookOutside("von außen"), "dieselbe Antwort zählt nur einmal")
+    outside.loaded(chapter: first, words: 600)
+    check(outside.session == 1 && outside.chapterWords == 600, "die Fassung von außen ändert den Stand, nicht die Sitzung")
+    check(outside.saved(words: 603) == 3 && outside.session == 4, "danach zählt, was dazukommt")
+    outside.replacing(with: "noch eine")
+    outside.closed()
+    check(!outside.tookOutside("noch eine"), "nach dem Schließen wartet kein Ersetzen mehr")
+    var unnamed = WordBooking()
+    unnamed.loaded(chapter: nil, words: 10)
+    check(unnamed.saved(words: 15) == 5 && unnamed.bookWords(folder: "01-band", chapters: chapters) == 600,
+          "ohne Schlüssel zählt die Sitzung, der Band bleibt bei der Gliederung")
+    check(WordBooking().bookWords(folder: "01-band", chapters: []) == 0, "Band ohne Kapitel hat keine Wörter")
+}
+
+// Ablage des Verlaufs: je Reihe, übersteht einen neuen Start, überschreibt nichts Unverstandenes
+do {
+    let folder = temp.appendingPathComponent("verlauf")
+    try? FileManager.default.removeItem(at: folder)
+    let file = folder.appendingPathComponent("schreibverlauf.json")
+    let store = WritingLogStore(file: file)
+    check(store.log(forSeriesAt: "/reihe/a").days.isEmpty, "ohne Datei ist der Verlauf leer")
+    check(store.add(120, on: "2026-12-12", forSeriesAt: "/reihe/a").words(on: "2026-12-12") == 120, "Sichern bucht auf den Tag")
+    store.add(-20, on: "2026-12-12", forSeriesAt: "/reihe/a")
+    store.add(7, on: "2026-12-12", forSeriesAt: "/reihe/b")
+    let again = WritingLogStore(file: file)
+    check(again.log(forSeriesAt: "/reihe/a").words(on: "2026-12-12") == 100, "der Verlauf übersteht einen neuen Start")
+    check(again.log(forSeriesAt: "/reihe/b").words(on: "2026-12-12") == 7, "jede Reihe hat ihren Verlauf")
+    check(again.log(forSeriesAt: "/reihe/a/../a/").words(on: "2026-12-12") == 100, "Umwege im Pfad zählen als dieselbe Reihe")
+
+    // Unverstandene Datei: beiseitegelegt, dann neu begonnen
+    try? Data("kein Verlauf".utf8).write(to: file)
+    let fresh = WritingLogStore(file: file)
+    let aside = folder.appendingPathComponent("schreibverlauf-unlesbar.json")
+    check(fresh.log(forSeriesAt: "/reihe/a").days.isEmpty, "eine unverstandene Datei ergibt einen leeren Verlauf")
+    check((try? String(contentsOf: aside, encoding: .utf8)) == "kein Verlauf", "die unverstandene Datei liegt beiseite")
+    fresh.add(5, on: "2026-12-13", forSeriesAt: "/reihe/a")
+    check(WritingLogStore(file: file).log(forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 5,
+          "nach dem Beiseitelegen wird wieder gesichert")
+
+    // Vorhanden, aber nicht zu lesen: dieser Lauf schreibt nichts darüber
+    let blocked = folder.appendingPathComponent("gesperrt.json")
+    WritingLogStore(file: blocked).add(40, on: "2026-12-10", forSeriesAt: "/reihe/a")
+    let held = try? Data(contentsOf: blocked)
+    check(held != nil, "Datei für den gesperrten Fall nicht angelegt")
+    try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: blocked.path)
+    if (try? Data(contentsOf: blocked)) == nil {
+        let unreadable = WritingLogStore(file: blocked)
+        check(unreadable.log(forSeriesAt: "/reihe/a").days.isEmpty, "eine nicht lesbare Datei ergibt einen leeren Verlauf")
+        unreadable.add(9, on: "2026-12-13", forSeriesAt: "/reihe/a")
+        check(unreadable.log(forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 9, "die Zahlen des Laufs bleiben im Speicher")
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blocked.path)
+        check((try? Data(contentsOf: blocked)) == held, "was nicht zu lesen ist, wird nicht ersetzt")
+        check(WritingLogStore(file: blocked).log(forSeriesAt: "/reihe/a").words(on: "2026-12-10") == 40,
+              "die Tage der gesperrten Datei sind nach dem Lauf noch da")
+    } else {
+        // Als root ist jede Datei lesbar; der Fall lässt sich dann nicht stellen.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blocked.path)
+    }
+
+    // Ohne Datei nur im Speicher
+    let memory = WritingLogStore(file: nil)
+    check(memory.add(3, on: "2026-12-13", forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 3, "ohne Datei zählt der Lauf")
+    try? FileManager.default.removeItem(at: temp)
 }
 
 // Schreibmodi: Abbildung auf die Editor-Fläche, Rückfall und Ablage

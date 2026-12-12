@@ -14,7 +14,9 @@ enum ChapterState: Equatable {
 
 /// The state of one series window: the outline from the core, the message
 /// if the folder no longer loads, the chosen chapter, its file and how far
-/// its saving is (`ChapterSaving.swift`).
+/// its saving is (`ChapterSaving.swift`), and the statistics: the words of
+/// the open chapter and its book, and those written in this session (since
+/// the window opened) and today (`WritingStats.swift`).
 ///
 /// The chapter saves itself after a pause in typing, before another chapter
 /// or "Neu laden", and when the window closes, the app quits or goes to the
@@ -85,8 +87,24 @@ final class SeriesSession {
     @ObservationIgnored private var runningFlush: Task<Bool, Never>?
     @ObservationIgnored private var firstUnsaved: Date?
 
-    init(path: String) {
+    /// The words of this window: session, open chapter and books (`WordBooking`).
+    private var booking = WordBooking()
+    /// The words written in this window since it opened; negative if more went than came.
+    var sessionWords: Int { booking.session }
+    /// The words written in this series per day, on this Mac.
+    private(set) var writingLog: WritingLog
+    /// The words of the open chapter as its file holds them.
+    var chapterWords: Int? { booking.chapterWords }
+    /// The reason the last change of a goal failed.
+    private(set) var goalError: String?
+    /// Whether a goal is being written.
+    private(set) var isSettingGoal = false
+    @ObservationIgnored private let logStore: WritingLogStore
+
+    init(path: String, logStore: WritingLogStore = .shared) {
         self.path = path
+        self.logStore = logStore
+        writingLog = logStore.log(forSeriesAt: path)
     }
 
     /// Name of the series folder, the title until the outline is there.
@@ -155,6 +173,12 @@ final class SeriesSession {
     private func editorText(_ text: EditorText) {
         guard document != nil, case .text = chapterState else { return }
         log.debug("Text der Fläche, Version \(text.version)")
+        // The editor took the version from outside: its words are the new
+        // state, written by nobody here. Not before, or input that turns the
+        // replacement into a conflict would count the difference as written.
+        // Whatever the phase is by now: a second change from outside may
+        // have come before this answer.
+        if booking.tookOutside(text.text) { countLoaded(text.text) }
         perform(saving.text(text))
     }
 
@@ -252,6 +276,7 @@ final class SeriesSession {
         guard saved === document else { return false }
         switch result {
         case .success:
+            countSaved(text.text)
             perform(saving.saved(version: text.version, generation: generation))
             if !saving.hasUnsavedInput { firstUnsaved = nil }
             return !saving.hasUnsavedInput
@@ -312,8 +337,10 @@ final class SeriesSession {
         }
         let theirs = document.text()
         guard saving.startReplace(with: theirs) else { return }
+        booking.replacing(with: theirs)
         if theirs == before.text {
             saving.replaceNotNeeded()
+            countLoaded(theirs)
             return
         }
         log.debug("Ersetzen ab Version \(before.version)")
@@ -328,6 +355,7 @@ final class SeriesSession {
         await choose { document, text in
             let copy = try document.keepMine(text: text.text)
             return { session in
+                session.countSaved(text.text)
                 session.perform(session.saving.resolved(version: text.version))
                 session.info = copyInfo(copy, of: String(localized: "Die Fassung von außen"))
             }
@@ -353,7 +381,10 @@ final class SeriesSession {
         let listener = listener(for: document)
         await choose { document, text in
             try document.recreate(text: text.text, listener: listener)
-            return { session in session.perform(session.saving.resolved(version: text.version)) }
+            return { session in
+                session.countSaved(text.text)
+                session.perform(session.saving.resolved(version: text.version))
+            }
         }
     }
 
@@ -447,6 +478,7 @@ final class SeriesSession {
         switch result {
         case .success(let outline):
             self.outline = outline
+            booking.outlineLoaded()
             loadError = nil
             outlineRevision += 1
             guard let selection else { return }
@@ -557,6 +589,7 @@ final class SeriesSession {
     private func show(_ text: String) {
         saving = ChapterSaveState()
         firstUnsaved = nil
+        countLoaded(text)
         chapterState = .text(text)
         chapterRevision += 1
     }
@@ -576,6 +609,7 @@ final class SeriesSession {
         saving = ChapterSaveState()
         choiceError = nil
         firstUnsaved = nil
+        booking.closed()
     }
 
     /// Ends watching when the window closes.
@@ -589,6 +623,74 @@ final class SeriesSession {
                 guard let self, let document else { return }
                 self.diskChanged(change, in: document)
             }
+        }
+    }
+
+    // MARK: Statistics
+
+    /// The file holds `text` now, read or taken from outside: nothing was written.
+    private func countLoaded(_ text: String) {
+        let key = openSelection.map { WordBooking.key(bookFolder: $0.chapter.bookFolder, file: $0.chapter.file) }
+        booking.loaded(chapter: key, words: Int(clamping: manuscriptWordCount(text: text)))
+    }
+
+    /// The app wrote `text` to the file: what came or went since the state
+    /// before counts for the session and the day.
+    private func countSaved(_ text: String) {
+        let delta = booking.saved(words: Int(clamping: manuscriptWordCount(text: text)))
+        guard delta != 0 else { return }
+        writingLog = logStore.add(delta, on: WritingDay.key(for: Date()), forSeriesAt: path)
+    }
+
+    /// The words written today.
+    var todayWords: Int {
+        writingLog.words(on: WritingDay.key(for: Date()))
+    }
+
+    /// `tagesziel_woerter` of the series.
+    var dailyGoal: UInt64? {
+        outline?.dailyWordGoal
+    }
+
+    /// The book of the open chapter.
+    var openBook: BookOutline? {
+        guard let ref = openSelection?.chapter else { return nil }
+        return book(folder: ref.bookFolder)
+    }
+
+    /// The words of `book`, with every chapter read or saved since the
+    /// outline was loaded as its file holds it now.
+    func words(of book: BookOutline) -> Int {
+        booking.bookWords(folder: book.folder, chapters: book.chapters.map { ($0.file, $0.words) })
+    }
+
+    /// Writes the daily goal to `reihe.yml`; `nil` removes it.
+    func setDailyGoal(_ goal: UInt64?) async {
+        let path = path
+        await setGoal { try setDailyWordGoal(seriesPath: path, goal: goal) }
+    }
+
+    /// Writes the word goal of the book in `folder` to its `band.yml`; `nil` removes it.
+    func setBookGoal(_ goal: UInt64?, folder: String) async {
+        let path = path
+        await setGoal { try setBookWordGoal(seriesPath: path, bookFolder: folder, goal: goal) }
+    }
+
+    private func setGoal(_ write: @escaping @Sendable () throws -> Void) async {
+        guard !isSettingGoal else { return }
+        isSettingGoal = true
+        defer { isSettingGoal = false }
+        goalError = nil
+        let result = await Task.detached { Result { try write() } }.value
+        switch result {
+        case .success:
+            // A load under way may have read the file before the goal was written.
+            while isLoading {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            await reload()
+        case .failure(let error):
+            goalError = goalFailureText(error)
         }
     }
 
@@ -646,6 +748,20 @@ func documentFailureText(_ error: Error) -> String {
          DocumentFailure.NotText(let message),
          DocumentFailure.Unencodable(let message),
          DocumentFailure.Watch(let message):
+        return message
+    default:
+        return String(localized: "Unerwarteter Fehler im Kern.")
+    }
+}
+
+/// The German text of the core for a `GoalFailure`.
+func goalFailureText(_ error: Error) -> String {
+    switch error {
+    case GoalFailure.NoBook(let message),
+         GoalFailure.Read(let message),
+         GoalFailure.Refused(let message),
+         GoalFailure.ChangedOnDisk(let message),
+         GoalFailure.Write(let message):
         return message
     default:
         return String(localized: "Unerwarteter Fehler im Kern.")

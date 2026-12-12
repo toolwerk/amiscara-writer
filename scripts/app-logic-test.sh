@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Prüft die Regeln der Mac-App, die ohne AppKit auskommen (z. B. das Öffnen
 # von Reihen über Adressen von außen, das Sichern eines Kapitels, die
-# Statistik, die Schreibmodi, Schnappschüsse und den Vergleich zweier
-# Fassungen, Liste und Formular des Almanachs), mit einem
+# Statistik, die Schreibmodi, Schnappschüsse, den Vergleich zweier
+# Fassungen, das Umordnen in der Gliederung, Liste und Formular des
+# Almanachs), mit einem
 # kleinen Testprogramm.
 set -euo pipefail
 
@@ -15,6 +16,7 @@ mkdir -p "$OUT"
 swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/ExternalOpen.swift" \
     "$APP/AmiscaraWriter/Series/OutlineSelection.swift" \
+    "$APP/AmiscaraWriter/Series/OutlineReorder.swift" \
     "$APP/AmiscaraWriter/Series/StartWindowGate.swift" \
     "$APP/AmiscaraWriter/Series/ChapterSaving.swift" \
     "$APP/AmiscaraWriter/Series/AlmanacRules.swift" \

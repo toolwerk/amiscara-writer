@@ -1223,7 +1223,7 @@ fn reason(e: &io::Error) -> String {
 /// before `10-a`). Names that are equal that way (`01` and `1`, `A` and `a`) are ordered
 /// by their bytes. The same rule orders the file tree (`natural_cmp` in
 /// `writer-workspace`).
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let (mut x, mut y) = (a, b);
     loop {
         let (Some(c), Some(d)) = (x.chars().next(), y.chars().next()) else {

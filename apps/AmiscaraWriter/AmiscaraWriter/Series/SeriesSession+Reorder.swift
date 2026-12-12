@@ -1,0 +1,204 @@
+import Foundation
+
+/// Reordering in the outline of the window: chapters within their book,
+/// scenes within their chapter, and taking the steps back. The rules are in
+/// `OutlineReorder.swift`, the work on the files in the core; it runs in
+/// the background, after the open chapter was saved.
+extension SeriesSession {
+    /// Whether a step of reordering can be taken back.
+    var canUndoReorder: Bool {
+        !reorderHistory.isEmpty && !isReordering
+    }
+
+    /// Puts the chapters at `offsets` of the book before the one at
+    /// `destination`, as the outline reports a move.
+    func moveChapters(in bookFolder: String, from offsets: [Int], to destination: Int) async {
+        guard let files = book(folder: bookFolder)?.chapters.map(\.file) else { return }
+        let order = OutlineReorder.moved(files, from: offsets, to: destination)
+        guard order != files else { return }
+        if case .done = await orderChapters(order, in: bookFolder, undoing: false) {
+            info = String(localized: "Kapitel verschoben. Zurück über Bearbeiten > Umordnen rückgängig.")
+        }
+    }
+
+    /// Puts the scene at `offsets` of the chapter before the one at
+    /// `destination`, as the outline reports a move.
+    func moveScene(of chapter: ChapterRef, from offsets: [Int], to destination: Int) async {
+        guard let scenes = self.chapter(chapter)?.scenes,
+            let move = OutlineReorder.sceneMove(from: offsets, to: destination, count: scenes.count)
+        else { return }
+        // The scenes as the outline shows them: if the file has others by
+        // now, the numbers would mean other scenes, and the core refuses.
+        let seen = SceneCheck.openings(scenes.map(\.opening))
+        if case .done = await applySceneMove(in: chapter, from: move.from, to: move.to, expected: seen) {
+            info = String(localized: "Szene verschoben. Zurück über Bearbeiten > Umordnen rückgängig.")
+        }
+    }
+
+    /// Takes the newest step of reordering back.
+    func undoReorder() async {
+        guard let step = reorderHistory.last else { return }
+        let outcome: ReorderOutcome
+        switch step {
+        case .chapters(let bookFolder, let previousOrder):
+            outcome = await orderChapters(previousOrder, in: bookFolder, undoing: true)
+        case .scene(let chapter, let from, let to, let textAfter):
+            outcome = await applySceneMove(in: chapter, from: to, to: from, expected: .text(textAfter))
+        }
+        switch outcome {
+        case .done:
+            dropLastReorderStep()
+            info = String(localized: "Umordnen zurückgenommen.")
+        case .notStarted:
+            break
+        case .failed(let text, let final):
+            // A step the files no longer allow would block the ones before
+            // it; so would one whose book or chapter the outline, loaded
+            // again since, no longer has.
+            if final || isGone(step) {
+                dropLastReorderStep()
+                info = String(localized: "\(text) Dieser Schritt lässt sich nicht mehr zurücknehmen.")
+            }
+        }
+    }
+
+    /// Whether the outline is loaded and no longer has what `step` changed.
+    private func isGone(_ step: ReorderStep) -> Bool {
+        guard outline != nil else { return false }
+        switch step {
+        case .chapters(let bookFolder, let previousOrder):
+            // Also a book that lost its chapters, e.g. with its folder `manuskript`.
+            guard let files = book(folder: bookFolder)?.chapters.map(\.file) else { return true }
+            return !previousOrder.isEmpty && Set(files).isDisjoint(with: previousOrder)
+        case .scene(let chapter, _, _, _): return self.chapter(chapter) == nil
+        }
+    }
+
+    private enum ReorderOutcome {
+        case done
+        /// Not tried: busy, or the open chapter is not saved. `info` says why.
+        case notStarted
+        /// The core refused or failed, `info` shows `text`; `final` if trying
+        /// again cannot help.
+        case failed(text: String, final: Bool)
+    }
+
+    /// Saves the open chapter and marks the reordering as running. `false`
+    /// if something else runs or the chapter cannot be saved.
+    private func startReorder() async -> Bool {
+        guard beginReorder() else {
+            info = String(localized: "Gerade wird noch geladen oder gesichert. Bitte gleich noch einmal versuchen.")
+            return false
+        }
+        info = nil
+        if await flush(), !needsAttention { return true }
+        endReorder()
+        info = String(localized: "Das offene Kapitel ist nicht gesichert. Sichere es oder wähle in der Leiste über dem Editor, dann lässt sich umordnen.")
+        return false
+    }
+
+    private func orderChapters(_ order: [String], in bookFolder: String, undoing: Bool) async -> ReorderOutcome {
+        guard let before = book(folder: bookFolder)?.chapters.map(\.file) else {
+            guard undoing else { return .notStarted }
+            // The outline no longer has the book: the step can never be taken back.
+            let text = String(localized: "Der Band ist nicht mehr in der Gliederung.")
+            info = text
+            return .failed(text: text, final: outline != nil)
+        }
+        guard await startReorder() else { return .notStarted }
+        defer { endReorder() }
+        // A file renamed under the open chapter would look removed: its
+        // file is closed first and opened again by the loading below.
+        releaseOpenChapter(inBook: bookFolder)
+        let path = path
+        let result = await Task.detached {
+            Result { try reorderChapters(seriesPath: path, bookFolder: bookFolder, order: order) }
+        }.value
+        switch result {
+        case .success(let renamed):
+            let names = Dictionary(renamed.map { ($0.from, $0.to) }, uniquingKeysWith: { first, _ in first })
+            chaptersRenamed(
+                inBook: bookFolder, names,
+                previousOrder: undoing ? nil : OutlineReorder.orderBefore(before, renamed: names))
+            await reloadAfterReorder()
+            return .done
+        case .failure(let error):
+            let failure = reorderFailure(error)
+            await reloadAfterReorder()
+            info = failure.text
+            return .failed(text: failure.text, final: failure.final)
+        }
+    }
+
+    /// What the file of a chapter must hold for a scene to move in it.
+    private enum SceneCheck: Sendable {
+        /// The first words of its scenes, for a move from the outline.
+        case openings([String])
+        /// Exactly the text a move left, to take that move back.
+        case text(String)
+    }
+
+    private func applySceneMove(
+        in chapter: ChapterRef, from: UInt32, to: UInt32, expected: SceneCheck
+    ) async -> ReorderOutcome {
+        guard await startReorder() else { return .notStarted }
+        defer { endReorder() }
+        let path = path
+        let result = await Task.detached {
+            Result {
+                switch expected {
+                case .openings(let openings):
+                    try AmiscaraWriter.moveScene(
+                        seriesPath: path, bookFolder: chapter.bookFolder, file: chapter.file,
+                        from: from, to: to, openings: openings)
+                case .text(let text):
+                    try moveSceneBack(
+                        seriesPath: path, bookFolder: chapter.bookFolder, file: chapter.file,
+                        from: from, to: to, expectedText: text)
+                }
+            }
+        }.value
+        let undoing = if case .text = expected { true } else { false }
+        switch result {
+        case .success(let text):
+            sceneMoved(in: chapter, from: from, to: to, textAfter: undoing ? nil : text)
+            // The open chapter takes the text as a change from outside, one
+            // step for the editor to undo.
+            await reloadAfterReorder()
+            return .done
+        case .failure(let error):
+            let failure = reorderFailure(error)
+            await reloadAfterReorder()
+            info = failure.text
+            return .failed(text: failure.text, final: failure.final)
+        }
+    }
+
+    /// Loads the outline again; a load under way may have read the files
+    /// before they changed.
+    private func reloadAfterReorder() async {
+        while isLoading {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        await reload(whileReordering: true)
+    }
+}
+
+/// The German text of the core for a `ReorderFailure`, and whether trying
+/// the same step again can never help.
+func reorderFailure(_ error: Error) -> (text: String, final: Bool) {
+    switch error {
+    // Final is what the files themselves rule out: another text or other
+    // chapters than the step left. A drive that is away, a name in the way
+    // or a file without rights may be put right, the step is kept for that.
+    case ReorderFailure.ChangedOnDisk(let message),
+         ReorderFailure.Partial(let message):
+        return (message, true)
+    case ReorderFailure.Refused(let message),
+         ReorderFailure.Read(let message),
+         ReorderFailure.Write(let message):
+        return (message, false)
+    default:
+        return (String(localized: "Unerwarteter Fehler im Kern."), false)
+    }
+}

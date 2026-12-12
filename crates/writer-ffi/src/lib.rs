@@ -5,15 +5,17 @@
 //! folder as German text, and the chapter file open in the editor (`chapter`). The outline
 //! logic stays in `writer-model`; `chapter` adds the steps of settling a conflict on top
 //! of `writer_core::Document` (conflict copies, keeping or taking a version). `versions`
-//! passes on snapshots and named versions of `writer_versions`. `almanac` passes on the
-//! forms of the entries, the entries with their relations and appearances, and the file
-//! of an entry open for the changes of its form.
+//! passes on snapshots and named versions of `writer_versions`, `reorder` the reordering
+//! of chapters and scenes of `writer_model::reorder`. `almanac` passes on the forms of
+//! the entries, the entries with their relations and appearances, and the file of an
+//! entry open for the changes of its form.
 
 use std::path::Path;
 
 mod almanac;
 mod chapter;
 mod goals;
+mod reorder;
 mod versions;
 
 pub use almanac::{
@@ -32,6 +34,7 @@ pub use versions::{
 };
 
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
+pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
 
 uniffi::setup_scaffolding!();
 

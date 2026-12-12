@@ -4,6 +4,8 @@
 //! chapters lives in the crate `writer-check`; the fields are described for authors in
 //! `docs/format.md`.
 
+use std::collections::HashSet;
+
 use crate::diagnostic::{Diagnostic, push};
 use crate::yaml::{Fields, invisible, shown};
 
@@ -14,10 +16,13 @@ pub const MAX_STYLE_WORDS: usize = 1000;
 pub const MAX_FILLERS: usize = 500;
 
 /// Most rules of its own a series has.
-pub const MAX_STYLE_RULES: usize = 50;
+pub const MAX_STYLE_RULES: usize = 20;
 
 /// Most forbidden texts one rule has.
-pub const MAX_FORBIDDEN: usize = 20;
+pub const MAX_FORBIDDEN: usize = 10;
+
+/// Most characters a forbidden text has.
+pub const MAX_FORBIDDEN_CHARS: usize = 100;
 
 /// The filler words that the entry `standard` in `fuellwoerter` stands for.
 pub const STANDARD_FILLERS: &[&str] = &[
@@ -174,9 +179,15 @@ fn limited(f: &Fields<'_>, key: &str, max: usize, d: &mut Vec<Diagnostic>) -> Op
 
 fn fillers(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let add = |word: String, out: &mut Vec<String>| {
-        if !out.contains(&word) {
-            out.push(word);
+    let mut seen = HashSet::new();
+    let mut too_many = false;
+    let mut add = |word: &str, out: &mut Vec<String>| {
+        if seen.contains(word) {
+        } else if out.len() == MAX_FILLERS {
+            too_many = true;
+        } else {
+            seen.insert(word.to_owned());
+            out.push(word.to_owned());
         }
     };
     let mut not_a_word = None;
@@ -187,10 +198,10 @@ fn fillers(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<String> {
         }
         if word == STANDARD {
             for standard in STANDARD_FILLERS {
-                add((*standard).to_owned(), &mut out);
+                add(standard, &mut out);
             }
         } else if word.chars().all(char::is_alphanumeric) {
-            add(word, &mut out);
+            add(&word, &mut out);
         } else if not_a_word.is_none() {
             not_a_word = Some(entry);
         }
@@ -208,8 +219,7 @@ fn fillers(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<String> {
             d,
         );
     }
-    if out.len() > MAX_FILLERS {
-        out.truncate(MAX_FILLERS);
+    if too_many {
         report(
             f,
             "fuellwoerter",
@@ -274,12 +284,32 @@ fn rules(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<StyleRule> {
             t.missing("name", d);
         }
         let mut forbidden: Vec<String> = Vec::new();
+        let (mut too_many, mut too_long) = (false, None);
         for text in t.list("verboten", d) {
             if text.chars().all(|c| c.is_whitespace() || invisible(c)) || forbidden.contains(&text)
             {
                 continue;
             }
-            forbidden.push(text);
+            if text.chars().nth(MAX_FORBIDDEN_CHARS).is_some() {
+                too_long.get_or_insert(text);
+            } else if forbidden.len() == MAX_FORBIDDEN {
+                too_many = true;
+                break;
+            } else {
+                forbidden.push(text);
+            }
+        }
+        if let Some(text) = too_long {
+            report(
+                &t,
+                "verboten",
+                false,
+                format!(
+                    "Ein Eintrag hat höchstens {MAX_FORBIDDEN_CHARS} Zeichen; `{}` zählt nicht.",
+                    shown(&text)
+                ),
+                d,
+            );
         }
         if forbidden.is_empty() {
             report(
@@ -290,8 +320,7 @@ fn rules(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<StyleRule> {
                 d,
             );
         }
-        if forbidden.len() > MAX_FORBIDDEN {
-            forbidden.truncate(MAX_FORBIDDEN);
+        if too_many {
             report(
                 &t,
                 "verboten",
@@ -530,6 +559,22 @@ mod tests {
                 (Severity::Hint, 4, "stil.regeln"),
             ]
         );
+    }
+
+    #[test]
+    fn a_long_forbidden_text_does_not_count() {
+        let long = "x".repeat(101);
+        let (style, d) = read(&format!(
+            "  regeln:\n    - name: Lang\n      verboten: [{long}, {}]\n",
+            "y".repeat(100)
+        ));
+        assert_eq!(style.rules.len(), 1);
+        assert_eq!(style.rules[0].forbidden, vec!["y".repeat(100)]);
+        assert_eq!(
+            places(&d),
+            vec![(Severity::Hint, 5, "stil.regeln[0].verboten")]
+        );
+        assert!(d[0].message.contains("höchstens 100 Zeichen"));
     }
 
     #[test]

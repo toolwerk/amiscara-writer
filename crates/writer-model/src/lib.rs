@@ -63,8 +63,8 @@ pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use story::StorySpan;
 pub use style::{
-    DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS,
-    StyleRule, StyleRules,
+    DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_FORBIDDEN_CHARS, MAX_STYLE_RULES,
+    MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules,
 };
 pub use wiki::{LinkSource, Resolution, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};

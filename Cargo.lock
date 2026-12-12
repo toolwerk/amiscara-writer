@@ -3014,6 +3014,12 @@ dependencies = [
 [[package]]
 name = "writer-export"
 version = "0.1.0"
+dependencies = [
+ "comrak",
+ "tempfile",
+ "writer-markdown",
+ "writer-model",
+]
 
 [[package]]
 name = "writer-ffi"

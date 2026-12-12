@@ -10,3 +10,13 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# Same version and features as in writer-markdown: the export walks the tree that crate
+# parses with.
+comrak = { version = "0.59.0", default-features = false, features = ["attributes"] }
+writer-markdown = { path = "../writer-markdown" }
+writer-model = { path = "../writer-model" }
+
+[dev-dependencies]
+tempfile = "3"

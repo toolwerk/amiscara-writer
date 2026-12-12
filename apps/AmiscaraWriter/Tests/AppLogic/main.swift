@@ -2,8 +2,9 @@
 // von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
-// (WritingStats, WritingLogStore) und die Schreibmodi (WritingMode). Aufruf
-// über scripts/app-logic-test.sh.
+// (WritingStats, WritingLogStore), die Schreibmodi (WritingMode) und
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions). Aufruf über
+// scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -524,6 +525,57 @@ do {
         check(false, "eigene Ablage für den Test nicht angelegt")
     }
 }
+
+// Fassungen: Umfang eines Schnappschusses folgt der Auswahl in der Gliederung
+do {
+    let chapter = ChapterRef(bookFolder: "01-eins", file: "01-anfang.md")
+    check(SnapshotDraft.scopes(for: nil) == [.series], "ohne Kapitel soll nur die ganze Reihe wählbar sein")
+    check(SnapshotDraft.scopes(for: OutlineSelection(chapter: chapter, scene: nil)) == [.chapter(chapter), .book("01-eins"), .series],
+          "mit Kapitel sollen Kapitel, sein Band und die Reihe wählbar sein, das Kapitel zuerst")
+    check(SnapshotDraft.scopes(for: OutlineSelection(chapter: chapter, scene: 2)).first == .chapter(chapter),
+          "eine gewählte Szene soll für ihr Kapitel stehen")
+
+    check(SnapshotDraft.name("  Rohfassung \n") == "Rohfassung", "der Name soll ohne Leerraum außen gelten")
+    check(SnapshotDraft.name("   ") == nil && SnapshotDraft.name("") == nil, "ein leerer Name ist ein Schnappschuss ohne Namen")
+    check(SnapshotDraft.isValid(name: "") && SnapshotDraft.isValid(name: "Für Lektorat (2. Runde)"), "leere und gewöhnliche Namen gelten")
+    check(!SnapshotDraft.isValid(name: "zwei\nZeilen"), "ein Name mit Zeilenumbruch soll nicht gelten")
+    check(!SnapshotDraft.isValid(name: "a\tb"), "ein Name mit Steuerzeichen soll nicht gelten")
+    check(SnapshotDraft.isValid(name: String(repeating: "ä", count: 80)), "80 Zeichen sollen gelten")
+    check(!SnapshotDraft.isValid(name: String(repeating: "x", count: 81)), "81 Zeichen sollen nicht gelten")
+    check(SnapshotDraft.isValid(name: "Fa\u{00AD}ssung \u{1F469}\u{200D}\u{1F4BB}"), "Formatzeichen wie der weiche Trennstrich sollen gelten, wie im Kern")
+    check(!SnapshotDraft.isValid(name: String(repeating: "e\u{0301}", count: 41)), "gezählt werden Zeichen wie im Kern, nicht sichtbare Buchstaben")
+    check(SnapshotDraft.suggestedNames == ["Rohfassung", "Probelese", "Lektorat"], "Vorschläge für Namen")
+}
+
+// Fassungen: Vorgabe und Erhalt der beiden Seiten im Vergleich
+do {
+    check(VersionPick.initial(snapshotIDs: []) == nil, "ohne Fassungen gibt es nichts zu vergleichen")
+    let start = VersionPick.initial(snapshotIDs: ["neu", "alt"])
+    check(start == VersionPick(older: .snapshot("neu"), newer: .current),
+          "Vorgabe soll die neueste Fassung gegen den aktuellen Stand sein")
+    check(start?.isComparable == true, "die Vorgabe soll vergleichbar sein")
+    check(!VersionPick(older: .current, newer: .current).isComparable, "der aktuelle Stand zweimal ist nicht vergleichbar")
+    check(!VersionPick(older: .snapshot("a"), newer: .snapshot("a")).isComparable, "dieselbe Fassung zweimal ist nicht vergleichbar")
+    check(VersionPick(older: .snapshot("a"), newer: .snapshot("b")).isComparable, "zwei Fassungen sind vergleichbar")
+
+    let pick = VersionPick(older: .snapshot("alt"), newer: .snapshot("neu"))
+    check(pick.kept(snapshotIDs: ["neu", "alt"]) == pick, "vorhandene Seiten sollen bleiben")
+    check(pick.kept(snapshotIDs: ["neu"]) == VersionPick(older: .snapshot("neu"), newer: .snapshot("neu")),
+          "eine verschwundene ältere Seite soll auf die neueste Fassung fallen")
+    check(pick.kept(snapshotIDs: ["alt"]) == VersionPick(older: .snapshot("alt"), newer: .current),
+          "eine verschwundene neuere Seite soll auf den aktuellen Stand fallen")
+    check(pick.kept(snapshotIDs: []) == nil, "ohne Fassungen bleibt keine Wahl")
+}
+
+// Fassungen: Texte der Liste
+check(VersionText.title(name: "Rohfassung", plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Band 1")
+      == "Rohfassung · 12.12.2026 14:30 · Band 1", "Titel einer Fassung mit Namen")
+check(VersionText.title(name: nil, plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Reihe")
+      == "Schnappschuss · 12.12.2026 14:30 · Reihe", "Titel eines Schnappschusses ohne Namen")
+check(VersionText.fileName(ofPath: "baende/01/manuskript/01-kapitel.md") == "01-kapitel.md", "Dateiname aus dem Pfad")
+check(VersionText.folder(ofPath: "baende/01/manuskript/01-kapitel.md") == "baende/01/manuskript", "Ordner aus dem Pfad")
+check(VersionText.fileName(ofPath: "reihe.yml") == "reihe.yml" && VersionText.folder(ofPath: "reihe.yml") == "",
+      "Datei direkt im Reihenordner")
 
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))

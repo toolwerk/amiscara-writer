@@ -57,6 +57,8 @@ final class SeriesSession {
     @ObservationIgnored private let log = Logger(subsystem: "net.staude.amiscara.writer", category: "saving")
     /// What the author should know after a choice, e.g. where a copy lies.
     var info: String?
+    /// The sheet of the window for snapshots or the comparison, if one is open.
+    var versionsSheet: VersionsSheet?
     /// The reason the last choice in a conflict or about a missing file failed.
     private(set) var choiceError: String?
     /// Whether a choice in a conflict or about a missing file runs.

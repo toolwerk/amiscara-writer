@@ -23,6 +23,10 @@ pub enum FindingKind {
     DialogueShare,
     /// A text that a rule of the author forbids.
     StyleRule,
+    /// A quotation mark that is not the one the series writes at this place.
+    Quotes,
+    /// A dash, or a hyphen written for one, that is not the dash of the series.
+    Dash,
 }
 
 impl FindingKind {
@@ -37,6 +41,8 @@ impl FindingKind {
             FindingKind::SentenceLength => "satzlaenge",
             FindingKind::DialogueShare => "dialogquote",
             FindingKind::StyleRule => "stilregel",
+            FindingKind::Quotes => "anfuehrungszeichen",
+            FindingKind::Dash => "gedankenstrich",
         }
     }
 
@@ -50,6 +56,7 @@ impl FindingKind {
             | FindingKind::SentenceLength
             | FindingKind::DialogueShare
             | FindingKind::StyleRule => Origin::Style,
+            FindingKind::Quotes | FindingKind::Dash => Origin::Typography,
         }
     }
 }
@@ -61,6 +68,8 @@ pub enum Origin {
     Consistency,
     /// The style rules of the series, see [`crate::style`].
     Style,
+    /// The quotation marks and the dash of the series, see [`crate::typography`].
+    Typography,
 }
 
 impl Origin {
@@ -70,6 +79,7 @@ impl Origin {
         match self {
             Origin::Consistency => "konsistenz",
             Origin::Style => "stil",
+            Origin::Typography => "typografie",
         }
     }
 
@@ -79,22 +89,29 @@ impl Origin {
         match self {
             Origin::Consistency => "Konsistenz",
             Origin::Style => "Stil",
+            Origin::Typography => "Typografie",
         }
     }
 }
 
-/// What Writer proposes to settle a finding: a new value for a line of the history.
+/// What Writer proposes to settle a finding: a new text for one place of a line.
 ///
-/// The line is `- am <Datum> | Aussage | Wert | Quelle`; the proposal replaces the value
-/// `old` in line `line` of the file of the finding with `new` and leaves everything else.
-/// [`crate::review::apply_suggestion`] does that, only on the wish of the author.
+/// Without `column` the place is the age of a line of the history,
+/// `- am <Datum> | Aussage | Wert | Quelle`: the proposal replaces the value `old` in line
+/// `line` of the file of the finding with `new`. With `column` it is the text `old` that
+/// starts at that column of line `line` of a chapter, a quotation mark or a dash. Either
+/// way everything else stays. [`crate::review::apply_suggestion`] carries the proposal
+/// out, only on the wish of the author.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Suggestion {
     /// 1-based line in the file of the finding.
     pub line: usize,
-    /// The value as it stands in the line.
+    /// 1-based column in the line at which `old` starts, counted in characters; `None`
+    /// for the age of a line of the history.
+    pub column: Option<usize>,
+    /// The text as it stands in the line.
     pub old: String,
-    /// The value Writer proposes.
+    /// The text Writer proposes.
     pub new: String,
 }
 
@@ -102,7 +119,10 @@ impl Suggestion {
     /// The proposal in German for the author.
     #[must_use]
     pub fn text(&self) -> String {
-        format!("Alter {} statt {} eintragen.", self.new, self.old)
+        match self.column {
+            None => format!("Alter {} statt {} eintragen.", self.new, self.old),
+            Some(_) => format!("{} statt {} schreiben.", self.new, self.old),
+        }
     }
 }
 
@@ -158,12 +178,20 @@ mod tests {
         assert_eq!(FindingKind::StyleRule.id(), "stilregel");
         assert_eq!(FindingKind::Age.origin().label(), "Konsistenz");
         assert_eq!(Origin::Consistency.id(), "konsistenz");
-        let suggestion = Suggestion {
+        let mut suggestion = Suggestion {
             line: 3,
+            column: None,
             old: "31".to_owned(),
             new: "35".to_owned(),
         };
         assert_eq!(suggestion.text(), "Alter 35 statt 31 eintragen.");
+        suggestion.column = Some(7);
+        assert_eq!(suggestion.text(), "35 statt 31 schreiben.");
+        assert_eq!(FindingKind::Quotes.id(), "anfuehrungszeichen");
+        assert_eq!(FindingKind::Dash.id(), "gedankenstrich");
+        assert_eq!(FindingKind::Dash.origin(), Origin::Typography);
+        assert_eq!(Origin::Typography.id(), "typografie");
+        assert_eq!(Origin::Typography.label(), "Typografie");
         assert_eq!(FindingKind::Filler.origin(), Origin::Style);
         assert_eq!(Origin::Style.id(), "stil");
         assert_eq!(Origin::Style.label(), "Stil");

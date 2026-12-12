@@ -6,7 +6,8 @@
 //! lifetimes of figures with their history, the chapters that link them and the events
 //! they take part in. [`style`] applies the style rules of the series to the prose of its
 //! chapters: repeated words, filler words, long sentences, the share of dialogue and the
-//! rules of the author. [`review`] is the list of findings for the author: every finding
+//! rules of the author. [`typography`] finds the quotation marks and dashes in the prose
+//! that are not those of the series. [`review`] is the list of findings for the author: every finding
 //! of every check with its place, whether it is marked as intended, and the two things
 //! that write, only on the wish of the author: remembering a finding as intended and
 //! carrying out a proposal. The checks and their findings are described for authors in
@@ -17,6 +18,7 @@ pub mod finding;
 mod prose;
 pub mod review;
 pub mod style;
+pub mod typography;
 
 pub use consistency::{MAX_FINDINGS, check_consistency};
 pub use finding::{Finding, FindingKind, Origin, Suggestion};
@@ -25,3 +27,4 @@ pub use review::{
     all_findings, apply_suggestion, review, set_intended,
 };
 pub use style::{check_chapter_style, check_style, name_words};
+pub use typography::{check_chapter_typography, check_typography};

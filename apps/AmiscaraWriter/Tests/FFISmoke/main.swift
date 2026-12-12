@@ -1,8 +1,10 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
-// Argument ist, und prüft Gliederung, Typografie und Fehler, dazu Sichern,
-// Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele
-// das Umordnen von Kapiteln und Szenen, den Zeitstrahl und die Fundliste mit
-// "gewollt" und Annehmen. Aufruf über scripts/ffi-smoke.sh.
+// Argument ist, und prüft Gliederung (samt Erzählzeit und letzter Änderung), Typografie und Fehler, dazu Sichern,
+// Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele,
+// das Umordnen von Kapiteln und Szenen, den Zeitstrahl und den Almanach (Formulare,
+// Beziehungen, Auftritte, Eintrag anlegen und ändern) und die Fundliste mit
+// "gewollt" und Annehmen. Aufruf über
+// scripts/ffi-smoke.sh.
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -38,6 +40,17 @@ guard found.map(\.0) == expected.map(\.0), found.map(\.1) == expected.map(\.1) e
 for book in outline.books {
     guard let bookTitle = book.title, !bookTitle.isEmpty else {
         fail("Band \(book.folder) ohne Titel")
+    }
+}
+// Für die Reihenübersicht: Erzählzeit des Bandes und letzte Änderung je Kapitel.
+guard outline.books.first?.storyStart == "2026-05", outline.books.first?.storyEnd == "2026-06" else {
+    fail("Erzählzeit des ersten Bandes weicht ab: \(String(describing: outline.books.first?.storyStart)) bis \(String(describing: outline.books.first?.storyEnd))")
+}
+for book in outline.books {
+    for chapter in book.chapters {
+        guard let modified = chapter.modified, modified <= Date().addingTimeInterval(60) else {
+            fail("Kapitel \(book.folder)/\(chapter.file) ohne brauchbare letzte Änderung")
+        }
     }
 }
 guard outline.typography == SeriesTypography(quotes: .german, dash: .enDash) else {
@@ -222,6 +235,61 @@ do {
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Umordnen: unerwarteter Fehler \(error)")
+}
+
+// Almanach: Formulare, Einträge der Testreihe mit Beziehungen und Auftritten,
+// dazu einen Eintrag anlegen und ändern, ohne eine Änderung von außen zu überschreiben.
+let forms = entryForms()
+guard forms.map(\.kind) == [.figure, .place, .item, .group, .term, .event, .rule, .thread],
+    forms[0].fields.first?.key == "name", forms[0].sections.contains("Verlauf")
+else { fail("Formulare weichen ab: \(forms.map(\.kind))") }
+do {
+    let almanac = try loadAlmanac(path: seriesPath)
+    guard let bernadette = almanac.entries.first(where: { $0.kind == .figure && $0.id == "bernadette" }) else {
+        fail("Bernadette fehlt im Almanach")
+    }
+    guard bernadette.relations.contains(where: {
+        $0.direction == .outgoing && $0.field == "Herkunft" && $0.target == EntryRef(kind: .place, id: "aktenberg")
+    }) else { fail("Beziehung Herkunft fehlt: \(bernadette.relations)") }
+    guard bernadette.appearances.contains(where: {
+        $0.book == "01-steuerpruefung" && $0.chapter == "00-prolog.md" && $0.linkLines == [16] && $0.source
+    }) else { fail("Auftritt im Prolog fehlt: \(bernadette.appearances)") }
+
+    try Data("titel: Probe\n".utf8).write(to: temp.appendingPathComponent("reihe.yml"))
+    let entry = try EntryDocument.create(seriesPath: temp.path, kind: .place, name: "Alte Mole")
+    guard entry.file() == "alte-mole.md", entry.id() == "alte-mole" else { fail("Dateiname weicht ab: \(entry.file())") }
+    try entry.setField(key: "art", value: .text(value: "Hafen"))
+    try entry.setProse(prose: "Am Wasser.")
+    let entryFile = temp.appendingPathComponent("almanach/orte/alte-mole.md")
+    guard try String(contentsOf: entryFile, encoding: .utf8)
+        == "---\nname: Alte Mole\nart: Hafen\nstand: entwurf\n---\n\nAm Wasser.\n"
+    else { fail("Eintrag weicht ab: \(try String(contentsOf: entryFile, encoding: .utf8))") }
+    guard entry.content()?.values.first(where: { $0.key == "art" })?.value == .text(value: "Hafen") else {
+        fail("Inhalt des Eintrags weicht ab")
+    }
+    do {
+        try entry.setField(key: "stand", value: .text(value: "halb"))
+        fail("ein Wert außerhalb der Auswahl ging durch")
+    } catch EntryFailure.Refused(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei abgelehntem Wert") }
+    }
+    let outside = "---\nname: Alte Mole\n---\nVon außen.\n"
+    try Data(outside.utf8).write(to: entryFile)
+    do {
+        try entry.setField(key: "art", value: .text(value: "Kai"))
+        fail("Ändern über eine Änderung von außen ging durch")
+    } catch EntryFailure.ChangedOnDisk(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim Konflikt im Eintrag") }
+    }
+    guard try String(contentsOf: entryFile, encoding: .utf8) == outside else {
+        fail("Änderung von außen wurde überschrieben")
+    }
+    guard try loadAlmanac(path: temp.path).entries.map(\.name) == ["Alte Mole"] else {
+        fail("angelegter Eintrag fehlt im Almanach")
+    }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Almanach: unerwarteter Fehler \(error)")
 }
 
 // Fundliste: Lauf, "gewollt" merken und zurücknehmen, Vorschlag annehmen.

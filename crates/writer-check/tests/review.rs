@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use writer_check::{
-    FindingKind, INTENDED_FILE, IntendedMark, Origin, REVIEW_FOLDER, Review, ReviewError,
-    Suggestion, apply_suggestion, review, set_intended,
+    FindingKind, INTENDED_FILE, IntendedMark, MAX_INTENDED, Origin, REVIEW_FOLDER, Review,
+    ReviewError, Suggestion, apply_suggestion, review, set_intended,
 };
 use writer_model::load_series;
 
@@ -265,6 +265,77 @@ fn a_list_that_would_grow_too_large_is_not_written() {
     assert_eq!(fs::read(root.path().join(STORE)).expect("store"), before);
     // What is there is still read and can be taken back.
     set_intended(root.path(), &mark(0), false).expect("taken back");
+}
+
+/// A list of `count` entries as Writer writes them.
+fn entries(count: usize) -> String {
+    (0..count)
+        .map(|n| format!("- art: \"alter\"\n  datei: \"a.md\"\n  fund: \"{n}\"\n"))
+        .collect()
+}
+
+#[test]
+fn a_full_list_takes_no_further_entry() {
+    let root = tempfile::tempdir().expect("dir");
+    let full = entries(MAX_INTENDED);
+    write(root.path(), STORE, &full);
+    let mark = |message: &str| IntendedMark {
+        kind: "alter".to_owned(),
+        path: "a.md".to_owned(),
+        message: message.to_owned(),
+        place: None,
+    };
+    assert_eq!(
+        set_intended(root.path(), &mark("neu"), true),
+        Err(ReviewError::Full)
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join(STORE)).expect("store"),
+        full
+    );
+    // An entry that is there already is no further one, and one can go.
+    set_intended(root.path(), &mark("7"), true).expect("known");
+    set_intended(root.path(), &mark("7"), false).expect("taken back");
+    set_intended(root.path(), &mark("neu"), true).expect("room again");
+
+    // One entry more than Writer keeps: the list is not read at all.
+    let root = merle_series();
+    let over = entries(MAX_INTENDED + 1);
+    write(root.path(), STORE, &over);
+    let found = run(root.path());
+    assert!(
+        found
+            .note
+            .expect("note")
+            .contains("mehr als 10000 Einträge")
+    );
+    let error = set_intended(root.path(), &found.findings[0].mark, true).expect_err("refused");
+    assert!(matches!(error, ReviewError::Store(_)));
+    assert_eq!(
+        fs::read_to_string(root.path().join(STORE)).expect("store"),
+        over
+    );
+}
+
+#[test]
+fn a_list_too_large_or_not_utf8_is_reported_and_kept() {
+    let mut large = b"# ".to_vec();
+    large.resize(1024 * 1024 + 1, b'x');
+    for (bytes, reason) in [
+        (large, "größer als 1 MB"),
+        (b"- art: \xff\n".to_vec(), "kein UTF-8"),
+    ] {
+        let root = merle_series();
+        fs::create_dir_all(root.path().join(REVIEW_FOLDER)).expect("folder");
+        fs::write(root.path().join(STORE), &bytes).expect("write");
+        let found = run(root.path());
+        let note = found.note.expect("note");
+        assert!(note.contains(reason), "{note}");
+        assert!(found.findings.iter().all(|f| !f.intended));
+        let error = set_intended(root.path(), &found.findings[0].mark, true).expect_err("refused");
+        assert!(matches!(error, ReviewError::Store(_)), "{error:?}");
+        assert_eq!(fs::read(root.path().join(STORE)).expect("store"), bytes);
+    }
 }
 
 #[test]

@@ -13,6 +13,8 @@ extension SeriesSession {
     /// fails, `saved` is false and the timeline shows the files as they are.
     func loadTimeline() async -> (saved: Bool, result: Result<SeriesTimeline, TimelineProblem>) {
         let saved = await flush()
+        // Events changed in the form of the almanac count too.
+        await almanac.flush()
         let path = path
         let result = await Task.detached { Result { try AmiscaraWriter.loadTimeline(path: path) } }.value
         return (saved, result.mapError { TimelineProblem(text: seriesErrorText($0)) })
@@ -33,6 +35,8 @@ extension SeriesSession {
             selection = target
         }
         showsTimeline = false
+        // From the almanac the chapter is shown in the writing screen.
+        if screen != .writing { Task { await show(.writing) } }
     }
 }
 

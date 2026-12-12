@@ -147,6 +147,47 @@ struct FindingList: Equatable, Sendable {
         return lines
     }
 
+    /// What the editor gets for `chapter`. With `keepingPlaces` (after a
+    /// decision) every line, since the editor knows where they stand now.
+    /// Else the lines place the marks, which only fits a text that is the
+    /// file the check read: nothing for a chapter changed since, and
+    /// nothing while the editor holds text not saved yet (`unsavedInput`).
+    func lines(for chapter: ChapterRef, keepingPlaces: Bool, unsavedInput: Bool) -> [FindingLine] {
+        keepingPlaces || (!isStale(chapter) && !unsavedInput) ? marks(for: chapter) : []
+    }
+
+    /// Chapter files of the book in `bookFolder` got new names (`names`:
+    /// old to new) while their text stayed: findings, what was set aside
+    /// and the chapters changed since the check follow them.
+    mutating func renameChapters(inBook bookFolder: String, _ names: [String: String]) {
+        guard !names.isEmpty else { return }
+        func renamed(_ chapter: ChapterRef) -> ChapterRef {
+            guard chapter.bookFolder == bookFolder, let file = names[chapter.file] else { return chapter }
+            return ChapterRef(bookFolder: bookFolder, file: file)
+        }
+        /// The path of a chapter file as the core writes it.
+        func path(_ chapter: ChapterRef) -> String {
+            "baende/\(chapter.bookFolder)/manuskript/\(chapter.file)"
+        }
+        var paths: [String: String] = [:]
+        for (old, new) in names {
+            paths[path(ChapterRef(bookFolder: bookFolder, file: old))] = path(ChapterRef(bookFolder: bookFolder, file: new))
+        }
+        func renamed(_ key: FindingKey) -> FindingKey {
+            guard let new = paths[key.path] else { return key }
+            return FindingKey(kind: key.kind, path: new, message: key.message, place: key.place)
+        }
+        items = items.map { item in
+            guard let chapter = item.chapter, renamed(chapter) != chapter else { return item }
+            return FindingItem(
+                id: item.id, key: renamed(item.key), origin: item.origin, path: paths[item.path] ?? item.path,
+                chapter: renamed(chapter), line: item.line, excerpt: item.excerpt, message: item.message,
+                proposal: item.proposal, intended: item.intended)
+        }
+        dismissed = Set(dismissed.map(renamed))
+        stale = Set(stale.map(renamed))
+    }
+
     /// "<Kapitel>, Zeile 14" or "<Datei>, Zeile 9"; without a line the name alone.
     static func place(name: String, line: UInt64?) -> String {
         guard let line else { return name }

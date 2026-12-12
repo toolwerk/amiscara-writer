@@ -88,7 +88,7 @@ struct FindingsPanel: View {
                             FindingRow(
                                 item: item, state: review.list.state(of: item),
                                 place: place(of: item), busy: review.isRunning || review.isActing,
-                                open: item.chapter.map { chapter in { session.show(chapter: chapter, line: item.line) } },
+                                open: item.chapter.map { chapter in { Task { await session.show(chapter: chapter, line: item.line) } } },
                                 reveal: { reveal(item) },
                                 accept: { Task { await review.accept(item) } },
                                 dismiss: { review.dismiss(item) },

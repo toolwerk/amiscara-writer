@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Right side of a series window: the chosen chapter in the editor surface.
-/// The web view stays for the window; a notice covers it without a chapter,
-/// if the file cannot be read or the surface did not load. A bar above the
+/// The web view stays for the window; without a chapter the series overview
+/// (`SeriesOverviewView`) covers it, a notice if the file cannot be read or
+/// the surface did not load. A bar above the
 /// editor shows a conflict, a missing file or a failed save with the
 /// choices, and what the author should know after a choice. A bar below
 /// shows the statistics (`StatsBar`).
@@ -110,9 +111,13 @@ struct ChapterPane: View {
     @ViewBuilder private var notice: some View {
         switch (session.chapterState, editor.status) {
         case (.none, _):
-            cover {
-                Text("Kapitel in der Gliederung wählen")
-                    .foregroundStyle(.secondary)
+            if let outline = session.outline {
+                SeriesOverviewView(session: session, outline: outline)
+            } else {
+                cover {
+                    Text("Kapitel in der Gliederung wählen")
+                        .foregroundStyle(.secondary)
+                }
             }
         case (.failed(let reason), _):
             cover { message("Kapitel nicht lesbar", reason) }
@@ -176,10 +181,9 @@ struct ChapterPane: View {
         to editor: EditorController, from session: SeriesSession, keepingPlaces: Bool
     ) {
         guard let chapter = session.shownChapter else { return }
-        let list = session.review.list
         // Unsaved text (a surface that loaded again shows it) is not the file either.
-        let fits = !list.isStale(chapter) && !session.hasUnsavedInput
-        let lines = keepingPlaces || fits ? list.marks(for: chapter) : []
+        let lines = session.review.list.lines(
+            for: chapter, keepingPlaces: keepingPlaces, unsavedInput: session.hasUnsavedInput)
         editor.setFindings(lines, keepingPlaces: keepingPlaces)
     }
 

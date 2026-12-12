@@ -1,3 +1,4 @@
+import { undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, test } from "vitest";
 import { createEditor } from "./editor";
@@ -34,8 +35,12 @@ describe("Funde im Text", () => {
     let geaendert = 0;
     editor.onChange(() => geaendert++);
     editor.setFunde([{ zeile: 1, text: "Fund" }], false);
+    editor.setFunde([{ zeile: 1, text: "Fund", verborgen: true }], true);
+    editor.springeZuZeile(1);
     expect(geaendert).toBe(0);
     expect(view.state.doc.toString()).toBe("eins");
+    // Kein Schritt für Rückgängig.
+    expect(undo(view)).toBe(false);
   });
 
   test("setzt mehrere Funde einer Zeile untereinander", () => {

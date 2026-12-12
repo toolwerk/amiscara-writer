@@ -396,12 +396,7 @@ fn read_store(root: &Path) -> Result<Vec<IntendedMark>, String> {
             return Err("Die Datei ist eine Verknüpfung.".to_owned());
         }
         Some(meta) if !meta.is_file() => return Err("Sie ist keine Datei.".to_owned()),
-        Some(meta) if meta.len() > MAX_INTENDED_BYTES => {
-            return Err(format!(
-                "Die Datei ist größer als {} MB.",
-                MAX_INTENDED_BYTES / 1024 / 1024
-            ));
-        }
+        Some(meta) if meta.len() > MAX_INTENDED_BYTES => return Err(too_large()),
         Some(_) => {}
     }
     let bytes = read_limited(&file, MAX_INTENDED_BYTES)

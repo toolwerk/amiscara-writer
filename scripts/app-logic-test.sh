@@ -2,8 +2,9 @@
 # Prüft die Regeln der Mac-App, die ohne AppKit auskommen (z. B. das Öffnen
 # von Reihen über Adressen von außen, das Sichern eines Kapitels, die
 # Statistik, die Schreibmodi, Schnappschüsse, den Vergleich zweier
-# Fassungen, das Umordnen in der Gliederung, die Lage der Einträge auf
-# dem Zeitstrahl und die Fundliste), mit einem kleinen Testprogramm.
+# Fassungen, die Reihenübersicht, das Umordnen in der Gliederung, die Lage
+# der Einträge auf dem Zeitstrahl, Liste und Formular des Almanachs und die
+# Fundliste), mit einem kleinen Testprogramm.
 set -euo pipefail
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,10 +19,12 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/OutlineReorder.swift" \
     "$APP/AmiscaraWriter/Series/StartWindowGate.swift" \
     "$APP/AmiscaraWriter/Series/ChapterSaving.swift" \
+    "$APP/AmiscaraWriter/Series/AlmanacRules.swift" \
     "$APP/AmiscaraWriter/Series/WritingStats.swift" \
     "$APP/AmiscaraWriter/Series/WritingLogStore.swift" \
     "$APP/AmiscaraWriter/Editor/WritingMode.swift" \
     "$APP/AmiscaraWriter/Series/Versions.swift" \
+    "$APP/AmiscaraWriter/Series/SeriesOverview.swift" \
     "$APP/AmiscaraWriter/Series/Timeline.swift" \
     "$APP/AmiscaraWriter/Series/FindingList.swift" \
     "$APP/Tests/AppLogic/main.swift" \

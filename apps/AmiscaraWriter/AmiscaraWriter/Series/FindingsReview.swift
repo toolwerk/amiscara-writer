@@ -47,6 +47,8 @@ final class FindingsReview {
     @ObservationIgnored private var runs = 0
     /// The chapters whose file changed since the run under way began to read.
     @ObservationIgnored private var changedDuringRun: Set<ChapterRef> = []
+    /// Whether chapter files got new names since the run under way began to read.
+    @ObservationIgnored private var renamedDuringRun = false
 
     init(path: String) {
         self.path = path
@@ -72,11 +74,19 @@ final class FindingsReview {
         phase = .running
         actionError = nil
         // The checks read the files; what is typed must be in them first.
+        // An entry open in the form of the almanac as well.
+        await session?.almanac.flush()
         let saved = await session?.flush() ?? true
         changedDuringRun = []
+        renamedDuringRun = false
         let path = path
         let result = await Task.detached { Result { try reviewSeries(path: path) } }.value
         guard run == runs else { return }
+        if renamedDuringRun {
+            // The paths of this result are older than the files: read again.
+            await check()
+            return
+        }
         switch result {
         case .success(let review):
             var stale = changedDuringRun
@@ -101,6 +111,18 @@ final class FindingsReview {
     func chapterChanged(_ chapter: ChapterRef) {
         changedDuringRun.insert(chapter)
         list.markStale(chapter)
+    }
+
+    /// Chapter files of a book got new names while their text stayed.
+    func chaptersRenamed(inBook bookFolder: String, _ names: [String: String]) {
+        list.renameChapters(inBook: bookFolder, names)
+        changedDuringRun = Set(
+            changedDuringRun.map { chapter in
+                guard chapter.bookFolder == bookFolder, let file = names[chapter.file] else { return chapter }
+                return ChapterRef(bookFolder: bookFolder, file: file)
+            })
+        // A run under way read the old names: its findings would point at other files.
+        if isRunning { renamedDuringRun = true }
     }
 
     /// Carries out the proposal of `item`, then loads and checks again.
@@ -152,7 +174,9 @@ final class FindingsReview {
     /// `isActing`, so one decision is written at a time.
     private func act(_ work: @escaping @Sendable () throws -> Void) async -> Bool {
         actionError = nil
-        // A proposal changes a file; what is typed must be in the files first.
+        // A proposal changes a file; what is typed must be in the files first,
+        // also an entry open in the form of the almanac.
+        await session?.almanac.flush()
         _ = await session?.flush()
         let result = await Task.detached { Result { try work() } }.value
         if case .failure(let error) = result {

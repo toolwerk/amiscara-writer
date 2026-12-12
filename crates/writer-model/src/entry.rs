@@ -8,6 +8,7 @@ use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 
 use crate::diagnostic::{Diagnostic, Read, push};
+use crate::entry_edit::FieldValue;
 use crate::folder::ALMANAC;
 use crate::form::Need;
 use crate::yaml::{self, Fields, lines};
@@ -98,6 +99,9 @@ pub struct Entry {
     pub module: Option<String>,
     /// `typ_pruefen`: the kind still has to be checked, for example after an import.
     pub check_kind: bool,
+    /// Keys of the recommended fields of the form that are missing, empty or blank, in
+    /// the order of the form; a value of the wrong kind is no gap.
+    pub gaps: Vec<&'static str>,
     pub details: EntryDetails,
     /// The text under the front matter without the sections in `sections`, without blank
     /// lines at its edges.
@@ -111,6 +115,68 @@ impl Entry {
     #[must_use]
     pub fn path(&self) -> PathBuf {
         Path::new(ALMANAC).join(self.kind.folder()).join(&self.file)
+    }
+
+    /// The value of the field `key` of the form of the kind as the entry was read, in the
+    /// form [`crate::set_field`] takes: text for texts, dates, references and choices, a
+    /// list for lists, [`FieldValue::Empty`] for a field without value and for
+    /// `typ_pruefen` unless it is `true`. `None` if the form has no such field.
+    #[must_use]
+    pub fn field_value(&self, key: &str) -> Option<FieldValue> {
+        self.kind.form().fields.iter().find(|f| f.key == key)?;
+        let text = |value: &Option<String>| {
+            value
+                .as_ref()
+                .map_or(FieldValue::Empty, |t| FieldValue::Text(t.clone()))
+        };
+        let list = |items: &[String]| {
+            if items.is_empty() {
+                FieldValue::Empty
+            } else {
+                FieldValue::List(items.to_vec())
+            }
+        };
+        let shared = match key {
+            "name" => Some(FieldValue::Text(self.name.clone())),
+            "aliase" => Some(list(&self.aliases)),
+            "stand" => Some(self.stage.map_or(FieldValue::Empty, |stage| {
+                FieldValue::Text(stage.name().to_owned())
+            })),
+            "quelle" => Some(list(&self.sources)),
+            "kategorie" => Some(text(&self.category)),
+            "modul" => Some(text(&self.module)),
+            "typ_pruefen" => Some(if self.check_kind {
+                FieldValue::Flag(true)
+            } else {
+                FieldValue::Empty
+            }),
+            _ => None,
+        };
+        if shared.is_some() {
+            return shared;
+        }
+        Some(match (&self.details, key) {
+            (EntryDetails::Figure(f), "rolle") => text(&f.role),
+            (EntryDetails::Figure(f), "art") => text(&f.species),
+            (EntryDetails::Figure(f), "beruf") => text(&f.occupation),
+            (EntryDetails::Figure(f), "wohnort") => text(&f.residence),
+            (EntryDetails::Figure(f), "herkunft") => text(&f.origin),
+            (EntryDetails::Figure(f), "geburtsname") => text(&f.birth_name),
+            (EntryDetails::Figure(f), "geburt") => text(&f.birth),
+            (EntryDetails::Figure(f), "tod") => text(&f.death),
+            (EntryDetails::Figure(f), "alter_angabe") => text(&f.age_note),
+            (EntryDetails::Place(p), "art") => text(&p.kind),
+            (EntryDetails::Place(p), "liegt_in") => text(&p.within),
+            (EntryDetails::Item(i), "art") => text(&i.kind),
+            (EntryDetails::Group(g), "sitz") => text(&g.seat),
+            (EntryDetails::Event(e), "datum") => text(&e.date),
+            (EntryDetails::Event(e), "ende") => text(&e.end),
+            (EntryDetails::Event(e), "ort") => text(&e.place),
+            (EntryDetails::Event(e), "beteiligte") => list(&e.participants),
+            (EntryDetails::Rule(r), "gilt_ab") => text(&r.valid_from),
+            // The test `every_field_of_every_form_has_a_value` keeps this from being reached.
+            _ => return None,
+        })
     }
 }
 
@@ -138,6 +204,18 @@ pub enum EntryStage {
     Imported,
     /// `fertig`
     Done,
+}
+
+impl EntryStage {
+    /// The value of the field `stand` for the stage.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            EntryStage::Draft => STAGE_NAMES[0],
+            EntryStage::Imported => STAGE_NAMES[1],
+            EntryStage::Done => STAGE_NAMES[2],
+        }
+    }
 }
 
 /// Values of the field `stand`.
@@ -280,7 +358,7 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     let module = f.text("modul", &mut d);
     let check_kind = f.boolean("typ_pruefen", &mut d).unwrap_or(false);
     let details = details(kind, &f, &mut d);
-    gaps(kind, &f, &mut d);
+    let gaps = gaps(kind, &f, &mut d);
     let (body, first_line) = yaml::body(markdown);
     let (prose, sections) = split_text(body, first_line, kind.form().sections, &mut d);
     Read {
@@ -295,6 +373,7 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
             category,
             module,
             check_kind,
+            gaps,
             details,
             prose,
             sections,
@@ -303,11 +382,13 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     }
 }
 
-/// A hint for every recommended field of the form that is missing.
-fn gaps(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) {
+/// A hint for every recommended field of the form that is missing; returns their keys.
+fn gaps(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<&'static str> {
+    let mut keys = Vec::new();
     let recommended = kind.form().fields.iter();
     for field in recommended.filter(|field| field.need == Need::Recommended) {
         if f.absent(field.key) {
+            keys.push(field.key);
             let (line, column) = f.key_position(field.key);
             push(
                 d,
@@ -320,6 +401,7 @@ fn gaps(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) {
             );
         }
     }
+    keys
 }
 
 fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDetails {
@@ -535,7 +617,88 @@ mod tests {
         EntryDetails, EntryKind, EntryStage, Event, Figure, Group, Item, Place, Rule, read_entry,
     };
     use crate::diagnostic::{Diagnostic, Severity};
+    use crate::entry_edit::FieldValue;
+    use crate::form::ValueKind;
     use crate::yaml::{MAX_YAML_BYTES, UNREADABLE};
+
+    #[test]
+    fn every_field_of_every_form_has_a_value() {
+        for kind in EntryKind::ALL {
+            let entry = read_entry(kind, "x", "---\nname: X\n---\n")
+                .value
+                .expect("entry");
+            for field in kind.form().fields {
+                let value = entry.field_value(field.key);
+                assert!(value.is_some(), "{kind:?} {}", field.key);
+                if field.key != "name" {
+                    assert_eq!(value, Some(FieldValue::Empty), "{kind:?} {}", field.key);
+                }
+            }
+            assert_eq!(entry.field_value("typ"), None);
+        }
+    }
+
+    #[test]
+    fn field_values_are_what_the_form_sets() {
+        let text = "---\nname: Sturmflut\naliase: [Flut]\nstand: fertig\ndatum: 1488-04-02\n\
+                    beteiligte: [Merle, Hafenmeister]\ntyp_pruefen: true\n---\n";
+        let entry = read_entry(EntryKind::Event, "sturmflut", text)
+            .value
+            .expect("entry");
+        let value = |key| entry.field_value(key).expect("field");
+        assert_eq!(value("name"), FieldValue::Text("Sturmflut".into()));
+        assert_eq!(value("aliase"), FieldValue::List(vec!["Flut".into()]));
+        assert_eq!(value("stand"), FieldValue::Text("fertig".into()));
+        assert_eq!(value("datum"), FieldValue::Text("1488-04-02".into()));
+        assert_eq!(
+            value("beteiligte"),
+            FieldValue::List(vec!["Merle".into(), "Hafenmeister".into()])
+        );
+        assert_eq!(value("typ_pruefen"), FieldValue::Flag(true));
+        assert_eq!(value("ort"), FieldValue::Empty);
+        // A field of another kind is none of this form.
+        assert_eq!(entry.field_value("beruf"), None);
+    }
+
+    /// Every own field of every kind with a value of its own, so none is mixed up.
+    #[test]
+    fn field_values_of_every_kind_come_from_their_own_field() {
+        for kind in EntryKind::ALL {
+            let fields = kind.form().fields;
+            let mut text = String::from("---\n");
+            for field in fields {
+                match field.value {
+                    ValueKind::List | ValueKind::References => {
+                        text.push_str(&format!("{}: [w-{}]\n", field.key, field.key));
+                    }
+                    ValueKind::Choice(options) => {
+                        text.push_str(&format!("{}: {}\n", field.key, options[0]));
+                    }
+                    ValueKind::Flag => text.push_str(&format!("{}: true\n", field.key)),
+                    _ => text.push_str(&format!("{}: w-{}\n", field.key, field.key)),
+                }
+            }
+            text.push_str("---\n");
+            let entry = read_entry(kind, "x", &text).value.expect("entry");
+            assert!(entry.gaps.is_empty(), "{kind:?}");
+            for field in fields {
+                let wanted = match field.value {
+                    ValueKind::List | ValueKind::References => {
+                        FieldValue::List(vec![format!("w-{}", field.key)])
+                    }
+                    ValueKind::Choice(options) => FieldValue::Text(options[0].to_owned()),
+                    ValueKind::Flag => FieldValue::Flag(true),
+                    _ => FieldValue::Text(format!("w-{}", field.key)),
+                };
+                assert_eq!(
+                    entry.field_value(field.key),
+                    Some(wanted),
+                    "{kind:?} {}",
+                    field.key
+                );
+            }
+        }
+    }
 
     #[test]
     fn folders_round_trip() {
@@ -653,6 +816,8 @@ mod tests {
                 (Severity::Hint, 4, Some("beruf".into()))
             ]
         );
+        // The entry lists the same gaps as the hints.
+        assert_eq!(read.value.expect("entry").gaps, ["beruf"]);
         let read = read_entry(EntryKind::Figure, "x", "---\nname: [a]\n---\n");
         assert!(read.value.is_none());
         assert_eq!(read.diagnostics.len(), 4);

@@ -2,10 +2,11 @@ import SwiftUI
 
 /// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
 /// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R),
-/// "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
+/// "Reihenübersicht" (⌘0), "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
 /// series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
 /// reordering of chapters or scenes in the outline back; ⌘Z stays with the
-/// text in the editor.
+/// text in the editor. Menu "Darstellung": "Schreiben" (⌘1) and
+/// "Almanach" (⌘2).
 struct SeriesCommands: Commands {
     let library: SeriesLibrary
     @FocusedValue(SeriesSession.self) private var session
@@ -15,6 +16,13 @@ struct SeriesCommands: Commands {
     private func openVersions(_ sheet: VersionsSheet) {
         guard let session, !session.showsTimeline else { return }
         session.versionsSheet = sheet
+    }
+
+    /// Whether "Reihenübersicht" may close the chosen chapter now.
+    @MainActor
+    private static func mayShowOverview(_ session: SeriesSession) -> Bool {
+        session.selection != nil && session.screen == .writing
+            && session.versionsSheet == nil && !session.showsTimeline
     }
 
     var body: some Commands {
@@ -47,7 +55,7 @@ struct SeriesCommands: Commands {
             Divider()
             Button("Sichern") {
                 guard let session else { return }
-                Task { await session.flush() }
+                Task { await session.saveAll() }
             }
             .keyboardShortcut("s")
             .disabled(session == nil)
@@ -57,6 +65,14 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("r")
             .disabled(session == nil)
+            // The overview is part of the writing screen; behind the almanac
+            // or a sheet the command would close the chapter unseen.
+            Button("Reihenübersicht") {
+                guard let session, Self.mayShowOverview(session) else { return }
+                session.showOverview()
+            }
+            .keyboardShortcut("0")
+            .disabled(session.map { !Self.mayShowOverview($0) } ?? true)
             Divider()
             Button("Schnappschuss anlegen …") { openVersions(.snapshot) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
@@ -71,6 +87,22 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("z", modifiers: [.command, .option])
             .disabled(session?.canUndoReorder != true)
+        }
+        // The screens of the series in front, in the menu "Darstellung".
+        CommandGroup(before: .sidebar) {
+            Button("Schreiben") {
+                guard let session else { return }
+                Task { await session.show(.writing) }
+            }
+            .keyboardShortcut("1")
+            .disabled(session == nil)
+            Button("Almanach") {
+                guard let session else { return }
+                Task { await session.show(.almanac) }
+            }
+            .keyboardShortcut("2")
+            .disabled(session == nil)
+            Divider()
         }
     }
 }

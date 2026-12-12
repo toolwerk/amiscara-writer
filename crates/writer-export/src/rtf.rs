@@ -12,6 +12,9 @@ use crate::prose::{Block, Inline};
 const CHAR: i32 = 144;
 /// Indent of a first line, of a quote and of a list item: five characters.
 const INDENT: i32 = 5 * CHAR;
+/// The largest indent of all lines: quotes and lists nested deeper stay there, so that
+/// room for text is left on the line.
+const MAX_LEFT: i32 = 6 * INDENT;
 /// A4 in twips.
 const PAPER: (i32, i32) = (11906, 16838);
 
@@ -132,8 +135,6 @@ struct Para {
 pub struct Writer {
     measures: Measures,
     paragraphs: Vec<String>,
-    /// The next paragraph starts a page.
-    page_break: bool,
     /// The next paragraph of running text gets its first line indented.
     indent_next: bool,
     /// Size of the type in half points.
@@ -151,7 +152,6 @@ impl Writer {
         Self {
             measures,
             paragraphs: Vec::new(),
-            page_break: false,
             indent_next: false,
             size: 24,
             line: measures.line,
@@ -159,9 +159,13 @@ impl Writer {
         }
     }
 
-    /// The next paragraph starts a new page and, as the first of its part, has no indent.
+    /// What follows starts on a new page and, as the first of its part, has no indent.
+    /// The break ends the last paragraph (`\page`): programs that read only a part of
+    /// RTF know it, unlike a break as a property of the next paragraph.
     pub fn start_page(&mut self) {
-        self.page_break = true;
+        if let Some(last) = self.paragraphs.last_mut() {
+            last.push_str("\\page");
+        }
         self.indent_next = false;
     }
 
@@ -312,7 +316,7 @@ impl Writer {
     }
 
     fn heading(&mut self, level: u8, text: &str, left: i32) {
-        let above = if level == 1 && !self.note {
+        let above = if level == 1 && left == 0 && !self.note {
             self.measures.lines_above_chapter
         } else {
             1
@@ -366,7 +370,6 @@ impl Writer {
         let mut note = Self {
             measures: self.measures,
             paragraphs: Vec::new(),
-            page_break: false,
             indent_next: false,
             size: 20,
             line: 240,
@@ -392,12 +395,8 @@ impl Writer {
             self.size, self.line
         );
         out.push_str(if para.centered { "\\qc" } else { "\\ql" });
-        if self.page_break && !self.note {
-            out.push_str("\\pagebb");
-        }
-        self.page_break = false;
         if para.left != 0 {
-            let _ = write!(out, "\\li{}", para.left);
+            let _ = write!(out, "\\li{}", para.left.min(MAX_LEFT));
         }
         if para.first != 0 {
             let _ = write!(out, "\\fi{}", para.first);
@@ -570,6 +569,14 @@ mod tests {
     }
 
     #[test]
+    fn deep_nesting_keeps_room_for_text_and_a_heading_in_a_quote_is_no_chapter() {
+        let rtf = body(&format!("{}Tief.\n", "> ".repeat(20)), Layout::NormPage);
+        assert!(rtf.ends_with("\\li4320 Tief."), "{rtf}");
+        let rtf = body("> # Im Zitat\n", Layout::NormPage);
+        assert!(rtf.ends_with("\\li720\\sb360\\sa360\\b Im Zitat"), "{rtf}");
+    }
+
+    #[test]
     fn the_file_has_header_page_number_and_balanced_braces() {
         let mut writer = Writer::new(Layout::Standard);
         writer.title_page(&["Titel {1}", "Reihe"]);
@@ -582,7 +589,7 @@ mod tests {
         assert!(rtf.contains(
             "{\\header\\pard\\plain\\f0\\fs24\\qr A. Autor / Titel \\{1\\} / {\\field{\\*\\fldinst PAGE}{\\fldrslt 1}}\\par}"
         ));
-        assert!(rtf.contains("\\pagebb Text"), "{rtf}");
+        assert!(rtf.contains("Reihe\\page\\par\n"), "{rtf}");
         let mut depth = 0i32;
         let mut chars = rtf.chars();
         while let Some(c) = chars.next() {

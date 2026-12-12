@@ -45,11 +45,21 @@ fn a_book_has_all_its_chapters_in_order_each_on_a_new_page() {
         "\\b Eine Steuerpr\\u252?fung in der Drachenh\\u246?hle\\par",
     );
     let series_line = at(rtf, "Das Heilige Formularische Reich, Band 1\\par");
-    let prolog = at(rtf, "\\pagebb\\sb1440\\sa360\\b Prolog\\par");
-    let a = at(rtf, "\\pagebb\\sb1440\\sa360\\b Platzhalter A\\par");
-    let b = at(rtf, "\\pagebb\\sb1440\\sa360\\b Platzhalter B\\par");
+    // Each chapter follows a page break that ends the paragraph before it.
+    let prolog = at(
+        rtf,
+        "A. Autor\\page\\par\n\\pard\\plain\\f0\\fs24\\sl-360\\slmult0\\nowidctlpar\\ql\\sb1440\\sa360\\b Prolog\\par",
+    );
+    let a = at(
+        rtf,
+        "Bernadettes Eintrag.\\page\\par\n\\pard\\plain\\f0\\fs24\\sl-360\\slmult0\\nowidctlpar\\ql\\sb1440\\sa360\\b Platzhalter A\\par",
+    );
+    let b = at(
+        rtf,
+        "zum Reichsfinanzamt.\\page\\par\n\\pard\\plain\\f0\\fs24\\sl-360\\slmult0\\nowidctlpar\\ql\\sb1440\\sa360\\b Platzhalter B\\par",
+    );
     assert!(title < series_line && series_line < prolog && prolog < a && a < b);
-    assert_eq!(rtf.matches("\\pagebb").count(), 3);
+    assert_eq!(rtf.matches("\\page\\par").count(), 3);
     assert!(rtf.contains("\\titlepg"));
     assert!(
         rtf.contains(
@@ -136,7 +146,7 @@ fn a_chapter_export_has_only_that_chapter() {
     assert!(!rtf.contains("Platzhalter B"));
     // No title page, no page break, the header names the chapter.
     assert!(!rtf.contains("\\titlepg"));
-    assert!(!rtf.contains("\\pagebb"));
+    assert!(!rtf.contains("\\page"));
     at(rtf, "\\qr Platzhalter A / {\\field");
 }
 
@@ -265,6 +275,18 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
          Das Manuskript wurde nicht erzeugt."
     );
 
+    // Larger than Writer reads since the series was loaded.
+    let large = vec![b'a'; usize::try_from(writer_model::MAX_MARKDOWN_BYTES).expect("size") + 1];
+    write(dir.path(), "baende/b/manuskript/02.md", &large);
+    let e = export_book(&series, "b", &o).expect_err("too large");
+    assert_eq!(
+        e.to_string(),
+        "baende/b/manuskript/02.md: Die Datei ist zu groß, Writer liest sie nicht. \
+         Das Manuskript wurde nicht erzeugt."
+    );
+    write(dir.path(), "baende/b/manuskript/02.md", &large[1..]);
+    assert!(export_book(&series, "b", &o).is_ok());
+
     // Gone since the series was loaded.
     fs::remove_file(dir.path().join("baende/b/manuskript/02.md")).expect("remove");
     let e = export_chapter(&series, "b", "02.md", &o).expect_err("missing");
@@ -283,5 +305,60 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
             "baende/b/manuskript/02.md: Verknüpfung, Writer folgt ihr nicht. \
              Das Manuskript wurde nicht erzeugt."
         );
+        // A folder in place of the file: no regular file.
+        fs::remove_file(dir.path().join("baende/b/manuskript/02.md")).expect("remove");
+        fs::create_dir(dir.path().join("baende/b/manuskript/02.md")).expect("folder");
+        let e = export_book(&series, "b", &o).expect_err("folder");
+        assert_eq!(
+            e.to_string(),
+            "baende/b/manuskript/02.md: Keine gewöhnliche Datei, Writer liest sie nicht. \
+             Das Manuskript wurde nicht erzeugt."
+        );
     }
+}
+
+#[test]
+fn chapters_without_manuscript_text() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "reihe.yml", "titel: R\n");
+    write(dir.path(), "baende/b/band.yml", "titel: B\n");
+    write(dir.path(), "baende/b/manuskript/01.md", "Eins.\n");
+    write(
+        dir.path(),
+        "baende/b/manuskript/02.md",
+        "<!-- nur eine Notiz -->\n",
+    );
+    write(
+        dir.path(),
+        "baende/b/manuskript/03.md",
+        "---\ntitel: Geplant\n---\n",
+    );
+    write(dir.path(), "baende/b/manuskript/04.md", "Vier.\n");
+    write(dir.path(), "baende/leer/manuskript/01.md", "");
+    write(
+        dir.path(),
+        "baende/leer/manuskript/02.md",
+        "---\ntitel: Geplant\n---\n",
+    );
+    let series = load_series(dir.path()).expect("series");
+    let o = options(Layout::NormPage, None);
+
+    // In a book a chapter without text and title is left out, one with a title is a
+    // page with its heading.
+    let rtf = export_book(&series, "b", &o).expect("manuscript").rtf;
+    assert_eq!(rtf.matches("\\page\\par").count(), 3, "{rtf}");
+    assert!(at(&rtf, "Eins.\\page\\par") < at(&rtf, "\\b Geplant\\page\\par"));
+    at(&rtf, "Vier.\\par");
+
+    let e = export_chapter(&series, "b", "02.md", &o).expect_err("no text");
+    assert_eq!(
+        e.to_string(),
+        "Das Kapitel `02.md` im Band `b` hat keinen Manuskripttext, es gibt nichts zu exportieren."
+    );
+    assert!(export_chapter(&series, "b", "03.md", &o).is_err());
+    let e = export_book(&series, "leer", &o).expect_err("no text");
+    assert_eq!(
+        e.to_string(),
+        "Die Kapitel im Band `leer` haben keinen Manuskripttext, es gibt nichts zu exportieren."
+    );
 }

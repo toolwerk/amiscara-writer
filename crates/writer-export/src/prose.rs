@@ -4,7 +4,8 @@
 //! wiki-links are their text, images, embeds and HTML are left out, a footnote stands
 //! where the text refers to it. Never fails: whatever is not Markdown is text.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use comrak::nodes::{AstNode, ListType, NodeValue};
 use comrak::{Arena, parse_document};
@@ -52,8 +53,9 @@ pub enum Inline {
     Code(String),
     /// A hard line break.
     LineBreak,
-    /// A footnote, at the place of its reference. A reference inside it to another
-    /// footnote is left out.
+    /// A footnote, at the place of the first reference to it. Further references to the
+    /// same footnote and a reference inside a footnote are left out, so that a text
+    /// cannot multiply its footnotes.
     Footnote(Vec<Block>),
 }
 
@@ -71,7 +73,10 @@ pub fn read_prose(manuscript: &str) -> Prose {
             footnotes.entry(d.name.to_lowercase()).or_insert(node);
         }
     }
-    let reader = Reader { footnotes };
+    let reader = Reader {
+        footnotes,
+        used: RefCell::new(HashSet::new()),
+    };
     Prose {
         blocks: reader.blocks(root, 0, false),
     }
@@ -80,6 +85,8 @@ pub fn read_prose(manuscript: &str) -> Prose {
 struct Reader<'a> {
     /// The footnote definitions by their label in lower case.
     footnotes: HashMap<String, &'a AstNode<'a>>,
+    /// The labels of the footnotes that stand in the text already.
+    used: RefCell<HashSet<String>>,
 }
 
 impl<'a> Reader<'a> {
@@ -193,9 +200,12 @@ impl<'a> Reader<'a> {
                 if in_note {
                     return;
                 }
-                match self.footnotes.get(&reference.name.to_lowercase()) {
+                let label = reference.name.to_lowercase();
+                match self.footnotes.get(&label) {
                     Some(definition) => {
-                        out.push(Inline::Footnote(self.blocks(definition, 0, true)));
+                        if self.used.borrow_mut().insert(label) {
+                            out.push(Inline::Footnote(self.blocks(definition, 0, true)));
+                        }
                     }
                     None => push_text(out, &format!("[^{}]", reference.name)),
                 }
@@ -355,6 +365,19 @@ mod tests {
                 text(" B"),
                 Inline::Footnote(vec![para("Zwei.")]),
                 text("."),
+            ])]
+        );
+    }
+
+    #[test]
+    fn a_footnote_stands_only_at_its_first_reference() {
+        let prose = read_prose("A[^1] B[^1] C[^1].\n\n[^1]: Eins.\n");
+        assert_eq!(
+            prose.blocks,
+            vec![Block::Paragraph(vec![
+                text("A"),
+                Inline::Footnote(vec![para("Eins.")]),
+                text(" B C."),
             ])]
         );
     }

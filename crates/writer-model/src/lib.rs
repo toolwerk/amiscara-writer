@@ -11,6 +11,7 @@
 //! [`scene`] reads the scenes of a chapter, [`workshop`] its workshop and comments and
 //! the manuscript text without them.
 //! [`story`] says which period the story time of a book or chapter stands for.
+//! [`style`] reads the style rules of a series from `reihe.yml`.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes; it is the
@@ -33,6 +34,7 @@ pub mod history;
 pub mod scene;
 pub mod series;
 pub mod story;
+pub mod style;
 pub mod testdaten;
 pub mod wiki;
 pub mod workshop;
@@ -60,6 +62,10 @@ pub use history::{
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use story::StorySpan;
+pub use style::{
+    DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS,
+    StyleRule, StyleRules,
+};
 pub use wiki::{LinkSource, Resolution, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};
 pub use yaml::MAX_YAML_BYTES;

@@ -1,6 +1,7 @@
-//! `reihe.yml`: title, language, calendar and typography of a series.
+//! `reihe.yml`: title, language, calendar, typography and style rules of a series.
 
 use crate::diagnostic::{Diagnostic, Read, push};
+use crate::style::{StyleRules, read_style};
 use crate::yaml::{self, Fields};
 
 /// The series as `reihe.yml` describes it.
@@ -16,6 +17,8 @@ pub struct Series {
     pub calendar: Option<String>,
     /// `typografie`.
     pub typography: Typography,
+    /// `stil`.
+    pub style: StyleRules,
 }
 
 /// Typography rules of the editor; everything is off unless set.
@@ -53,7 +56,7 @@ pub enum Dash {
     EmDash,
 }
 
-const KEYS: &[&str] = &["titel", "sprache", "kalender", "typografie"];
+const KEYS: &[&str] = &["titel", "sprache", "kalender", "typografie", "stil"];
 const TYPOGRAPHY_KEYS: &[&str] = &["anfuehrungszeichen", "gedankenstrich"];
 
 /// Reads the text of a `reihe.yml`.
@@ -81,6 +84,10 @@ pub fn read_series(text: &str) -> Read<Series> {
         .table("typografie", &mut d)
         .map(|t| typography(&t, &mut d))
         .unwrap_or_default();
+    let style = f
+        .table("stil", &mut d)
+        .map(|t| read_style(&t, &mut d))
+        .unwrap_or_default();
     f.unknown(KEYS, &mut d);
     Read {
         value: title.map(|title| Series {
@@ -88,6 +95,7 @@ pub fn read_series(text: &str) -> Read<Series> {
             language,
             calendar,
             typography,
+            style,
         }),
         diagnostics: d,
     }
@@ -250,6 +258,7 @@ mod tests {
         let s = read.value.as_ref().expect("series");
         assert_eq!(s.language, "de");
         assert_eq!(s.typography, Typography::default());
+        assert!(s.style.is_empty());
         let lines: Vec<_> = read
             .diagnostics
             .iter()
@@ -260,7 +269,7 @@ mod tests {
             vec![
                 (Severity::Error, 2),
                 (Severity::Error, 3),
-                (Severity::Hint, 4)
+                (Severity::Error, 4)
             ]
         );
 

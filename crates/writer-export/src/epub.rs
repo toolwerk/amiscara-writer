@@ -21,7 +21,7 @@ use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use crate::manuscript::{ExportError, LoadedBook, load_book};
 use crate::prose::Block;
-use crate::xhtml::{body, escaped, plain};
+use crate::xhtml::{allowed, body, escaped, plain};
 
 /// How large the files of an e-book may be in all before they are packed. Masking makes a
 /// text up to six times as large as its chapter; an e-book beyond this is one no reader
@@ -128,7 +128,7 @@ fn epub_within(
         .filter(|l| is_language(l))
         .unwrap_or(DEFAULT_LANGUAGE);
     let meta = Meta::new(&loaded, language, options);
-    let too_large = || ExportError::TooLarge {
+    let too_large = || ExportError::OutputTooLarge {
         book: book.to_owned(),
     };
 
@@ -136,27 +136,29 @@ fn epub_within(
     let mut entries: Vec<Entry> = Vec::new();
     let mut bytes = 0u64;
     for (chapter, prose) in loaded.chapters.iter().zip(&loaded.texts) {
-        let first = match prose.blocks.first() {
-            Some(Block::Heading { level: 1, text }) => Some(plain(text)),
+        // As in the manuscript the title of the front matter is the heading of a chapter
+        // that does not start with one of its own.
+        let heading = match prose.blocks.first() {
+            Some(Block::Heading { level: 1, text }) => Some(label(&plain(text))),
             _ => None,
         };
         let title = chapter
             .title
             .as_deref()
-            .map(str::trim)
-            .filter(|t| !t.is_empty() && first.is_none());
-        if prose.blocks.is_empty() && title.is_none() {
+            .map(label)
+            .filter(|t| !t.is_empty());
+        let above = title.as_deref().filter(|_| heading.is_none());
+        if prose.blocks.is_empty() && above.is_none() {
             continue;
         }
         let number = entries.len() + 1;
-        let label = first
-            .as_deref()
-            .or(title)
-            .map(label)
-            .filter(|l| !l.is_empty())
+        // A heading that shows no text, as one of a footnote only, names nothing.
+        let label = heading
+            .filter(|h| !h.is_empty())
+            .or_else(|| title.clone())
             .unwrap_or_else(|| format!("Kapitel {number}"));
         let name = format!("chapter-{number:03}.xhtml");
-        let text = page(&meta, &label, &body(title, &prose.blocks));
+        let text = page(&meta, &label, &body(above, &prose.blocks));
         bytes = bytes.saturating_add(text.len() as u64);
         if bytes > budget {
             return Err(too_large());
@@ -399,7 +401,9 @@ fn page(meta: &Meta, name: &str, inner: &str) -> String {
 /// `text` as a name on one line of no more than [`MAX_LABEL_CHARS`] characters, without
 /// blanks around it.
 fn label(text: &str) -> String {
-    let line = one_line(text);
+    // What `escape` leaves out is left out here, so that a name of such characters only
+    // counts as empty.
+    let line: String = one_line(text).chars().filter(|c| allowed(*c)).collect();
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= MAX_LABEL_CHARS {
         return line;
@@ -558,6 +562,7 @@ mod tests {
     #[test]
     fn a_label_is_one_line_and_cut() {
         assert_eq!(label("  Ein\n Titel\t hier \u{202e}"), "Ein Titel hier");
+        assert_eq!(label("\u{fffe} \u{ffff}\u{1}"), "");
         let long = label(&"ä".repeat(500));
         assert_eq!(long.chars().count(), 200);
         assert!(long.ends_with('…'));
@@ -581,7 +586,7 @@ mod tests {
             let e = epub_within(&series, "b", &o, budget).expect_err("too large");
             assert_eq!(
                 e,
-                ExportError::TooLarge {
+                ExportError::OutputTooLarge {
                     book: "b".to_owned()
                 },
                 "{budget}"

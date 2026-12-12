@@ -507,6 +507,15 @@ fn chapters_are_named_by_heading_title_or_number_and_empty_ones_are_left_out() {
             "05.md",
             "---\ntitel: Übergangen\n---\n\n# Die *eigene* Überschrift[^1]\n\nText.\n\n[^1]: Note.\n",
         ),
+        // A heading of a footnote only names nothing: the title does, or the number.
+        (
+            "06.md",
+            "---\ntitel: Statt der Marke\n---\n\n# [^1]\n\nText.\n\n[^1]: Note.\n",
+        ),
+        ("07.md", "# [^1]\n\nText.\n\n[^1]: Note.\n"),
+        // Only the first block of a chapter is its heading.
+        ("08.md", "Motto.\n\n# Später\n"),
+        ("09.md", "---\ntitel: \"\\uFFFE\"\n---\n\nText.\n"),
     ]);
     let files = files(dir.path(), &at_time(None));
     let labels = [
@@ -514,17 +523,33 @@ fn chapters_are_named_by_heading_title_or_number_and_empty_ones_are_left_out() {
         "Kapitel 2",
         "Nur ein Titel",
         "Die eigene Überschrift",
+        "Statt der Marke",
+        "Kapitel 6",
+        "Kapitel 7",
+        "Kapitel 8",
     ];
     let chapters = [
         "chapter-001.xhtml",
         "chapter-002.xhtml",
         "chapter-003.xhtml",
         "chapter-004.xhtml",
+        "chapter-005.xhtml",
+        "chapter-006.xhtml",
+        "chapter-007.xhtml",
+        "chapter-008.xhtml",
     ];
     assert_eq!(texts(&files["OEBPS/nav.xhtml"], "a"), labels);
     assert_eq!(attributes(&files["OEBPS/nav.xhtml"], "a", "href"), chapters);
     assert_eq!(texts(&files["OEBPS/toc.ncx"], "navLabel"), labels);
-    assert!(!files.contains_key("OEBPS/chapter-005.xhtml"));
+    assert!(!files.contains_key("OEBPS/chapter-009.xhtml"));
+    // The title is not set above a heading, even one that shows only its mark.
+    assert_eq!(texts(&files["OEBPS/chapter-005.xhtml"], "h1"), ["1"]);
+    assert_eq!(
+        texts(&files["OEBPS/chapter-005.xhtml"], "title"),
+        ["Statt der Marke"]
+    );
+    assert_eq!(texts(&files["OEBPS/chapter-007.xhtml"], "h1"), ["Später"]);
+    assert_eq!(texts(&files["OEBPS/chapter-008.xhtml"], "h1"), [""; 0]);
     // The title of the front matter is the heading only if the text has none.
     assert_eq!(
         texts(&files["OEBPS/chapter-001.xhtml"], "h1"),
@@ -632,6 +657,13 @@ fn what_cannot_be_exported_is_a_message_and_no_file() {
             .expect_err("no e-book")
             .to_string(),
         "Die Kapitel im Band `b` haben keinen Manuskripttext, es gibt nichts zu exportieren."
+    );
+    assert_eq!(
+        ExportError::OutputTooLarge {
+            book: "b\nx".to_owned()
+        }
+        .to_string(),
+        "Die Datei zum Band `b x` würde zu groß. Es wurde nichts exportiert."
     );
     assert_eq!(
         ExportError::Write {

@@ -18,11 +18,21 @@ pub fn escape(text: &str, out: &mut String) {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
-            '\t' | '\n' | '\r' => out.push(c),
-            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{fffe}' | '\u{ffff}' => {}
-            _ => out.push(c),
+            _ if allowed(c) => out.push(c),
+            _ => {}
         }
     }
+}
+
+/// Whether [`escape`] lets `c` through: not a control character other than tab and line
+/// breaks, not U+FFFE and not U+FFFF.
+#[must_use]
+pub fn allowed(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r')
+        || !matches!(
+            c,
+            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{fffe}' | '\u{ffff}'
+        )
 }
 
 /// [`escape`] as a new text.

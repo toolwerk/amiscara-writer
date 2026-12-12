@@ -78,6 +78,8 @@ pub enum ExportError {
     TooLarge { book: String },
     /// A chapter cannot be read; `path` is relative to the series folder.
     Read { path: PathBuf, reason: String },
+    /// The file of the book would be larger than Writer makes one.
+    OutputTooLarge { book: String },
     /// The file of the book cannot be put together.
     Write { book: String },
 }
@@ -124,6 +126,11 @@ impl fmt::Display for ExportError {
                 f,
                 "Die Kapitel im Band `{}` sind zusammen zu groß, Writer liest sie nicht. Es \
                  wurde nichts exportiert.",
+                one_line(book)
+            ),
+            Self::OutputTooLarge { book } => write!(
+                f,
+                "Die Datei zum Band `{}` würde zu groß. Es wurde nichts exportiert.",
                 one_line(book)
             ),
             Self::Write { book } => write!(

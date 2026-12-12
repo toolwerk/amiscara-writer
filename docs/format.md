@@ -184,6 +184,12 @@ tagesziel_woerter: 1000
 | `anfuehrungszeichen` | `deutsch` („…“ und ‚…‘), `franzoesisch` (»…« und ›…‹), `schweizerisch` («…» und ‹…›), `aus` | `aus` |
 | `gedankenstrich` | `halbgeviert` (Halbgeviertstrich), `geviert` (Geviertstrich), `aus` | `aus` |
 
+### Einstellungen in Writer
+
+Typografie und Kalenderdatei gehören zur Reihe und stehen deshalb in der `reihe.yml`. Beide lassen sich in den Einstellungen von Writer setzen (Reiter "Typografie" und "Kalender", für eine offene Reihe). Writer ändert dabei nur die Zeilen der betroffenen Felder: Er ersetzt den Wert, ein Kommentar dahinter bleibt stehen. Fehlt `typografie`, hängt er den Block am Ende der Datei an; eine Regel, die fehlt und `aus` sein soll, schreibt er nicht. Die Kalenderdatei wählt man im Reihenordner; "Gregorianisch rechnen" entfernt die Zeile `kalender`. Steht ein Feld doppelt in der Datei, ist `typografie` in geschweiften Klammern geschrieben, reicht ein Wert über mehrere Zeilen, hat die Datei gemischte Zeilenenden oder fehlt ihr der Titel, ändert Writer nichts und meldet das; der Wert lässt sich dann von Hand eintragen.
+
+Alle anderen Einstellungen gelten für den Rechner und liegen in den Voreinstellungen der App, nie im Reihenordner: die Schreibmodi (Fokus, Schreibmaschine), die Liste der bekannten Reihenordner und ob Writer beim Start die zuletzt offenen Reihen wieder öffnet.
+
 ## band.yml
 
 ```yaml

@@ -39,8 +39,9 @@ enum SnapshotDraft {
     /// Whether the core takes the name as typed.
     static func isValid(name typed: String) -> Bool {
         guard let name = name(typed) else { return true }
-        return name.count <= maxNameLength
-            && !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) }
+        // As the core counts and checks: Unicode scalars, control characters (Cc) only.
+        return name.unicodeScalars.count <= maxNameLength
+            && !name.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
 }
 

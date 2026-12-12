@@ -246,6 +246,17 @@ private struct DiffRow: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
+        case .truncated:
+            Text("Die Datei hat mehr Änderungen, als hier Platz haben. Der Vergleich endet an dieser Stelle.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+        case .lineEndingsOnly:
+            Text("Die beiden Seiten unterscheiden sich nur in den Zeilenenden, der Text ist gleich.")
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
         case .line(let kind, let parts):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: kind.sign)

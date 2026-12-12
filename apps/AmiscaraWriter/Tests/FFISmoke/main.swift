@@ -1,5 +1,5 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
-// Argument ist, und prüft Gliederung, Typografie und Fehler, dazu Sichern,
+// Argument ist, und prüft Gliederung (samt Erzählzeit und letzter Änderung), Typografie und Fehler, dazu Sichern,
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele. Aufruf über scripts/ffi-smoke.sh.
 import Foundation
 
@@ -36,6 +36,17 @@ guard found.map(\.0) == expected.map(\.0), found.map(\.1) == expected.map(\.1) e
 for book in outline.books {
     guard let bookTitle = book.title, !bookTitle.isEmpty else {
         fail("Band \(book.folder) ohne Titel")
+    }
+}
+// Für die Reihenübersicht: Erzählzeit des Bandes und letzte Änderung je Kapitel.
+guard outline.books.first?.storyStart == "2026-05", outline.books.first?.storyEnd == "2026-06" else {
+    fail("Erzählzeit des ersten Bandes weicht ab: \(String(describing: outline.books.first?.storyStart)) bis \(String(describing: outline.books.first?.storyEnd))")
+}
+for book in outline.books {
+    for chapter in book.chapters {
+        guard let modified = chapter.modified, modified <= Date().addingTimeInterval(60) else {
+            fail("Kapitel \(book.folder)/\(chapter.file) ohne brauchbare letzte Änderung")
+        }
     }
 }
 guard outline.typography == SeriesTypography(quotes: .german, dash: .enDash) else {

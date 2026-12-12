@@ -2,7 +2,7 @@
 
 **Schreibwerkzeug für Autoren von Büchern und Buchreihen.** Intern reines Markdown, mit gemeinsamer Almanach für die ganze Reihe (Figuren, Orte, Zeit, Handlungsstränge), Konsistenzprüfung über alle Bände, KI-Vorschlägen und MCP-Schnittstelle.
 
-> Stand: Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Die Mac-App öffnet eine Reihe, zeigt die Gliederung und das gewählte Kapitel beschreibbar in der Editor-Fläche, darunter die Statistik. Editor-Fläche in [`editor/`](editor/README.md). Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
+> Stand: Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Die Mac-App öffnet eine Reihe, zeigt die Gliederung und das gewählte Kapitel beschreibbar in der Editor-Fläche, darunter die Statistik, daneben die Fundliste der Prüfungen. Editor-Fläche in [`editor/`](editor/README.md). Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
 
 Abgrenzung: Amiscara Edit ist ein Markdown-Editor für Entwickler. Writer baut auf demselben Kern auf, denkt aber in Reihe, Band, Kapitel und Szene.
 
@@ -29,6 +29,8 @@ open target/xcode/Build/Products/Debug/AmiscaraWriter.app
 Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffnen …" in einem eigenen Fenster und zeigt Reihe, Bände und Kapitel als Baum. Das gewählte Kapitel steht rechts in der Editor-Fläche, mit den Typografie-Regeln der Reihe; es sichert sich selbst und merkt Änderungen von außen. "Neu laden" (⌘R) liest Gliederung, Regeln und Kapitel neu. Die Adresse `amiscara-writer://open?path=<Reihenordner>` öffnet eine Reihe von außen, etwa `open "amiscara-writer://open?path=$PWD/testdaten/reich"`. Einen bekannten Ordner (unter "Zuletzt geöffnet" oder offen) öffnet sie direkt, jeden anderen erst nach einer Rückfrage; solche Ordner merkt sich die App nicht für den nächsten Start, bis man sie selbst öffnet. Signiert wird bisher nur lokal.
 
 Unter dem Editor steht die Statistik: die Wörter des Kapitels und seines Bandes (ohne Front Matter, Werkstatt und Kommentare), dazu die in dieser Sitzung und heute geschriebenen. "Statistik" öffnet die Ziele und den Verlauf der letzten 14 Tage. Das Tagesziel steht als `tagesziel_woerter` in der `reihe.yml`, der Ziel-Umfang als `ziel_woerter` in der `band.yml`; den Verlauf merkt sich die App auf dem Mac unter `~/Library/Application Support/AmiscaraWriter/schreibverlauf.json`, nicht im Reihenordner. Regeln der Zählung: [`docs/format.md`](docs/format.md), Abschnitt "Wortzahl und Ziele".
+
+Rechts lässt sich die Fundliste einblenden (Knopf in der Symbolleiste oder "Darstellung > Fundliste ein- oder ausblenden", ⌃⌘L). "Prüfen" (⌃⌘P) prüft die ganze Reihe und zeigt jeden Fund mit Herkunft, Fundstelle und Vorschlag. "Annehmen" schreibt den Vorschlag in die Datei, "Verwerfen" blendet den Fund aus, solange das Fenster offen ist, "Gewollt" merkt ihn in `pruefung/gewollt.yml` im Reihenordner. Ein Klick auf die Fundstelle öffnet das Kapitel an der Zeile; Zeilen mit offenen Funden sind im Text markiert. Nach Änderungen am Text stimmen Zeilen und Markierungen erst nach erneutem Prüfen wieder. Regeln und Datei: [`docs/format.md`](docs/format.md), Abschnitt "Fundliste und gewollte Funde".
 
 ## Editor-Fläche
 

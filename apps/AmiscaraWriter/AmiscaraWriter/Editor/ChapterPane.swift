@@ -177,7 +177,9 @@ struct ChapterPane: View {
     ) {
         guard let chapter = session.shownChapter else { return }
         let list = session.review.list
-        let lines = keepingPlaces || !list.isStale(chapter) ? list.marks(for: chapter) : []
+        // Unsaved text (a surface that loaded again shows it) is not the file either.
+        let fits = !list.isStale(chapter) && !session.hasUnsavedInput
+        let lines = keepingPlaces || fits ? list.marks(for: chapter) : []
         editor.setFindings(lines, keepingPlaces: keepingPlaces)
     }
 

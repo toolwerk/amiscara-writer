@@ -251,7 +251,7 @@ fn a_list_that_would_grow_too_large_is_not_written() {
     let mark = |n: usize| IntendedMark {
         kind: "alter".to_owned(),
         path: "almanach/figuren/a.md".to_owned(),
-        message: format!("{n} {}", "x".repeat(1024 * 1024)),
+        message: format!("{n} {}", "x".repeat(300 * 1024)),
         place: None,
     };
     for n in 0..3 {
@@ -308,6 +308,14 @@ fn a_list_written_by_hand_is_read() {
     let found = run(root.path());
     assert_eq!(found.note, None);
     assert!(found.findings[1].intended);
+    // An entry that stands there twice is taken back as a whole.
+    let mark = found.findings[1].mark.clone();
+    let text = fs::read_to_string(root.path().join(STORE)).expect("store");
+    let entry = text.strip_prefix("# von Hand\n").expect("entry");
+    write(root.path(), STORE, &format!("{entry}{entry}"));
+    assert!(run(root.path()).findings[1].intended);
+    set_intended(root.path(), &mark, false).expect("taken back");
+    assert!(!run(root.path()).findings[1].intended);
     // Only comments or nothing: no intended findings, and writable.
     write(root.path(), STORE, "# leer\n");
     let found = run(root.path());

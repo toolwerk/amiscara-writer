@@ -503,7 +503,7 @@ Gewollte Funde stehen in `pruefung/gewollt.yml` im Reihenordner. Writer legt Ord
 
 Ein Fund gilt als gewollt, wenn alle vier Angaben passen. Verschiebt sich die Zeile nur, bleibt er gewollt. Ändert sich ihr Inhalt oder der Wortlaut des Funds, meldet Writer ihn wieder als offen; der alte Eintrag bleibt stehen und stört nicht. Zwei gleiche Funde in derselben Datei mit gleichem Zeileninhalt gelten als derselbe.
 
-Die Datei darf höchstens 4 MB groß sein und 10 000 Einträge haben; was darüber hinausginge, merkt sich Writer nicht und sagt es. Sie ist eine schlichte Liste: Jeder Eintrag hat nur die vier Felder, jedes als Text, ohne Anker, Verweise (`&name`, `*name`) und weitere Ebenen. Kann Writer sie nicht lesen (kein YAML, keine solche Liste, ein Eintrag ohne `art`, `datei` und `fund` als Text oder mit einem anderen Feld, eine Verknüpfung), gelten alle Funde als offen, die Fundliste nennt den Grund, und Writer ändert die Datei nicht, bis sie wieder lesbar ist.
+Die Datei darf höchstens 1 MB groß sein und 10 000 Einträge haben; was darüber hinausginge, merkt sich Writer nicht und sagt es. Sie ist eine schlichte Liste: Jeder Eintrag hat nur die vier Felder, jedes als Text, ohne Anker, Verweise (`&name`, `*name`) und weitere Ebenen. Kann Writer sie nicht lesen (kein YAML, keine solche Liste, ein Eintrag ohne `art`, `datei` und `fund` als Text oder mit einem anderen Feld, eine Verknüpfung), gelten alle Funde als offen, die Fundliste nennt den Grund, und Writer ändert die Datei nicht, bis sie wieder lesbar ist.
 
 ### Verweise
 

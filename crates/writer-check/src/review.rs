@@ -32,8 +32,10 @@ pub const INTENDED_FILE: &str = "gewollt.yml";
 /// Most findings Writer remembers as intended.
 pub const MAX_INTENDED: usize = 10_000;
 
-/// Largest file of intended findings Writer reads.
-pub const MAX_INTENDED_BYTES: u64 = 4 * 1024 * 1024;
+/// Largest file of intended findings Writer reads or writes. Small on purpose: inside
+/// brackets the YAML scanner keeps every token until they close, which costs well over a
+/// hundred times the size of the file.
+pub const MAX_INTENDED_BYTES: u64 = 1024 * 1024;
 
 /// Longest excerpt of a line, in characters.
 const MAX_EXCERPT_CHARS: usize = 160;
@@ -186,13 +188,12 @@ pub fn review(root: &Path, folder: &SeriesFolder) -> Review {
 /// writing fails. Nothing is written then.
 pub fn set_intended(root: &Path, mark: &IntendedMark, intended: bool) -> Result<(), ReviewError> {
     let mut marks = read_store(root).map_err(ReviewError::Store)?;
-    let at = marks.iter().position(|m| m == mark);
-    match (at, intended) {
-        (Some(_), true) | (None, false) => return Ok(()),
-        (Some(at), false) => {
-            marks.remove(at);
-        }
-        (None, true) => {
+    let known = marks.contains(mark);
+    match (known, intended) {
+        (true, true) | (false, false) => return Ok(()),
+        // Every copy, also one a hand or a merge put there twice.
+        (true, false) => marks.retain(|m| m != mark),
+        (false, true) => {
             if marks.len() >= MAX_INTENDED {
                 return Err(ReviewError::Full);
             }
@@ -421,8 +422,8 @@ fn too_large() -> String {
 /// `art`, `datei`, `fund` and maybe `stelle`, and nothing else.
 ///
 /// Read event by event and never built as a tree: an anchor, an alias or anything nested
-/// deeper ends the reading at once, so a small file cannot grow into gigabytes or exhaust
-/// the stack. The error is the reason in German.
+/// deeper ends the reading at once, so a small file cannot grow without bound or exhaust
+/// the stack; what the scanner itself needs is bounded by [`MAX_INTENDED_BYTES`]. The error is the reason in German.
 fn parse_store(text: &str) -> Result<Vec<IntendedMark>, String> {
     const NO_LIST: &str = "Erwartet ist eine Liste.";
     const NO_ENTRY: &str = "Ein Eintrag hat nicht die Felder `art`, `datei` und `fund` als Text.";

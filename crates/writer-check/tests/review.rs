@@ -224,6 +224,7 @@ fn an_unreadable_list_is_reported_and_never_written_over() {
         "- art: [\n",
         "- art: alter\n  datei: a.md\n",
         "- art: alter\n  datei: a.md\n  fund: Text\n  stelle: [1]\n",
+        "- &a [x, x]\n- [*a, *a]\n",
     ] {
         let root = merle_series();
         write(root.path(), STORE, broken);
@@ -242,6 +243,50 @@ fn an_unreadable_list_is_reported_and_never_written_over() {
             broken
         );
     }
+}
+
+#[test]
+fn a_list_that_would_grow_too_large_is_not_written() {
+    let root = tempfile::tempdir().expect("dir");
+    let mark = |n: usize| IntendedMark {
+        kind: "alter".to_owned(),
+        path: "almanach/figuren/a.md".to_owned(),
+        message: format!("{n} {}", "x".repeat(1024 * 1024)),
+        place: None,
+    };
+    for n in 0..3 {
+        set_intended(root.path(), &mark(n), true).expect("intended");
+    }
+    let before = fs::read(root.path().join(STORE)).expect("store");
+    assert_eq!(
+        set_intended(root.path(), &mark(3), true),
+        Err(ReviewError::Full)
+    );
+    assert_eq!(fs::read(root.path().join(STORE)).expect("store"), before);
+    // What is there is still read and can be taken back.
+    set_intended(root.path(), &mark(0), false).expect("taken back");
+}
+
+#[test]
+fn a_proposal_for_a_file_grown_too_large_is_refused() {
+    let root = merle_series();
+    let suggestion = run(root.path()).findings[0]
+        .finding
+        .suggestion
+        .clone()
+        .expect("proposal");
+    let mut text = fs::read_to_string(root.path().join(MERLE)).expect("read");
+    let size = usize::try_from(writer_model::MAX_MARKDOWN_BYTES).expect("size") + 1;
+    text.push_str(&"x".repeat(size));
+    fs::write(root.path().join(MERLE), &text).expect("write");
+    assert_eq!(
+        apply_suggestion(root.path(), Path::new(MERLE), &suggestion),
+        Err(ReviewError::Path)
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join(MERLE)).expect("read"),
+        text
+    );
 }
 
 #[test]

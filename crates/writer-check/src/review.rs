@@ -12,12 +12,13 @@
 
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Component, Path, PathBuf};
 
 use writer_core::{Document, DocumentError};
 use writer_model::{ALMANAC, MAX_MARKDOWN_BYTES, SeriesFolder, one_line};
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::parser::{Event, Parser};
+use yaml_rust2::scanner::TScalarStyle;
 
 use crate::consistency::{MAX_FINDINGS, check_consistency};
 use crate::finding::{Finding, Origin, Suggestion};
@@ -79,7 +80,8 @@ pub struct Review {
 pub enum ReviewError {
     /// `pruefung/gewollt.yml` cannot be read, so it is not written over; the reason.
     Store(String),
-    /// There are [`MAX_INTENDED`] intended findings already.
+    /// There are [`MAX_INTENDED`] intended findings already, or the list would grow
+    /// beyond [`MAX_INTENDED_BYTES`].
     Full,
     /// The path leaves the series folder, leads through a link or is no file Writer
     /// changes.
@@ -101,7 +103,8 @@ impl fmt::Display for ReviewError {
             ),
             Self::Full => write!(
                 f,
-                "Writer merkt sich höchstens {MAX_INTENDED} gewollte Funde."
+                "Writer merkt sich höchstens {MAX_INTENDED} gewollte Funde in einer Datei bis {} MB.",
+                MAX_INTENDED_BYTES / 1024 / 1024
             ),
             Self::Path => {
                 f.write_str("Die Datei liegt nicht als gewöhnliche Datei im Reihenordner, Writer ändert sie nicht.")
@@ -224,6 +227,14 @@ pub fn apply_suggestion(
         return Err(ReviewError::Path);
     }
     let file = plain_file(root, path).ok_or(ReviewError::Path)?;
+    // The loader reads no larger entry, so no finding is about one.
+    if fs::metadata(&file)
+        .map_err(|e| ReviewError::Read(e.to_string()))?
+        .len()
+        > MAX_MARKDOWN_BYTES
+    {
+        return Err(ReviewError::Path);
+    }
     let document = Document::open(&file).map_err(|e| ReviewError::Read(e.to_string()))?;
     let text = document.text();
     let mut lines: Vec<&str> = text.split('\n').collect();
@@ -290,10 +301,17 @@ fn plain_file(root: &Path, path: &Path) -> Option<PathBuf> {
 /// at most [`MAX_MARKDOWN_BYTES`], UTF-8. `None` otherwise.
 fn read_file(root: &Path, path: &Path) -> Option<String> {
     let file = plain_file(root, path)?;
-    if fs::metadata(&file).ok()?.len() > MAX_MARKDOWN_BYTES {
-        return None;
-    }
-    String::from_utf8(fs::read(&file).ok()?).ok()
+    String::from_utf8(read_limited(&file, MAX_MARKDOWN_BYTES).ok()??).ok()
+}
+
+/// The bytes of the file at `path`; `None` if it holds more than `max` bytes. Never
+/// reads more than that, also if the file grew since it was looked at.
+fn read_limited(path: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(max.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= max).then_some(bytes))
 }
 
 /// The lines of `text` without their line breaks (`\n`, `\r\n` or `\r`), counted the way
@@ -385,33 +403,95 @@ fn read_store(root: &Path) -> Result<Vec<IntendedMark>, String> {
         }
         Some(_) => {}
     }
-    let bytes = fs::read(&file).map_err(|e| e.to_string())?;
+    let bytes = read_limited(&file, MAX_INTENDED_BYTES)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(too_large)?;
     let text = String::from_utf8(bytes).map_err(|_| "Die Datei ist kein UTF-8.".to_owned())?;
-    let documents = YamlLoader::load_from_str(&text)
-        .map_err(|e| format!("Das YAML ist nicht lesbar ({}).", one_line(&e.to_string())))?;
-    let list = match documents.as_slice() {
-        // Empty or only comments.
-        [] | [Yaml::Null] => return Ok(Vec::new()),
-        [Yaml::Array(list)] => list,
-        _ => return Err("Erwartet ist eine Liste.".to_owned()),
+    parse_store(&text)
+}
+
+fn too_large() -> String {
+    format!(
+        "Die Datei ist größer als {} MB.",
+        MAX_INTENDED_BYTES / 1024 / 1024
+    )
+}
+
+/// Reads the list of intended findings from `text`: a YAML list of tables with the texts
+/// `art`, `datei`, `fund` and maybe `stelle`, and nothing else.
+///
+/// Read event by event and never built as a tree: an anchor, an alias or anything nested
+/// deeper ends the reading at once, so a small file cannot grow into gigabytes or exhaust
+/// the stack. The error is the reason in German.
+fn parse_store(text: &str) -> Result<Vec<IntendedMark>, String> {
+    const NO_LIST: &str = "Erwartet ist eine Liste.";
+    const NO_ENTRY: &str = "Ein Eintrag hat nicht die Felder `art`, `datei` und `fund` als Text.";
+    let mut parser = Parser::new_from_str(text);
+    let mut next = || {
+        parser
+            .next_token()
+            .map(|(event, _)| event)
+            .map_err(|e| format!("Das YAML ist nicht lesbar ({}).", one_line(&e.to_string())))
     };
-    if list.len() > MAX_INTENDED {
-        return Err(format!("Die Liste hat mehr als {MAX_INTENDED} Einträge."));
+    if next()? != Event::StreamStart {
+        return Err(NO_LIST.to_owned());
     }
-    let mut marks = Vec::with_capacity(list.len());
-    for item in list {
-        let field = |key: &str| item[key].as_str().map(str::to_owned);
-        let (Some(kind), Some(path), Some(message)) = (field("art"), field("datei"), field("fund"))
-        else {
-            // Never drop on writing what Writer does not understand.
-            return Err(
-                "Ein Eintrag hat nicht die Felder `art`, `datei` und `fund` als Text.".to_owned(),
-            );
-        };
-        let place = match &item["stelle"] {
-            Yaml::BadValue | Yaml::Null => None,
-            Yaml::String(place) => Some(place.clone()),
-            _ => return Err("Das Feld `stelle` eines Eintrags ist kein Text.".to_owned()),
+    match next()? {
+        // Empty or only comments.
+        Event::StreamEnd => return Ok(Vec::new()),
+        Event::DocumentStart => {}
+        _ => return Err(NO_LIST.to_owned()),
+    }
+    let mut marks = Vec::new();
+    match next()? {
+        // Anchor 0 means none.
+        Event::SequenceStart(0, _) => {}
+        Event::Scalar(value, TScalarStyle::Plain, 0, _) if is_null(&value) => {
+            return Ok(marks);
+        }
+        _ => return Err(NO_LIST.to_owned()),
+    }
+    loop {
+        match next()? {
+            Event::SequenceEnd => break,
+            Event::MappingStart(0, _) => {}
+            _ => return Err(NO_ENTRY.to_owned()),
+        }
+        if marks.len() >= MAX_INTENDED {
+            return Err(format!("Die Liste hat mehr als {MAX_INTENDED} Einträge."));
+        }
+        let (mut kind, mut path, mut message, mut place) = (None, None, None, None);
+        loop {
+            let key = match next()? {
+                Event::MappingEnd => break,
+                Event::Scalar(key, _, 0, _) => key,
+                _ => return Err(NO_ENTRY.to_owned()),
+            };
+            let Event::Scalar(value, style, 0, _) = next()? else {
+                return Err(if key == "stelle" {
+                    "Das Feld `stelle` eines Eintrags ist kein Text.".to_owned()
+                } else {
+                    NO_ENTRY.to_owned()
+                });
+            };
+            let empty = style == TScalarStyle::Plain && is_null(&value);
+            match key.as_str() {
+                "stelle" => place = (!empty).then_some(value),
+                "art" | "datei" | "fund" if empty => return Err(NO_ENTRY.to_owned()),
+                "art" => kind = Some(value),
+                "datei" => path = Some(value),
+                "fund" => message = Some(value),
+                // Never drop on writing what Writer does not understand.
+                _ => {
+                    return Err(format!(
+                        "Ein Eintrag hat das unbekannte Feld `{}`.",
+                        writer_model::shown(&key)
+                    ));
+                }
+            }
+        }
+        let (Some(kind), Some(path), Some(message)) = (kind, path, message) else {
+            return Err(NO_ENTRY.to_owned());
         };
         marks.push(IntendedMark {
             kind,
@@ -420,7 +500,16 @@ fn read_store(root: &Path) -> Result<Vec<IntendedMark>, String> {
             place,
         });
     }
+    // One list and nothing behind it.
+    if next()? != Event::DocumentEnd || next()? != Event::StreamEnd {
+        return Err(NO_LIST.to_owned());
+    }
     Ok(marks)
+}
+
+/// Whether the plain scalar `value` stands for no value.
+fn is_null(value: &str) -> bool {
+    matches!(value, "" | "~" | "null" | "Null" | "NULL")
 }
 
 /// Writes the intended findings `marks` of the series at `root`, through a file beside
@@ -458,6 +547,10 @@ fn write_store(root: &Path, marks: &[IntendedMark]) -> Result<(), ReviewError> {
         if let Some(place) = &mark.place {
             text.push_str(&format!("  stelle: {}\n", quoted(place)));
         }
+    }
+    // Never write a list that would not be read again.
+    if text.len() as u64 > MAX_INTENDED_BYTES {
+        return Err(ReviewError::Full);
     }
     let temporary = folder.join(format!(".{INTENDED_FILE}.{}.tmp", std::process::id()));
     // A leftover of an earlier run, or a link put there, is not written through.
@@ -556,8 +649,80 @@ mod tests {
     #[test]
     fn quotes_for_yaml() {
         let text = "a \"b\" \\ c\nd\u{2028}e: #";
-        let yaml = format!("- {}\n", quoted(text));
-        let read = YamlLoader::load_from_str(&yaml).expect("yaml");
-        assert_eq!(read[0][0].as_str(), Some(text));
+        let yaml = format!(
+            "- art: {0}\n  datei: {0}\n  fund: {0}\n  stelle: {0}\n",
+            quoted(text)
+        );
+        let read = parse_store(&yaml).expect("yaml");
+        assert_eq!(read.len(), 1);
+        for value in [&read[0].kind, &read[0].path, &read[0].message] {
+            assert_eq!(value, text);
+        }
+        assert_eq!(read[0].place.as_deref(), Some(text));
+    }
+
+    #[test]
+    fn reads_only_a_flat_list() {
+        for empty in ["", "# leer\n", "[]\n", "~\n", "--- []\n"] {
+            assert_eq!(parse_store(empty), Ok(Vec::new()), "{empty:?}");
+        }
+        let read = parse_store("- {art: a, datei: d, fund: 12, stelle: ~}\n- art: a\n  datei: d\n  fund: 'f'\n  stelle: \"~\"\n")
+            .expect("list");
+        assert_eq!(read[0].message, "12");
+        assert_eq!(read[0].place, None);
+        assert_eq!(read[1].place.as_deref(), Some("~"));
+        for broken in [
+            "art: a\n",
+            "text\n",
+            "- a\n",
+            "- [a]\n",
+            "- art: a\n  datei: d\n",
+            "- art: a\n  datei: d\n  fund: ~\n",
+            "- art: a\n  datei: d\n  fund: [f]\n",
+            "- art: a\n  datei: d\n  fund: {f: g}\n",
+            "- art: a\n  datei: d\n  fund: f\n  stelle: [1]\n",
+            "- art: a\n  datei: d\n  fund: f\n  mehr: x\n",
+            "- [art]: a\n",
+            "[]\n---\n[]\n",
+            "- art: [\n",
+        ] {
+            assert!(parse_store(broken).is_err(), "{broken:?}");
+        }
+    }
+
+    #[test]
+    fn anchors_aliases_and_deep_nesting_end_the_reading() {
+        // A few hundred bytes that a tree would turn into gigabytes.
+        let mut bomb = String::from("- &a0 [x, x, x, x, x, x, x, x, x, x]\n");
+        for n in 1..12 {
+            let before = format!("*a{}", n - 1);
+            bomb.push_str(&format!("- &a{n} [{}]\n", vec![before; 10].join(", ")));
+        }
+        assert!(parse_store(&bomb).is_err());
+        for anchored in [
+            "&l []\n",
+            "- &m {art: a, datei: d, fund: f}\n",
+            "- {art: &s a, datei: *s, fund: f}\n",
+            "- {&k art: a, datei: d, fund: f}\n",
+        ] {
+            assert!(parse_store(anchored).is_err(), "{anchored:?}");
+        }
+        // Nesting that would exhaust the stack of a reader that follows it.
+        let deep = format!("{}x\n", "- ".repeat(30_000));
+        assert!(parse_store(&deep).is_err());
+        let deep = format!("- art: {}x\n", "- ".repeat(30_000));
+        assert!(parse_store(&deep).is_err());
+    }
+
+    #[test]
+    fn reads_no_more_than_the_limit() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("a");
+        fs::write(&file, b"12345").expect("write");
+        assert_eq!(
+            read_limited(&file, 5).expect("read"),
+            Some(b"12345".to_vec())
+        );
+        assert_eq!(read_limited(&file, 4).expect("read"), None);
     }
 }

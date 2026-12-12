@@ -2979,7 +2979,9 @@ name = "writer-check"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+ "writer-core",
  "writer-model",
+ "yaml-rust2",
 ]
 
 [[package]]

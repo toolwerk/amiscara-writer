@@ -1,0 +1,427 @@
+//! The list of findings: places, intended findings and proposals, in small series.
+
+use std::fs;
+use std::path::Path;
+
+use writer_check::{
+    FindingKind, INTENDED_FILE, IntendedMark, Origin, REVIEW_FOLDER, Review, ReviewError,
+    Suggestion, apply_suggestion, review, set_intended,
+};
+use writer_model::load_series;
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    fs::write(path, text).expect("write");
+}
+
+/// A series with the Gregorian calendar and book 1 in `2026-05` to `2026-06`, with the
+/// files `files` as path and text.
+fn series(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("dir");
+    write(root.path(), "reihe.yml", "titel: Testreihe\nsprache: de\n");
+    write(
+        root.path(),
+        "baende/01-erster/band.yml",
+        "band: 1\ntitel: Erster\nerzaehlzeit:\n  beginn: 2026-05\n  ende: 2026-06\n",
+    );
+    for (path, text) in files {
+        write(root.path(), path, text);
+    }
+    root
+}
+
+fn run(root: &Path) -> Review {
+    review(root, &load_series(root).expect("series"))
+}
+
+fn figure(fields: &str, history: &str) -> String {
+    format!("---\nname: Merle Fanholt\n{fields}---\n\n## Verlauf\n\n{history}")
+}
+
+const MERLE: &str = "almanach/figuren/merle.md";
+const CHAPTER: &str = "baende/01-erster/manuskript/01-ankunft.md";
+const STORE: &str = "pruefung/gewollt.yml";
+
+/// Merle with an age that does not fit (line 9, proposal 36) and a chapter after her
+/// death (line 3).
+fn merle_series() -> tempfile::TempDir {
+    series(&[
+        (
+            MERLE,
+            &figure(
+                "geburt: 1990-01-01\ntod: 2026-04-01\n",
+                "- am 2026-03-01 | Alter | 31 | Akte\n",
+            ),
+        ),
+        (
+            CHAPTER,
+            "# Ankunft\n\n  Am Morgen kam [[Merle Fanholt]] ins Amt.  \n",
+        ),
+    ])
+}
+
+#[test]
+fn findings_come_with_origin_place_and_proposal() {
+    let root = merle_series();
+    let found = run(root.path());
+    assert_eq!(found.note, None);
+    assert_eq!(found.findings.len(), 2);
+
+    let age = &found.findings[0];
+    assert_eq!(age.finding.kind, FindingKind::Age);
+    assert_eq!(age.origin, Origin::Consistency);
+    assert_eq!(age.finding.line, Some(9));
+    assert_eq!(
+        age.excerpt.as_deref(),
+        Some("- am 2026-03-01 | Alter | 31 | Akte")
+    );
+    assert_eq!(
+        age.finding.suggestion,
+        Some(Suggestion {
+            line: 9,
+            old: "31".to_owned(),
+            new: "36".to_owned()
+        })
+    );
+    assert_eq!(age.mark.kind, "alter");
+    assert_eq!(age.mark.path, MERLE);
+    assert_eq!(age.mark.message, age.finding.message);
+    assert_eq!(age.mark.place.as_ref().map(String::len), Some(16));
+    assert!(!age.intended);
+
+    let chapter = &found.findings[1];
+    assert_eq!(chapter.finding.kind, FindingKind::Lifetime);
+    assert_eq!(chapter.mark.path, CHAPTER);
+    assert_eq!(
+        chapter.excerpt.as_deref(),
+        Some("Am Morgen kam [[Merle Fanholt]] ins Amt.")
+    );
+    assert_eq!(chapter.finding.suggestion, None);
+}
+
+#[test]
+fn an_age_with_several_possible_values_has_no_proposal() {
+    let root = series(&[(
+        MERLE,
+        &figure("geburt: 1991-05-07\n", "- am Band 1 | Alter | 31 | Akte\n"),
+    )]);
+    let found = run(root.path());
+    assert_eq!(found.findings.len(), 1);
+    assert_eq!(found.findings[0].finding.suggestion, None);
+}
+
+#[test]
+fn a_finding_without_a_line_has_no_place() {
+    let root = series(&[(MERLE, &figure("geburt: 2000-01-01\ntod: 1990-01-01\n", ""))]);
+    let found = run(root.path());
+    assert_eq!(found.findings.len(), 1);
+    assert_eq!(found.findings[0].excerpt, None);
+    assert_eq!(found.findings[0].mark.place, None);
+    set_intended(root.path(), &found.findings[0].mark, true).expect("intended");
+    assert!(run(root.path()).findings[0].intended);
+}
+
+#[test]
+fn intended_is_remembered_and_taken_back() {
+    let root = merle_series();
+    let found = run(root.path());
+    let mark = found.findings[1].mark.clone();
+    assert!(!root.path().join(REVIEW_FOLDER).exists());
+
+    set_intended(root.path(), &mark, true).expect("intended");
+    let text = fs::read_to_string(root.path().join(STORE)).expect("store");
+    assert!(text.starts_with("# Funde, die als gewollt markiert sind."));
+    assert!(text.contains("- art: \"lebenszeit\"\n"));
+    assert!(text.contains(&format!("  datei: \"{CHAPTER}\"\n")));
+    assert!(text.contains("  stelle: \""));
+    // Twice changes nothing.
+    set_intended(root.path(), &mark, true).expect("intended");
+    assert_eq!(
+        fs::read_to_string(root.path().join(STORE)).expect("store"),
+        text
+    );
+
+    let again = run(root.path());
+    assert_eq!(again.note, None);
+    assert!(!again.findings[0].intended);
+    assert!(again.findings[1].intended);
+    // The loader passes over the folder without a message.
+    let folder = load_series(root.path()).expect("series");
+    assert!(
+        folder
+            .messages
+            .iter()
+            .all(|m| !m.path.starts_with(REVIEW_FOLDER))
+    );
+
+    set_intended(root.path(), &mark, false).expect("taken back");
+    assert!(!run(root.path()).findings[1].intended);
+    let text = fs::read_to_string(root.path().join(STORE)).expect("store");
+    assert!(text.ends_with("[]\n"));
+    // Taking back what is not there changes nothing either.
+    set_intended(root.path(), &mark, false).expect("taken back");
+    // No leftovers beside the list.
+    let names: Vec<_> = fs::read_dir(root.path().join(REVIEW_FOLDER))
+        .expect("folder")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    assert_eq!(names, [INTENDED_FILE]);
+}
+
+#[test]
+fn a_moved_line_stays_intended_a_changed_line_is_open_again() {
+    let root = merle_series();
+    let mark = run(root.path()).findings[1].mark.clone();
+    set_intended(root.path(), &mark, true).expect("intended");
+
+    write(
+        root.path(),
+        CHAPTER,
+        "# Ankunft\n\nEin neuer Absatz davor.\n\nAm Morgen kam [[Merle Fanholt]] ins Amt.\n",
+    );
+    let moved = run(root.path());
+    assert_eq!(moved.findings[1].finding.line, Some(5));
+    assert!(moved.findings[1].intended);
+
+    write(
+        root.path(),
+        CHAPTER,
+        "# Ankunft\n\nAm Abend kam [[Merle Fanholt]] ins Amt.\n",
+    );
+    assert!(!run(root.path()).findings[1].intended);
+}
+
+#[test]
+fn a_message_with_special_characters_survives_the_list() {
+    let root = tempfile::tempdir().expect("dir");
+    let mark = IntendedMark {
+        kind: "alter".to_owned(),
+        path: "almanach/figuren/a \"b\".md".to_owned(),
+        message: "Text: mit \\ und # und „Zeichen“\tund 'mehr'.".to_owned(),
+        place: None,
+    };
+    let other = IntendedMark {
+        place: Some("0123456789abcdef".to_owned()),
+        ..mark.clone()
+    };
+    set_intended(root.path(), &mark, true).expect("intended");
+    set_intended(root.path(), &other, true).expect("intended");
+    // Removing one keeps the other: the place tells them apart.
+    set_intended(root.path(), &mark, false).expect("taken back");
+    let text = fs::read_to_string(root.path().join(STORE)).expect("store");
+    assert_eq!(text.matches("- art:").count(), 1);
+    assert!(text.contains("stelle: \"0123456789abcdef\""));
+    set_intended(root.path(), &other, false).expect("taken back");
+    set_intended(root.path(), &mark, true).expect("intended");
+    set_intended(root.path(), &mark, false).expect("taken back");
+}
+
+#[test]
+fn an_unreadable_list_is_reported_and_never_written_over() {
+    for broken in [
+        "art: alter\n",
+        "- art: [\n",
+        "- art: alter\n  datei: a.md\n",
+        "- art: alter\n  datei: a.md\n  fund: Text\n  stelle: [1]\n",
+    ] {
+        let root = merle_series();
+        write(root.path(), STORE, broken);
+        let found = run(root.path());
+        let note = found.note.expect("note");
+        assert!(
+            note.starts_with("`pruefung/gewollt.yml` ist nicht lesbar"),
+            "{note}"
+        );
+        assert!(found.findings.iter().all(|f| !f.intended));
+        let error = set_intended(root.path(), &found.findings[0].mark, true).expect_err("refused");
+        assert!(matches!(error, ReviewError::Store(_)), "{error:?}");
+        assert!(error.to_string().contains("Writer ändert die Datei nicht"));
+        assert_eq!(
+            fs::read_to_string(root.path().join(STORE)).expect("store"),
+            broken
+        );
+    }
+}
+
+#[test]
+fn a_list_written_by_hand_is_read() {
+    let root = merle_series();
+    let found = run(root.path());
+    let mark = &found.findings[1].mark;
+    write(
+        root.path(),
+        STORE,
+        &format!(
+            "# von Hand\n- art: {}\n  datei: {}\n  fund: '{}'\n  stelle: {}\n",
+            mark.kind,
+            mark.path,
+            mark.message,
+            mark.place.as_deref().expect("place")
+        ),
+    );
+    let found = run(root.path());
+    assert_eq!(found.note, None);
+    assert!(found.findings[1].intended);
+    // Only comments or nothing: no intended findings, and writable.
+    write(root.path(), STORE, "# leer\n");
+    let found = run(root.path());
+    assert_eq!(found.note, None);
+    set_intended(root.path(), &found.findings[0].mark, true).expect("intended");
+    assert!(run(root.path()).findings[0].intended);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_are_neither_read_nor_written_through() {
+    use std::os::unix::fs::symlink;
+
+    // The list is a link.
+    let root = merle_series();
+    let outside = tempfile::tempdir().expect("dir");
+    let target = outside.path().join("fremd.yml");
+    fs::write(&target, "[]\n").expect("write");
+    fs::create_dir_all(root.path().join(REVIEW_FOLDER)).expect("folder");
+    symlink(&target, root.path().join(STORE)).expect("link");
+    let found = run(root.path());
+    assert!(found.note.is_some());
+    let error = set_intended(root.path(), &found.findings[0].mark, true).expect_err("refused");
+    assert!(matches!(error, ReviewError::Store(_)));
+    assert_eq!(fs::read_to_string(&target).expect("target"), "[]\n");
+
+    // The folder is a link.
+    let root = merle_series();
+    symlink(outside.path(), root.path().join(REVIEW_FOLDER)).expect("link");
+    let found = run(root.path());
+    assert!(found.note.is_some());
+    assert!(set_intended(root.path(), &found.findings[0].mark, true).is_err());
+    assert!(!outside.path().join(INTENDED_FILE).exists());
+
+    // The entry of a proposal is a link.
+    let root = merle_series();
+    let suggestion = run(root.path()).findings[0]
+        .finding
+        .suggestion
+        .clone()
+        .expect("proposal");
+    let moved = outside.path().join("merle.md");
+    fs::rename(root.path().join(MERLE), &moved).expect("move");
+    symlink(&moved, root.path().join(MERLE)).expect("link");
+    let before = fs::read_to_string(&moved).expect("read");
+    assert_eq!(
+        apply_suggestion(root.path(), Path::new(MERLE), &suggestion),
+        Err(ReviewError::Path)
+    );
+    assert_eq!(fs::read_to_string(&moved).expect("read"), before);
+}
+
+#[test]
+fn accepting_a_proposal_changes_only_the_age() {
+    let root = merle_series();
+    let found = run(root.path());
+    let suggestion = found.findings[0]
+        .finding
+        .suggestion
+        .clone()
+        .expect("proposal");
+    let before = fs::read_to_string(root.path().join(MERLE)).expect("read");
+    apply_suggestion(root.path(), Path::new(MERLE), &suggestion).expect("applied");
+    let after = fs::read_to_string(root.path().join(MERLE)).expect("read");
+    assert_eq!(
+        after,
+        before.replace("| Alter | 31 | Akte", "| Alter | 36 | Akte")
+    );
+    assert_ne!(after, before);
+    // The finding is gone, the other one stays.
+    let again = run(root.path());
+    assert_eq!(again.findings.len(), 1);
+    assert_eq!(again.findings[0].finding.kind, FindingKind::Lifetime);
+    // A second time the line no longer holds the old value.
+    assert_eq!(
+        apply_suggestion(root.path(), Path::new(MERLE), &suggestion),
+        Err(ReviewError::Changed)
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join(MERLE)).expect("read"),
+        after
+    );
+}
+
+#[test]
+fn accepting_keeps_line_endings() {
+    let text =
+        figure("geburt: 1990-01-01\n", "- am 2026-03-01 | Alter | 31\n").replace('\n', "\r\n");
+    let root = series(&[(MERLE, &text)]);
+    let suggestion = run(root.path()).findings[0]
+        .finding
+        .suggestion
+        .clone()
+        .expect("proposal");
+    apply_suggestion(root.path(), Path::new(MERLE), &suggestion).expect("applied");
+    assert_eq!(
+        fs::read_to_string(root.path().join(MERLE)).expect("read"),
+        text.replace("| Alter | 31", "| Alter | 36")
+    );
+}
+
+#[test]
+fn a_proposal_that_does_not_fit_is_refused() {
+    let root = merle_series();
+    let before = fs::read_to_string(root.path().join(MERLE)).expect("read");
+    let suggestion = |line: usize, old: &str, new: &str| Suggestion {
+        line,
+        old: old.to_owned(),
+        new: new.to_owned(),
+    };
+    let apply = |path: &str, s: &Suggestion| apply_suggestion(root.path(), Path::new(path), s);
+    for (path, s, error) in [
+        (MERLE, suggestion(9, "32", "36"), ReviewError::Changed),
+        (MERLE, suggestion(8, "31", "36"), ReviewError::Changed),
+        (MERLE, suggestion(0, "31", "36"), ReviewError::Changed),
+        (MERLE, suggestion(99, "31", "36"), ReviewError::Changed),
+        (
+            MERLE,
+            suggestion(9, "31", "36 | x"),
+            ReviewError::Suggestion,
+        ),
+        (MERLE, suggestion(9, "31", "3\n6"), ReviewError::Suggestion),
+        (MERLE, suggestion(9, "31", ""), ReviewError::Suggestion),
+        (
+            "almanach/figuren/../figuren/merle.md",
+            suggestion(9, "31", "36"),
+            ReviewError::Path,
+        ),
+        ("../merle.md", suggestion(9, "31", "36"), ReviewError::Path),
+        (CHAPTER, suggestion(3, "31", "36"), ReviewError::Path),
+        (
+            "almanach/figuren/fehlt.md",
+            suggestion(9, "31", "36"),
+            ReviewError::Path,
+        ),
+        (
+            "almanach/figuren",
+            suggestion(9, "31", "36"),
+            ReviewError::Path,
+        ),
+    ] {
+        assert_eq!(apply(path, &s), Err(error), "{path} {s:?}");
+    }
+    assert_eq!(
+        fs::read_to_string(root.path().join(MERLE)).expect("read"),
+        before
+    );
+    assert!(ReviewError::Changed.to_string().contains("neu prüfen"));
+}
+
+#[test]
+fn the_test_series_runs_through() {
+    let root = writer_model::testdaten::reihe_pfad();
+    let folder = load_series(&root).expect("series");
+    let found = review(&root, &folder);
+    assert_eq!(found.note, None);
+    for finding in &found.findings {
+        assert_eq!(finding.finding.line.is_some(), finding.excerpt.is_some());
+        assert!(!finding.intended);
+    }
+    assert!(!root.join(REVIEW_FOLDER).exists());
+}

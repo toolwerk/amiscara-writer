@@ -355,4 +355,79 @@ describe("Schreibschutz", () => {
     expect(editor.getText()).toBe("ein *Wort*");
     expect(view.state.readOnly).toBe(false);
   });
+
+});
+
+describe("Schreibmodi", () => {
+  const zeilen = (parent: HTMLElement) =>
+    [...parent.querySelectorAll<HTMLElement>(".cm-line")].map((zeile) => zeile.classList.contains("cm-fokus-zeile"));
+  /** Die Rollaufträge eines `dispatch`: senkrechte Lage und Stelle. */
+  const rollauftraege = (dispatch: { mock: { calls: unknown[][] } }) =>
+    dispatch.mock.calls.flatMap(([spec]) => {
+      const effects = (spec as { effects?: unknown }).effects;
+      return (Array.isArray(effects) ? effects : [effects])
+        .map((effect) => (effect as { value?: { range?: { head: number }; y?: string } } | undefined)?.value)
+        .filter((value) => value?.range && value.y)
+        .map((value) => ({ head: value!.range!.head, y: value!.y }));
+    });
+
+  test("der Fokus kennzeichnet den Editor und den Absatz mit dem Cursor, ohne den Text zu ändern", () => {
+    const { parent, editor, changed } = setup();
+    editor.setText("Eins.\n\nZwei a. Zwei b.\n\nDrei.");
+    editor.setCursor(10);
+    editor.setSchreibmodus({ fokus: "absatz", schreibmaschine: false });
+    const flaeche = parent.querySelector(".cm-editor")!;
+    expect(flaeche.classList.contains("cm-fokusmodus")).toBe(true);
+    expect(flaeche.classList.contains("cm-schreibmaschine")).toBe(false);
+    expect(zeilen(parent)).toEqual([false, false, true, false, false]);
+    expect(parent.querySelector(".cm-fokus-blass")).toBeNull();
+    editor.setSchreibmodus({ fokus: "satz", schreibmaschine: false });
+    expect([...parent.querySelectorAll(".cm-fokus-blass")].map((teil) => teil.textContent)).toEqual([" Zwei b."]);
+    editor.setSchreibmodus({ fokus: "aus", schreibmaschine: false });
+    expect(flaeche.classList.contains("cm-fokusmodus")).toBe(false);
+    expect(zeilen(parent)).toEqual([false, false, false, false, false]);
+    expect(editor.getText()).toBe("Eins.\n\nZwei a. Zwei b.\n\nDrei.");
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  test("die Schreibmodi gelten auch nach setText", () => {
+    const { parent, editor } = setup();
+    editor.setSchreibmodus({ fokus: "absatz", schreibmaschine: true });
+    editor.setText("Neu.\n\nZwei.");
+    const flaeche = parent.querySelector(".cm-editor")!;
+    expect(flaeche.classList.contains("cm-fokusmodus")).toBe(true);
+    expect(flaeche.classList.contains("cm-schreibmaschine")).toBe(true);
+    expect(zeilen(parent)).toEqual([true, false, false]);
+  });
+
+  test("die Schreibmaschine rollt beim Einschalten und beim Springen in die Mitte", () => {
+    const { editor, view } = setup();
+    editor.setText("Zeile\n".repeat(50));
+    editor.setCursor(30);
+    const dispatch = vi.spyOn(view, "dispatch");
+    editor.setSchreibmodus({ fokus: "aus", schreibmaschine: true });
+    expect(rollauftraege(dispatch)).toEqual([{ head: 30, y: "center" }]);
+    dispatch.mockClear();
+    // Derselbe Stand noch einmal rollt nicht.
+    editor.setSchreibmodus({ fokus: "absatz", schreibmaschine: true });
+    expect(rollauftraege(dispatch)).toEqual([]);
+    editor.springeZu(60);
+    expect(rollauftraege(dispatch)).toEqual([{ head: 60, y: "center" }]);
+    dispatch.mockClear();
+    editor.setSchreibmodus({ fokus: "aus", schreibmaschine: false });
+    editor.springeZu(90);
+    expect(rollauftraege(dispatch)).toEqual([{ head: 90, y: "start" }]);
+  });
+
+  test("Text von außen rollt auch mit Schreibmaschine nicht", () => {
+    const { editor, view } = setup();
+    editor.setText("Zeile\n".repeat(50));
+    editor.setSchreibmodus({ fokus: "aus", schreibmaschine: true });
+    const update = vi.spyOn(view, "update");
+    editor.replaceText("Zeile\n".repeat(50) + "mehr");
+    expect(editor.getText().endsWith("mehr")).toBe(true);
+    const effekte = update.mock.calls.flatMap(([transaktionen]) => transaktionen.flatMap((tr) => [...tr.effects]));
+    expect(update).toHaveBeenCalledOnce();
+    expect(effekte).toEqual([]);
+  });
 });

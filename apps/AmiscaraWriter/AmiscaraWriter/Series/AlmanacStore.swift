@@ -278,11 +278,14 @@ final class AlmanacStore {
     @discardableResult
     func flush() async -> Bool {
         while let running = runningFlush { _ = await running.value }
-        let task = Task { await self.flushNow() }
+        // The task clears the field itself, so nobody waits on a finished one.
+        let task = Task {
+            let saved = await self.flushNow()
+            self.runningFlush = nil
+            return saved
+        }
         runningFlush = task
-        let saved = await task.value
-        runningFlush = nil
-        return saved
+        return await task.value
     }
 
     private func flushNow() async -> Bool {
@@ -328,10 +331,12 @@ final class AlmanacStore {
                 return (error, document.content())
             }
         }.value
+        // Counted even if the entry was chosen or read anew meanwhile: the
+        // folder may have changed.
+        writes += 1
         guard request == openRequest else { return false }
         // Also after a failure: the changes before it are in the file.
         if let content { take(Self.draft(of: content, form: form)) }
-        writes += 1
         guard let failure else {
             problem = nil
             await reload(reopen: false)
@@ -367,10 +372,13 @@ final class AlmanacStore {
     /// keep it.
     private func reload(reopen: Bool) async {
         while let running = runningLoad { await running.value }
-        let task = Task { await self.reloadNow(reopen: reopen) }
+        // The task clears the field itself, so nobody waits on a finished one.
+        let task = Task {
+            await self.reloadNow(reopen: reopen)
+            self.runningLoad = nil
+        }
         runningLoad = task
         await task.value
-        runningLoad = nil
     }
 
     private func reloadNow(reopen: Bool) async {

@@ -127,7 +127,9 @@ enum WritingGoal {
     /// shows when the goal is reached; `nil` without a goal.
     static func percent(words: Int, goal: UInt64?) -> Int? {
         guard let goal, goal > 0 else { return nil }
-        return Int((Double(max(words, 0)) / Double(goal) * 100).rounded(.down))
+        // A huge count from a damaged file must not trap in the conversion.
+        let percent = (Double(max(words, 0)) / Double(goal) * 100).rounded(.down)
+        return Int(exactly: percent) ?? Int.max
     }
 
     /// What the author typed into a goal field.

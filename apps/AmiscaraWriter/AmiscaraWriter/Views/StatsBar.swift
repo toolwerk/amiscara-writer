@@ -11,11 +11,14 @@ struct StatsBar: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 6) {
-                Text(summary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+                // Looked at again every minute, so "Heute" starts anew after midnight.
+                TimelineView(.everyMinute) { _ in
+                    Text(summary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
                 Spacer(minLength: 8)
                 Button("Statistik") { showsPanel.toggle() }
                     .buttonStyle(.plain)
@@ -68,6 +71,10 @@ private struct StatsPanel: View {
     @State private var dailyText = ""
     @State private var bookText = ""
     @State private var bookFolder: String?
+    /// What the fields were last filled with; a field the author changed
+    /// since keeps its text when the outline loads again.
+    @State private var filledDaily = ""
+    @State private var filledBook = ""
 
     private static let historyDays = 14
 
@@ -81,23 +88,38 @@ private struct StatsPanel: View {
         .frame(width: 380)
         .onAppear {
             bookFolder = session.openBook?.folder ?? session.outline?.books.first?.folder
-            fill()
+            fillDaily(always: true)
+            fillBook(always: true)
         }
-        .onChange(of: session.outlineRevision) { fill() }
-        .onChange(of: bookFolder) { fillBook() }
+        .onChange(of: session.outlineRevision) {
+            fillDaily(always: false)
+            fillBook(always: false)
+        }
+        .onChange(of: bookFolder) { fillBook(always: true) }
     }
 
     private var book: BookOutline? {
         bookFolder.flatMap { session.book(folder: $0) }
     }
 
-    private func fill() {
-        dailyText = session.dailyGoal.map { String($0) } ?? ""
-        fillBook()
+    /// Shows the goals of the outline in the fields; without `always` only
+    /// in a field that still holds what it was filled with, or the goal itself.
+    private func fillDaily(always: Bool) {
+        let goal = session.dailyGoal
+        guard always || dailyText == filledDaily || WritingGoal.parse(dailyText) == Self.input(goal) else { return }
+        dailyText = goal.map { String($0) } ?? ""
+        filledDaily = dailyText
     }
 
-    private func fillBook() {
-        bookText = book?.wordGoal.map { String($0) } ?? ""
+    private func fillBook(always: Bool) {
+        let goal = book?.wordGoal
+        guard always || bookText == filledBook || WritingGoal.parse(bookText) == Self.input(goal) else { return }
+        bookText = goal.map { String($0) } ?? ""
+        filledBook = bookText
+    }
+
+    private static func input(_ goal: UInt64?) -> WritingGoal.Input {
+        goal.map { .goal($0) } ?? .none
     }
 
     @ViewBuilder private var goals: some View {

@@ -380,6 +380,7 @@ do {
           "ohne Ziel und mit Ziel 0 kein Anteil")
     check(WritingGoal.percent(words: 999, goal: 1000) == 99, "Prozent abgerundet, 100 erst am Ziel")
     check(WritingGoal.percent(words: 1500, goal: 1000) == 150, "Prozent über dem Ziel")
+    check(WritingGoal.percent(words: Int.max, goal: 50) == Int.max, "riesige Wortzahl bricht die Prozente nicht ab")
     check(WritingGoal.percent(words: -5, goal: 1000) == 0 && WritingGoal.percent(words: 5, goal: 0) == nil,
           "Prozent nie unter 0, ohne Ziel keine")
     check(WritingGoal.parse("") == .none && WritingGoal.parse("  ") == .none, "leeres Feld heißt kein Ziel")

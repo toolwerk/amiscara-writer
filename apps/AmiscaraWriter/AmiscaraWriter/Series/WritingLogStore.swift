@@ -8,6 +8,7 @@ import OSLog
 final class WritingLogStore {
     static let shared = WritingLogStore(file: WritingLogStore.defaultFile)
 
+    /// `nil`: nothing is written, the days only live as long as the app runs.
     private let file: URL?
     private var content: WritingLogFile
     private let log = Logger(subsystem: "net.staude.amiscara.writer", category: "stats")
@@ -21,17 +22,34 @@ final class WritingLogStore {
 
     /// Without `file` the days only live as long as the app runs.
     init(file: URL?) {
-        self.file = file
         content = WritingLogFile()
-        guard let file, let data = try? Data(contentsOf: file) else { return }
+        guard let file else {
+            self.file = nil
+            return
+        }
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            self.file = file
+            return
+        }
         do {
-            content = try JSONDecoder().decode(WritingLogFile.self, from: data)
+            let data = try Data(contentsOf: file)
+            do {
+                content = try JSONDecoder().decode(WritingLogFile.self, from: data)
+                self.file = file
+            } catch {
+                // Never write over a file that is not understood: it is put
+                // aside. If that fails, the file stays and nothing is written.
+                let aside = file.deletingLastPathComponent().appendingPathComponent("schreibverlauf-unlesbar.json")
+                try? FileManager.default.removeItem(at: aside)
+                let moved = (try? FileManager.default.moveItem(at: file, to: aside)) != nil
+                self.file = moved ? file : nil
+                log.error("Schreibverlauf nicht lesbar, beiseitegelegt: \(moved), \(error.localizedDescription, privacy: .public)")
+            }
         } catch {
-            // Never write over a file that is not understood: it is put aside.
-            let aside = file.deletingLastPathComponent().appendingPathComponent("schreibverlauf-unlesbar.json")
-            try? FileManager.default.removeItem(at: aside)
-            try? FileManager.default.moveItem(at: file, to: aside)
-            log.error("Schreibverlauf nicht lesbar, beiseitegelegt: \(error.localizedDescription, privacy: .public)")
+            // There but not readable right now (rights, disk): a later write
+            // would replace the days it holds, so this run writes nothing.
+            self.file = nil
+            log.error("Schreibverlauf nicht zu lesen, in diesem Lauf wird nichts gesichert: \(error.localizedDescription, privacy: .public)")
         }
     }
 

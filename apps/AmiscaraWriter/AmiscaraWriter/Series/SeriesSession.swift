@@ -170,7 +170,15 @@ final class SeriesSession {
     private func editorText(_ text: EditorText) {
         guard document != nil, case .text = chapterState else { return }
         log.debug("Text der Fläche, Version \(text.version)")
-        perform(saving.text(text))
+        let replacing = saving.phase == .replacing
+        let action = saving.text(text)
+        // The editor took the version from outside: its words are the new
+        // state, written by nobody here. Not before, or input that turns the
+        // replacement into a conflict would count the difference as written.
+        if replacing, saving.phase == .clean || saving.phase == .dirty {
+            countLoaded(text.text)
+        }
+        perform(action)
     }
 
     private func perform(_ action: ChapterSaveAction) {
@@ -328,10 +336,9 @@ final class SeriesSession {
         }
         let theirs = document.text()
         guard saving.startReplace(with: theirs) else { return }
-        // The editor held what the file held: nothing of the version from outside is written here.
-        countLoaded(theirs)
         if theirs == before.text {
             saving.replaceNotNeeded()
+            countLoaded(theirs)
             return
         }
         log.debug("Ersetzen ab Version \(before.version)")
@@ -680,6 +687,10 @@ final class SeriesSession {
         let result = await Task.detached { Result { try write() } }.value
         switch result {
         case .success:
+            // A load under way may have read the file before the goal was written.
+            while isLoading {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
             await reload()
         case .failure(let error):
             goalError = goalFailureText(error)

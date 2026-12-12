@@ -3,16 +3,20 @@ import SwiftUI
 /// Right side of a series window: the chosen chapter in the editor surface.
 /// The web view stays for the window; without a chapter the series overview
 /// (`SeriesOverviewView`) covers it, a notice if the file cannot be read or
-/// the surface did not load. A bar above the
+/// the surface did not load, each with a way to try again. A bar above the
 /// editor shows a conflict, a missing file or a failed save with the
-/// choices, and what the author should know after a choice. A bar below
-/// shows the statistics (`StatsBar`).
+/// choices, and what the author should know after a choice; above it, text
+/// found from an earlier run that could not be saved then
+/// (`SeriesSession+Recovery.swift`). A bar below shows the statistics
+/// (`StatsBar`).
 struct ChapterPane: View {
     let session: SeriesSession
     @State private var editor = EditorController()
     // The writing modes hold for all windows; the menu changes them.
     @AppStorage(WritingMode.focusKey) private var focusRaw = FocusMode.off.rawValue
     @AppStorage(WritingMode.typewriterKey) private var typewriter = false
+    /// The found text the author is asked about before it is discarded.
+    @State private var discarding: RecoveryFind?
 
     var body: some View {
         ZStack {
@@ -45,6 +49,40 @@ struct ChapterPane: View {
     }
 
     @ViewBuilder private var bar: some View {
+        VStack(spacing: 0) {
+            recoveryBar
+            chapterBar
+        }
+    }
+
+    @ViewBuilder private var recoveryBar: some View {
+        if let find = session.recoveredNow {
+            let count = session.recovered.count
+            let date = find.entry.savedAt.formatted(date: .abbreviated, time: .shortened)
+            let more = count > 1 ? " " + String(localized: "Fund 1 von \(count).") : ""
+            ChoiceBar(
+                symbol: "arrow.counterclockwise.circle.fill",
+                title: "Ungesicherter Text gefunden: „\(session.chapterLabel(of: find))“",
+                detail: Text("„\(session.bookLabel(of: find))“, \(date). Writer konnte ihn zuletzt nicht in die Kapiteldatei schreiben. Als Kopie kommt er nach werkstatt/konflikte des Bandes, die Kapiteldatei bleibt, wie sie ist.\(more)"),
+                error: session.recoveryError, busy: session.isRecovering
+            ) {
+                Button("Als Kopie ablegen") { Task { await session.recoverAsCopy(find) } }
+                Button("Verwerfen …") { discarding = find }
+            }
+            .confirmationDialog(
+                "Gefundenen Text verwerfen?",
+                isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+                presenting: discarding
+            ) { find in
+                Button("Verwerfen", role: .destructive) { Task { await session.discardRecovered(find) } }
+                Button("Abbrechen", role: .cancel) {}
+            } message: { _ in
+                Text("Der Text ist danach nicht mehr zu holen.")
+            }
+        }
+    }
+
+    @ViewBuilder private var chapterBar: some View {
         if case .text = session.chapterState {
             switch session.saving.phase {
             case .conflict:
@@ -111,9 +149,13 @@ struct ChapterPane: View {
                 }
             }
         case (.failed(let reason), _):
-            cover { message("Kapitel nicht lesbar", reason) }
+            cover {
+                message("Kapitel nicht lesbar", reason, retry: "Erneut versuchen") { session.retryChapter() }
+            }
         case (_, .failed(let reason)):
-            cover { message("Editor-Fläche nicht geladen", reason) }
+            cover {
+                message("Editor-Fläche nicht geladen", reason, retry: "Erneut laden") { editor.reloadSurface() }
+            }
         case (.loading, _), (_, .loading):
             cover { ProgressView() }
         case (.text, .ready):
@@ -128,7 +170,9 @@ struct ChapterPane: View {
             .background(.background)
     }
 
-    private func message(_ title: LocalizedStringKey, _ reason: String) -> some View {
+    private func message(
+        _ title: LocalizedStringKey, _ reason: String, retry: LocalizedStringKey, action: @escaping () -> Void
+    ) -> some View {
         VStack(spacing: 12) {
             Text(title)
                 .font(.title2)
@@ -136,6 +180,7 @@ struct ChapterPane: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+            Button(retry, action: action)
         }
     }
 

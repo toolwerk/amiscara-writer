@@ -161,6 +161,14 @@ final class EditorController {
         status = .failed(error.localizedDescription)
     }
 
+    /// The surface did not load: loads its page again.
+    func reloadSurface() {
+        guard case .failed = status, let view else { return }
+        status = .loading
+        pendingLoads = 0
+        view.load(URLRequest(url: EditorSchemeHandler.indexURL))
+    }
+
     fileprivate func processTerminated() {
         status = .loading
         pendingLoads = 0

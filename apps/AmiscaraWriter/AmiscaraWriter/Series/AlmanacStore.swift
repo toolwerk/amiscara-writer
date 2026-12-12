@@ -289,7 +289,11 @@ final class AlmanacStore {
     }
 
     private func flushNow() async -> Bool {
-        guard hasUnsavedInput else { return true }
+        guard hasUnsavedInput else {
+            // What the core refused is typed back: nothing is left to say.
+            if document != nil { problem = nil }
+            return true
+        }
         // A load from outside finishes first, so it never reads the file
         // while this writes it.
         while let running = runningLoad { await running.value }
@@ -350,6 +354,8 @@ final class AlmanacStore {
                     localized: "Die Datei wurde außerhalb geändert. Writer hat sie neu gelesen und nichts überschrieben; deine Eingabe steht noch im Formular und ist nicht gesichert.")
             }
         } else {
+            // The changes before the refused one are in the file: show them.
+            await reload(reopen: false)
             problem = entryFailureText(failure)
         }
         return false

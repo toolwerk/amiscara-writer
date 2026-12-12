@@ -169,3 +169,20 @@ fn nothing_is_changed_through_a_link() {
     assert!(matches!(refused, GoalFailure::Read { .. }), "{refused:?}");
     assert_eq!(fs::read_to_string(&target).expect("read"), "titel: Fremd\n");
 }
+
+#[test]
+fn only_a_plain_file_of_limited_size_is_changed() {
+    let dir = series();
+    let root = path_string(dir.path());
+    let file = dir.path().join("baende/01-band/band.yml");
+    let large = format!("titel: Band\n# {}\n", "x".repeat(70 * 1024));
+    fs::write(&file, &large).expect("write");
+    let refused = set_book_word_goal(root.clone(), "01-band".into(), Some(5)).expect_err("large");
+    assert!(matches!(refused, GoalFailure::Read { .. }), "{refused:?}");
+    assert_eq!(fs::read_to_string(&file).expect("read"), large);
+
+    fs::remove_file(&file).expect("remove");
+    fs::create_dir(&file).expect("folder");
+    let refused = set_book_word_goal(root, "01-band".into(), Some(5)).expect_err("folder");
+    assert!(matches!(refused, GoalFailure::Read { .. }), "{refused:?}");
+}

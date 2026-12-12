@@ -104,14 +104,11 @@ pub fn set_book_word_goal(
     })
 }
 
-/// Reads the file at `parts` under `root`, applies `change` and saves the result.
-fn set_goal(
-    root: &Path,
-    parts: &[&str],
-    change: impl FnOnce(&str) -> Result<String, GoalError>,
-) -> Result<(), GoalFailure> {
-    let name = parts.join("/");
+/// The path of the file at `parts` under `root`, if no part of it is a link and it is a
+/// plain file of at most [`MAX_YAML_BYTES`].
+fn plain_file(root: &Path, parts: &[&str], name: &str) -> Result<PathBuf, GoalFailure> {
     let mut path = root.to_path_buf();
+    let mut last = None;
     for part in parts {
         path.push(part);
         // The loader follows no link inside the series, so nothing is changed through one.
@@ -123,13 +120,30 @@ fn set_goal(
                 reason: format!("„{name}“ führt über eine Verknüpfung, Writer ändert sie nicht."),
             });
         }
+        last = Some(metadata);
     }
-    let size = fs::metadata(&path).map_or(0, |m| m.len());
-    if size > MAX_YAML_BYTES as u64 {
+    // No pipe or device: reading one would never end.
+    if !last.as_ref().is_some_and(fs::Metadata::is_file) {
+        return Err(GoalFailure::Read {
+            reason: format!("„{name}“ ist keine gewöhnliche Datei."),
+        });
+    }
+    if last.is_some_and(|m| m.len() > MAX_YAML_BYTES as u64) {
         return Err(GoalFailure::Read {
             reason: format!("„{name}“ ist zu groß."),
         });
     }
+    Ok(path)
+}
+
+/// Reads the file at `parts` under `root`, applies `change` and saves the result.
+fn set_goal(
+    root: &Path,
+    parts: &[&str],
+    change: impl FnOnce(&str) -> Result<String, GoalError>,
+) -> Result<(), GoalFailure> {
+    let name = parts.join("/");
+    let path = plain_file(root, parts, &name)?;
     let document = Document::open(&path).map_err(|e| GoalFailure::Read {
         reason: format!("„{name}“: {e}"),
     })?;
@@ -138,6 +152,8 @@ fn set_goal(
     if changed == text {
         return Ok(());
     }
+    // Once more: a link put in place since must not lead the save elsewhere.
+    plain_file(root, parts, &name)?;
     document.save(&changed, false).map_err(|e| match e {
         DocumentError::ChangedOnDisk | DocumentError::Read(_) => GoalFailure::ChangedOnDisk,
         other => GoalFailure::Write {

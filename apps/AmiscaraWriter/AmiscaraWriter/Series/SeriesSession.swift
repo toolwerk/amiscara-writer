@@ -12,6 +12,14 @@ enum ChapterState: Equatable {
     case failed(String)
 }
 
+/// What a series window shows.
+enum SeriesScreen: Hashable, Sendable {
+    /// Outline and editor.
+    case writing
+    /// List and form of the almanac.
+    case almanac
+}
+
 /// The state of one series window: the outline from the core, the message
 /// if the folder no longer loads, the chosen chapter, its file and how far
 /// its saving is (`ChapterSaving.swift`), and the statistics: the words of
@@ -26,6 +34,15 @@ enum ChapterState: Equatable {
 @Observable
 final class SeriesSession {
     let path: String
+    /// The almanac of the series, loaded once its screen is shown.
+    let almanac: AlmanacStore
+    /// The screen the window shows; changed with `show(_:)`.
+    private(set) var screen: SeriesScreen = .writing
+    /// Counts every change of the screen that was refused because the other
+    /// one could not be saved; the window reads it, so its switch goes back.
+    private(set) var screenRefusals = 0
+    /// `almanac.writes` at the last load of the outline.
+    @ObservationIgnored private var almanacWritesSeen = 0
     private(set) var outline: SeriesOutline?
     /// The text of the core if the last load failed.
     private(set) var loadError: String?
@@ -112,6 +129,49 @@ final class SeriesSession {
         self.path = path
         self.logStore = logStore
         writingLog = logStore.log(forSeriesAt: path)
+        almanac = AlmanacStore(path: path)
+    }
+
+    // MARK: Screen
+
+    /// Changes the screen, each only once the other one is saved: a chapter
+    /// with a conflict keeps the writing screen, where its choices are shown,
+    /// and a form that cannot be saved keeps the almanac. The open chapter
+    /// stays loaded behind the almanac.
+    func show(_ new: SeriesScreen) async {
+        guard new != screen else { return }
+        switch new {
+        case .almanac:
+            guard await flush() else {
+                screenRefusals += 1
+                return
+            }
+            screen = .almanac
+            await almanac.shown()
+        case .writing:
+            guard await almanac.flush() else {
+                screenRefusals += 1
+                return
+            }
+            screen = .writing
+            // Entries changed in the form: messages and outline are older.
+            if almanac.writes != almanacWritesSeen { await reload() }
+        }
+    }
+
+    /// Opens `chapter` in the writing screen, e.g. from an appearance of an entry.
+    func showChapter(_ chapter: ChapterRef) async {
+        await show(.writing)
+        guard screen == .writing, self.chapter(chapter) != nil else { return }
+        if selection?.chapter != chapter {
+            selection = OutlineSelection(chapter: chapter, scene: nil)
+        }
+    }
+
+    /// Saves the form of the almanac and the open chapter, for "Sichern".
+    func saveAll() async {
+        await almanac.flush()
+        await flush()
     }
 
     /// Name of the series folder, the title until the outline is there.
@@ -131,7 +191,9 @@ final class SeriesSession {
 
     /// Whether the author may type in the editor now.
     var isWritable: Bool {
+        // Behind the almanac the editor takes no input.
         document != nil && !isSwitching && !isChoosing && !isReordering && saving.isWritable
+            && screen == .writing
     }
 
     /// Whether a chapter is open; closing and quitting then always ask the
@@ -481,8 +543,11 @@ final class SeriesSession {
         isLoading = true
         defer { isLoading = false }
         let saved = await flush()
+        await almanac.flush()
+        almanacWritesSeen = almanac.writes
         let path = path
         let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
+        await almanac.refresh()
         switch result {
         case .success(let outline):
             self.outline = outline

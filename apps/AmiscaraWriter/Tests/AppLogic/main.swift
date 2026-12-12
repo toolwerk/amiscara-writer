@@ -4,8 +4,9 @@
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
 // Schnappschüsse samt Vergleich zweier Fassungen (Versions), das Umordnen
-// in der Gliederung (OutlineReorder) und die Lage der Einträge auf dem
-// Zeitstrahl (Timeline). Aufruf über
+// in der Gliederung (OutlineReorder), die Lage der Einträge auf dem
+// Zeitstrahl (Timeline) und Liste und Formular des Almanachs
+// (AlmanacRules). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -772,6 +773,142 @@ do {
           "Name, Datum und Fundstelle je in einer Zeile")
     check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
 }
+
+// Almanach: Suche und Filter der Liste
+do {
+    let items = [
+        AlmanacItem(id: "konrad", name: "Konrad von Aktenberg", stage: "importiert", module: "Recht"),
+        AlmanacItem(id: "bernadette", name: "Bernadette von Aktenberg", aliases: ["Berni"], stage: "importiert",
+                    category: "Hauptfigur"),
+        AlmanacItem(id: "baer", name: "Bär", stage: "entwurf", module: "Wald", hasGaps: true),
+        AlmanacItem(id: "adalbert", name: "adalbert", hasGaps: true, checkKind: true),
+    ]
+    func ids(_ query: String, _ filter: AlmanacFilter = AlmanacFilter()) -> [String] {
+        AlmanacList.visible(items, query: query, filter: filter).map(\.id)
+    }
+    check(ids("") == ["adalbert", "baer", "bernadette", "konrad"], "ohne Suche alle Einträge nach Namen, ohne Groß- und Kleinschreibung")
+    check(ids("  ") == ["adalbert", "baer", "bernadette", "konrad"], "eine Suche nur aus Leerzeichen zeigt alle")
+    check(ids("AKTENBERG") == ["bernadette", "konrad"], "Suche im Namen ohne Groß- und Kleinschreibung")
+    check(ids("berni") == ["bernadette"], "Suche soll Aliase treffen")
+    check(ids("bar") == ["baer"], "Suche ohne Rücksicht auf Umlaute und Akzente")
+    check(ids("baer") == ["baer"], "Suche soll den Dateinamen treffen")
+    check(ids("von bern") == ["bernadette"], "mehrere Wörter müssen alle vorkommen")
+    check(ids("von xyz").isEmpty, "ein Wort ohne Treffer leert die Liste")
+
+    var filter = AlmanacFilter()
+    check(!filter.isActive, "ein neuer Filter ist nicht aktiv")
+    filter.stage = .named("importiert")
+    check(filter.isActive && ids("", filter) == ["bernadette", "konrad"], "Filter nach Stand")
+    check(ids("konrad", filter) == ["konrad"], "Suche und Filter gelten zusammen")
+    filter.stage = .none
+    check(ids("", filter) == ["adalbert"], "Filter nach Einträgen ohne Stand")
+    filter = AlmanacFilter(module: "Wald")
+    check(ids("", filter) == ["baer"], "Filter nach Modul")
+    filter = AlmanacFilter(category: "Hauptfigur")
+    check(ids("", filter) == ["bernadette"], "Filter nach Kategorie")
+    filter = AlmanacFilter(onlyGaps: true)
+    check(ids("", filter) == ["adalbert", "baer"], "Filter nur mit Lücken")
+    filter.onlyCheckKind = true
+    check(ids("", filter) == ["adalbert"], "Filter Typ prüfen zusammen mit Lücken")
+
+    check(AlmanacList.values(items, of: \.module) == ["Recht", "Wald"], "Module für das Filtermenü je einmal, sortiert")
+    check(AlmanacList.values(items, of: \.category) == ["Hauptfigur"], "Kategorien für das Filtermenü")
+    let stale = AlmanacFilter(stage: .named("fertig"), module: "Meer", category: "Hauptfigur", onlyGaps: true)
+    let kept = AlmanacList.kept(stale, for: items)
+    check(kept == AlmanacFilter(category: "Hauptfigur", onlyGaps: true),
+          "Filterwerte, die kein Eintrag mehr hat, sollen zurückgenommen werden")
+    let twins = [AlmanacItem(id: "b", name: "Konrad"), AlmanacItem(id: "a", name: "Konrad")]
+    check(AlmanacList.visible(twins, query: "", filter: AlmanacFilter()).map(\.id) == ["a", "b"],
+          "gleiche Namen nach Dateiname")
+}
+
+// Almanach: was das Formular schreibt
+do {
+    var file = EntryDraft()
+    file.add(field: "name", kind: .text, value: .text("Merle"))
+    file.add(field: "aliase", kind: .list, value: .list(["Merle F.", "Lotsin"]))
+    file.add(field: "beruf", kind: .text, value: .empty)
+    file.add(field: "typ_pruefen", kind: .flag, value: .empty)
+    file.addProse("Erste Zeile.\n\nZweite.")
+    file.add(section: "Verlauf", text: "")
+    check(file[.field("aliase")] == "Merle F.\nLotsin", "Listen stehen im Formular zeilenweise")
+    check(file.slots == [.field("name"), .field("aliase"), .field("beruf"), .field("typ_pruefen"), .prose, .section("Verlauf")],
+          "Reihenfolge des Formulars")
+
+    var draft = file
+    check(draft.changes(against: file).isEmpty && !draft.isDirty(against: file), "ohne Eingabe nichts zu schreiben")
+    draft[.field("name")] = "  Merle  "
+    draft[.field("aliase")] = "Merle F.\n\n  Lotsin \n"
+    draft[.prose] = "\n  \nErste Zeile.\n\nZweite.\n\n"
+    draft[.section("Verlauf")] = " \n"
+    check(draft.changes(against: file).isEmpty, "Leerraum an den Rändern und leere Listenzeilen sind keine Änderung")
+
+    draft[.field("beruf")] = " Lotsin "
+    draft[.field("aliase")] = "Lotsin"
+    draft[.field("typ_pruefen")] = EntryDraft.on
+    draft[.prose] = "  Eingerückt bleibt.\n"
+    draft[.section("Verlauf")] = "- ab 1488 | Beruf | Lotsin\n"
+    check(draft.changes(against: file) == [
+        .field(key: "aliase", value: .list(["Lotsin"])),
+        .field(key: "beruf", value: .text("Lotsin")),
+        .field(key: "typ_pruefen", value: .flag(true)),
+        .prose("  Eingerückt bleibt."),
+        .section(title: "Verlauf", text: "- ab 1488 | Beruf | Lotsin"),
+    ], "Änderungen in der Reihenfolge des Formulars, Werte ohne Leerraum an den Rändern")
+    check(draft.isDirty(against: file), "offene Eingabe erkannt")
+
+    var emptied = file
+    emptied[.field("name")] = " "
+    emptied[.field("aliase")] = "\n"
+    emptied[.prose] = ""
+    check(emptied.changes(against: file) == [
+        .field(key: "name", value: .empty), .field(key: "aliase", value: .empty), .prose(""),
+    ], "geleerte Felder werden als leer geschrieben")
+    var unknown = file
+    unknown[.field("fremd")] = "x"
+    check(unknown == file, "ein Platz außerhalb des Formulars nimmt keinen Text an")
+
+    // Die Datei hat sich geändert: Plätze ohne offene Eingabe übernehmen sie
+    var outside = EntryDraft()
+    outside.add(field: "name", kind: .text, value: .text("Merle Fanholt"))
+    outside.add(field: "aliase", kind: .list, value: .list(["Merle F.", "Lotsin"]))
+    outside.add(field: "beruf", kind: .text, value: .text("Hafenmeisterin"))
+    outside.add(field: "typ_pruefen", kind: .flag, value: .empty)
+    outside.addProse("Erste Zeile.\n\nZweite.")
+    outside.add(section: "Verlauf", text: "- ab 1490 | Wohnort | Mole")
+    var typing = file
+    typing[.field("beruf")] = "Lotsin"
+    typing[.prose] = "Erste Zeile.\n\nZweite.\n"
+    typing.rebase(from: file, onto: outside)
+    check(typing[.field("name")] == "Merle Fanholt", "ein Feld ohne Eingabe übernimmt den Wert von außen")
+    check(typing[.field("beruf")] == "Lotsin", "ein Feld mit offener Eingabe behält sie")
+    check(typing[.prose] == "Erste Zeile.\n\nZweite.\n", "ein Text, der schon dem neuen Stand entspricht, bleibt wie getippt")
+    check(typing[.section("Verlauf")] == "- ab 1490 | Wohnort | Mole", "ein Abschnitt ohne Eingabe übernimmt den Text von außen")
+    check(typing.changes(against: outside) == [.field(key: "beruf", value: .text("Lotsin"))],
+          "nach dem Umsetzen bleibt nur die offene Eingabe zu schreiben")
+
+    // Nach dem Sichern: getippter Text bleibt, auch mit Leerraum am Rand
+    var saved = file
+    saved[.field("beruf")] = "Lotsin "
+    var onDisk = EntryDraft()
+    onDisk.add(field: "name", kind: .text, value: .text("Merle"))
+    onDisk.add(field: "aliase", kind: .list, value: .list(["Merle F.", "Lotsin"]))
+    onDisk.add(field: "beruf", kind: .text, value: .text("Lotsin"))
+    onDisk.add(field: "typ_pruefen", kind: .flag, value: .empty)
+    onDisk.addProse("Erste Zeile.\n\nZweite.")
+    onDisk.add(section: "Verlauf", text: "")
+    saved.rebase(from: file, onto: onDisk)
+    check(saved[.field("beruf")] == "Lotsin " && !saved.isDirty(against: onDisk),
+          "nach dem Sichern bleibt der getippte Text stehen und gilt als gesichert")
+
+    check(EntryDraft.withoutBlankEdges("\n \n a \n\n b\n \n") == " a \n\n b", "nur leere Zeilen an den Rändern fallen weg")
+    check(EntryDraft.withoutBlankEdges(" \n") == "", "nur Leerraum ist leer")
+}
+
+// Almanach: Auftritte
+check(AppearanceText.detail(linkLines: [16], source: true) == "Verweis in Zeile 16, Quelle", "ein Verweis mit Zeile und Quelle")
+check(AppearanceText.detail(linkLines: [3, 9, 12], source: false) == "3 Verweise", "mehrere Verweise als Anzahl")
+check(AppearanceText.detail(linkLines: [], source: true) == "Quelle", "nur Quelle")
 
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))

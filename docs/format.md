@@ -233,7 +233,7 @@ Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und w
 
 ### Szenen
 
-Ein Kapitel besteht aus Szenen. Writer liest sie aus dem Text und schreibt dabei nichts in die Datei.
+Ein Kapitel besteht aus Szenen. Writer liest sie aus dem Text und schreibt dabei nichts in die Datei. Nur das Umordnen ändert die Datei, siehe "Umordnen".
 
 ```markdown
 # Die Flutmarke
@@ -254,6 +254,31 @@ Die zweite Szene beginnt hier.
 - Ein Teil ohne eigenen Absatz Fließtext ist keine Szene und zählt nicht mit. So wird der Kopf eines Kapitels aus Titel, Untertitel und Motto vor der ersten Trennlinie keine eigene Szene; doppelte Trennlinien und eine Trennlinie am Ende ergeben keine leere Szene.
 - Die Werkstatt (siehe "Werkstatt und Kommentare") beendet die Szenen des Kapitels. Was danach folgt, ist keine Szene.
 - Szenen werden ab 1 gezählt. Die Gliederung zeigt eine Szene mit Nummer und ihren ersten Worten (höchstens etwa 60 Zeichen) unter dem Kapitel, aber nur bei Kapiteln mit mehr als einer Szene. Ein Klick setzt den Cursor an den Anfang ihres ersten Absatzes.
+
+### Umordnen
+
+In der Gliederung lassen sich Kapitel innerhalb ihres Bandes und Szenen innerhalb ihres Kapitels an eine andere Stelle ziehen. Writer ändert dabei so wenig wie möglich.
+
+**Kapitel.** Die Nummern am Anfang der Dateinamen bleiben an ihrem Platz, der Rest der Namen wandert mit den Kapiteln:
+
+```
+vorher             "Abschied" vor "Ankunft" gezogen
+00-prolog.md       00-prolog.md
+01-ankunft.md      01-abschied.md
+02-flutmarke.md    02-ankunft.md
+03-abschied.md     03-flutmarke.md
+```
+
+- Eine Nummer ist die Ziffernfolge am Anfang des Dateinamens, so wie sie geschrieben ist (`01`, `1`, `010`). Ein Kapitel ohne Nummer am Anfang lässt sich nicht verschieben, und kein anderes über es hinweg; es bleibt aber an seinem Platz, wenn sich davor oder dahinter etwas ändert.
+- Im Front Matter ändert Writer nur das Feld `kapitel`, und nur dort, wo eine ganze Zahl steht: Diese Zahlen bleiben in ihrer Folge und gehen in der neuen Reihenfolge an die Kapitel, die eine solche Zahl hatten. Werte wie `Prolog` oder `9.5` und Kapitel ohne das Feld bleiben, wie sie sind. Writer ersetzt nur die Ziffern in der einen Zeile; Anführungszeichen, Leerzeichen und ein Kommentar dahinter bleiben stehen.
+- Steht `kapitel` doppelt oder reicht sein Wert über mehrere Zeilen, tragen zwei Kapitel dieselbe Nummer im Dateinamen oder liegt am neuen Namen schon etwas anderes, ordnet Writer nichts um und sagt warum.
+- Quellen wie `Band 1, Kapitel 3` (siehe "Ereignisse") finden ihr Kapitel über `kapitel`. Nach dem Umordnen führen sie zu dem Kapitel, das die Nummer jetzt trägt; Writer schreibt Quellen nicht um.
+
+**Szenen.** Die Texte der Szenen tauschen in der Kapiteldatei die Plätze. Zeigt die Gliederung nicht mehr die Szenen, die in der Datei stehen, etwa weil seit dem Laden eine dazukam, verschiebt Writer nichts und lädt die Gliederung neu. Was vor dem ersten Absatz des Kapitels steht (Titel, Untertitel, Motto), die Trennlinien, Teile ohne eigenen Absatz und die Werkstatt bleiben an ihrer Stelle. Fußnoten, die in einer Szene stehen, wandern mit ihr. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste des Kapitels werden: Ihr Anfang zählte dort zum Kopf des Kapitels.
+
+**Sicherheit.** Writer plant das Umordnen ganz, bevor er etwas schreibt, und folgt dabei keiner Verknüpfung. Eine Datei, die sich inzwischen von außen geändert hat, überschreibt er nicht, und beim Umbenennen ersetzt er keine vorhandene Datei. Auf Laufwerken, die das nicht in einem Schritt können (etwa Netzlaufwerke über SMB oder exFAT), prüft er den Namen unmittelbar davor; legt genau dazwischen ein anderes Programm dort eine Datei an, wird sie ersetzt. Lassen sich im Ordner `manuskript` keine Dateien anlegen, ordnet Writer nichts um. Scheitert ein Schritt, nimmt er die Schritte davor zurück. Bricht der Rechner mittendrin ab, liegt jede Datei mit ihrem ganzen Text unter ihrem alten oder ihrem neuen Namen. Tauschen zwei Kapitel ihre Namen (`01-kapitel.md` und `02-kapitel.md`), trägt eines dazwischen kurz einen Namen mit `.umordnen.md` am Ende; eine solche Datei bleibt ein Kapitel in der Gliederung und lässt sich von Hand zurückbenennen. Wie bei jedem Sichern bekommt eine Datei mit gemischten Zeilenenden dabei einheitliche; das betrifft nur Kapitel, deren `kapitel` sich ändert, und das Kapitel einer verschobenen Szene.
+
+**Rückgängig.** "Umordnen rückgängig" im Menü Bearbeiten (⌥⌘Z) nimmt die Schritte einzeln zurück, den neuesten zuerst, höchstens die letzten 50 und nur, bis das Fenster geschlossen wird. Dieselbe Reihenfolge wie vorher ergibt dieselben Dateinamen, dieselben Werte von `kapitel` und denselben Text, Zeichen für Zeichen; nur einheitlich gewordene Zeilenenden bleiben. Hat sich das Kapitel einer verschobenen Szene seitdem geändert oder ist seine Datei nicht mehr da, lässt sich dieser Schritt nicht mehr zurücknehmen; Writer sagt das, und der nächste Aufruf nimmt den Schritt davor.
 
 ### Werkstatt und Kommentare
 

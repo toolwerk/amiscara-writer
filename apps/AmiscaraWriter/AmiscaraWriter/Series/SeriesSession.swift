@@ -185,7 +185,10 @@ final class SeriesSession {
         // replacement into a conflict would count the difference as written.
         // Whatever the phase is by now: a second change from outside may
         // have come before this answer.
-        if booking.tookOutside(text.text) { countLoaded(text.text) }
+        if booking.tookOutside(text.text) {
+            countLoaded(text.text)
+            chapterChangedSinceReview()
+        }
         perform(saving.text(text))
     }
 
@@ -376,6 +379,7 @@ final class SeriesSession {
             let copy = try document.takeTheirs(text: text.text)
             let theirs = document.text()
             return { session in
+                session.chapterChangedSinceReview()
                 session.show(theirs)
                 session.info = copyInfo(copy, of: String(localized: "Deine Fassung"))
             }
@@ -658,6 +662,18 @@ final class SeriesSession {
         }
     }
 
+    /// Whether the editor holds text the file does not have yet.
+    var hasUnsavedInput: Bool {
+        document != nil && saving.hasUnsavedInput
+    }
+
+    /// The file of the open chapter is no longer the one the last check
+    /// read: its lines may have moved.
+    private func chapterChangedSinceReview() {
+        guard let chapter = openSelection?.chapter else { return }
+        review.chapterChanged(chapter)
+    }
+
     /// The line wished for the chapter shown now; asked once.
     func takePendingLine() -> UInt64? {
         guard let pending = pendingLine else { return nil }
@@ -676,6 +692,7 @@ final class SeriesSession {
     /// The app wrote `text` to the file: what came or went since the state
     /// before counts for the session and the day.
     private func countSaved(_ text: String) {
+        chapterChangedSinceReview()
         let delta = booking.saved(words: Int(clamping: manuscriptWordCount(text: text)))
         guard delta != 0 else { return }
         writingLog = logStore.add(delta, on: WritingDay.key(for: Date()), forSeriesAt: path)

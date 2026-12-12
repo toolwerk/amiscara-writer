@@ -29,8 +29,11 @@ final class FindingsReview {
     private(set) var actionError: String?
     /// Whether a decision that writes is under way.
     private(set) var isActing = false
-    /// Counts every change of what the editor should mark.
-    private(set) var revision = 0
+    /// Counts every new list of findings: the editor marks their lines anew.
+    private(set) var runRevision = 0
+    /// Counts every decision about a finding: the editor keeps the places
+    /// and hides or shows the lines.
+    private(set) var decisionRevision = 0
     /// Whether the window shows the list.
     var isShown = false
     /// The check whose findings are shown, `nil` for all.
@@ -42,6 +45,8 @@ final class FindingsReview {
     /// a proposal changed a file.
     @ObservationIgnored weak var session: SeriesSession?
     @ObservationIgnored private var runs = 0
+    /// The chapters whose file changed since the run under way began to read.
+    @ObservationIgnored private var changedDuringRun: Set<ChapterRef> = []
 
     init(path: String) {
         self.path = path
@@ -54,32 +59,55 @@ final class FindingsReview {
         list.visible(origin: origin, showDone: showsDone)
     }
 
-    /// Checks the whole series. Only the result of the latest run counts.
+    /// Checks the whole series. Only the result of the latest run counts;
+    /// while a decision is written, no check starts.
     func run() async {
+        guard !isActing else { return }
+        await check()
+    }
+
+    private func check() async {
         runs += 1
         let run = runs
         phase = .running
         actionError = nil
         // The checks read the files; what is typed must be in them first.
-        _ = await session?.flush()
+        let saved = await session?.flush() ?? true
+        changedDuringRun = []
         let path = path
         let result = await Task.detached { Result { try reviewSeries(path: path) } }.value
         guard run == runs else { return }
         switch result {
         case .success(let review):
-            list.replace(with: review.findings.enumerated().map { FindingItem(id: $0.offset, finding: $0.element) })
+            var stale = changedDuringRun
+            // Not saved, or typed since: the lines of the file are not those of the editor.
+            if !saved || session?.hasUnsavedInput == true, let shown = session?.shownChapter {
+                stale.insert(shown)
+            }
+            list.replace(
+                with: review.findings.enumerated().map { FindingItem(id: $0.offset, finding: $0.element) },
+                stale: stale)
             note = review.note
             if let origin, !list.origins.contains(origin) { self.origin = nil }
             phase = .done
         case .failure(let error):
             phase = .failed(seriesErrorText(error))
         }
-        revision += 1
+        runRevision += 1
+    }
+
+    /// The file of `chapter` changed (saved here or taken from outside):
+    /// the lines of its findings may have moved.
+    func chapterChanged(_ chapter: ChapterRef) {
+        changedDuringRun.insert(chapter)
+        list.markStale(chapter)
     }
 
     /// Carries out the proposal of `item`, then loads and checks again.
     func accept(_ item: FindingItem) async {
-        guard let proposal = item.proposal else { return }
+        guard let proposal = item.proposal, !isActing else { return }
+        isActing = true
+        defer { isActing = false }
         let path = path
         let file = item.path
         let suggestion = FindingSuggestion(text: proposal.text, line: proposal.line, old: proposal.old, new: proposal.new)
@@ -89,11 +117,14 @@ final class FindingsReview {
         guard done else { return }
         // The outline shows messages about the changed file.
         await session?.reload()
-        await run()
+        await check()
     }
 
     /// Remembers `item` as intended in the series folder, or forgets it.
     func setIntended(_ item: FindingItem, _ intended: Bool) async {
+        guard !isActing, !isRunning else { return }
+        isActing = true
+        defer { isActing = false }
         let path = path
         let key = item.key
         let mark = FindingMark(kind: key.kind, path: key.path, message: key.message, place: key.place)
@@ -102,27 +133,24 @@ final class FindingsReview {
         }
         guard done else { return }
         list.setIntended(key, intended)
-        revision += 1
+        decisionRevision += 1
     }
 
     /// Sets `item` aside as long as the window is open.
     func dismiss(_ item: FindingItem) {
         list.dismiss(item.key)
-        revision += 1
+        decisionRevision += 1
     }
 
     /// Takes back setting `item` aside.
     func restore(_ item: FindingItem) {
         list.restore(item.key)
-        revision += 1
+        decisionRevision += 1
     }
 
-    /// Runs `work` in the background, one at a time; `false` if it failed
-    /// or another decision is under way.
+    /// Runs `work` in the background; `false` if it failed. The caller holds
+    /// `isActing`, so one decision is written at a time.
     private func act(_ work: @escaping @Sendable () throws -> Void) async -> Bool {
-        guard !isActing else { return false }
-        isActing = true
-        defer { isActing = false }
         actionError = nil
         // A proposal changes a file; what is typed must be in the files first.
         _ = await session?.flush()

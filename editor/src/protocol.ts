@@ -34,6 +34,8 @@ export type Fund = {
   zeile: number;
   /** Was gefunden wurde; erscheint als Hinweis an der Zeile. */
   text: string;
+  /** Die Fläche merkt sich die Stelle, zeichnet die Zeile aber nicht aus (erledigter Fund). */
+  verborgen?: boolean;
 };
 
 /** Mehr Funde nimmt die Fläche in einer Nachricht nicht an. */
@@ -49,8 +51,13 @@ export type HostMessage =
   | { type: "replace"; text: string; version: number }
   | { type: "getText" }
   | { type: "focus" }
-  /** Markiert die Zeilen mit Funden und ersetzt die bisherigen Markierungen; der Text bleibt. */
-  | { type: "findings"; funde: Fund[] }
+  /**
+   * Markiert die Zeilen mit Funden; der Text bleibt. Ohne `behalten` ersetzt die Liste die
+   * bisherigen Funde, jeder steht an seiner Zeile. Mit `behalten: true` bleiben die Stellen,
+   * wie sie seither gewandert sind: Von den bisherigen Funden bleibt, was die Liste mit
+   * gleicher Zeile und gleichem Text nennt, mit deren `verborgen`.
+   */
+  | { type: "findings"; funde: Fund[]; behalten?: boolean }
   /** Setzt den Cursor an den Anfang der Zeile `zeile` (ab 1) und rollt sie nach oben; der Text bleibt. */
   | { type: "selectLine"; zeile: number }
   /**
@@ -83,10 +90,8 @@ export function parseHostMessage(raw: unknown): ParseResult {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { error: "Nachricht ist kein Objekt" };
   }
-  const { type, text, cursor, version, typografie, schreibgeschuetzt, schreibmodus, funde, zeile } = value as Record<
-    string,
-    unknown
-  >;
+  const { type, text, cursor, version, typografie, schreibgeschuetzt, schreibmodus, funde, zeile, behalten } =
+    value as Record<string, unknown>;
   if (typeof type !== "string") {
     return { error: "Nachricht braucht das Feld type als String" };
   }
@@ -119,7 +124,11 @@ export function parseHostMessage(raw: unknown): ParseResult {
     case "findings": {
       const parsed = parseFunde(funde);
       if ("error" in parsed) return parsed;
-      return { message: { type, funde: parsed.funde } };
+      if (behalten === undefined) return { message: { type, funde: parsed.funde } };
+      if (typeof behalten !== "boolean") {
+        return { error: "findings braucht behalten als Boolean" };
+      }
+      return { message: { type, funde: parsed.funde, behalten } };
     }
     case "selectLine":
       if (!isInteger(zeile)) {
@@ -163,14 +172,21 @@ function parseFunde(value: unknown): { funde: Fund[] } | { error: string } {
     if (typeof eintrag !== "object" || eintrag === null || Array.isArray(eintrag)) {
       return { error: "findings braucht jeden Fund als Objekt" };
     }
-    const { zeile, text } = eintrag as Record<string, unknown>;
+    const { zeile, text, verborgen } = eintrag as Record<string, unknown>;
     if (!isInteger(zeile) || zeile < 1) {
       return { error: "findings braucht zeile als ganze Zahl ab 1" };
     }
     if (typeof text !== "string") {
       return { error: "findings braucht text als String" };
     }
-    funde.push({ zeile, text });
+    if (verborgen === undefined) {
+      funde.push({ zeile, text });
+      continue;
+    }
+    if (typeof verborgen !== "boolean") {
+      return { error: "findings braucht verborgen als Boolean" };
+    }
+    funde.push({ zeile, text, verborgen });
   }
   return { funde };
 }

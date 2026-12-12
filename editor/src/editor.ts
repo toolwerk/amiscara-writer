@@ -143,8 +143,8 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
       // Die Zeile eines Funds ist seit dem Prüflauf vielleicht gewandert.
       springeZu(fundStelle(view.state, zeile));
     },
-    setFunde(liste) {
-      view.dispatch({ effects: setzeFunde.of(liste) });
+    setFunde(liste, behalten) {
+      view.dispatch({ effects: setzeFunde.of({ funde: liste, behalten }) });
     },
     setTypografie(regeln) {
       typografieStand = regeln;

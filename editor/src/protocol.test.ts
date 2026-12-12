@@ -17,6 +17,8 @@ describe("parseHostMessage", () => {
     { type: "focus" },
     { type: "findings", funde: [] },
     { type: "findings", funde: [{ zeile: 1, text: "Fund" }, { zeile: 12, text: "" }] },
+    { type: "findings", funde: [{ zeile: 3, text: "Fund", verborgen: true }], behalten: true },
+    { type: "findings", funde: [{ zeile: 3, text: "Fund", verborgen: false }], behalten: false },
     { type: "selectLine", zeile: 3 },
     { type: "selectLine", zeile: -1 },
     { type: "settings" },
@@ -83,6 +85,12 @@ describe("parseHostMessage", () => {
     ["findings mit Zeile 0", { type: "findings", funde: [{ zeile: 0, text: "a" }] }, "findings braucht zeile als ganze Zahl ab 1"],
     ["findings mit halber Zeile", { type: "findings", funde: [{ zeile: 1.5, text: "a" }] }, "findings braucht zeile als ganze Zahl ab 1"],
     ["findings ohne text", { type: "findings", funde: [{ zeile: 1 }] }, "findings braucht text als String"],
+    [
+      "findings mit verborgen als Zahl",
+      { type: "findings", funde: [{ zeile: 1, text: "a", verborgen: 1 }] },
+      "findings braucht verborgen als Boolean",
+    ],
+    ["findings mit behalten als String", { type: "findings", funde: [], behalten: "ja" }, "findings braucht behalten als Boolean"],
     [
       "findings mit zu vielen Funden",
       { type: "findings", funde: Array.from({ length: 1001 }, () => ({ zeile: 1, text: "a" })) },

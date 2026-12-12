@@ -55,6 +55,11 @@ struct FindingsPanel: View {
             if let note = review.note {
                 notice(note, symbol: "exclamationmark.triangle.fill", color: .orange)
             }
+            if review.list.hasStaleFindings {
+                notice(
+                    String(localized: "Seit der Prüfung wurde Text geändert. Zeilen und Markierungen stimmen erst nach erneutem Prüfen wieder."),
+                    symbol: "clock.arrow.circlepath", color: .secondary)
+            }
             if let error = review.actionError {
                 notice(error, symbol: "exclamationmark.circle.fill", color: .red)
             }

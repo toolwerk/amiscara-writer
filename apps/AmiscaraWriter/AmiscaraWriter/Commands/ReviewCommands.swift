@@ -19,7 +19,7 @@ struct ReviewCommands: Commands {
                 Task { await session.review.run() }
             }
             .keyboardShortcut("p", modifiers: [.control, .command])
-            .disabled(session == nil || session?.review.isRunning == true)
+            .disabled(session == nil || session?.review.isRunning == true || session?.review.isActing == true)
             Divider()
         }
     }

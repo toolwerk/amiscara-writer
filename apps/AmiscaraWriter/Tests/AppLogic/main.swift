@@ -557,18 +557,24 @@ do {
     check(list.visible(origin: "Stil", showDone: false).map(\.id) == [5], "Filter nach Herkunft falsch")
     check(list.visible(origin: "Stil", showDone: true).map(\.id) == [4, 5], "Filter nach Herkunft mit Erledigten falsch")
     check(list.state(of: found[4]) == .intended, "gewollter Fund gilt nicht als gewollt")
+    func marked(_ list: FindingList, _ chapter: ChapterRef) -> [UInt64] {
+        list.marks(for: chapter).filter { !$0.hidden }.map(\.line)
+    }
     check(
         list.marks(for: markt) == [
-            FindingLine(line: 14, text: "Nach dem Tod"), FindingLine(line: 20, text: "Nach dem Tod"),
-            FindingLine(line: 14, text: "Füllwort"),
+            FindingLine(line: 14, text: "Nach dem Tod", hidden: false),
+            FindingLine(line: 20, text: "Nach dem Tod", hidden: false),
+            FindingLine(line: 14, text: "Füllwort", hidden: false),
         ], "Markierungen des Kapitels falsch: \(list.marks(for: markt))")
-    check(list.marks(for: abschied).isEmpty, "gewollter Fund wird im Text markiert")
+    check(list.marks(for: abschied) == [FindingLine(line: 3, text: "Füllwort", hidden: true)],
+          "gewollter Fund ist im Text nicht verborgen")
 
     // Verwerfen gilt für genau eine Stelle und merkt nichts auf Dauer.
     list.dismiss(found[1].key)
     check(list.state(of: list.items[1]) == .dismissed && list.state(of: list.items[2]) == .open,
           "Verwerfen trifft nicht genau eine Stelle")
-    check(list.openCount == 4 && list.marks(for: markt).map(\.line) == [20, 14], "verworfener Fund bleibt markiert")
+    check(list.openCount == 4 && marked(list, markt) == [20, 14], "verworfener Fund bleibt markiert")
+    check(list.marks(for: markt).count == 3, "die Fläche verliert die Stelle eines verworfenen Funds")
     check(list.visible(origin: nil, showDone: false).map(\.id) == [0, 2, 3, 5], "verworfener Fund bleibt offen")
     check(list.visible(origin: nil, showDone: true).count == 6, "verworfener Fund fehlt unter den erledigten")
     // Ein neuer Lauf behält, was verworfen ist.
@@ -582,9 +588,20 @@ do {
     list.setIntended(found[2].key, true)
     check(list.state(of: list.items[2]) == .intended && list.items[1].intended == false,
           "Gewollt trifft nicht genau eine Stelle")
-    check(list.marks(for: markt).map(\.line) == [14, 14], "gewollter Fund bleibt markiert")
+    check(marked(list, markt) == [14, 14], "gewollter Fund bleibt markiert")
     list.setIntended(found[2].key, false)
     check(list.state(of: list.items[2]) == .dismissed, "nach dem Zurücknehmen von Gewollt gilt Verworfen nicht mehr")
+
+    // Ein seit dem Lauf geändertes Kapitel: Seine Zeilen gelten bis zum nächsten Lauf nicht mehr.
+    check(!list.isStale(markt) && !list.hasStaleFindings, "frische Liste gilt als veraltet")
+    list.markStale(markt)
+    check(list.isStale(markt) && !list.isStale(abschied) && list.hasStaleFindings, "geändertes Kapitel gilt nicht als veraltet")
+    list.replace(with: found)
+    check(!list.isStale(markt) && !list.hasStaleFindings, "neuer Lauf behält veraltete Kapitel")
+    list.replace(with: found, stale: [abschied])
+    check(list.isStale(abschied), "während des Laufs geändertes Kapitel gilt nicht als veraltet")
+    list.replace(with: [found[0]], stale: [abschied])
+    check(!list.hasStaleFindings, "veraltetes Kapitel ohne Funde zählt")
 
     // Die Fläche nimmt höchstens 1000 Markierungen.
     var many = FindingList()

@@ -23,8 +23,11 @@ export interface BridgeEditor {
   springeZu(position: number): void;
   /** Setzt den Cursor an den Anfang der Zeile `zeile` (ab 1, auf den Text begrenzt) und rollt sie wie `springeZu`. */
   springeZuZeile(zeile: number): void;
-  /** Markiert die Zeilen mit Funden und ersetzt die bisherigen; `setText` nimmt sie weg. Ändert keinen Text. */
-  setFunde(funde: readonly Fund[]): void;
+  /**
+   * Markiert die Zeilen mit Funden; `setText` nimmt sie weg. Ohne `behalten` ersetzt die Liste die
+   * bisherigen, mit `behalten` bleiben deren Stellen (siehe `findings`). Ändert keinen Text.
+   */
+  setFunde(funde: readonly Fund[], behalten: boolean): void;
   focus(): void;
   /** Setzt die Typografie-Regeln; sie gelten auch nach `setText`. */
   setTypografie(typografie: Typografie): void;
@@ -113,7 +116,7 @@ export function createBridge(
           editor.focus();
           break;
         case "findings":
-          editor.setFunde(message.funde);
+          editor.setFunde(message.funde, message.behalten === true);
           break;
         case "selectLine":
           editor.springeZuZeile(message.zeile);

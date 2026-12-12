@@ -55,6 +55,8 @@ enum FindingState: Equatable, Sendable {
 struct FindingLine: Equatable, Sendable {
     let line: UInt64
     let text: String
+    /// The finding is settled: the editor keeps its place but does not mark it.
+    let hidden: Bool
 }
 
 /// The findings of the last check and what was set aside since the window
@@ -65,6 +67,9 @@ struct FindingList: Equatable, Sendable {
 
     private(set) var items: [FindingItem] = []
     private(set) var dismissed: Set<FindingKey> = []
+    /// Chapters whose file changed since the check read it: the lines of
+    /// their findings may no longer be right.
+    private(set) var stale: Set<ChapterRef> = []
 
     /// Intended wins: marking a finding set aside as intended keeps it.
     func state(of item: FindingItem) -> FindingState {
@@ -90,9 +95,26 @@ struct FindingList: Equatable, Sendable {
         }
     }
 
-    /// The findings of a new check.
-    mutating func replace(with new: [FindingItem]) {
+    /// The findings of a new check; `stale`: the chapters whose file
+    /// changed while it ran.
+    mutating func replace(with new: [FindingItem], stale: Set<ChapterRef> = []) {
         items = new
+        self.stale = stale
+    }
+
+    /// The file of `chapter` changed since the check.
+    mutating func markStale(_ chapter: ChapterRef) {
+        stale.insert(chapter)
+    }
+
+    /// Whether the lines of the findings of `chapter` still fit its file.
+    func isStale(_ chapter: ChapterRef) -> Bool {
+        stale.contains(chapter)
+    }
+
+    /// Whether a finding is about a chapter whose file changed since the check.
+    var hasStaleFindings: Bool {
+        items.contains { item in item.chapter.map(stale.contains) ?? false }
     }
 
     mutating func dismiss(_ key: FindingKey) {
@@ -111,13 +133,15 @@ struct FindingList: Equatable, Sendable {
         }
     }
 
-    /// The lines of `chapter` to mark in the editor: its open findings that
-    /// have a line, in the order of the list, at most `maxMarks`.
+    /// The lines of `chapter` for the editor: its findings that have a line,
+    /// in the order of the list, at most `maxMarks`; those not open are
+    /// hidden. The lines are those of the file the check read, so they only
+    /// fit a text loaded from that file (`isStale`).
     func marks(for chapter: ChapterRef) -> [FindingLine] {
         var lines: [FindingLine] = []
-        for item in items where item.chapter == chapter && state(of: item) == .open {
+        for item in items where item.chapter == chapter {
             guard let line = item.line, line >= 1 else { continue }
-            lines.append(FindingLine(line: line, text: item.message))
+            lines.append(FindingLine(line: line, text: item.message, hidden: state(of: item) != .open))
             if lines.count == Self.maxMarks { break }
         }
         return lines

@@ -150,7 +150,9 @@ describe("findings und selectLine", () => {
     const { editor, sent, bridge } = setup();
     bridge.receive({ type: "load", text: "a\nb" });
     bridge.receive({ type: "findings", funde: [{ zeile: 2, text: "Fund" }] });
-    expect(editor.setFunde).toHaveBeenCalledWith([{ zeile: 2, text: "Fund" }]);
+    expect(editor.setFunde).toHaveBeenCalledWith([{ zeile: 2, text: "Fund" }], false);
+    bridge.receive({ type: "findings", funde: [{ zeile: 2, text: "Fund", verborgen: true }], behalten: true });
+    expect(editor.setFunde).toHaveBeenLastCalledWith([{ zeile: 2, text: "Fund", verborgen: true }], true);
     bridge.receive({ type: "selectLine", zeile: 2 });
     expect(editor.springeZuZeile).toHaveBeenCalledWith(2);
     expect(sent).toEqual([]);

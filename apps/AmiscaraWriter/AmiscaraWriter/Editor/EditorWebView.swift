@@ -103,9 +103,16 @@ final class EditorController {
         send(["type": "select", "cursor": cursor])
     }
 
-    /// Marks the lines with findings; replaces the marks before. The text stays.
-    func setFindings(_ lines: [FindingLine]) {
-        send(["type": "findings", "funde": lines.map { ["zeile": $0.line, "text": $0.text] }])
+    /// Marks the lines with findings, hidden ones only remembered. Without
+    /// `keepingPlaces` the list replaces the findings before, each at its
+    /// line; with it the surface keeps the places it knows and only takes
+    /// over which of them are hidden. The text stays.
+    func setFindings(_ lines: [FindingLine], keepingPlaces: Bool) {
+        send([
+            "type": "findings",
+            "funde": lines.map { ["zeile": $0.line, "text": $0.text, "verborgen": $0.hidden] as [String: Any] },
+            "behalten": keepingPlaces,
+        ])
     }
 
     /// Puts the cursor in `line` (1-based) and rolls it to the top; a line

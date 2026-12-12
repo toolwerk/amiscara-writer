@@ -6,12 +6,12 @@
 //! of the chapter, without one that of the book.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use writer_model::{
-    ALMANAC, Anchors, BOOKS, BookFolder, Calendar, ChapterFile, DateError, DateSpan, Entry,
-    EntryDetails, EntryKind, HistoryKind, HistoryLine, LinkSource, MANUSCRIPT, Resolution,
-    SeriesFolder, StorySpan, one_line, shown,
+    Anchors, BOOKS, BookFolder, Calendar, ChapterFile, DateError, DateSpan, Entry, EntryDetails,
+    EntryKind, HistoryKind, HistoryLine, LinkSource, MANUSCRIPT, Resolution, SeriesFolder,
+    StorySpan, one_line, shown,
 };
 
 use crate::finding::{Finding, FindingKind};
@@ -43,7 +43,7 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
         let EntryDetails::Figure(figure) = &entry.details else {
             continue;
         };
-        let path = entry_path(EntryKind::Figure, &entry.id);
+        let path = entry.path();
         let birth = lifetime_date(
             &dates,
             "geburt",
@@ -160,13 +160,6 @@ impl Life {
             None
         }
     }
-}
-
-/// `almanach/<kind>/<id>.md`.
-fn entry_path(kind: EntryKind, id: &str) -> PathBuf {
-    Path::new(ALMANAC)
-        .join(kind.folder())
-        .join(format!("{id}.md"))
 }
 
 /// The field `key` with the value `text` as a date; a date that cannot be read is a
@@ -416,7 +409,7 @@ fn events(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut Vec
             if let Some(message) = life.outside(&period, "Das Ereignis liegt") {
                 findings.push(Finding {
                     kind: FindingKind::Lifetime,
-                    path: entry_path(EntryKind::Event, &event.id),
+                    path: event.path.clone(),
                     line: None,
                     message,
                 });

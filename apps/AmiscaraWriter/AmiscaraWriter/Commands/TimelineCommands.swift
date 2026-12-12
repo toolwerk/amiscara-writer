@@ -8,12 +8,12 @@ struct TimelineCommands: Commands {
     var body: some Commands {
         CommandGroup(before: .sidebar) {
             Button("Zeitstrahl") {
-                // One sheet at a time: not over a sheet for versions.
-                guard let session, session.versionsSheet == nil else { return }
+                // One sheet at a time: not over a sheet for versions or the import.
+                guard let session, session.versionsSheet == nil, !session.showsImport else { return }
                 session.showsTimeline = true
             }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
-                .disabled(session?.outline == nil || session?.versionsSheet != nil)
+                .disabled(session?.outline == nil || session?.versionsSheet != nil || session?.showsImport == true)
             Divider()
         }
     }

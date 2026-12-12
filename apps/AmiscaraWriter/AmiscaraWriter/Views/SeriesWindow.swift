@@ -91,6 +91,9 @@ struct SeriesWindow: View {
         .sheet(isPresented: $session.showsTimeline) {
             TimelineSheet(session: session)
         }
+        .sheet(isPresented: $session.showsImport) {
+            ImportSheet(session: session)
+        }
         .focusedSceneValue(session)
         .task { await session.reload() }
         .onAppear {

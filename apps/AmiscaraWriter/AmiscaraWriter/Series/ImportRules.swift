@@ -1,0 +1,380 @@
+import Foundation
+
+/// Rules of the import sheet: what a section, a field name or a column can
+/// be mapped to, when the sheet may go on, and the texts of its preview.
+/// Foundation only, so `scripts/app-logic-test.sh` tests them without the
+/// app and without the core.
+
+/// A kind of entry as the sheet offers it.
+struct ImportKind: Equatable, Sendable {
+    /// Folder of the kind, such as "figuren".
+    let id: String
+    /// Name for one entry, such as "Figur".
+    let label: String
+    /// The fields a line of a source can fill, in the order of the form.
+    var fields: [ImportField] = []
+    /// The sections a source can fill.
+    var sections: [String] = []
+}
+
+struct ImportField: Equatable, Sendable {
+    let key: String
+    let label: String
+}
+
+/// Where a named value of a Markdown file goes.
+enum ImportChoice: Hashable, Sendable {
+    /// It stays where it is: a line in the prose, a part of a heading in the name.
+    case prose
+    case field(String)
+    case section(String)
+}
+
+/// Where a column of a CSV file goes.
+enum ImportColumnChoice: Hashable, Sendable {
+    case skip
+    case name
+    case field(String)
+    case section(String)
+    case prose
+}
+
+enum ImportLabelKind: Hashable, Sendable {
+    case line
+    case headingDash
+    case headingBrackets
+}
+
+struct ImportGroupRow: Equatable, Sendable {
+    let title: String
+    let entries: Int
+    /// `ImportKind.id`; `nil` leaves the entries of the section out.
+    var kind: String?
+}
+
+struct ImportLabelRow: Equatable, Sendable {
+    let part: ImportLabelKind
+    /// Name of the field line; empty for the parts of a heading.
+    let label: String
+    let count: Int
+    var choice: ImportChoice = .prose
+}
+
+struct ImportColumnRow: Equatable, Sendable {
+    let header: String
+    let filled: Int
+    var choice: ImportColumnChoice = .skip
+}
+
+/// A file of the import with its mapping as chosen in the sheet.
+struct ImportFile: Equatable, Sendable {
+    enum Content: Equatable, Sendable {
+        case markdown(Markdown)
+        case csv(Table)
+    }
+
+    struct Markdown: Equatable, Sendable {
+        /// The level whose headings are entries.
+        var level: Int
+        /// Number of headings of the levels 1 to 6.
+        var headingCounts: [Int]
+        var groups: [ImportGroupRow]
+        var labels: [ImportLabelRow]
+        var textBlocks: Int
+    }
+
+    struct Table: Equatable, Sendable {
+        /// `ImportKind.id` of every row.
+        var kind: String?
+        var columns: [ImportColumnRow]
+        var rows: Int
+    }
+
+    let path: String
+    /// File name with extension.
+    let name: String
+    /// Stands for the file as the core read it.
+    let fingerprint: String
+    var content: Content
+}
+
+/// The numbers of one source in the preview.
+struct ImportSummaryRow: Equatable, Sendable {
+    let file: String
+    var entries = 0
+    var new = 0
+    var merged = 0
+    var existing = 0
+    var notImported = 0
+    var leftOut = 0
+    var textBlocks = 0
+    var addsNothing = false
+}
+
+struct ImportConflictRow: Equatable, Sendable {
+    let kind: String
+    let name: String
+    let field: String
+    let keptValue: String
+    let keptPlace: String
+    let otherValue: String
+    let otherPlace: String
+}
+
+struct ImportSkippedRow: Equatable, Sendable {
+    let file: String
+    let line: Int?
+    let what: String
+    let reason: String
+}
+
+enum ImportStep: Int, Sendable {
+    case files
+    case mapping
+    case preview
+    case done
+}
+
+enum ImportRules {
+    /// Most files of one import, as in the core.
+    static let maxFiles = 20
+
+    // MARK: Files
+
+    /// The paths of `added` the sheet takes: none twice, none it has, and no
+    /// more than fit. `refused` are those beyond the limit.
+    static func accepted(_ added: [String], having: [String]) -> (taken: [String], refused: Int) {
+        var seen = Set(having)
+        var taken: [String] = []
+        var refused = 0
+        for path in added where seen.insert(path).inserted {
+            if having.count + taken.count < maxFiles {
+                taken.append(path)
+            } else {
+                refused += 1
+            }
+        }
+        return (taken, refused)
+    }
+
+    /// What the list of files says about a file.
+    static func detail(of file: ImportFile) -> String {
+        switch file.content {
+        case .markdown(let markdown):
+            let entries = markdown.groups.reduce(0) { $0 + $1.entries }
+            return String(localized: "Markdown, \(entries) Überschriften der Ebene \(markdown.level)")
+        case .csv(let table):
+            return String(localized: "CSV, \(table.rows) Zeilen, \(table.columns.count) Spalten")
+        }
+    }
+
+    /// The levels a Markdown file has headings of, for the choice of the entry level.
+    static func levels(headingCounts: [Int]) -> [Int] {
+        headingCounts.enumerated().filter { $0.element > 0 }.map { $0.offset + 1 }
+    }
+
+    // MARK: Choices
+
+    /// The kinds the entries of `file` get, each once, in the order of `kinds`.
+    static func kinds(of file: ImportFile, among kinds: [ImportKind]) -> [ImportKind] {
+        let chosen: Set<String>
+        switch file.content {
+        case .markdown(let markdown): chosen = Set(markdown.groups.compactMap(\.kind))
+        case .csv(let table): chosen = Set([table.kind].compactMap { $0 })
+        }
+        return kinds.filter { chosen.contains($0.id) }
+    }
+
+    /// The fields of `kinds`, each key once, in the order they come.
+    static func fields(of kinds: [ImportKind]) -> [ImportField] {
+        var seen = Set<String>()
+        return kinds.flatMap(\.fields).filter { seen.insert($0.key).inserted }
+    }
+
+    static func sections(of kinds: [ImportKind]) -> [String] {
+        var seen = Set<String>()
+        return kinds.flatMap(\.sections).filter { seen.insert($0).inserted }
+    }
+
+    /// What a field line or a part of a heading can go to. A part of a
+    /// heading is one short value: it goes to a field or stays in the name.
+    static func choices(for part: ImportLabelKind, kinds: [ImportKind]) -> [ImportChoice] {
+        var choices: [ImportChoice] = [.prose]
+        choices += fields(of: kinds).map { .field($0.key) }
+        if part == .line { choices += sections(of: kinds).map { .section($0) } }
+        return choices
+    }
+
+    static func columnChoices(kinds: [ImportKind]) -> [ImportColumnChoice] {
+        var choices: [ImportColumnChoice] = [.skip, .name]
+        choices += fields(of: kinds).map { .field($0.key) }
+        choices += sections(of: kinds).map { .section($0) }
+        choices.append(.prose)
+        return choices
+    }
+
+    /// `file` with every choice taken back that its kinds no longer offer,
+    /// so no menu shows a choice it does not list.
+    static func settled(_ file: ImportFile, kinds all: [ImportKind]) -> ImportFile {
+        var file = file
+        let kinds = kinds(of: file, among: all)
+        switch file.content {
+        case .markdown(var markdown):
+            for index in markdown.labels.indices {
+                let offered = choices(for: markdown.labels[index].part, kinds: kinds)
+                if !offered.contains(markdown.labels[index].choice) { markdown.labels[index].choice = .prose }
+            }
+            file.content = .markdown(markdown)
+        case .csv(var table):
+            let offered = columnChoices(kinds: kinds)
+            for index in table.columns.indices where !offered.contains(table.columns[index].choice) {
+                table.columns[index].choice = .skip
+            }
+            file.content = .csv(table)
+        }
+        return file
+    }
+
+    /// Sets the choice of the column `index`. Only one column is the name:
+    /// the one that was it before is left out then.
+    static func setColumn(_ index: Int, to choice: ImportColumnChoice, in table: inout ImportFile.Table) {
+        guard table.columns.indices.contains(index) else { return }
+        if choice == .name {
+            for other in table.columns.indices where table.columns[other].choice == .name {
+                table.columns[other].choice = .skip
+            }
+        }
+        table.columns[index].choice = choice
+    }
+
+    static func title(of choice: ImportChoice, part: ImportLabelKind, kinds: [ImportKind]) -> String {
+        switch choice {
+        case .prose:
+            return part == .line ? String(localized: "Freitext") : String(localized: "bleibt im Namen")
+        case .field(let key):
+            let label = fields(of: kinds).first { $0.key == key }?.label ?? key
+            return String(localized: "Feld \(label)")
+        case .section(let title):
+            return String(localized: "Abschnitt \(title)")
+        }
+    }
+
+    static func title(of choice: ImportColumnChoice, kinds: [ImportKind]) -> String {
+        switch choice {
+        case .skip: return String(localized: "nicht übernehmen")
+        case .name: return String(localized: "Name")
+        case .prose: return String(localized: "Freitext")
+        case .field(let key): return title(of: ImportChoice.field(key), part: .line, kinds: kinds)
+        case .section(let title): return String(localized: "Abschnitt \(title)")
+        }
+    }
+
+    static func title(of label: ImportLabelRow) -> String {
+        switch label.part {
+        case .line: return "\(label.label) (\(label.count))"
+        case .headingDash: return String(localized: "Überschrift: Zusatz nach dem Strich (\(label.count))")
+        case .headingBrackets: return String(localized: "Überschrift: Klammer am Ende (\(label.count))")
+        }
+    }
+
+    static func title(of group: ImportGroupRow) -> String {
+        let title = group.title.isEmpty ? String(localized: "ohne Abschnitt") : group.title
+        return "\(title) (\(group.entries))"
+    }
+
+    // MARK: Going on
+
+    /// What keeps `file` from the preview, `nil` if nothing does.
+    static func problem(of file: ImportFile) -> String? {
+        switch file.content {
+        case .markdown(let markdown):
+            if markdown.groups.isEmpty {
+                return String(localized: "Auf dieser Ebene hat die Datei keine Überschriften.")
+            }
+            if markdown.groups.allSatisfy({ $0.kind == nil }) {
+                return String(localized: "Kein Abschnitt hat einen Typ, aus der Datei entstünde kein Eintrag.")
+            }
+            return nil
+        case .csv(let table):
+            if table.kind == nil { return String(localized: "Für die Tabelle ist noch kein Typ gewählt.") }
+            if !table.columns.contains(where: { $0.choice == .name }) {
+                return String(localized: "Eine Spalte muss der Name des Eintrags sein.")
+            }
+            return nil
+        }
+    }
+
+    static func canPreview(_ files: [ImportFile]) -> Bool {
+        !files.isEmpty && files.allSatisfy { problem(of: $0) == nil }
+    }
+
+    // MARK: Preview
+
+    private static func entries(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 Eintrag") : String(localized: "\(count) Einträge")
+    }
+
+    /// One line per source: what it holds and what becomes of it.
+    static func summary(of row: ImportSummaryRow) -> String {
+        var parts: [String] = []
+        if row.entries == 0 {
+            parts.append(String(localized: "keine Einträge"))
+        } else if row.addsNothing {
+            parts.append(String(localized: "\(entries(row.entries)), nichts Neues: alles steht schon in den Quellen davor oder im Almanach"))
+        } else {
+            parts.append(entries(row.entries))
+            if row.new > 0 { parts.append(String(localized: "\(row.new) neu")) }
+            if row.merged > 0 { parts.append(String(localized: "\(row.merged) ergänzen Einträge aus den Quellen davor")) }
+            if row.existing > 0 { parts.append(String(localized: "\(row.existing) schon im Almanach")) }
+        }
+        let out = row.notImported + row.leftOut
+        if out > 0 { parts.append(String(localized: "\(out) nicht übernommen")) }
+        if row.textBlocks == 1 {
+            parts.append(String(localized: "1 Textblock ohne Eintrag"))
+        } else if row.textBlocks > 1 {
+            parts.append(String(localized: "\(row.textBlocks) Textblöcke ohne Eintrag"))
+        }
+        return "\(row.file): " + parts.joined(separator: ", ")
+    }
+
+    static func place(of row: ImportSkippedRow) -> String {
+        guard let line = row.line else { return row.file }
+        return String(localized: "\(row.file), Zeile \(line)")
+    }
+
+    /// The label of the button that starts the import.
+    static func applyTitle(new: Int) -> String {
+        new == 1 ? String(localized: "1 Eintrag anlegen") : String(localized: "\(new) Einträge anlegen")
+    }
+
+    /// What the preview says, as text for the clipboard.
+    static func report(
+        summaries: [ImportSummaryRow], new: [String], existing: [String], conflicts: [ImportConflictRow],
+        skipped: [ImportSkippedRow]
+    ) -> String {
+        var lines: [String] = [String(localized: "Import in den Almanach"), ""]
+        lines += summaries.map(summary)
+        func block(_ title: String, _ items: [String]) {
+            guard !items.isEmpty else { return }
+            lines += ["", "\(title) (\(items.count))"]
+            lines += items.map { "- \($0)" }
+        }
+        block(String(localized: "Neu"), new)
+        block(String(localized: "Schon vorhanden, bleibt unverändert"), existing)
+        block(
+            String(localized: "Widersprüche"),
+            conflicts.map {
+                String(
+                    localized:
+                        "\($0.kind) \($0.name), \($0.field): bleibt „\($0.keptValue)“ (\($0.keptPlace)), nicht übernommen „\($0.otherValue)“ (\($0.otherPlace))"
+                )
+            })
+        block(
+            String(localized: "Nicht übernommen"),
+            skipped.map { row in
+                let what = row.what.isEmpty ? "" : "\(row.what): "
+                return "\(place(of: row)): \(what)\(row.reason)"
+            })
+        return lines.joined(separator: "\n") + "\n"
+    }
+}

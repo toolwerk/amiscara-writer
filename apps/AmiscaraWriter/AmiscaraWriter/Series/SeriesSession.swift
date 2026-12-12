@@ -83,6 +83,8 @@ final class SeriesSession {
     var versionsSheet: VersionsSheet?
     /// Whether the sheet with the timeline is open (`SeriesSession+Timeline.swift`).
     var showsTimeline = false
+    /// Whether the sheet that imports files into the almanac is open.
+    var showsImport = false
     /// The reason the last choice in a conflict or about a missing file failed.
     private(set) var choiceError: String?
     /// Whether a choice in a conflict or about a missing file runs.

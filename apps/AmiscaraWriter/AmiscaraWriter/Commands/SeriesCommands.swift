@@ -2,8 +2,9 @@ import SwiftUI
 
 /// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
 /// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R),
-/// "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
-/// series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
+/// "Schnappschuss anlegen …" (⇧⌘S), "Fassungen vergleichen …" and
+/// "Dateien importieren …" (Markdown and CSV files into the almanac) for
+/// the series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
 /// reordering of chapters or scenes in the outline back; ⌘Z stays with the
 /// text in the editor. Menu "Darstellung": "Schreiben" (⌘1) and
 /// "Almanach" (⌘2).
@@ -12,10 +13,15 @@ struct SeriesCommands: Commands {
     @FocusedValue(SeriesSession.self) private var session
     @Environment(\.openWindow) private var openWindow
 
-    /// One sheet at a time: not over the timeline.
+    /// One sheet at a time: not over the timeline or the import.
     private func openVersions(_ sheet: VersionsSheet) {
-        guard let session, !session.showsTimeline else { return }
+        guard let session, !session.showsTimeline, !session.showsImport else { return }
         session.versionsSheet = sheet
+    }
+
+    /// Whether the window of the series in front can take a sheet now.
+    private var hasSheet: Bool {
+        session?.showsTimeline == true || session?.showsImport == true || session?.versionsSheet != nil
     }
 
     var body: some Commands {
@@ -61,9 +67,15 @@ struct SeriesCommands: Commands {
             Divider()
             Button("Schnappschuss anlegen …") { openVersions(.snapshot) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(session?.outline == nil || session?.showsTimeline == true)
+                .disabled(session?.outline == nil || session?.showsTimeline == true || session?.showsImport == true)
             Button("Fassungen vergleichen …") { openVersions(.compare) }
-                .disabled(session?.outline == nil || session?.showsTimeline == true)
+                .disabled(session?.outline == nil || session?.showsTimeline == true || session?.showsImport == true)
+            Divider()
+            Button("Dateien importieren …") {
+                guard let session, !hasSheet else { return }
+                session.showsImport = true
+            }
+            .disabled(session?.outline == nil || hasSheet)
         }
         CommandGroup(after: .undoRedo) {
             Button("Umordnen rückgängig") {

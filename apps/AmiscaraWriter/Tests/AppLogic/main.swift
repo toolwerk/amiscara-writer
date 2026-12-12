@@ -5,8 +5,8 @@
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
 // Schnappschüsse samt Vergleich zweier Fassungen (Versions), das Umordnen
 // in der Gliederung (OutlineReorder), die Lage der Einträge auf dem
-// Zeitstrahl (Timeline) und Liste und Formular des Almanachs
-// (AlmanacRules). Aufruf über
+// Zeitstrahl (Timeline), Liste und Formular des Almanachs
+// (AlmanacRules) und den Import von Dateien (ImportRules). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -909,6 +909,120 @@ do {
 check(AppearanceText.detail(linkLines: [16], source: true) == "Verweis in Zeile 16, Quelle", "ein Verweis mit Zeile und Quelle")
 check(AppearanceText.detail(linkLines: [3, 9, 12], source: false) == "3 Verweise", "mehrere Verweise als Anzahl")
 check(AppearanceText.detail(linkLines: [], source: true) == "Quelle", "nur Quelle")
+
+// Import: Dateien, Zuordnung und Vorschau
+do {
+    let figure = ImportKind(
+        id: "figuren", label: "Figur",
+        fields: [ImportField(key: "rolle", label: "Rolle"), ImportField(key: "art", label: "Art")],
+        sections: ["Aussehen"])
+    let place = ImportKind(
+        id: "orte", label: "Ort",
+        fields: [ImportField(key: "art", label: "Art"), ImportField(key: "liegt_in", label: "Liegt in")])
+    let kinds = [figure, place]
+
+    let taken = ImportRules.accepted(["/a.md", "/b.md", "/a.md", "/c.csv"], having: ["/b.md"])
+    check(taken.taken == ["/a.md", "/c.csv"] && taken.refused == 0, "jede Datei nur einmal, vorhandene nicht noch einmal")
+    let many = (0..<25).map { "/f\($0).md" }
+    let limited = ImportRules.accepted(many, having: ["/x.md"])
+    check(limited.taken.count == ImportRules.maxFiles - 1 && limited.refused == 6, "nicht mehr Dateien als die Grenze")
+
+    check(ImportRules.levels(headingCounts: [1, 3, 5, 0, 0, 0]) == [1, 2, 3], "nur Ebenen mit Überschriften stehen zur Wahl")
+
+    var markdown = ImportFile.Markdown(
+        level: 3, headingCounts: [1, 2, 4, 0, 0, 0],
+        groups: [
+            ImportGroupRow(title: "Hauptfiguren", entries: 3, kind: "figuren"),
+            ImportGroupRow(title: "", entries: 1, kind: nil),
+        ],
+        labels: [
+            ImportLabelRow(part: .line, label: "Beruf", count: 2, choice: .field("rolle")),
+            ImportLabelRow(part: .line, label: "Aussehen", count: 1, choice: .section("Aussehen")),
+            ImportLabelRow(part: .headingDash, label: "", count: 2, choice: .field("rolle")),
+        ],
+        textBlocks: 1)
+    var file = ImportFile(path: "/figuren.md", name: "figuren.md", fingerprint: "f", content: .markdown(markdown))
+    check(ImportRules.detail(of: file) == "Markdown, 4 Überschriften der Ebene 3", "Angabe zur Markdown-Datei")
+    check(ImportRules.kinds(of: file, among: kinds) == [figure], "die Typen einer Datei sind die ihrer Abschnitte")
+    check(ImportRules.choices(for: .line, kinds: [figure])
+            == [.prose, .field("rolle"), .field("art"), .section("Aussehen")],
+          "eine Feldzeile geht in den Freitext, ein Feld oder einen Abschnitt")
+    check(ImportRules.choices(for: .headingDash, kinds: [figure]) == [.prose, .field("rolle"), .field("art")],
+          "ein Teil der Überschrift geht nur in ein Feld")
+    check(ImportRules.fields(of: kinds).map(\.key) == ["rolle", "art", "liegt_in"], "jedes Feld mehrerer Typen einmal")
+    check(ImportRules.problem(of: file) == nil, "ein Abschnitt mit Typ reicht für die Vorschau")
+    check(ImportRules.title(of: markdown.groups[0]) == "Hauptfiguren (3)" && ImportRules.title(of: markdown.groups[1]) == "ohne Abschnitt (1)",
+          "Abschnitte mit Zahl ihrer Einträge")
+    check(ImportRules.title(of: markdown.labels[0]) == "Beruf (2)", "Feldname mit Zahl")
+    check(ImportRules.title(of: ImportChoice.field("rolle"), part: .line, kinds: kinds) == "Feld Rolle"
+            && ImportRules.title(of: ImportChoice.prose, part: .line, kinds: kinds) == "Freitext"
+            && ImportRules.title(of: ImportChoice.prose, part: .headingDash, kinds: kinds) == "bleibt im Namen",
+          "Namen der Ziele")
+
+    // Der Typ wechselt: was das neue Formular nicht hat, geht zurück.
+    markdown.groups[0].kind = "orte"
+    file.content = .markdown(markdown)
+    guard case .markdown(let settled) = ImportRules.settled(file, kinds: kinds).content else { fatalError() }
+    check(settled.labels.map(\.choice) == [.prose, .prose, .prose], "Ziele, die der Typ nicht hat, fallen auf Freitext zurück")
+    markdown.groups[0].kind = nil
+    file.content = .markdown(markdown)
+    check(ImportRules.problem(of: file) != nil && !ImportRules.canPreview([file]), "ohne Abschnitt mit Typ keine Vorschau")
+    check(!ImportRules.canPreview([]), "ohne Datei keine Vorschau")
+
+    var table = ImportFile.Table(
+        kind: nil,
+        columns: [
+            ImportColumnRow(header: "Name", filled: 3, choice: .name),
+            ImportColumnRow(header: "Art", filled: 2, choice: .field("art")),
+            ImportColumnRow(header: "Notiz", filled: 1, choice: .skip),
+        ],
+        rows: 3)
+    var csv = ImportFile(path: "/orte.csv", name: "orte.csv", fingerprint: "c", content: .csv(table))
+    check(ImportRules.detail(of: csv) == "CSV, 3 Zeilen, 3 Spalten", "Angabe zur CSV-Datei")
+    check(ImportRules.problem(of: csv) != nil, "eine Tabelle braucht einen Typ")
+    guard case .csv(let untyped) = ImportRules.settled(csv, kinds: kinds).content else { fatalError() }
+    check(untyped.columns.map(\.choice) == [.name, .skip, .skip], "ohne Typ gibt es keine Felder als Ziel")
+    table.kind = "orte"
+    ImportRules.setColumn(2, to: .name, in: &table)
+    check(table.columns.map(\.choice) == [.skip, .field("art"), .name], "nur eine Spalte ist der Name")
+    ImportRules.setColumn(9, to: .prose, in: &table)
+    csv.content = .csv(table)
+    check(ImportRules.problem(of: csv) == nil && ImportRules.canPreview([csv]), "Typ und Namensspalte reichen für die Vorschau")
+    ImportRules.setColumn(2, to: .prose, in: &table)
+    csv.content = .csv(table)
+    check(ImportRules.problem(of: csv) != nil, "ohne Namensspalte keine Vorschau")
+    check(ImportRules.columnChoices(kinds: [place]) == [.skip, .name, .field("art"), .field("liegt_in"), .prose],
+          "Ziele einer Spalte")
+    check(ImportRules.title(of: ImportColumnChoice.skip, kinds: kinds) == "nicht übernehmen"
+            && ImportRules.title(of: ImportColumnChoice.field("liegt_in"), kinds: kinds) == "Feld Liegt in",
+          "Namen der Ziele einer Spalte")
+
+    let first = ImportSummaryRow(file: "figuren.md", entries: 4, new: 3, merged: 0, existing: 1, notImported: 1, leftOut: 1, textBlocks: 1)
+    check(ImportRules.summary(of: first)
+            == "figuren.md: 4 Einträge, 3 neu, 1 schon im Almanach, 2 nicht übernommen, 1 Textblock ohne Eintrag",
+          "Zahlen einer Quelle: \(ImportRules.summary(of: first))")
+    let copy = ImportSummaryRow(file: "figuren.csv", entries: 3, merged: 3, addsNothing: true)
+    check(ImportRules.summary(of: copy).contains("nichts Neues"), "eine Kopie wird als solche genannt")
+    check(ImportRules.summary(of: ImportSummaryRow(file: "leer.md")) == "leer.md: keine Einträge", "Quelle ohne Einträge")
+    check(ImportRules.applyTitle(new: 1) == "1 Eintrag anlegen" && ImportRules.applyTitle(new: 75) == "75 Einträge anlegen",
+          "Beschriftung des Knopfs zum Anlegen")
+
+    let conflict = ImportConflictRow(
+        kind: "Figur", name: "Merle", field: "Altersangabe", keptValue: "41 Jahre", keptPlace: "figuren.md, Zeile 15",
+        otherValue: "43 Jahre", otherPlace: "figuren.csv, Zeile 2")
+    let skipped = [
+        ImportSkippedRow(file: "figuren.md", line: 6, what: "Stand", reason: "Text ohne Eintrag"),
+        ImportSkippedRow(file: "figuren.md", line: nil, what: "", reason: "Grund"),
+    ]
+    let report = ImportRules.report(
+        summaries: [first], new: ["Figur Kai"], existing: [], conflicts: [conflict], skipped: skipped)
+    check(report.contains("\nNeu (1)\n- Figur Kai\n"), "der Bericht nennt die neuen Einträge")
+    check(!report.contains("Schon vorhanden"), "leere Listen fehlen im Bericht")
+    check(report.contains("- Figur Merle, Altersangabe: bleibt „41 Jahre“ (figuren.md, Zeile 15), nicht übernommen „43 Jahre“ (figuren.csv, Zeile 2)"),
+          "der Bericht nennt beide Werte eines Widerspruchs mit Fundstelle")
+    check(report.contains("- figuren.md, Zeile 6: Stand: Text ohne Eintrag\n- figuren.md: Grund\n"),
+          "der Bericht nennt nicht Übernommenes mit Fundstelle")
+}
 
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))

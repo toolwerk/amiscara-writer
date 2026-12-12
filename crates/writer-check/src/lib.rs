@@ -14,6 +14,7 @@
 
 pub mod consistency;
 pub mod finding;
+mod prose;
 pub mod review;
 pub mod style;
 

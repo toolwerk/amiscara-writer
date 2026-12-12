@@ -9,33 +9,23 @@
 //! ([`writer_model::StyleRules`]).
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::Read as _;
 use std::path::Path;
 
-use writer_markdown::{BlockKind, blocks};
 use writer_model::{
     BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, SeriesFolder, StyleRules, one_line,
-    read_workshop, shown,
+    shown,
 };
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
+use crate::prose::{MASK, chapter_prose, line_starts, read};
 
 /// Letters a word needs to count as a repetition; shorter words repeat all the time.
 const MIN_REPEATED_LETTERS: usize = 5;
 
-/// Bytes within which inline code, a link target, an HTML tag or the label of a footnote
-/// marker must end to be passed over; no search runs to the end of a long paragraph.
-const MAX_SPAN: usize = 200;
-
 /// Bytes between two words over which a forbidden phrase is still found; a forbidden text
 /// is shorter (`writer_model::MAX_FORBIDDEN_CHARS`, each of at most four bytes).
 const MAX_GAP: usize = 400;
-
-/// Stands for every byte of a chapter that is no prose. It is no blank, so that a
-/// forbidden text with blanks is not found where none is written.
-const MASK: u8 = 0x1f;
 
 /// Characters of the hint of a rule that a finding shows.
 const HINT_CHARS: usize = 200;
@@ -112,24 +102,6 @@ pub fn name_words(folder: &SeriesFolder) -> HashSet<String> {
         .filter(|part| !part.is_empty())
         .map(str::to_lowercase)
         .collect()
-}
-
-/// The text of the ordinary file at `path` if it is at most `limit` bytes of UTF-8.
-fn read(path: &Path, limit: u64) -> Option<String> {
-    // A link is not followed, and opening a pipe would wait for someone to write.
-    if !fs::symlink_metadata(path).ok()?.file_type().is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > limit {
-        return None;
-    }
-    String::from_utf8(bytes).ok()
 }
 
 /// A forbidden text that is no whole word, searched as written in the prose of a chapter.
@@ -303,8 +275,6 @@ struct Sentence {
 /// The findings of one chapter, in the order found; no more than `limit`. Once there are
 /// that many, the rest of the chapter is not read.
 fn chapter_findings(markdown: &str, rules: &Rules<'_>, path: &Path, limit: usize) -> Vec<Finding> {
-    let workshop = read_workshop(markdown);
-    let end = workshop.section.map_or(markdown.len(), |s| s.bytes.start);
     let mut chapter = Chapter {
         rules,
         path,
@@ -316,35 +286,7 @@ fn chapter_findings(markdown: &str, rules: &Rules<'_>, path: &Path, limit: usize
         out: Vec::new(),
         limit,
     };
-    // The chapter with everything but its prose masked, byte for byte.
-    let mut text: Vec<u8> = markdown
-        .bytes()
-        .map(|b| if b == b'\n' || b == b'\r' { b } else { MASK })
-        .collect();
-    let mut paragraphs = Vec::new();
-    for block in blocks(markdown) {
-        if block.pos.bytes.start >= end {
-            break;
-        }
-        if !matches!(block.kind, BlockKind::Paragraph { .. }) {
-            continue;
-        }
-        let (from, to) = (block.pos.bytes.start, block.pos.bytes.end.min(end));
-        let Some(raw) = markdown.get(from..to) else {
-            continue;
-        };
-        // The comments are sorted and do not overlap.
-        let first = workshop.comments.partition_point(|c| c.bytes.end <= from);
-        let hidden = workshop.comments[first..]
-            .iter()
-            .map(|c| (c.bytes.start, c.bytes.end))
-            .take_while(|&(start, _)| start < to)
-            .map(|(start, stop)| (start.max(from) - from, stop.min(to) - from));
-        text[from..to].copy_from_slice(&prose(raw, hidden));
-        paragraphs.push((from, to));
-    }
-    // Whole characters were masked or copied, so this is still UTF-8.
-    let text = String::from_utf8_lossy(&text);
+    let (text, paragraphs) = chapter_prose(markdown);
     for (from, to) in paragraphs {
         if chapter.full() {
             break;
@@ -354,103 +296,6 @@ fn chapter_findings(markdown: &str, rules: &Rules<'_>, path: &Path, limit: usize
     chapter.scan(&text);
     chapter.dialogue();
     chapter.out
-}
-
-/// The end of the search for the end of a span that starts at `at`: at most [`MAX_SPAN`]
-/// bytes on, at a character boundary.
-fn span_end(raw: &str, at: usize) -> usize {
-    let mut end = raw.len().min(at + MAX_SPAN);
-    while !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
-}
-
-/// The bytes of `raw` with everything that is no prose replaced by [`MASK`], byte for
-/// byte, so that offsets and line breaks stay: the ranges `hidden` (comments), the target
-/// of a wiki-link with a label (`[[Ziel|`), embedded files (`![[bild.png]]`), footnote
-/// markers (`[^1]`), inline code, the target of a link (`](ziel)`) and HTML tags, each
-/// only if it ends within [`MAX_SPAN`].
-fn prose(raw: &str, hidden: impl Iterator<Item = (usize, usize)>) -> Vec<u8> {
-    let mut bytes = raw.as_bytes().to_vec();
-    let mask = |bytes: &mut Vec<u8>, from: usize, to: usize| {
-        for b in &mut bytes[from..to] {
-            if *b != b'\n' && *b != b'\r' {
-                *b = MASK;
-            }
-        }
-    };
-    for (from, to) in hidden {
-        mask(&mut bytes, from, to);
-    }
-    // What a comment holds opens and closes nothing.
-    let without_comments = String::from_utf8_lossy(&bytes).into_owned();
-    let raw = without_comments.as_str();
-    let mut at = 0;
-    while let Some(open) = raw[at..].find("[[").map(|i| at + i + 2) {
-        at = open;
-        let Some(close) = raw[open..span_end(raw, open)].find("]]").map(|i| open + i) else {
-            continue;
-        };
-        if raw[..open - 2].ends_with('!') {
-            mask(&mut bytes, open, close);
-        } else if let Some(pipe) = raw[open..close].find('|') {
-            mask(&mut bytes, open, open + pipe + 1);
-        }
-        at = close + 2;
-    }
-    at = 0;
-    while let Some(open) = raw[at..].find("[^").map(|i| at + i) {
-        at = open + 2;
-        let close = raw[at..span_end(raw, at)]
-            .find(|c: char| c == ']' || c.is_whitespace())
-            .map(|i| at + i)
-            .filter(|&i| raw[i..].starts_with(']'));
-        if let Some(close) = close {
-            mask(&mut bytes, open, close + 1);
-            at = close + 1;
-        }
-    }
-    at = 0;
-    while let Some(open) = raw[at..].find('`').map(|i| at + i) {
-        let ticks = raw[open..].bytes().take_while(|b| *b == b'`').count();
-        at = open + ticks;
-        if let Some(close) = raw[at..span_end(raw, at)].find(&raw[open..at]) {
-            at += close + ticks;
-            mask(&mut bytes, open, at);
-        }
-    }
-    at = 0;
-    while let Some(open) = raw[at..].find("](").map(|i| at + i + 2) {
-        at = open;
-        if let Some(close) = raw[at..span_end(raw, at)].find(')') {
-            at += close;
-            mask(&mut bytes, open, at);
-        }
-    }
-    at = 0;
-    while let Some(open) = raw[at..].find('<').map(|i| at + i) {
-        at = open + 1;
-        if raw[at..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/')
-            && let Some(close) = raw[at..span_end(raw, at)].find('>')
-        {
-            at += close + 1;
-            mask(&mut bytes, open, at);
-        }
-    }
-    bytes
-}
-
-/// The byte offsets at which the lines of `text` start; `\n`, `\r\n` and `\r` break a line.
-fn line_starts(text: &str) -> Vec<usize> {
-    let bytes = text.as_bytes();
-    let mut starts = vec![0];
-    for (i, b) in bytes.iter().enumerate() {
-        if *b == b'\n' || (*b == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
-            starts.push(i + 1);
-        }
-    }
-    starts
 }
 
 /// The characters that close the quotation that `c` opens; `None` if `c` opens none.
@@ -780,65 +625,5 @@ impl Chapter<'_> {
             _ => return,
         };
         self.find(FindingKind::DialogueShare, None, message);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{MASK, line_starts, prose};
-
-    /// The prose of `raw` with a `~` for each masked byte.
-    fn masked(raw: &str, hidden: Option<(usize, usize)>) -> String {
-        let bytes = prose(raw, hidden.into_iter());
-        assert_eq!(bytes.len(), raw.len());
-        String::from_utf8(bytes)
-            .expect("UTF-8")
-            .replace(char::from(MASK), "~")
-    }
-
-    #[test]
-    fn lines_start_after_every_kind_of_break() {
-        assert_eq!(line_starts(""), vec![0]);
-        assert_eq!(line_starts("a\nb\r\nc\rd"), vec![0, 2, 5, 7]);
-    }
-
-    #[test]
-    fn what_is_no_prose_is_masked_byte_for_byte() {
-        let raw = "Bei [[figuren/merle|Merle]] und [[Jost]].[^1] Ende <!-- x\ny --> hier [^ offen]";
-        let hidden = raw.find("<!--").expect("comment");
-        let stop = raw.find("-->").expect("end") + 3;
-        assert_eq!(
-            masked(raw, Some((hidden, stop))),
-            "Bei [[~~~~~~~~~~~~~~Merle]] und [[Jost]].~~~~ Ende ~~~~~~\n~~~~~ hier [^ offen]"
-        );
-    }
-
-    #[test]
-    fn characters_of_several_bytes_are_masked_byte_for_byte() {
-        let raw = "[[Übergröße|Tür]] <!--ä-->";
-        let text = masked(raw, Some((raw.len() - 9, raw.len())));
-        assert_eq!(text, "[[~~~~~~~~~~~~~Tür]] ~~~~~~~~~");
-    }
-
-    #[test]
-    fn code_link_targets_tags_and_embedded_files_are_no_prose() {
-        assert_eq!(
-            masked("Mit `a b` und ``c ` d`` und ` offen.", None),
-            "Mit ~~~~~ und ~~~~~~~~~ und ` offen."
-        );
-        assert_eq!(
-            masked(
-                "Ein [Wort](http://x.de/y) und ![[bild.png]] hier ](offen",
-                None
-            ),
-            "Ein [Wort](~~~~~~~~~~~~~) und ![[~~~~~~~~]] hier ](offen"
-        );
-        assert_eq!(
-            masked("Ein <span class=\"x\">Wort</span>, 3 < 4 und <offen", None),
-            "Ein ~~~~~~~~~~~~~~~~Wort~~~~~~~, 3 < 4 und <offen"
-        );
-        // Not found within the span: it stays text.
-        let long = format!("`{}`", "ä".repeat(200));
-        assert_eq!(masked(&long, None), long);
     }
 }

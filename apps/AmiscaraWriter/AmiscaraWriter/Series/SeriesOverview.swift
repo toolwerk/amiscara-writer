@@ -67,6 +67,14 @@ enum RecentChapters {
         return max(saved, outline)
     }
 
+    /// The times of saves that still count after the outline was loaded
+    /// again from `loadStart` on: a save before is in the times the outline
+    /// read, only one since may be newer than them. So a time never stays
+    /// with a file name that means another chapter by now.
+    static func kept(_ saved: [ChapterRef: Date], afterLoadFrom loadStart: Date) -> [ChapterRef: Date] {
+        saved.filter { $0.value >= loadStart }
+    }
+
     /// The times of saves after files of the book `bookFolder` got the new
     /// names `names` (reordering): each time follows its chapter, so a file
     /// that takes the old name of another does not inherit its time.

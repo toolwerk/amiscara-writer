@@ -106,9 +106,9 @@ final class SeriesSession {
     /// Whether a goal is being written.
     private(set) var isSettingGoal = false
     @ObservationIgnored private let logStore: WritingLogStore
-    /// When the app last saved a chapter in this window. Kept when the
-    /// outline loads again: a save during the load is newer than the time
-    /// the outline read, and the newer of both counts (`RecentChapters.time`).
+    /// When the app last saved a chapter in this window, as far as the
+    /// outline may not know it: a save during a load is newer than the time
+    /// the outline read and stays, older ones go (`RecentChapters.kept`).
     private var savedAt: [ChapterRef: Date] = [:]
 
     init(path: String, logStore: WritingLogStore = .shared) {
@@ -485,11 +485,13 @@ final class SeriesSession {
         defer { isLoading = false }
         let saved = await flush()
         let path = path
+        let loadStart = Date()
         let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
         switch result {
         case .success(let outline):
             self.outline = outline
             booking.outlineLoaded()
+            savedAt = RecentChapters.kept(savedAt, afterLoadFrom: loadStart)
             loadError = nil
             outlineRevision += 1
             guard let selection else { return }

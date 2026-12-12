@@ -628,6 +628,13 @@ do {
     check(RecentChapters.time(of: ref("01", "02.md"), outline: at(5), saved: saved) == at(5), "ein anderes Kapitel behält seine Zeit")
     check(RecentChapters.time(of: ref("01", "02.md"), outline: nil, saved: saved) == nil, "ohne beides keine Zeit")
 
+    // Neu laden: nur ein Sichern seit Beginn des Ladens bleibt gemerkt
+    let both = [ref("01", "01.md"): at(8), ref("01", "02.md"): at(6)]
+    check(RecentChapters.kept(both, afterLoadFrom: at(7)) == [ref("01", "01.md"): at(8)], "ein Sichern vor dem Laden kennt die Gliederung schon")
+    check(RecentChapters.kept(both, afterLoadFrom: at(8)) == [ref("01", "01.md"): at(8)], "ein Sichern im Augenblick des Ladens bleibt")
+    check(RecentChapters.kept(both, afterLoadFrom: at(9)).isEmpty, "nach dem Laden ist nichts mehr gemerkt")
+    check(RecentChapters.kept(both, afterLoadFrom: at(1)) == both, "ein Sichern während des Ladens bleibt")
+
     // Umordnen: die Zeit des Sicherns folgt dem Kapitel zum neuen Dateinamen
     let swapped = ["01.md": "02.md", "02.md": "01.md"]
     let times = [ref("01", "01.md"): at(8), ref("02", "01.md"): at(4)]

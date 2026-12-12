@@ -8,8 +8,8 @@ use std::path::Path;
 use super::source::{self, Document, Source, Title, takes_text};
 use super::{
     ColumnTarget, Conflict, ConflictValue, ImportError, ImportPlan, LabelPart, MAX_FIELD_CHARS,
-    MAX_IMPORT_ENTRIES, MAX_SOURCES, MappedSource, Mapping, PlanStatus, PlannedEntry, Skipped,
-    SourceSummary, Target, fingerprint,
+    MAX_IMPORT_ENTRIES, MAX_LISTED, MAX_SOURCES, MappedSource, Mapping, PlanStatus, PlannedEntry,
+    Skipped, SourceSummary, Target, fingerprint,
 };
 use crate::entry::{Entry, EntryKind, read_entry};
 use crate::entry_edit::{self, FieldValue};
@@ -25,6 +25,51 @@ fn norm(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Fewest words of a text that counts as there already when it is only part of another.
+const MIN_REPEATED_WORDS: usize = 4;
+
+/// What an entry says in text, for asking whether a source repeats it: every paragraph
+/// and section on its own and all of it together, each as [`norm`] gives it.
+struct Said {
+    pieces: HashSet<String>,
+    all: String,
+}
+
+impl Said {
+    fn new<'t>(texts: impl IntoIterator<Item = &'t str>) -> Self {
+        let mut said = Self {
+            pieces: HashSet::new(),
+            all: String::new(),
+        };
+        for text in texts {
+            let text = norm(text);
+            said.all.push_str(&text);
+            // Two texts in a row are not one sentence.
+            said.all.push_str(" \u{0} ");
+            said.pieces.insert(text);
+        }
+        said
+    }
+
+    /// Whether `text` is there already: as a whole paragraph or section, or, if it has
+    /// at least [`MIN_REPEATED_WORDS`] words, as whole words within one. A short value
+    /// such as `alt` is not lost because a sentence happens to hold the letters.
+    fn holds(&self, text: &str) -> bool {
+        let text = norm(text);
+        if text.is_empty() || self.pieces.contains(&text) {
+            return true;
+        }
+        if text.split(' ').count() < MIN_REPEATED_WORDS {
+            return false;
+        }
+        let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+        self.all.match_indices(&text).any(|(at, found)| {
+            edge(self.all[..at].chars().next_back())
+                && edge(self.all[at + found.len()..].chars().next())
+        })
+    }
+}
+
 fn place(file: &str, line: usize) -> String {
     format!("{file}, Zeile {line}")
 }
@@ -32,8 +77,8 @@ fn place(file: &str, line: usize) -> String {
 /// A value as a conflict shows it.
 fn shown(value: &FieldValue) -> String {
     match value {
-        FieldValue::Text(text) => text.clone(),
-        FieldValue::List(items) => items.join(", "),
+        FieldValue::Text(text) => crate::one_line(text),
+        FieldValue::List(items) => crate::one_line(&items.join(", ")),
         FieldValue::Flag(flag) => flag.to_string(),
         FieldValue::Empty => String::new(),
     }
@@ -142,18 +187,14 @@ impl Draft {
         }
     }
 
-    /// Everything written out as text, for asking whether a text is there already.
-    fn all_text(&self) -> String {
-        let mut text = String::new();
-        for (written, _) in &self.prose {
-            text.push_str(&norm(written));
-            text.push(' ');
-        }
-        for (_, section) in &self.sections {
-            text.push(' ');
-            text.push_str(&norm(section));
-        }
-        text
+    /// What it says in text so far.
+    fn said(&self) -> Said {
+        Said::new(
+            self.prose
+                .iter()
+                .flat_map(|(written, said)| [written.as_str(), said.as_str()])
+                .chain(self.sections.iter().map(|(_, text)| text.as_str())),
+        )
     }
 }
 
@@ -208,16 +249,29 @@ struct Run<'a> {
     summaries: Vec<SourceSummary>,
     /// Entries of all sources so far.
     total: usize,
+    /// All that was left out and all conflicts, also those beyond [`MAX_LISTED`].
+    skipped_total: usize,
+    conflicts_total: usize,
 }
 
 impl Run<'_> {
-    fn skip(&mut self, file: &str, line: usize, what: &str, reason: &str) {
-        self.skipped.push(Skipped {
-            file: file.to_owned(),
-            line: Some(line),
-            what: crate::shown(what),
-            reason: reason.to_owned(),
-        });
+    fn skip(&mut self, file: &str, line: Option<usize>, what: &str, reason: &str) {
+        self.skipped_total += 1;
+        if self.skipped.len() < MAX_LISTED {
+            self.skipped.push(Skipped {
+                file: file.to_owned(),
+                line,
+                what: crate::shown(what),
+                reason: reason.to_owned(),
+            });
+        }
+    }
+
+    fn conflict(&mut self, conflict: Conflict) {
+        self.conflicts_total += 1;
+        if self.conflicts.len() < MAX_LISTED {
+            self.conflicts.push(conflict);
+        }
     }
 
     /// Takes the entry `draft` of the source `summary` is about. `line` is where it
@@ -243,7 +297,7 @@ impl Run<'_> {
             } else {
                 "Aus dem Namen lässt sich kein Dateiname bilden."
             };
-            self.skip(&file, line, &draft.name, reason);
+            self.skip(&file, Some(line), &draft.name, reason);
             return Ok(false);
         };
         draft.id.clone_from(&id);
@@ -252,7 +306,7 @@ impl Run<'_> {
             summary.not_imported += 1;
             self.skip(
                 &file,
-                line,
+                Some(line),
                 &draft.name,
                 "Ein Eintrag dieses Typs mit demselben Dateinamen steht weiter oben in der Datei.",
             );
@@ -305,10 +359,10 @@ impl Run<'_> {
             match entry.field_value(field.key) {
                 Some(FieldValue::Empty) | None => more.push(field.label),
                 Some(present) if same(&present, value) => {}
-                Some(present) => self.conflicts.push(Conflict {
+                Some(present) => self.conflict(Conflict {
                     kind: draft.kind,
                     id: entry.id.clone(),
-                    name: entry.name.clone(),
+                    name: crate::one_line(&entry.name),
                     field: field.label.to_owned(),
                     kept: ConflictValue {
                         value: shown(&present),
@@ -321,17 +375,20 @@ impl Run<'_> {
                 }),
             }
         }
-        let mut text = norm(&entry.prose);
-        for section in &entry.sections {
-            text.push(' ');
-            text.push_str(&norm(&section.text));
-        }
+        // The prose of the entry paragraph by paragraph, as a source gives it.
+        let said = Said::new(
+            entry
+                .prose
+                .split("\n\n")
+                .chain(std::iter::once(entry.prose.as_str()))
+                .chain(entry.sections.iter().map(|s| s.text.as_str())),
+        );
         let texts = draft
             .prose
             .iter()
             .map(|(_, said)| said)
             .chain(draft.sections.iter().map(|(_, t)| t));
-        if texts.into_iter().any(|t| !text.contains(&norm(t))) {
+        if texts.into_iter().any(|t| !said.holds(t)) {
             more.push("Text");
         }
         if more.is_empty() {
@@ -349,7 +406,8 @@ impl Run<'_> {
     /// that was anything.
     fn merge(&mut self, at: usize, draft: Draft) -> bool {
         let mut added = false;
-        let present_text = self.drafts[at].all_text();
+        let said = self.drafts[at].said();
+        let mut conflicts = Vec::new();
         let target = &mut self.drafts[at];
         target.places.extend(draft.places);
         for (field, value, place) in draft.fields {
@@ -364,7 +422,7 @@ impl Run<'_> {
                     added = true;
                 }
                 Some((present, _)) if same(&present, &value) => {}
-                Some((present, kept_at)) => self.conflicts.push(Conflict {
+                Some((present, kept_at)) => conflicts.push(Conflict {
                     kind: target.kind,
                     id: target.id.clone(),
                     name: target.name.clone(),
@@ -381,19 +439,23 @@ impl Run<'_> {
             }
         }
         for (title, text) in draft.sections {
-            if !present_text.contains(&norm(&text)) {
+            if !said.holds(&text) {
                 target.add_section(title, &text);
                 added = true;
             }
         }
         for part in draft.prose {
-            if !present_text.contains(&norm(&part.1)) {
+            if !said.holds(&part.1) {
                 target.prose.push(part);
                 added = true;
             }
         }
         if target.category.is_none() && draft.category.is_some() {
             target.category = draft.category;
+        }
+        target.notes.extend(draft.notes);
+        for conflict in conflicts {
+            self.conflict(conflict);
         }
         added
     }
@@ -431,6 +493,16 @@ impl<'a> Targets<'a> {
     }
 }
 
+/// The note that a value mapped to `field` stays in the prose: the field has a value
+/// already or the value does not fit it.
+fn stays(field: &FormField, label: &str, line: usize) -> String {
+    format!(
+        "`{}` aus Zeile {line} bleibt im Freitext: Das Feld `{}` ist schon belegt oder der Wert passt nicht hinein.",
+        crate::shown(label),
+        field.label
+    )
+}
+
 fn mapping_error(file: &str, reason: &str) -> ImportError {
     ImportError::Mapping {
         file: file.to_owned(),
@@ -454,22 +526,27 @@ fn markdown(
     }
     let document = Document::new(&source.text);
     let parts = document.parts(mapping.entry_level);
+    source::check_groups(source, &parts)?;
     if parts.groups.len() != mapping.groups.len() {
         return Err(mapping_error(
             &source.file,
             "Die Zuordnung passt nicht zu den Abschnitten der Datei.",
         ));
     }
-    summary.text_blocks = parts.blocks.len();
-    for (line, start) in &parts.blocks {
-        run.skipped.push(Skipped {
-            file: source.file.clone(),
-            line: Some(*line),
-            what: start.clone(),
-            reason: "Text ohne Eintrag: Er steht unter keiner Überschrift der Eintragsebene."
-                .into(),
-        });
+    if parts.entries_total > MAX_IMPORT_ENTRIES {
+        return Err(ImportError::TooManyEntries);
     }
+    summary.text_blocks = parts.blocks_total;
+    for (line, start) in &parts.blocks {
+        run.skip(
+            &source.file,
+            Some(*line),
+            start,
+            "Text ohne Eintrag: Er steht unter keiner Überschrift der Eintragsebene.",
+        );
+    }
+    // Blocks beyond those listed are only counted.
+    run.skipped_total += parts.blocks_total - parts.blocks.len();
     let targets = Targets::new(mapping);
     let mut seen = HashSet::new();
     let mut added = false;
@@ -478,7 +555,7 @@ fn markdown(
             summary.left_out += 1;
             run.skip(
                 &source.file,
-                raw.line,
+                Some(raw.line),
                 raw.title,
                 "Der Abschnitt wird nicht übernommen.",
             );
@@ -508,11 +585,15 @@ fn markdown(
             let taken =
                 line.field
                     .is_some_and(|(label, value)| match targets.lines.get(label).copied() {
-                        Some(Target::Field(key)) => field_of(kind, key)
-                            .and_then(|field| Some((field, value_for(field, value)?)))
-                            .is_some_and(|(field, value)| {
+                        Some(Target::Field(key)) => field_of(kind, key).is_some_and(|field| {
+                            let set = value_for(field, value).is_some_and(|value| {
                                 draft.set(field, value, &place(&source.file, line.line))
-                            }),
+                            });
+                            if !set {
+                                draft.notes.push(stays(field, label, line.line));
+                            }
+                            set
+                        }),
                         Some(Target::Section(title)) => section_of(kind, title)
                             .map(|title| draft.add_section(title, value))
                             .is_some(),
@@ -575,7 +656,12 @@ fn csv(
         let name = name.trim();
         if name.is_empty() {
             summary.left_out += 1;
-            run.skip(&source.file, row.line, "", "Die Zeile hat keinen Namen.");
+            run.skip(
+                &source.file,
+                Some(row.line),
+                "",
+                "Die Zeile hat keinen Namen.",
+            );
             continue;
         }
         let at = place(&source.file, row.line);
@@ -586,9 +672,14 @@ fn csv(
             }
             let taken = match target {
                 ColumnTarget::Skip | ColumnTarget::Name => true,
-                ColumnTarget::Field(key) => field_of(kind, key)
-                    .and_then(|field| Some((field, value_for(field, cell)?)))
-                    .is_some_and(|(field, value)| draft.set(field, value, &at)),
+                ColumnTarget::Field(key) => field_of(kind, key).is_some_and(|field| {
+                    let set =
+                        value_for(field, cell).is_some_and(|value| draft.set(field, value, &at));
+                    if !set {
+                        draft.notes.push(stays(field, header, row.line));
+                    }
+                    set
+                }),
                 ColumnTarget::Section(title) => section_of(kind, title)
                     .map(|title| draft.add_section(title, cell))
                     .is_some(),
@@ -679,13 +770,20 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
         skipped: Vec::new(),
         summaries: Vec::new(),
         total: 0,
+        skipped_total: 0,
+        conflicts_total: 0,
     };
     let mut prints: Vec<String> = Vec::new();
     let mut paths: HashSet<&Path> = HashSet::new();
+    let mut names: HashSet<String> = HashSet::new();
     for (index, mapped) in sources.iter().enumerate() {
         let read = source::read(&mapped.path)?;
         if !paths.insert(mapped.path.as_path()) {
             return Err(ImportError::SameSourceTwice(read.file));
+        }
+        // Places name a source by its file name, so two of one name could not be told apart.
+        if !names.insert(read.file.to_lowercase()) {
+            return Err(ImportError::SameName(read.file));
         }
         if read.fingerprint != mapped.mapping.fingerprint {
             return Err(ImportError::SourceChanged(read.file));
@@ -701,12 +799,17 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
             text_blocks: 0,
             adds_nothing: false,
         };
+        let conflicts_before = run.conflicts_total;
         let added = if read.csv {
             csv(&mut run, index, &read, &mapped.mapping, &mut summary)?
         } else {
             markdown(&mut run, index, &read, &mapped.mapping, &mut summary)?
         };
-        summary.adds_nothing = summary.entries > 0 && !added;
+        // A copy repeats: every entry is known and none says anything else.
+        summary.adds_nothing = summary.entries > 0
+            && !added
+            && summary.not_imported == 0
+            && run.conflicts_total == conflicts_before;
         prints.push(read.fingerprint);
         run.summaries.push(summary);
     }
@@ -730,15 +833,28 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
                 let summary = &mut run.summaries[draft.source];
                 summary.new_entries = summary.new_entries.saturating_sub(1);
                 summary.not_imported += 1;
-                run.skipped.push(Skipped {
-                    file: summary.file.clone(),
-                    line: None,
-                    what: crate::shown(&draft.name),
-                    reason,
-                });
+                let file = summary.file.clone();
+                // No source that named it is a copy of something that is there.
+                for summary in &mut run.summaries {
+                    let named = format!("{}, Zeile ", summary.file);
+                    if draft.places.iter().any(|p| p.starts_with(&named)) {
+                        summary.adds_nothing = false;
+                    }
+                }
+                run.skipped_total += 1;
+                if run.skipped.len() < MAX_LISTED {
+                    run.skipped.push(Skipped {
+                        file,
+                        line: None,
+                        what: crate::shown(&draft.name),
+                        reason,
+                    });
+                }
                 // What other sources said about it is no conflict of an entry any more.
+                let before = run.conflicts.len();
                 run.conflicts
                     .retain(|c| !(c.kind == draft.kind && c.id == draft.id));
+                run.conflicts_total -= before - run.conflicts.len();
             }
         }
     }
@@ -761,6 +877,8 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
         sources: run.summaries,
         entries,
         conflicts: run.conflicts,
+        conflicts_total: run.conflicts_total,
         skipped: run.skipped,
+        skipped_total: run.skipped_total,
     })
 }

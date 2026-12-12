@@ -1,6 +1,9 @@
 //! Creates the files of a plan. Every file is written whole under another name first and
 //! then gets its name in one step that fails if the name is taken, so no file is ever
-//! overwritten and none is left half written.
+//! overwritten and none is left half written. Only on a file system without hard links
+//! the file is created under its name at once; a crash in that moment can leave it
+//! incomplete. A helper file (`.<name>.<number>.import`) left by a killed import is never
+//! read or replaced and can be deleted.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -27,22 +30,44 @@ fn names(folder: &Path) -> io::Result<HashSet<String>> {
     Ok(names)
 }
 
+/// Most names tried for the helper file of one entry.
+const DRAFT_NAMES: u32 = 20;
+
+/// A new, empty helper file in `folder` for the entry `id`. A name that is taken,
+/// such as the rest of an import that was killed, is passed over, never opened.
+fn draft_file(folder: &Path, id: &str) -> io::Result<(PathBuf, fs::File)> {
+    let mut last = None;
+    for attempt in 0..DRAFT_NAMES {
+        let path = folder.join(format!(".{id}.{}-{attempt}.import", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::other("kein Name für die Hilfsdatei frei")))
+}
+
 /// Creates `path` with `text`; `Ok(false)` if a file of the name is there.
 fn create(folder: &Path, path: &Path, id: &str, text: &str) -> io::Result<bool> {
-    let draft = folder.join(format!(".{id}.{}.import", std::process::id()));
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&draft)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            file.sync_all()
-        });
+    // The folder was checked when it was opened; it must still be a folder and no link.
+    if !fs::symlink_metadata(folder).is_ok_and(|m| m.file_type().is_dir()) {
+        return Err(io::Error::other(
+            "Der Ordner ist kein Ordner mehr oder eine Verknüpfung",
+        ));
+    }
+    let (draft, mut file) = draft_file(folder, id)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
     if let Err(e) = written {
-        // Only what this call created: `create_new` failed if the name was taken.
-        if e.kind() != io::ErrorKind::AlreadyExists {
-            let _ = fs::remove_file(&draft);
-        }
+        // Created by this call a moment ago.
+        let _ = fs::remove_file(&draft);
         return Err(e);
     }
     let linked = fs::hard_link(&draft, path);

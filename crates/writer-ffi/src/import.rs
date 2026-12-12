@@ -52,9 +52,9 @@ impl From<ImportError> for ImportFailure {
         match err {
             ImportError::Source { .. } => Self::Source { reason },
             ImportError::SourceChanged(_) | ImportError::PlanChanged => Self::Changed { reason },
-            ImportError::Mapping { .. } | ImportError::SameSourceTwice(_) => {
-                Self::Mapping { reason }
-            }
+            ImportError::Mapping { .. }
+            | ImportError::SameSourceTwice(_)
+            | ImportError::SameName(_) => Self::Mapping { reason },
             ImportError::TooManySources | ImportError::TooManyEntries => Self::Limit { reason },
             ImportError::Series(_) => Self::Series { reason },
         }
@@ -309,8 +309,12 @@ pub struct ImportPreview {
     pub sources: Vec<ImportSourceSummary>,
     /// By kind in the order of the forms, within a kind in the order they were found.
     pub entries: Vec<ImportEntry>,
+    /// The first conflicts; `conflicts_total` counts all.
     pub conflicts: Vec<ImportConflict>,
+    pub conflicts_total: u64,
+    /// The first parts left out; `skipped_total` counts all.
     pub skipped: Vec<ImportSkipped>,
+    pub skipped_total: u64,
 }
 
 /// The numbers of one source, mirrors `writer_model::import::SourceSummary`.
@@ -459,6 +463,8 @@ pub fn import_plan(
     let plan = import::plan(Path::new(&series_path), &mapped(sources))?;
     Ok(ImportPreview {
         fingerprint: plan.fingerprint,
+        conflicts_total: plan.conflicts_total as u64,
+        skipped_total: plan.skipped_total as u64,
         sources: plan
             .sources
             .into_iter()

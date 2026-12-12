@@ -81,6 +81,9 @@ pub(crate) fn read(text: &str) -> Result<Table, String> {
     let mut quoted = false;
     // Whether the cell began with a quote and that quote is closed.
     let mut closed = false;
+    // Whether the cell holds only blanks so far; kept here so that no cell is read again
+    // for every quote in it.
+    let mut blank = true;
     let mut line = 1;
     let mut start = 1;
     let mut chars = text.chars().peekable();
@@ -105,7 +108,7 @@ pub(crate) fn read(text: &str) -> Result<Table, String> {
             continue;
         }
         match c {
-            '"' if cell.trim().is_empty() && !closed => {
+            '"' if blank && !closed => {
                 cell.clear();
                 quoted = true;
             }
@@ -113,6 +116,7 @@ pub(crate) fn read(text: &str) -> Result<Table, String> {
                 cells.push(cell.trim().to_owned());
                 cell.clear();
                 closed = false;
+                blank = true;
                 if cells.len() > MAX_CSV_COLUMNS {
                     return Err(format!(
                         "Zeile {start} hat mehr als {MAX_CSV_COLUMNS} Spalten."
@@ -123,6 +127,7 @@ pub(crate) fn read(text: &str) -> Result<Table, String> {
             '\n' | '\r' => {
                 finish(&mut records, &mut cells, &mut cell, start);
                 closed = false;
+                blank = true;
                 line += 1;
                 start = line;
                 if records.len() > MAX_CSV_ROWS + 1 {
@@ -131,7 +136,10 @@ pub(crate) fn read(text: &str) -> Result<Table, String> {
                     ));
                 }
             }
-            c => cell.push(c),
+            c => {
+                blank &= c.is_whitespace();
+                cell.push(c);
+            }
         }
     }
     if quoted {
@@ -244,6 +252,16 @@ mod tests {
         assert!(open.contains("Zeile 2"), "{open}");
         let wide = read("Name,Ort\nMerle,Mole,zu viel\n").expect_err("too many cells");
         assert!(wide.contains("Zeile 2"), "{wide}");
+    }
+
+    #[test]
+    fn many_quotes_in_a_cell_are_read_once() {
+        // Each quote behind the letter used to read the blanks before it again.
+        let text = format!("Name,x\n{}a{}\n", " ".repeat(300_000), "\"".repeat(300_000));
+        let start = std::time::Instant::now();
+        let table = read(&text).expect("table");
+        assert_eq!(table.rows[0].cells[0].len(), 300_001);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]

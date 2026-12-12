@@ -28,6 +28,10 @@ pub use csv::{MAX_CSV_COLUMNS, MAX_CSV_ROWS};
 pub const MAX_SOURCES: usize = 20;
 /// Most entries the files of one import may hold.
 pub const MAX_IMPORT_ENTRIES: usize = 5000;
+/// Most sections of one Markdown file that hold entries.
+pub const MAX_GROUPS: usize = 500;
+/// Most conflicts and most left-out parts a plan lists; further ones are only counted.
+pub const MAX_LISTED: usize = 2000;
 /// Longest value of a field in characters; a longer one stays in the prose.
 pub const MAX_FIELD_CHARS: usize = 1000;
 
@@ -38,6 +42,8 @@ pub enum ImportError {
     TooManySources,
     /// The same file was chosen twice.
     SameSourceTwice(String),
+    /// Two files have the same name, so their places could not be told apart.
+    SameName(String),
     /// A file cannot be imported; `reason` is a German sentence.
     Source { file: String, reason: String },
     /// The file changed since it was inspected.
@@ -62,6 +68,11 @@ impl fmt::Display for ImportError {
             Self::SameSourceTwice(file) => {
                 write!(f, "Die Datei `{}` ist doppelt gewählt.", crate::shown(file))
             }
+            Self::SameName(file) => write!(
+                f,
+                "Zwei Dateien heißen `{}`. Bitte eine umbenennen oder einzeln importieren, sonst lassen sich ihre Fundstellen nicht unterscheiden.",
+                crate::shown(file)
+            ),
             Self::Source { file, reason } => {
                 write!(f, "`{}`: {reason}", crate::shown(file))
             }
@@ -232,8 +243,14 @@ pub struct ImportPlan {
     pub sources: Vec<SourceSummary>,
     /// By kind in the order of the forms, within a kind in the order they were found.
     pub entries: Vec<PlannedEntry>,
+    /// At most [`MAX_LISTED`].
     pub conflicts: Vec<Conflict>,
+    /// Number of all conflicts, also those not listed.
+    pub conflicts_total: usize,
+    /// At most [`MAX_LISTED`].
     pub skipped: Vec<Skipped>,
+    /// Number of everything left out, also what is not listed.
+    pub skipped_total: usize,
 }
 
 /// The numbers of one source.

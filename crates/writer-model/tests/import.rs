@@ -5,8 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use writer_model::import::{
-    ColumnTarget, ImportError, ImportPlan, LabelMapping, LabelPart, MAX_IMPORT_ENTRIES,
-    MAX_SOURCES, MappedSource, Mapping, OutlineContent, PlanStatus, Target, apply, inspect, plan,
+    ColumnTarget, ImportError, ImportPlan, LabelMapping, LabelPart, MAX_GROUPS, MAX_IMPORT_ENTRIES,
+    MAX_LISTED, MAX_SOURCES, MappedSource, Mapping, OutlineContent, PlanStatus, Target, apply,
+    inspect, plan,
 };
 use writer_model::{EntryKind, MAX_MARKDOWN_BYTES, load_series};
 
@@ -732,6 +733,226 @@ fn an_import_takes_no_more_entries_than_its_limit() {
         ),
         Err(ImportError::TooManyEntries)
     );
+}
+
+/// A Markdown file and a table about the same figures in a new series, with the
+/// suggested mappings changed by `adjust`.
+fn two_sources(
+    root: &Path,
+    markdown: &str,
+    table: &str,
+    adjust: impl FnOnce(&mut Mapping, &mut Mapping),
+) -> ImportPlan {
+    let first = write(root, "quellen/figuren.md", markdown);
+    let second = write(root, "quellen/tabelle-figuren.csv", table);
+    let mut notes = inspect(&first, None).expect("inspect").suggestion;
+    let mut rows = inspect(&second, None).expect("inspect").suggestion;
+    adjust(&mut notes, &mut rows);
+    plan(
+        root,
+        &[
+            MappedSource {
+                path: first,
+                mapping: notes,
+            },
+            MappedSource {
+                path: second,
+                mapping: rows,
+            },
+        ],
+    )
+    .expect("plan")
+}
+
+#[test]
+fn a_short_value_is_not_lost_because_a_sentence_holds_its_letters() {
+    let root = series();
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n\nMerle ist sture Lotsin, alt geworden.\n",
+        "Name,Eigenarten,Notiz,Satz\nMerle,stur,alt,\"sture Lotsin, alt geworden\"\n",
+        |_, rows| {
+            assert_eq!(rows.columns[1], ColumnTarget::Section("Eigenarten".into()));
+            rows.columns[2] = ColumnTarget::Prose;
+            rows.columns[3] = ColumnTarget::Prose;
+        },
+    );
+    // `stur` and `alt` stand in the sentence only as letters or as one word of it; the
+    // last cell repeats four whole words of it and adds nothing.
+    assert_eq!(
+        found.entries[0].text,
+        "---\nname: Merle\nstand: importiert\nkategorie: Figuren\n---\n\n\
+         Merle ist sture Lotsin, alt geworden.\n\n**Notiz:** alt\n\n## Eigenarten\n\nstur\n"
+    );
+    assert!(!found.sources[1].adds_nothing);
+}
+
+#[test]
+fn a_source_that_contradicts_or_is_left_out_is_no_copy() {
+    let root = series();
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n\n**Beruf:** Lotsin\n",
+        "Name,Beruf\nMerle,Fischerin\n",
+        |_, _| {},
+    );
+    assert_eq!((found.conflicts.len(), found.conflicts_total), (1, 1));
+    assert_eq!(found.sources[1].merged, 1);
+    assert!(!found.sources[1].adds_nothing);
+
+    let root = series();
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n",
+        "Name,Beruf\n???,Lotsin\n",
+        |_, _| {},
+    );
+    assert_eq!(found.sources[1].not_imported, 1);
+    assert!(!found.sources[1].adds_nothing);
+}
+
+#[test]
+fn a_mapped_value_that_stays_in_the_prose_is_noted() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/figuren.md",
+        "# Figuren\n\n## Tomke (Tom)\n\n**Aliase:** Tomi\n\n**Beruf:** Netzflickerin\n",
+    );
+    let mut mapping = inspect(&source, None).expect("inspect").suggestion;
+    mapping.labels.push(label(
+        LabelPart::HeadingBrackets,
+        "",
+        Target::Field("aliase".into()),
+    ));
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    let entry = &found.entries[0];
+    assert!(entry.text.contains("aliase: [Tom]\n"), "{}", entry.text);
+    assert!(
+        entry.text.contains("\n**Aliase:** Tomi\n"),
+        "{}",
+        entry.text
+    );
+    assert_eq!(entry.notes.len(), 1);
+    assert!(
+        entry.notes[0].contains("`Aliase` aus Zeile 5 bleibt im Freitext"),
+        "{:?}",
+        entry.notes
+    );
+}
+
+#[test]
+fn two_files_of_one_name_are_refused() {
+    let root = series();
+    let first = write(root.path(), "a/Orte.md", "# Orte\n\n## Mole\n");
+    let second = write(root.path(), "b/orte.md", "# Orte\n\n## Kai\n");
+    let sources: Vec<_> = [first, second]
+        .into_iter()
+        .map(|path| MappedSource {
+            mapping: inspect(&path, None).expect("inspect").suggestion,
+            path,
+        })
+        .collect();
+    assert_eq!(
+        plan(root.path(), &sources),
+        Err(ImportError::SameName("orte.md".into()))
+    );
+}
+
+#[test]
+fn large_files_cost_no_more_than_their_limits() {
+    let root = series();
+    // Sections without a kind count as entries of the import too.
+    let mut text = String::from("# Orte\n");
+    for i in 0..=MAX_IMPORT_ENTRIES {
+        text.push_str(&format!("## Ort {i}\n"));
+    }
+    let source = write(root.path(), "quellen/viele.md", &text);
+    let mut mapping = inspect(&source, None).expect("inspect").suggestion;
+    mapping.groups[0] = None;
+    assert_eq!(
+        plan(
+            root.path(),
+            &[MappedSource {
+                path: source,
+                mapping
+            }]
+        ),
+        Err(ImportError::TooManyEntries)
+    );
+
+    // More sections than a mapping holds.
+    let mut text = String::new();
+    for i in 0..=MAX_GROUPS {
+        text.push_str(&format!(
+            "# Abschnitt {i}\n## Eintrag {i}\n## Zweiter {i}\n"
+        ));
+    }
+    let source = write(root.path(), "quellen/abschnitte.md", &text);
+    match inspect(&source, None) {
+        Err(ImportError::Source { reason, .. }) => {
+            assert!(reason.contains("mehr als 500 Abschnitte"), "{reason}");
+        }
+        other => panic!("abgelehnt erwartet, gefunden {other:?}"),
+    }
+
+    // What is left out is counted, but listed only up to a limit.
+    let mut text = String::from("# Orte\n");
+    for i in 0..MAX_LISTED + 10 {
+        text.push_str(&format!("Text {i}\n# Orte\n"));
+    }
+    text.push_str("## Mole\n");
+    let source = write(root.path(), "quellen/bloecke.md", &text);
+    let mapping = inspect(&source, Some(2)).expect("inspect").suggestion;
+    assert_eq!(mapping.groups, [Some(EntryKind::Place)]);
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    assert_eq!(found.skipped.len(), MAX_LISTED);
+    assert_eq!(found.skipped_total, MAX_LISTED + 10);
+    assert_eq!(found.sources[0].text_blocks, MAX_LISTED + 10);
+    assert_eq!(new_ids(&found), [(EntryKind::Place, "mole")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn names_of_files_and_fields_reach_the_author_on_one_line() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/or\u{202e}te.md",
+        "# Orte\n\n## Mole\n\n**Art\u{202e}:** Hafen\n\n**Lage:** Nord\n",
+    );
+    let outline = inspect(&source, None).expect("inspect");
+    assert_eq!(outline.file, "or te.md");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown erwartet");
+    };
+    // A name with a character that turns the text is no field name.
+    let labels: Vec<_> = markdown.labels.iter().map(|l| l.label.as_str()).collect();
+    assert_eq!(labels, ["Lage"]);
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping: outline.suggestion,
+        }],
+    )
+    .expect("plan");
+    assert_eq!(found.entries[0].places, ["or te.md, Zeile 3"]);
+    assert_eq!(found.sources[0].file, "or te.md");
 }
 
 /// Imports the Markdown and CSV files of the folder named by `WRITER_IMPORT_PROBE` into

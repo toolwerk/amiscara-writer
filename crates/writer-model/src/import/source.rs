@@ -9,8 +9,8 @@ use std::path::Path;
 use super::csv::{self, Table};
 use super::{
     ColumnOutline, ColumnTarget, CsvOutline, GroupOutline, ImportError, LabelMapping, LabelOutline,
-    LabelPart, MAX_SOURCE_MB, Mapping, MarkdownOutline, OutlineContent, SourceOutline, Target,
-    fingerprint,
+    LabelPart, MAX_GROUPS, MAX_IMPORT_ENTRIES, MAX_LISTED, MAX_SOURCE_MB, Mapping, MarkdownOutline,
+    OutlineContent, SourceOutline, Target, fingerprint,
 };
 use crate::entry::{EntryKind, Hidden};
 use crate::folder::MAX_MARKDOWN_BYTES;
@@ -44,10 +44,15 @@ fn refuse(file: &str, reason: impl Into<String>) -> ImportError {
 /// Reads the file at `path`. A link is not followed, and no more than
 /// [`MAX_MARKDOWN_BYTES`] are read whatever the file says about its size.
 pub(crate) fn read(path: &Path) -> Result<Source, ImportError> {
-    let file = path
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let plain = |file: &str| -> Result<(), ImportError> {
+    let csv = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    // The name goes into messages and places: on one line, without characters that
+    // change the direction of text.
+    let file = path.file_name().map_or_else(String::new, |n| {
+        crate::one_line(&n.to_string_lossy()).trim().to_owned()
+    });
+    let plain = |file: &str| -> Result<fs::Metadata, ImportError> {
         let meta = fs::symlink_metadata(path)
             .map_err(|e| refuse(file, format!("Die Datei ist nicht lesbar: {e}.")))?;
         if meta.file_type().is_symlink() {
@@ -59,15 +64,21 @@ pub(crate) fn read(path: &Path) -> Result<Source, ImportError> {
         if !meta.file_type().is_file() {
             return Err(refuse(file, "Das ist keine Datei."));
         }
-        Ok(())
+        Ok(meta)
     };
-    plain(&file)?;
+    let looked_at = plain(&file)?;
     let opened = fs::File::open(path)
         .map_err(|e| refuse(&file, format!("Die Datei ist nicht lesbar: {e}.")))?;
-    // What was opened is the file that was looked at, not something put there meanwhile.
+    // What was opened is the file that was looked at, not a link put there meanwhile.
     plain(&file)?;
-    if !opened.metadata().is_ok_and(|m| m.is_file()) {
-        return Err(refuse(&file, "Das ist keine Datei."));
+    let same_file = opened
+        .metadata()
+        .is_ok_and(|m| m.is_file() && same_file(&m, &looked_at));
+    if !same_file {
+        return Err(refuse(
+            &file,
+            "Die Datei wurde beim Lesen ausgetauscht, Writer liest sie nicht.",
+        ));
     }
     let mut bytes = Vec::new();
     opened
@@ -91,15 +102,24 @@ pub(crate) fn read(path: &Path) -> Result<Source, ImportError> {
     if text.contains('\0') {
         return Err(refuse(&file, "Die Datei ist kein Text."));
     }
-    let csv = Path::new(&file)
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
     Ok(Source {
         file,
         text,
         fingerprint,
         csv,
     })
+}
+
+/// Whether `a` and `b` are about one file.
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 
 /// Level (1 to 6) and text of a heading written with `#`, without a closing run of `#`.
@@ -184,8 +204,14 @@ impl<'a> Document<'a> {
             let line = self.first_line + i;
             match self.headings[i] {
                 Some((found, title)) if found == level => {
-                    parts.entries.extend(open.take());
+                    parts.keep(open.take());
+                    parts.entries_total += 1;
                     let group = *group_of_above.get_or_insert_with(|| {
+                        // Beyond the limit the file is refused; until then every
+                        // further section counts into the last one.
+                        if parts.groups.len() > MAX_GROUPS {
+                            return parts.groups.len() - 1;
+                        }
                         parts.groups.push(GroupOutline {
                             title: above
                                 .and_then(|row| self.headings[row])
@@ -205,7 +231,7 @@ impl<'a> Document<'a> {
                     in_block = false;
                 }
                 Some((found, _)) if found < level => {
-                    parts.entries.extend(open.take());
+                    parts.keep(open.take());
                     above = Some(i);
                     group_of_above = None;
                     in_block = false;
@@ -219,13 +245,16 @@ impl<'a> Document<'a> {
                     None => {
                         if !row.trim().is_empty() && !in_block {
                             in_block = true;
-                            parts.blocks.push((line, crate::shown(row.trim())));
+                            parts.blocks_total += 1;
+                            if parts.blocks.len() < MAX_LISTED {
+                                parts.blocks.push((line, crate::shown(row.trim())));
+                            }
                         }
                     }
                 },
             }
         }
-        parts.entries.extend(open.take());
+        parts.keep(open.take());
         for entry in &mut parts.entries {
             self.mark_fields(entry);
         }
@@ -281,6 +310,8 @@ fn field_line(line: &str) -> Option<(&str, &str)> {
     let (name, value) = (name.trim(), value.trim());
     let fits = !name.is_empty()
         && !name.contains('*')
+        // The name is shown to the author and is the key of the mapping.
+        && !name.chars().any(yaml::invisible)
         && name.chars().count() <= MAX_LABEL_CHARS
         && !value.is_empty();
     fits.then_some((name, value))
@@ -290,9 +321,24 @@ fn field_line(line: &str) -> Option<(&str, &str)> {
 #[derive(Default)]
 pub(crate) struct Parts<'a> {
     pub groups: Vec<GroupOutline>,
+    /// The entries, at most one more than an import takes.
     pub entries: Vec<RawEntry<'a>>,
-    /// Line and shortened first line of every block of text outside the entries.
+    /// Line and shortened first line of the blocks of text outside the entries, at most
+    /// [`MAX_LISTED`].
     pub blocks: Vec<(usize, String)>,
+    /// Number of all entries and of all such blocks.
+    pub entries_total: usize,
+    pub blocks_total: usize,
+}
+
+impl<'a> Parts<'a> {
+    /// Keeps `entry` unless there are more already than an import takes: a file of
+    /// nothing but headings must not cost memory for each of them.
+    fn keep(&mut self, entry: Option<RawEntry<'a>>) {
+        if self.entries.len() <= MAX_IMPORT_ENTRIES {
+            self.entries.extend(entry);
+        }
+    }
 }
 
 pub(crate) struct RawEntry<'a> {
@@ -520,6 +566,7 @@ pub(crate) fn outline(
             })?,
         };
         let parts = document.parts(level);
+        check_groups(source, &parts)?;
         let labels = labels(&parts);
         suggestion.entry_level = level;
         suggestion.groups = parts
@@ -564,6 +611,19 @@ pub(crate) fn outline(
         content,
         suggestion,
     })
+}
+
+/// Refuses a file with more sections than a mapping can sensibly hold.
+pub(crate) fn check_groups(source: &Source, parts: &Parts<'_>) -> Result<(), ImportError> {
+    if parts.groups.len() > MAX_GROUPS {
+        return Err(refuse(
+            &source.file,
+            format!(
+                "Auf dieser Ebene hat die Datei mehr als {MAX_GROUPS} Abschnitte, so viele ordnet ein Import nicht zu."
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// The CSV table of `source`.

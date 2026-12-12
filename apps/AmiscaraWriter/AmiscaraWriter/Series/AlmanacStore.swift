@@ -1,0 +1,398 @@
+import Foundation
+import Observation
+
+/// The almanac of one series window: the entries from the core, what the
+/// list shows of them, the chosen entry and the text of its form.
+///
+/// The form saves itself: `flush` writes what the author changed, one place
+/// of the file at a time, when a field is left, before another entry, kind
+/// or screen, with "Sichern", and before the window closes or the app quits.
+/// If the core refuses a change or the file changed from outside, nothing
+/// is written, the input stays in the form and `problem` says why.
+@MainActor
+@Observable
+final class AlmanacStore {
+    let path: String
+    /// The forms of the eight kinds, in the order of the core.
+    let forms: [EntryForm]
+
+    private(set) var almanac: Almanac?
+    /// The text of the core if the last load failed.
+    private(set) var loadError: String?
+    private(set) var isLoading = false
+    /// The kind whose entries the list shows.
+    private(set) var kind: EntryType = .figure
+    var query = ""
+    var filter = AlmanacFilter()
+    private(set) var selection: EntryRef?
+    /// The form as typed; `nil` without an entry or while it loads.
+    private(set) var draft: EntryDraft?
+    /// Why the last save, load or choice did not work.
+    private(set) var problem: String?
+    /// Whether the entry is read or written right now.
+    private(set) var isBusy = false
+
+    /// The form as the file holds it.
+    @ObservationIgnored private var baseline: EntryDraft?
+    @ObservationIgnored private var document: EntryDocument?
+    /// Set once the screen was shown: only then the almanac is loaded.
+    @ObservationIgnored private var wanted = false
+    @ObservationIgnored private var runningFlush: Task<Bool, Never>?
+    @ObservationIgnored private var runningLoad: Task<Void, Never>?
+    @ObservationIgnored private var openRequest = 0
+
+    init(path: String) {
+        self.path = path
+        forms = entryForms()
+    }
+
+    // MARK: List
+
+    func form(of kind: EntryType) -> EntryForm? {
+        forms.first { $0.kind == kind }
+    }
+
+    func entries(of kind: EntryType) -> [AlmanacEntry] {
+        almanac?.entries.filter { $0.kind == kind } ?? []
+    }
+
+    /// The entries of the chosen kind as the list rules need them.
+    var items: [AlmanacItem] {
+        entries(of: kind).map {
+            AlmanacItem(
+                id: $0.id, name: $0.name, aliases: $0.aliases, stage: $0.stage, module: $0.module,
+                category: $0.category, hasGaps: !$0.gaps.isEmpty, checkKind: $0.checkKind)
+        }
+    }
+
+    /// What the list shows: the entries of the kind that match search and filter.
+    var visibleItems: [AlmanacItem] {
+        AlmanacList.visible(items, query: query, filter: filter)
+    }
+
+    func entry(_ ref: EntryRef) -> AlmanacEntry? {
+        almanac?.entries.first { $0.kind == ref.kind && $0.id == ref.id }
+    }
+
+    var selectedEntry: AlmanacEntry? {
+        selection.flatMap(entry)
+    }
+
+    /// Path of the chosen entry in the series folder, for the head of the form.
+    var selectedPath: String? {
+        guard let entry = selectedEntry, let folder = form(of: entry.kind)?.folder else { return nil }
+        return "almanach/\(folder)/\(entry.file)"
+    }
+
+    // MARK: Form
+
+    /// Whether the form holds input the file does not.
+    var hasUnsavedInput: Bool {
+        guard let draft, let baseline else { return false }
+        return draft.isDirty(against: baseline)
+    }
+
+    func text(_ slot: EntrySlot) -> String {
+        draft?[slot] ?? ""
+    }
+
+    func setText(_ slot: EntrySlot, _ text: String) {
+        draft?[slot] = text
+    }
+
+    /// Whether the recommended field `key` has no value in the form.
+    func isGap(_ field: EntryFormField) -> Bool {
+        field.need == .recommended && draft?.value(of: field.key) == .empty
+    }
+
+    /// Takes back what the author typed and the file does not hold.
+    func discardInput() {
+        draft = baseline
+        problem = nil
+        if document == nil, let selection, entry(selection) == nil {
+            self.selection = nil
+            draft = nil
+            baseline = nil
+        }
+    }
+
+    // MARK: Choosing
+
+    /// The screen is shown: loads the almanac at the first time.
+    func shown() async {
+        guard !wanted else { return }
+        wanted = true
+        await reload(reopen: false)
+    }
+
+    /// Shows the entries of another kind, after saving the form.
+    func choose(kind new: EntryType) async {
+        guard new != kind, await flush() else { return }
+        kind = new
+        filter = AlmanacFilter()
+        select(nil)
+    }
+
+    /// Chooses the entry `id` of the shown kind (or none), after saving the form.
+    func choose(id: String?) async {
+        let new = id.map { EntryRef(kind: kind, id: $0) }
+        guard new != selection, await flush() else { return }
+        select(new)
+    }
+
+    /// Shows the entry `ref` of any kind, after saving the form; search and
+    /// filter go if they would hide it.
+    func open(_ ref: EntryRef) async {
+        guard ref != selection, entry(ref) != nil, await flush() else { return }
+        show(ref)
+    }
+
+    private func show(_ ref: EntryRef) {
+        if kind != ref.kind {
+            kind = ref.kind
+            filter = AlmanacFilter()
+        }
+        if !visibleItems.contains(where: { $0.id == ref.id }) {
+            query = ""
+            filter = AlmanacFilter()
+        }
+        select(ref)
+    }
+
+    /// Creates the entry `name` of the shown kind as a draft and chooses it.
+    /// Returns the text of the core if that did not work.
+    func create(name: String) async -> String? {
+        guard await flush() else { return problem }
+        let path = path
+        let kind = kind
+        let result = await Task.detached { Result { try EntryDocument.create(seriesPath: path, kind: kind, name: name) } }.value
+        switch result {
+        case .success(let document):
+            await reload(reopen: false)
+            show(EntryRef(kind: kind, id: document.id()))
+            return nil
+        case .failure(let error):
+            return entryFailureText(error)
+        }
+    }
+
+    /// Makes `new` the chosen entry and reads its file. The form must be saved before.
+    private func select(_ new: EntryRef?) {
+        openRequest += 1
+        isBusy = false
+        selection = new
+        document = nil
+        draft = nil
+        baseline = nil
+        problem = nil
+        guard let new else { return }
+        Task { await openDocument(of: new, request: openRequest) }
+    }
+
+    /// Reads the file of `ref`; only the result for the latest choice counts.
+    /// With a form already there (the file was read before), places without
+    /// open input take what the file holds now.
+    private func openDocument(of ref: EntryRef, request: Int) async {
+        guard let entry = entry(ref), let form = form(of: ref.kind) else { return }
+        let path = path
+        let file = entry.file
+        isBusy = true
+        let result = await Task.detached { () -> Result<(EntryDocument, EntryContent?), Error> in
+            Result {
+                let document = try EntryDocument.open(seriesPath: path, kind: ref.kind, file: file)
+                return (document, document.content())
+            }
+        }.value
+        guard request == openRequest else { return }
+        isBusy = false
+        switch result {
+        case .success((let document, let content?)):
+            self.document = document
+            take(Self.draft(of: content, form: form))
+        case .success((_, nil)):
+            document = nil
+            problem = String(localized: "Die Datei ist kein lesbarer Eintrag mehr. Writer ändert sie nicht.")
+        case .failure(let error):
+            document = nil
+            problem = entryFailureText(error)
+        }
+    }
+
+    /// The file holds `new` now.
+    private func take(_ new: EntryDraft) {
+        if var typed = draft, let old = baseline {
+            typed.rebase(from: old, onto: new)
+            draft = typed
+        } else {
+            draft = new
+        }
+        baseline = new
+    }
+
+    static func draft(of content: EntryContent, form: EntryForm) -> EntryDraft {
+        var draft = EntryDraft()
+        for field in form.fields {
+            let kind: DraftKind = switch field.value {
+            case .list, .references: .list
+            case .flag: .flag
+            case .text, .date, .reference, .choice: .text
+            }
+            let value: DraftValue = switch content.values.first(where: { $0.key == field.key })?.value {
+            case .text(let value): .text(value)
+            case .list(let items): .list(items)
+            case .flag(let value): value ? .flag(true) : .empty
+            case .empty, nil: .empty
+            }
+            draft.add(field: field.key, kind: kind, value: value)
+        }
+        draft.addProse(content.prose)
+        for title in form.sections {
+            draft.add(section: title, text: content.sections.first { $0.title == title }?.text ?? "")
+        }
+        return draft
+    }
+
+    // MARK: Saving
+
+    /// Writes what the author changed in the form. `true` if the file holds
+    /// everything typed.
+    @discardableResult
+    func flush() async -> Bool {
+        while let running = runningFlush { _ = await running.value }
+        let task = Task { await self.flushNow() }
+        runningFlush = task
+        let saved = await task.value
+        runningFlush = nil
+        return saved
+    }
+
+    private func flushNow() async -> Bool {
+        guard let typed = draft, let old = baseline else { return true }
+        let changes = typed.changes(against: old)
+        guard !changes.isEmpty else { return true }
+        guard let document, let ref = selection, let form = form(of: ref.kind) else {
+            // The file could not be read; the input stays until it is discarded.
+            if problem == nil {
+                problem = String(localized: "Die Datei des Eintrags ist nicht geöffnet, die Eingabe lässt sich nicht sichern.")
+            }
+            return false
+        }
+        let request = openRequest
+        isBusy = true
+        let (failure, content) = await Task.detached { () -> (Error?, EntryContent?) in
+            do {
+                for change in changes {
+                    switch change {
+                    case .field(let key, let value):
+                        let formValue: FormValue = switch value {
+                        case .text(let text): .text(value: text)
+                        case .list(let items): .list(items: items)
+                        case .flag(let set): .flag(value: set)
+                        case .empty: .empty
+                        }
+                        try document.setField(key: key, value: formValue)
+                    case .prose(let text):
+                        try document.setProse(prose: text)
+                    case .section(let title, let text):
+                        try document.setSection(title: title, text: text)
+                    }
+                }
+                return (nil, document.content())
+            } catch {
+                return (error, document.content())
+            }
+        }.value
+        guard request == openRequest else { return false }
+        isBusy = false
+        // Also after a failure: the changes before it are in the file.
+        if let content { take(Self.draft(of: content, form: form)) }
+        guard let failure else {
+            problem = nil
+            await reload(reopen: false)
+            return !hasUnsavedInput
+        }
+        if case EntryFailure.ChangedOnDisk = failure {
+            // Read the version from outside; the input stays for another try.
+            await reload(reopen: true)
+            if problem == nil {
+                problem = String(
+                    localized: "Die Datei wurde außerhalb geändert. Writer hat sie neu gelesen und nichts überschrieben; deine Eingabe steht noch im Formular und ist nicht gesichert.")
+            }
+        } else {
+            problem = entryFailureText(failure)
+        }
+        return false
+    }
+
+    // MARK: Loading
+
+    /// Loads the almanac again if the screen was shown, and without open
+    /// input the file of the chosen entry. Called after "Neu laden" and when
+    /// the app comes to the front.
+    func refresh() async {
+        guard wanted else { return }
+        await reload(reopen: !hasUnsavedInput)
+    }
+
+    /// Loads the almanac in the background. With `reopen` the file of the
+    /// chosen entry is read again too; places of the form with open input
+    /// keep it.
+    private func reload(reopen: Bool) async {
+        while let running = runningLoad { await running.value }
+        let task = Task { await self.reloadNow(reopen: reopen) }
+        runningLoad = task
+        await task.value
+        runningLoad = nil
+    }
+
+    private func reloadNow(reopen: Bool) async {
+        isLoading = true
+        defer { isLoading = false }
+        let path = path
+        let result = await Task.detached { Result { try loadAlmanac(path: path) } }.value
+        switch result {
+        case .success(let almanac):
+            self.almanac = almanac
+            loadError = nil
+        case .failure(let error):
+            almanac = nil
+            loadError = seriesErrorText(error)
+            return
+        }
+        filter = AlmanacList.kept(filter, for: items)
+        guard let selection else { return }
+        guard entry(selection) != nil else {
+            if hasUnsavedInput {
+                // Never drop input: it stays until it is discarded.
+                document = nil
+                problem = String(localized: "Den Eintrag gibt es nicht mehr. Die Eingabe im Formular lässt sich nicht sichern.")
+            } else {
+                select(nil)
+            }
+            return
+        }
+        if reopen {
+            openRequest += 1
+            problem = nil
+            await openDocument(of: selection, request: openRequest)
+        }
+    }
+}
+
+/// The German text of the core for an `EntryFailure`; never the
+/// `localizedDescription`, which shows the Swift case.
+func entryFailureText(_ error: Error) -> String {
+    switch error {
+    case EntryFailure.InvalidName(let message),
+         EntryFailure.UnusualFolder(let message),
+         EntryFailure.Exists(let message),
+         EntryFailure.TooLarge(let message),
+         EntryFailure.ChangedOnDisk(let message),
+         EntryFailure.Refused(let message),
+         EntryFailure.Read(let message),
+         EntryFailure.Write(let message):
+        return message
+    default:
+        return String(localized: "Unerwarteter Fehler im Kern.")
+    }
+}

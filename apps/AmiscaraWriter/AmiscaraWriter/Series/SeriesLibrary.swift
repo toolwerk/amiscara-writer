@@ -160,7 +160,22 @@ final class SeriesLibrary {
     func checkDiskAll() async {
         for session in liveSessions {
             await session.checkDisk()
+            await session.almanac.refresh()
         }
+    }
+
+    /// Whether any window holds input in the form of an entry that is not saved.
+    var hasUnsavedEntry: Bool {
+        liveSessions.contains { $0.almanac.hasUnsavedInput }
+    }
+
+    /// Saves the forms of the almanac; returns the sessions whose form could not.
+    func flushEntries() async -> [SeriesSession] {
+        var failed: [SeriesSession] = []
+        for session in liveSessions where !(await session.almanac.flush()) {
+            failed.append(session)
+        }
+        return failed
     }
 
     func windowClosed(path: String) {
@@ -345,6 +360,38 @@ enum UnsavedChapters {
         case .alertSecondButtonReturn: return .discard
         default: return .cancel
         }
+    }
+}
+
+/// Asks what to do with input in the form of an entry that could not be
+/// saved before the window closes or the app quits.
+@MainActor
+enum UnsavedEntries {
+    /// Saves the forms of `sessions`; for each that cannot be saved the
+    /// author decides. `true` if closing or quitting may go on.
+    static func settle(_ sessions: [SeriesSession], quitting: Bool) async -> Bool {
+        for session in sessions where !(await session.almanac.flush()) {
+            guard discard(session, quitting: quitting) else { return false }
+            session.almanac.discardInput()
+        }
+        return true
+    }
+
+    private static func discard(_ session: SeriesSession, quitting: Bool) -> Bool {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Eintrag nicht gesichert")
+        let name = session.almanac.selectedEntry?.name ?? ""
+        let reason = session.almanac.problem ?? ""
+        alert.informativeText = String(
+            localized: "„\(name)“ (\(session.title)): \(reason)\n\nOhne Sichern geht die Eingabe im Formular verloren.")
+        let back = alert.addButton(withTitle: String(localized: "Zurück"))
+        back.keyEquivalent = "\r"
+        let go = alert.addButton(withTitle: quitting
+            ? String(localized: "Ohne Sichern beenden") : String(localized: "Ohne Sichern schließen"))
+        go.keyEquivalent = ""
+        return alert.runModal() == .alertSecondButtonReturn
     }
 }
 

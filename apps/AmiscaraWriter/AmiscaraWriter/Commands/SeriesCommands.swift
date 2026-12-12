@@ -2,7 +2,7 @@ import SwiftUI
 
 /// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
 /// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R) for the
-/// series in front.
+/// series in front. Menu "Darstellung": "Schreiben" (⌘1) and "Almanach" (⌘2).
 struct SeriesCommands: Commands {
     let library: SeriesLibrary
     @FocusedValue(SeriesSession.self) private var session
@@ -38,7 +38,7 @@ struct SeriesCommands: Commands {
             Divider()
             Button("Sichern") {
                 guard let session else { return }
-                Task { await session.flush() }
+                Task { await session.saveAll() }
             }
             .keyboardShortcut("s")
             .disabled(session == nil)
@@ -48,6 +48,22 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("r")
             .disabled(session == nil)
+        }
+        // The screens of the series in front, in the menu "Darstellung".
+        CommandGroup(before: .sidebar) {
+            Button("Schreiben") {
+                guard let session else { return }
+                Task { await session.show(.writing) }
+            }
+            .keyboardShortcut("1")
+            .disabled(session == nil)
+            Button("Almanach") {
+                guard let session else { return }
+                Task { await session.show(.almanac) }
+            }
+            .keyboardShortcut("2")
+            .disabled(session == nil)
+            Divider()
         }
     }
 }

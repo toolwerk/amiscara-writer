@@ -1,8 +1,9 @@
 // Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
 // von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
 // das Startfenster beim Start von außen (StartWindowGate) und das Sichern eines
-// Kapitels samt Änderungen von außen (ChapterSaving) und die Schreibmodi
-// (WritingMode). Aufruf über scripts/app-logic-test.sh.
+// Kapitels samt Änderungen von außen (ChapterSaving), die Schreibmodi
+// (WritingMode) und die Fundliste (FindingList). Aufruf über
+// scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -346,6 +347,76 @@ do {
     } else {
         check(false, "eigene Ablage für den Test nicht angelegt")
     }
+}
+
+// Fundliste: offen, gewollt, verworfen, Filter und Markierungen im Kapitel
+do {
+    let markt = ChapterRef(bookFolder: "01-erster", file: "02-markt.md")
+    let abschied = ChapterRef(bookFolder: "01-erster", file: "03-abschied.md")
+    func item(
+        _ id: Int, origin: String = "Konsistenz", chapter: ChapterRef? = nil, line: UInt64? = nil,
+        message: String, place: String? = nil, intended: Bool = false
+    ) -> FindingItem {
+        let path = chapter.map { "baende/\($0.bookFolder)/manuskript/\($0.file)" } ?? "almanach/figuren/merle.md"
+        return FindingItem(
+            id: id, key: FindingKey(kind: "lebenszeit", path: path, message: message, place: place),
+            origin: origin, path: path, chapter: chapter, line: line, excerpt: nil, message: message,
+            proposal: nil, intended: intended)
+    }
+    let found = [
+        item(0, line: 9, message: "Alter"),
+        item(1, chapter: markt, line: 14, message: "Nach dem Tod", place: "aa"),
+        item(2, chapter: markt, line: 20, message: "Nach dem Tod", place: "bb"),
+        item(3, chapter: markt, message: "Ohne Zeile"),
+        item(4, origin: "Stil", chapter: abschied, line: 3, message: "Füllwort", place: "cc", intended: true),
+        item(5, origin: "Stil", chapter: markt, line: 14, message: "Füllwort", place: "aa"),
+    ]
+    var list = FindingList()
+    check(list.openCount == 0 && list.origins.isEmpty && list.marks(for: markt).isEmpty, "leere Fundliste ist nicht leer")
+    list.replace(with: found)
+    check(list.openCount == 5, "offene Funde falsch gezählt: \(list.openCount)")
+    check(list.origins == ["Konsistenz", "Stil"], "Herkunft nicht in der Reihenfolge der Funde: \(list.origins)")
+    check(list.visible(origin: nil, showDone: false).map(\.id) == [0, 1, 2, 3, 5], "offene Funde falsch gefiltert")
+    check(list.visible(origin: nil, showDone: true).map(\.id) == [0, 1, 2, 3, 4, 5], "erledigte Funde fehlen")
+    check(list.visible(origin: "Stil", showDone: false).map(\.id) == [5], "Filter nach Herkunft falsch")
+    check(list.visible(origin: "Stil", showDone: true).map(\.id) == [4, 5], "Filter nach Herkunft mit Erledigten falsch")
+    check(list.state(of: found[4]) == .intended, "gewollter Fund gilt nicht als gewollt")
+    check(
+        list.marks(for: markt) == [
+            FindingLine(line: 14, text: "Nach dem Tod"), FindingLine(line: 20, text: "Nach dem Tod"),
+            FindingLine(line: 14, text: "Füllwort"),
+        ], "Markierungen des Kapitels falsch: \(list.marks(for: markt))")
+    check(list.marks(for: abschied).isEmpty, "gewollter Fund wird im Text markiert")
+
+    // Verwerfen gilt für genau eine Stelle und merkt nichts auf Dauer.
+    list.dismiss(found[1].key)
+    check(list.state(of: list.items[1]) == .dismissed && list.state(of: list.items[2]) == .open,
+          "Verwerfen trifft nicht genau eine Stelle")
+    check(list.openCount == 4 && list.marks(for: markt).map(\.line) == [20, 14], "verworfener Fund bleibt markiert")
+    check(list.visible(origin: nil, showDone: false).map(\.id) == [0, 2, 3, 5], "verworfener Fund bleibt offen")
+    check(list.visible(origin: nil, showDone: true).count == 6, "verworfener Fund fehlt unter den erledigten")
+    // Ein neuer Lauf behält, was verworfen ist.
+    list.replace(with: found)
+    check(list.state(of: list.items[1]) == .dismissed, "neuer Lauf vergisst verworfene Funde")
+    list.restore(found[1].key)
+    check(list.state(of: list.items[1]) == .open && list.openCount == 5, "Zurücknehmen öffnet den Fund nicht")
+
+    // Gewollt und zurück; gewollt gilt auch für einen verworfenen Fund.
+    list.dismiss(found[2].key)
+    list.setIntended(found[2].key, true)
+    check(list.state(of: list.items[2]) == .intended && list.items[1].intended == false,
+          "Gewollt trifft nicht genau eine Stelle")
+    check(list.marks(for: markt).map(\.line) == [14, 14], "gewollter Fund bleibt markiert")
+    list.setIntended(found[2].key, false)
+    check(list.state(of: list.items[2]) == .dismissed, "nach dem Zurücknehmen von Gewollt gilt Verworfen nicht mehr")
+
+    // Die Fläche nimmt höchstens 1000 Markierungen.
+    var many = FindingList()
+    many.replace(with: (0..<1200).map { item($0, chapter: markt, line: UInt64($0 + 1), message: "Fund \($0)") })
+    check(many.marks(for: markt).count == FindingList.maxMarks, "mehr Markierungen als die Fläche nimmt")
+    check(FindingList.place(name: "02 Markt", line: 14) == "02 Markt, Zeile 14", "Fundstelle mit Zeile falsch")
+    check(FindingList.place(name: "almanach/figuren/merle.md", line: nil) == "almanach/figuren/merle.md",
+          "Fundstelle ohne Zeile falsch")
 }
 
 if failures > 0 {

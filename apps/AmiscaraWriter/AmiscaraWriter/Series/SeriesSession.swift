@@ -83,8 +83,17 @@ final class SeriesSession {
     @ObservationIgnored private var runningFlush: Task<Bool, Never>?
     @ObservationIgnored private var firstUnsaved: Date?
 
+    /// The list of findings of the series.
+    let review: FindingsReview
+    /// A line to put the cursor in once its chapter is shown (a finding).
+    @ObservationIgnored private var pendingLine: (chapter: ChapterRef, line: UInt64)?
+    /// Counts every wish for a line of the chapter already shown.
+    private(set) var lineJumpRevision = 0
+
     init(path: String) {
         self.path = path
+        review = FindingsReview(path: path)
+        review.session = self
     }
 
     /// Name of the series folder, the title until the outline is there.
@@ -507,6 +516,7 @@ final class SeriesSession {
             } else {
                 editor?.setReadOnly(!isWritable)
                 setSelection(openSelection)
+                pendingLine = nil
             }
         }
     }
@@ -518,6 +528,7 @@ final class SeriesSession {
         // saves before, so this only catches input in a gap.
         if document != nil, !saving.mayCloseDocument {
             setSelection(openSelection)
+            pendingLine = nil
             editor?.setReadOnly(!isWritable)
             return
         }
@@ -588,6 +599,36 @@ final class SeriesSession {
                 self.diskChanged(change, in: document)
             }
         }
+    }
+
+    // MARK: Findings
+
+    /// The chapter whose text the editor shows.
+    var shownChapter: ChapterRef? {
+        guard case .text = chapterState else { return nil }
+        return openSelection?.chapter
+    }
+
+    /// Shows `chapter` with the cursor in `line` (1-based, of a finding).
+    /// A chapter the outline no longer has stays closed.
+    func show(chapter: ChapterRef, line: UInt64?) {
+        guard self.chapter(chapter) != nil else {
+            info = String(localized: "Das Kapitel steht nicht mehr in der Gliederung. Bitte neu prüfen.")
+            return
+        }
+        pendingLine = line.map { (chapter, $0) }
+        if shownChapter == chapter {
+            lineJumpRevision += 1
+        } else {
+            selection = OutlineSelection(chapter: chapter, scene: nil)
+        }
+    }
+
+    /// The line wished for the chapter shown now; asked once.
+    func takePendingLine() -> UInt64? {
+        guard let pending = pendingLine else { return nil }
+        pendingLine = nil
+        return pending.chapter == shownChapter ? pending.line : nil
     }
 
     // MARK: Outline

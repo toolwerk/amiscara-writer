@@ -1,0 +1,242 @@
+import AppKit
+import SwiftUI
+
+/// The list of findings beside the text: runs the checks, shows every
+/// finding with the check it comes from, its place and the proposal, and
+/// offers to accept the proposal, to set the finding aside or to mark it as
+/// intended. A click on a finding in a chapter shows the chapter at its line.
+struct FindingsPanel: View {
+    let session: SeriesSession
+    @Bindable var review: FindingsReview
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            content
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    @ViewBuilder private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Fundliste")
+                    .font(.headline)
+                Spacer()
+                if review.isRunning || review.isActing {
+                    ProgressView().controlSize(.small)
+                }
+                Button("Prüfen") {
+                    Task { await review.run() }
+                }
+                .disabled(review.isRunning || review.isActing)
+                .help("Die ganze Reihe prüfen")
+            }
+            if review.phase != .never {
+                HStack {
+                    Text(openSummary)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if review.list.origins.count > 1 {
+                        Picker("Herkunft", selection: $review.origin) {
+                            Text("Alle").tag(String?.none)
+                            ForEach(review.list.origins, id: \.self) { origin in
+                                Text(origin).tag(String?.some(origin))
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                }
+                Toggle("Erledigte zeigen", isOn: $review.showsDone)
+                    .help("Auch gewollte und verworfene Funde zeigen")
+            }
+            if let note = review.note {
+                notice(note, symbol: "exclamationmark.triangle.fill", color: .orange)
+            }
+            if let error = review.actionError {
+                notice(error, symbol: "exclamationmark.circle.fill", color: .red)
+            }
+        }
+        .padding(12)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch review.phase {
+        case .never:
+            empty("Noch nicht geprüft", detail: "„Prüfen“ sucht in der ganzen Reihe nach Widersprüchen.")
+        case .failed(let reason):
+            empty("Reihe nicht geprüft", detail: reason)
+        case .running where review.list.items.isEmpty:
+            empty("Prüfung läuft …", detail: nil)
+        case .running, .done:
+            let visible = review.visible
+            if visible.isEmpty {
+                empty(
+                    review.list.items.isEmpty ? "Keine Funde" : "Keine offenen Funde",
+                    detail: review.list.items.isEmpty ? nil : "„Erledigte zeigen“ blendet gewollte und verworfene Funde ein.")
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(visible) { item in
+                            FindingRow(
+                                item: item, state: review.list.state(of: item),
+                                place: place(of: item), busy: review.isRunning || review.isActing,
+                                open: item.chapter.map { chapter in { session.show(chapter: chapter, line: item.line) } },
+                                reveal: { reveal(item) },
+                                accept: { Task { await review.accept(item) } },
+                                dismiss: { review.dismiss(item) },
+                                restore: { review.restore(item) },
+                                setIntended: { intended in Task { await review.setIntended(item, intended) } })
+                            Divider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var openSummary: String {
+        let count = review.list.openCount
+        return count == 1 ? String(localized: "1 offener Fund") : String(localized: "\(count) offene Funde")
+    }
+
+    /// The label of the chapter as in the outline, else the path, with the line.
+    private func place(of item: FindingItem) -> String {
+        let name = item.chapter.flatMap { session.chapter($0)?.label } ?? item.path
+        return FindingList.place(name: name, line: item.line)
+    }
+
+    private func reveal(_ item: FindingItem) {
+        let url = URL(fileURLWithPath: session.path, isDirectory: true).appending(path: item.path)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    private func notice(_ text: String, symbol: String, color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol)
+                .foregroundStyle(color)
+            Text(text)
+                .font(.callout)
+                .textSelection(.enabled)
+        }
+    }
+
+    private func empty(_ title: LocalizedStringKey, detail: String?) -> some View {
+        VStack(spacing: 8) {
+            Text(title)
+                .font(.title3)
+            if let detail {
+                Text(detail)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// One finding: origin, place, excerpt, message, proposal and the choices.
+private struct FindingRow: View {
+    let item: FindingItem
+    let state: FindingState
+    let place: String
+    let busy: Bool
+    /// Shows the chapter at the line; `nil` for a file that is no chapter.
+    let open: (() -> Void)?
+    let reveal: () -> Void
+    let accept: () -> Void
+    let dismiss: () -> Void
+    let restore: () -> Void
+    let setIntended: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(item.origin.uppercased())
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                switch state {
+                case .open: EmptyView()
+                case .intended: stateLabel("Gewollt")
+                case .dismissed: stateLabel("Verworfen")
+                }
+            }
+            placeLine
+            if let excerpt = item.excerpt, !excerpt.isEmpty {
+                Text(verbatim: "„\(excerpt)“")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Text(verbatim: item.message)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if let proposal = item.proposal {
+                Text("Vorschlag: \(proposal.text)")
+                    .font(.callout)
+            } else {
+                Text("Kein Vorschlag")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            choices
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .opacity(state == .open ? 1 : 0.6)
+    }
+
+    @ViewBuilder private var placeLine: some View {
+        if let open {
+            Button(action: open) {
+                Text(verbatim: place)
+                    .font(.callout.weight(.medium))
+                    .multilineTextAlignment(.leading)
+            }
+            .buttonStyle(.link)
+            .help("Kapitel an dieser Zeile zeigen")
+        } else {
+            Text(verbatim: place)
+                .font(.callout.weight(.medium))
+                .textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder private var choices: some View {
+        HStack {
+            switch state {
+            case .open:
+                if item.proposal != nil {
+                    Button("Annehmen", action: accept)
+                        .help("Den Vorschlag in die Datei schreiben")
+                }
+                Button("Verwerfen", action: dismiss)
+                    .help("Ausblenden, solange das Fenster offen ist")
+                Button("Gewollt") { setIntended(true) }
+                    .help("In der Reihe merken, dass diese Stelle so gewollt ist")
+            case .intended:
+                Button("Zurücknehmen") { setIntended(false) }
+            case .dismissed:
+                Button("Zurücknehmen", action: restore)
+                Button("Gewollt") { setIntended(true) }
+            }
+            if open == nil {
+                Button("Datei zeigen", action: reveal)
+                    .help("Die Datei im Finder zeigen")
+            }
+        }
+        .controlSize(.small)
+        .disabled(busy)
+    }
+
+    private func stateLabel(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+    }
+}

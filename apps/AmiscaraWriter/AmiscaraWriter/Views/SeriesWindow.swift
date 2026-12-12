@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The window of one series: outline on the left, the chosen chapter on
-/// the right. The title is the title of the series, else the folder name.
+/// the right, beside it the list of findings if the author shows it. The
+/// title is the title of the series, else the folder name.
 struct SeriesWindow: View {
     let library: SeriesLibrary
     @State private var session: SeriesSession
@@ -13,6 +14,7 @@ struct SeriesWindow: View {
     }
 
     var body: some View {
+        @Bindable var review = session.review
         NavigationSplitView {
             if let outline = session.outline {
                 OutlineSidebar(session: session, outline: outline)
@@ -40,6 +42,20 @@ struct SeriesWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ChapterPane(session: session)
+            }
+        }
+        .inspector(isPresented: $review.isShown) {
+            FindingsPanel(session: session, review: session.review)
+                .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
+        }
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    review.isShown.toggle()
+                } label: {
+                    Label("Fundliste", systemImage: "checklist")
+                }
+                .help("Fundliste ein- oder ausblenden")
             }
         }
         .navigationTitle(session.title)

@@ -36,6 +36,12 @@ struct ChapterPane: View {
         .onChange(of: session.jumpRevision) {
             editor.select(cursor: session.cursor)
         }
+        .onChange(of: session.review.revision) {
+            Self.sendFindings(to: editor, from: session)
+        }
+        .onChange(of: session.lineJumpRevision) {
+            Self.selectPendingLine(in: editor, of: session)
+        }
         .onChange(of: WritingMode(focusRaw: focusRaw, typewriter: typewriter)) { _, mode in
             editor.setWritingMode(mode)
         }
@@ -151,6 +157,21 @@ struct ChapterPane: View {
         guard let text else { return }
         editor.load(text: text, cursor: session.cursor)
         editor.setReadOnly(!session.isWritable)
+        // The surface drops the marks with the text before.
+        sendFindings(to: editor, from: session)
+        selectPendingLine(in: editor, of: session)
+    }
+
+    /// Marks the open findings of the chapter shown.
+    private static func sendFindings(to editor: EditorController, from session: SeriesSession) {
+        guard let chapter = session.shownChapter else { return }
+        editor.setFindings(session.review.list.marks(for: chapter))
+    }
+
+    /// Puts the cursor in the line of the finding the author chose.
+    private static func selectPendingLine(in editor: EditorController, of session: SeriesSession) {
+        guard let line = session.takePendingLine() else { return }
+        editor.selectLine(line)
     }
 }
 

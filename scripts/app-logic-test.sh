@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prüft die Regeln der Mac-App, die ohne AppKit auskommen (z. B. das Öffnen
 # von Reihen über Adressen von außen, das Sichern eines Kapitels, die
-# Schreibmodi), mit einem
+# Schreibmodi, die Fundliste), mit einem
 # kleinen Testprogramm.
 set -euo pipefail
 
@@ -17,6 +17,7 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/StartWindowGate.swift" \
     "$APP/AmiscaraWriter/Series/ChapterSaving.swift" \
     "$APP/AmiscaraWriter/Editor/WritingMode.swift" \
+    "$APP/AmiscaraWriter/Series/FindingList.swift" \
     "$APP/Tests/AppLogic/main.swift" \
     -o "$OUT/app-logic"
 

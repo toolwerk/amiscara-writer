@@ -10,7 +10,7 @@ import WebKit
 @Observable
 final class EditorController {
     /// Protocol version of the surface this app speaks.
-    static let expectedProtocol = 5
+    static let expectedProtocol = 6
 
     enum Status: Equatable {
         case loading
@@ -101,6 +101,17 @@ final class EditorController {
     /// Puts the cursor at `cursor` and rolls its line to the top; the text stays.
     func select(cursor: UInt64) {
         send(["type": "select", "cursor": cursor])
+    }
+
+    /// Marks the lines with findings; replaces the marks before. The text stays.
+    func setFindings(_ lines: [FindingLine]) {
+        send(["type": "findings", "funde": lines.map { ["zeile": $0.line, "text": $0.text] }])
+    }
+
+    /// Puts the cursor in `line` (1-based) and rolls it to the top; a line
+    /// marked as a finding counts where its mark stands now.
+    func selectLine(_ line: UInt64) {
+        send(["type": "selectLine", "zeile": line])
     }
 
     /// `done` runs once the surface handled the message (also if it failed).

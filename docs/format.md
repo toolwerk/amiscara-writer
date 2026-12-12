@@ -25,6 +25,8 @@ meine-reihe/
       manuskript/
         00-prolog.md
         01-kapitel.md
+  pruefung/
+    gewollt.yml    Funde, die als gewollt markiert sind; legt Writer bei Bedarf an
 ```
 
 Bände liegen nur unter `baende/`, jeder mit einer `band.yml`. Die Reihenfolge der Bände und Kapitel ergibt sich aus den Ordner- und Dateinamen.
@@ -459,6 +461,34 @@ Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihre
 | "Feld `geburt`: ... Writer prüft ohne diese Angabe." (ebenso `tod`) | `lebenszeit` | Der Kalender kann das Datum nicht lesen; die Prüfung rechnet ohne es. |
 
 Die Art eines Funds bleibt gleich, auch wenn sich sein Text ändert. Die Hinweise beim Laden, etwa "Widerspruch" im Verlauf, bleiben daneben bestehen. Namen und Daten stehen im Fund wie in den Meldungen beim Laden: Steuerzeichen und Zeilenumbrüche werden zu Leerzeichen, nach 40 Zeichen ist gekürzt. Nach 1000 Funden hört die Prüfung auf.
+
+### Fundliste und gewollte Funde
+
+Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung, zum Beispiel "Konsistenz"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
+
+- **Annehmen** übernimmt den Vorschlag in die Datei. Einen Vorschlag hat bisher nur die Altersangabe, die nicht zur Geburt passt, und nur, wenn Writer genau ein Alter errechnet: Annehmen ersetzt dann die Zahl in der Zeile `am <Datum> | Alter | <Zahl>` des Verlaufs. Alles andere in der Datei bleibt Zeichen für Zeichen gleich. Steht in der Zeile inzwischen etwas anderes, schreibt Writer nichts und bittet, neu zu prüfen.
+- **Verwerfen** blendet den Fund aus, solange das Fenster der Reihe offen ist. Writer merkt sich dabei nichts.
+- **Gewollt** merkt sich Writer in der Reihe: Der Fund gilt bei jeder weiteren Prüfung als erledigt, auch auf einem anderen Gerät.
+
+Gewollte Funde stehen in `pruefung/gewollt.yml` im Reihenordner. Writer legt Ordner und Datei mit dem ersten gewollten Fund an und schreibt die Datei bei jeder Änderung neu; eigene Kommentare darin bleiben nicht erhalten. Beim Laden der Reihe übergeht Writer den Ordner.
+
+```yaml
+- art: "lebenszeit"
+  datei: "baende/01-erster-band/manuskript/03-markt.md"
+  fund: "Das Kapitel spielt nach dem Tod von Merle Fanholt (Tod: 1490-03-01)."
+  stelle: "9c2f41d07be35a68"
+```
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `art` | ja | Art des Funds, wie in den Tabellen der Prüfungen |
+| `datei` | ja | Datei des Funds, vom Reihenordner aus, mit `/` |
+| `fund` | ja | Wortlaut des Funds |
+| `stelle` | nein | Kennzahl der Zeile, aus ihrem Inhalt errechnet (ohne Leerraum am Rand); fehlt bei Funden ohne Zeile |
+
+Ein Fund gilt als gewollt, wenn alle vier Angaben passen. Verschiebt sich die Zeile nur, bleibt er gewollt. Ändert sich ihr Inhalt oder der Wortlaut des Funds, meldet Writer ihn wieder als offen; der alte Eintrag bleibt stehen und stört nicht. Zwei gleiche Funde in derselben Datei mit gleichem Zeileninhalt gelten als derselbe.
+
+Die Datei darf höchstens 4 MB groß sein und 10 000 Einträge haben. Kann Writer sie nicht lesen (kein YAML, keine Liste, ein Eintrag ohne `art`, `datei` und `fund` als Text, eine Verknüpfung), gelten alle Funde als offen, die Fundliste nennt den Grund, und Writer ändert die Datei nicht, bis sie wieder lesbar ist.
 
 ### Verweise
 

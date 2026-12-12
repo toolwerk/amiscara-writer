@@ -1,0 +1,174 @@
+import Foundation
+import Observation
+
+/// The list of findings of one series window: runs the checks of the core
+/// in the background and carries out what the author decides about a
+/// finding. The rules of the list are in `FindingList.swift`.
+///
+/// A check reads the files, so the open chapter is saved first. "Gewollt"
+/// is kept by the core in `pruefung/gewollt.yml` of the series, setting
+/// aside only here, as long as the window is open.
+@MainActor
+@Observable
+final class FindingsReview {
+    enum Phase: Equatable {
+        /// No check ran in this window yet.
+        case never
+        case running
+        case done
+        /// The series could not be checked; the reason for the author.
+        case failed(String)
+    }
+
+    let path: String
+    private(set) var phase: Phase = .never
+    private(set) var list = FindingList()
+    /// Why the intended findings could not be read; all count as open then.
+    private(set) var note: String?
+    /// Why the last decision was not carried out.
+    private(set) var actionError: String?
+    /// Whether a decision that writes is under way.
+    private(set) var isActing = false
+    /// Counts every change of what the editor should mark.
+    private(set) var revision = 0
+    /// Whether the window shows the list.
+    var isShown = false
+    /// The check whose findings are shown, `nil` for all.
+    var origin: String?
+    /// Whether intended findings and those set aside are shown too.
+    var showsDone = false
+
+    /// The window of the series: saves before a check and loads again after
+    /// a proposal changed a file.
+    @ObservationIgnored weak var session: SeriesSession?
+    @ObservationIgnored private var runs = 0
+
+    init(path: String) {
+        self.path = path
+    }
+
+    var isRunning: Bool { phase == .running }
+
+    /// The findings to show now.
+    var visible: [FindingItem] {
+        list.visible(origin: origin, showDone: showsDone)
+    }
+
+    /// Checks the whole series. Only the result of the latest run counts.
+    func run() async {
+        runs += 1
+        let run = runs
+        phase = .running
+        actionError = nil
+        // The checks read the files; what is typed must be in them first.
+        _ = await session?.flush()
+        let path = path
+        let result = await Task.detached { Result { try reviewSeries(path: path) } }.value
+        guard run == runs else { return }
+        switch result {
+        case .success(let review):
+            list.replace(with: review.findings.enumerated().map { FindingItem(id: $0.offset, finding: $0.element) })
+            note = review.note
+            if let origin, !list.origins.contains(origin) { self.origin = nil }
+            phase = .done
+        case .failure(let error):
+            phase = .failed(seriesErrorText(error))
+        }
+        revision += 1
+    }
+
+    /// Carries out the proposal of `item`, then loads and checks again.
+    func accept(_ item: FindingItem) async {
+        guard let proposal = item.proposal else { return }
+        let path = path
+        let file = item.path
+        let suggestion = FindingSuggestion(text: proposal.text, line: proposal.line, old: proposal.old, new: proposal.new)
+        let done = await act {
+            try applyFindingSuggestion(path: path, file: file, suggestion: suggestion)
+        }
+        guard done else { return }
+        // The outline shows messages about the changed file.
+        await session?.reload()
+        await run()
+    }
+
+    /// Remembers `item` as intended in the series folder, or forgets it.
+    func setIntended(_ item: FindingItem, _ intended: Bool) async {
+        let path = path
+        let key = item.key
+        let mark = FindingMark(kind: key.kind, path: key.path, message: key.message, place: key.place)
+        let done = await act {
+            try setFindingIntended(path: path, mark: mark, intended: intended)
+        }
+        guard done else { return }
+        list.setIntended(key, intended)
+        revision += 1
+    }
+
+    /// Sets `item` aside as long as the window is open.
+    func dismiss(_ item: FindingItem) {
+        list.dismiss(item.key)
+        revision += 1
+    }
+
+    /// Takes back setting `item` aside.
+    func restore(_ item: FindingItem) {
+        list.restore(item.key)
+        revision += 1
+    }
+
+    /// Runs `work` in the background, one at a time; `false` if it failed
+    /// or another decision is under way.
+    private func act(_ work: @escaping @Sendable () throws -> Void) async -> Bool {
+        guard !isActing else { return false }
+        isActing = true
+        defer { isActing = false }
+        actionError = nil
+        // A proposal changes a file; what is typed must be in the files first.
+        _ = await session?.flush()
+        let result = await Task.detached { Result { try work() } }.value
+        if case .failure(let error) = result {
+            actionError = reviewFailureText(error)
+            return false
+        }
+        return true
+    }
+}
+
+extension FindingItem {
+    /// A finding of the core at place `id` of its list.
+    init(id: Int, finding: ReviewFinding) {
+        self.init(
+            id: id,
+            key: FindingKey(
+                kind: finding.mark.kind, path: finding.mark.path, message: finding.mark.message,
+                place: finding.mark.place),
+            origin: finding.origin,
+            path: finding.path,
+            chapter: finding.chapter.map { ChapterRef(bookFolder: $0.bookFolder, file: $0.file) },
+            line: finding.line,
+            excerpt: finding.excerpt,
+            message: finding.message,
+            proposal: finding.suggestion.map {
+                FindingProposal(text: $0.text, line: $0.line, old: $0.old, new: $0.new)
+            },
+            intended: finding.intended)
+    }
+}
+
+/// The German text of the core for a `ReviewFailure`; never the
+/// `localizedDescription`, which shows the Swift case.
+func reviewFailureText(_ error: Error) -> String {
+    switch error {
+    case ReviewFailure.Store(let message),
+         ReviewFailure.Full(let message),
+         ReviewFailure.Path(let message),
+         ReviewFailure.Changed(let message),
+         ReviewFailure.Suggestion(let message),
+         ReviewFailure.Read(let message),
+         ReviewFailure.Write(let message):
+        return message
+    default:
+        return String(localized: "Unerwarteter Fehler im Kern.")
+    }
+}

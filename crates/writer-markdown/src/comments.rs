@@ -138,7 +138,8 @@ struct Found {
     /// The comment block (index into the blocks) it was found in, `None` inside a
     /// paragraph, heading or table.
     block: Option<usize>,
-    /// The paragraph it stands in, `None` in a comment block, heading or table.
+    /// The paragraph or underlined heading it stands in, `None` in a comment block, a
+    /// heading with `#` or a table.
     paragraph: Option<Paragraph>,
     /// Whether nothing of its paragraph stands before it on its line.
     after_break: bool,
@@ -240,7 +241,12 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                         .ancestors()
                         .skip(1)
                         .find(|a| a.data().value.block())
-                        .filter(|a| matches!(a.data().value, NodeValue::Paragraph))
+                        .filter(|a| match &a.data().value {
+                            NodeValue::Paragraph => true,
+                            // The lines above the underline read like those of a paragraph.
+                            NodeValue::Heading(heading) => heading.setext,
+                            _ => false,
+                        })
                         .map(|a| {
                             let at = a.data().sourcepos.start;
                             Paragraph {
@@ -345,6 +351,23 @@ fn block_cut(
     // What stands before the block on its line: the marks of quotes and blanks, on the
     // first line of a list item or footnote also its mark.
     let before = &body[line.max(floor).min(block.start)..block.start];
+    // Behind a comment that reaches over the block, the text behind its `-->` follows
+    // the rest on one line. What stays was no heading, break, list or quote; a backslash
+    // before its mark keeps it text.
+    let tail = if over {
+        &body[end..content_end(body, end)]
+    } else {
+        ""
+    };
+    let mark = block_mark(&format!("{rest}{tail}"));
+    // The mark may stand in the text behind the cut, which then reaches up to it.
+    let (end, tail_insert) = match mark {
+        Some(mark) if mark >= rest.len() => {
+            let behind = mark - rest.len();
+            (end + behind, format!("{}\\", &tail[..behind]))
+        }
+        _ => (end, String::new()),
+    };
     if rest.is_empty() {
         let lines = block.has_prev && block.before_item && !over && line >= floor;
         let bytes = if lines && is_margin(before) {
@@ -355,7 +378,7 @@ fn block_cut(
         };
         return CommentCut {
             bytes,
-            insert: String::new(),
+            insert: tail_insert,
         };
     }
     // A blank line inside the same quotes and list items.
@@ -374,15 +397,15 @@ fn block_cut(
         insert.push_str(brk);
         insert.push_str(&margin);
     }
-    // The rest was no heading, break, list or quote; it stays text.
-    match block_mark(rest) {
-        Some(mark) => {
+    match mark {
+        Some(mark) if mark < rest.len() => {
             insert.push_str(&rest[..mark]);
             insert.push('\\');
             insert.push_str(&rest[mark..]);
         }
-        None => insert.push_str(rest),
+        _ => insert.push_str(rest),
     }
+    insert.push_str(&tail_insert);
     if !block.before_item && !over {
         insert.push_str(brk);
         insert.push_str(&margin);
@@ -433,11 +456,15 @@ fn keep_text(body: &str, cuts: &mut [CommentCut], paragraphs: &[Option<Paragraph
         };
         // The cuts of one line: each starts on the line the one before it ends on.
         let mut last = i;
+        let mut line_end = content_end(body, cuts[i].bytes.end);
         while last + 1 < cuts.len()
             && paragraphs[last + 1].is_some()
-            && cuts[last + 1].bytes.start <= content_end(body, cuts[last].bytes.end)
+            && cuts[last + 1].bytes.start <= line_end
         {
             last += 1;
+            if cuts[last].bytes.end > line_end {
+                line_end = content_end(body, cuts[last].bytes.end);
+            }
         }
         let first_start = cuts[i].bytes.start;
         let floor = if i == 0 { 0 } else { cuts[i - 1].bytes.end };
@@ -455,8 +482,7 @@ fn keep_text(body: &str, cuts: &mut [CommentCut], paragraphs: &[Option<Paragraph
         for k in i..last {
             pieces.push(cuts[k].bytes.end..cuts[k + 1].bytes.start);
         }
-        let end = cuts[last].bytes.end;
-        pieces.push(end..content_end(body, end));
+        pieces.push(cuts[last].bytes.end..line_end);
         let after: String = pieces.iter().map(|p| &body[p.clone()]).collect();
         let before = &body[text..content_end(body, text)];
         if let Some(mut mark) = block_mark(&after)
@@ -508,7 +534,9 @@ fn block_mark(line: &str) -> Option<usize> {
         '+' => ends(&text[1..]),
         '_' => only(&['_']) && marks(text) >= 3,
         '=' => run == text.len(),
-        '`' | '~' => run >= 3,
+        // Behind the backticks of a fence no further one stands.
+        '`' => run >= 3 && !text[run..].contains('`'),
+        '~' => run >= 3,
         '0'..='9' => {
             let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
             let rest = &text[digits..];
@@ -808,6 +836,19 @@ mod tests {
         assert_eq!(cut("#<!-- x --> Titel\n"), "\\# Titel\n");
         assert_eq!(cut("Eins\r\n-<!-- x --> zwei\r\n"), "Eins\r\n\\- zwei\r\n");
         assert_eq!(cut("``<!-- x -->` a\n"), "\\``` a\n");
+        // A line with a further backtick was no fence before.
+        assert_eq!(cut("Eins\n``` <!-- ` -->\nzwei\n"), "Eins\n\\```\nzwei\n");
+        assert_eq!(cut("```<!-- x -->`\nzwei\n"), "\\````\nzwei\n");
+        assert_eq!(cut("~~<!-- x -->~\nzwei\n"), "\\~~~\nzwei\n");
+        // The lines of a heading above its underline.
+        assert_eq!(
+            cut("Eins\n-<!-- x --> zwei\n===\n"),
+            "Eins\n\\- zwei\n===\n"
+        );
+        assert_eq!(
+            cut("Eins\n--- <!-- x -->\nzwei\n---\n"),
+            "Eins\n\\---\nzwei\n---\n"
+        );
         // No comment starts behind the cut.
         assert_eq!(cut("*<!-- x --> <!--*\n"), "\\* <!--*\n");
         assert!(comments("\\* <!--*\n").is_empty());
@@ -844,6 +885,11 @@ mod tests {
         assert_eq!(cut("<!-- x --> > a\n"), "\\> a\n\n");
         assert_eq!(cut("<!-- a --> # <!-- b --> T\n"), "\\#  T\n\n");
         assert_eq!(cut("> <!-- x --> # T\n"), "> \\# T\n> \n");
+        // Behind a comment that reaches over the lines of the block.
+        assert_eq!(cut("<!-- a --> <!-- b\n--> # T\n"), " \\# T\n");
+        assert_eq!(cut("<!-- a --> <!-- b\n--> - x\n"), " \\- x\n");
+        assert_eq!(cut("<!-- a --> 1986<!-- b\n-->. Jahr\n"), "1986\\. Jahr\n");
+        assert_eq!(cut("<!-- a --> <!-- b\n--> Text\n"), " Text\n");
     }
 
     #[test]

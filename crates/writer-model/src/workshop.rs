@@ -9,7 +9,8 @@
 //! Writer only reads the workshop, it never writes it.
 
 use writer_markdown::{
-    Model, Pos, blocks, comments, parse, reference_definitions, unresolved_labels,
+    CommentCut, Model, Pos, blocks, comment_cuts, comments, parse, reference_definitions,
+    unresolved_labels,
 };
 
 use crate::scene::{span, workshop_start};
@@ -39,21 +40,27 @@ pub fn read_workshop(markdown: &str) -> Workshop {
 
 /// The manuscript text of a chapter file: without byte order mark, front matter (with
 /// the line break of its closing line), comments and workshop. Everything else stays
-/// byte for byte as it is. Definitions in or behind the workshop that the manuscript
-/// needs stay and follow at the end, each after a blank line: footnote definitions that
-/// the text before the workshop or a footnote kept this way refers to, in their order in
-/// the file and without comments, then the definitions of the reference links in all of
-/// it, as the parser reads them, written anew as `[label]: <target> "title"`. Never
-/// fails.
+/// byte for byte as it is, but for the lines of the comments: these are cut so that the
+/// rest reads as Markdown as before (see [`comment_cuts`]). Definitions in or behind the
+/// workshop that the manuscript needs stay and follow at the end, each after a blank
+/// line: footnote definitions that the text before the workshop or a footnote kept this
+/// way refers to, in their order in the file and without comments, then the definitions
+/// of the reference links in all of it, as the parser reads them, written anew as
+/// `[label]: <target> "title"`. Never fails.
 #[must_use]
 pub fn manuscript_text(markdown: &str) -> String {
     let workshop = read_workshop(markdown);
     let model = parse(markdown);
-    let mut cut: Vec<(usize, usize)> = Vec::new();
+    let comments = comment_cuts(markdown);
+    let mut cut: Vec<CommentCut> = Vec::new();
+    let leave_out = |bytes| CommentCut {
+        bytes,
+        insert: String::new(),
+    };
     if markdown.starts_with('\u{feff}') {
-        cut.push((0, '\u{feff}'.len_utf8()));
+        cut.push(leave_out(0..'\u{feff}'.len_utf8()));
     }
-    let mut body_start = cut.last().map_or(0, |c| c.1);
+    let mut body_start = cut.last().map_or(0, |c| c.bytes.end);
     if let Some(front) = &model.front_matter {
         let end = front.pos.bytes.end;
         let rest = &markdown[end..];
@@ -63,19 +70,15 @@ pub fn manuscript_text(markdown: &str) -> String {
             .find(|b| rest[blanks..].starts_with(b))
             .map_or(0, str::len);
         body_start = end + blanks + brk;
-        cut.push((front.pos.bytes.start, body_start));
+        cut.push(leave_out(front.pos.bytes.start..body_start));
     }
-    cut.extend(
-        workshop
-            .comments
-            .iter()
-            .map(|c| (c.bytes.start, c.bytes.end)),
-    );
     let Some(section) = workshop.section else {
+        cut.extend(comments);
         return without(markdown, 0, markdown.len(), cut);
     };
     let start = section.bytes.start;
-    cut.push((start, markdown.len()));
+    cut.extend(comments.iter().filter(|c| c.bytes.start < start).cloned());
+    cut.push(leave_out(start..markdown.len()));
     let mut out = without(markdown, 0, markdown.len(), cut);
 
     let brk = if markdown.contains("\r\n") {
@@ -93,15 +96,14 @@ pub fn manuscript_text(markdown: &str) -> String {
             }
         }
     };
-    let all = comments(markdown);
     for (from, to) in used_footnotes(markdown, &model, start) {
         separate(&mut out);
-        // The comments inside the definition; they do not overlap and are sorted.
-        let first = all.partition_point(|c| c.bytes.start < from);
-        let inside = all[first..]
+        // The cuts inside the definition; they do not overlap and are sorted.
+        let first = comments.partition_point(|c| c.bytes.start < from);
+        let inside = comments[first..]
             .iter()
             .take_while(|c| c.bytes.end <= to)
-            .map(|c| (c.bytes.start, c.bytes.end))
+            .cloned()
             .collect();
         out.push_str(&without(markdown, from, to, inside));
     }
@@ -115,14 +117,19 @@ pub fn manuscript_text(markdown: &str) -> String {
     out
 }
 
-/// `markdown[from..to]` without the ranges in `cut`.
-fn without(markdown: &str, from: usize, to: usize, mut cut: Vec<(usize, usize)>) -> String {
-    cut.sort_unstable();
+/// `markdown[from..to]` with the ranges in `cut` replaced by what they insert. A cut that
+/// starts inside another one inserts nothing.
+fn without(markdown: &str, from: usize, to: usize, mut cut: Vec<CommentCut>) -> String {
+    cut.sort_unstable_by_key(|c| (c.bytes.start, c.bytes.end));
     let mut out = String::with_capacity(to - from);
     let mut at = from;
-    for (start, end) in cut {
+    for c in cut {
+        let (start, end) = (c.bytes.start, c.bytes.end);
         if start > at {
             out.push_str(&markdown[at..start.min(to)]);
+        }
+        if start >= at && start < to {
+            out.push_str(&c.insert);
         }
         at = at.max(end);
         if at >= to {
@@ -196,6 +203,8 @@ fn line_end(markdown: &str, at: usize) -> usize {
 mod tests {
     use std::fs;
 
+    use writer_markdown::{BlockKind, blocks};
+
     use super::{manuscript_text, read_workshop};
     use crate::testdaten::reihe_pfad;
 
@@ -229,6 +238,67 @@ mod tests {
         );
         assert_eq!(manuscript_text(""), "");
         assert_eq!(manuscript_text("Nur Text.\n"), "Nur Text.\n");
+    }
+
+    /// The kinds of the blocks of `text`, short: paragraph, heading, break, other.
+    fn kinds(text: &str) -> Vec<&'static str> {
+        blocks(text)
+            .into_iter()
+            .map(|b| match b.kind {
+                BlockKind::Paragraph { .. } => "p",
+                BlockKind::Heading { .. } => "h",
+                BlockKind::ThematicBreak => "hr",
+                BlockKind::Other => "other",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn text_behind_a_comment_stays_a_paragraph_before_a_break() {
+        let text = "Letzter Satz.\n<!-- x --> y\n---\n\nWeiter.\n";
+        let manuscript = manuscript_text(text);
+        assert_eq!(manuscript, "Letzter Satz.\n\ny\n\n---\n\nWeiter.\n");
+        assert_eq!(kinds(&manuscript), ["p", "p", "hr", "p"]);
+        // Cutting only the comment would make a heading of both lines.
+        assert_eq!(kinds("Letzter Satz.\n y\n---\n"), ["h"]);
+    }
+
+    #[test]
+    fn a_comment_between_two_paragraphs_keeps_them_apart() {
+        let manuscript = manuscript_text("Eins.\n<!-- Notiz -->\nZwei.\n");
+        assert_eq!(manuscript, "Eins.\n\nZwei.\n");
+        assert_eq!(kinds(&manuscript), ["p", "p"]);
+        let manuscript = manuscript_text("Eins.\n\n<!--\nNotiz\n-->\n\nZwei.\n");
+        assert_eq!(manuscript, "Eins.\n\n\n\nZwei.\n");
+        assert_eq!(kinds(&manuscript), ["p", "p"]);
+    }
+
+    #[test]
+    fn a_comment_inside_a_paragraph_or_list_keeps_their_shape() {
+        // A line with nothing but the comment would part the paragraph.
+        assert_eq!(
+            manuscript_text("Eins\n     <!-- x -->\nzwei.\n"),
+            "Eins\nzwei.\n"
+        );
+        // Two blanks at the end of a line would break the line.
+        assert_eq!(
+            manuscript_text("Eins  <!-- x -->\nzwei.\n"),
+            "Eins\nzwei.\n"
+        );
+        // A blank line between the items would loosen the list.
+        assert_eq!(
+            manuscript_text("Text.\n\n- a\n  <!-- x -->\n- b\n\n## Werkstatt\n\n<!-- y --> z\n"),
+            "Text.\n\n- a\n- b\n\n"
+        );
+    }
+
+    #[test]
+    fn a_kept_footnote_loses_the_lines_of_its_comments() {
+        let text = "Text[^1].\n\n## Werkstatt\n\n[^1]: Eins.\n    <!-- x --> zwei\n    drei.\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text[^1].\n\n[^1]: Eins.\n    \n    zwei\n    \n    drei.\n"
+        );
     }
 
     #[test]

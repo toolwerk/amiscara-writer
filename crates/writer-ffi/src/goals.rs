@@ -1,0 +1,147 @@
+//! Word counts and word goals for the Mac app: counts the words of a text the way the
+//! outline does and sets the daily goal in `reihe.yml` and the word goal of a book in its
+//! `band.yml`.
+//!
+//! The rules stay in `writer_model` (`stats`, `goal`); here the file is read, changed in
+//! the one line of the goal and saved, never over a change from outside and never
+//! through a link.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use writer_core::{Document, DocumentError};
+use writer_model::{BOOKS, GoalError, MAX_YAML_BYTES};
+
+const SERIES_FILE: &str = "reihe.yml";
+const BOOK_FILE: &str = "band.yml";
+
+/// Why a goal was not set. Nothing was written then.
+///
+/// Flat: in Swift every case carries `message`, the German text for the author.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum GoalFailure {
+    /// `book_folder` is no name of a folder under `baende/`.
+    NoBook,
+    /// The file is missing, a link, too large or cannot be read.
+    Read { reason: String },
+    /// The file is written in a way Writer does not change.
+    Refused { reason: String },
+    /// The file changed on disk while the goal was set.
+    ChangedOnDisk,
+    /// The file cannot be written.
+    Write { reason: String },
+}
+
+impl std::fmt::Display for GoalFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoBook => f.write_str("Der Band ist kein Ordner unter „baende“."),
+            Self::Read { reason } => write!(f, "Das Ziel wurde nicht gesetzt: {reason}"),
+            Self::Refused { reason } => f.write_str(reason),
+            Self::ChangedOnDisk => f.write_str(
+                "Die Datei wurde inzwischen von außen geändert, das Ziel wurde nicht gesetzt. Bitte noch einmal versuchen.",
+            ),
+            Self::Write { reason } => write!(f, "Das Ziel wurde nicht gesichert: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for GoalFailure {}
+
+impl From<GoalError> for GoalFailure {
+    fn from(err: GoalError) -> Self {
+        Self::Refused {
+            reason: err.to_string(),
+        }
+    }
+}
+
+/// The words of the manuscript text of a chapter, counted as in the outline
+/// (`writer_model::manuscript_words`). Never fails.
+#[must_use]
+#[uniffi::export]
+pub fn manuscript_word_count(text: String) -> u64 {
+    writer_model::manuscript_words(&text)
+}
+
+/// Sets `tagesziel_woerter` in the `reihe.yml` of the series folder at `series_path`;
+/// `None` removes it. Changes only that line.
+///
+/// # Errors
+///
+/// See [`GoalFailure`]; nothing is written then.
+#[uniffi::export]
+pub fn set_daily_word_goal(series_path: String, goal: Option<u64>) -> Result<(), GoalFailure> {
+    let root = PathBuf::from(series_path);
+    set_goal(&root, &[SERIES_FILE], |text| {
+        writer_model::set_daily_word_goal(text, goal)
+    })
+}
+
+/// Sets `ziel_woerter` in the `band.yml` of the book in `baende/<book_folder>` of the
+/// series folder at `series_path`; `None` removes it. Changes only that line.
+///
+/// # Errors
+///
+/// See [`GoalFailure`]; nothing is written then.
+#[uniffi::export]
+pub fn set_book_word_goal(
+    series_path: String,
+    book_folder: String,
+    goal: Option<u64>,
+) -> Result<(), GoalFailure> {
+    let plain = !book_folder.is_empty()
+        && book_folder != "."
+        && book_folder != ".."
+        && !book_folder.contains(['/', '\\', '\0']);
+    if !plain {
+        return Err(GoalFailure::NoBook);
+    }
+    let root = PathBuf::from(series_path);
+    set_goal(&root, &[BOOKS, &book_folder, BOOK_FILE], |text| {
+        writer_model::set_book_word_goal(text, goal)
+    })
+}
+
+/// Reads the file at `parts` under `root`, applies `change` and saves the result.
+fn set_goal(
+    root: &Path,
+    parts: &[&str],
+    change: impl FnOnce(&str) -> Result<String, GoalError>,
+) -> Result<(), GoalFailure> {
+    let name = parts.join("/");
+    let mut path = root.to_path_buf();
+    for part in parts {
+        path.push(part);
+        // The loader follows no link inside the series, so nothing is changed through one.
+        let metadata = fs::symlink_metadata(&path).map_err(|e| GoalFailure::Read {
+            reason: format!("„{name}“ ist nicht zu lesen ({e})."),
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(GoalFailure::Read {
+                reason: format!("„{name}“ führt über eine Verknüpfung, Writer ändert sie nicht."),
+            });
+        }
+    }
+    let size = fs::metadata(&path).map_or(0, |m| m.len());
+    if size > MAX_YAML_BYTES as u64 {
+        return Err(GoalFailure::Read {
+            reason: format!("„{name}“ ist zu groß."),
+        });
+    }
+    let document = Document::open(&path).map_err(|e| GoalFailure::Read {
+        reason: format!("„{name}“: {e}"),
+    })?;
+    let text = document.text();
+    let changed = change(&text)?;
+    if changed == text {
+        return Ok(());
+    }
+    document.save(&changed, false).map_err(|e| match e {
+        DocumentError::ChangedOnDisk | DocumentError::Read(_) => GoalFailure::ChangedOnDisk,
+        other => GoalFailure::Write {
+            reason: other.to_string(),
+        },
+    })
+}

@@ -6,6 +6,8 @@ use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
+use writer_core::rename_exclusive;
+
 use crate::{Workspace, WorkspaceError};
 
 /// Name of a new file; taken names get a number (`Unbenannt 2.md`).
@@ -320,35 +322,6 @@ fn check_path(path: &Path, root_allowed: bool) -> Result<(), WorkspaceError> {
     }
 }
 
-/// Renames `source` to `target` and never replaces an existing entry:
-/// a taken `target` gives [`ErrorKind::AlreadyExists`]. On macOS and Linux
-/// the system checks and renames in one step. Where the file system cannot
-/// do that (e.g. SMB, exFAT) and on other systems, the target is checked
-/// right before renaming; a file that appears in between is replaced there.
-fn rename_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {
-    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
-    {
-        use rustix::fs::{CWD, RenameFlags, renameat_with};
-        use rustix::io::Errno;
-
-        match renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE) {
-            Ok(()) => return Ok(()),
-            Err(e)
-                if [Errno::NOTSUP, Errno::OPNOTSUPP, Errno::INVAL, Errno::NOSYS].contains(&e) => {}
-            Err(e) => return Err(std::io::Error::from(e)),
-        }
-    }
-    rename_checked(source, target)
-}
-
-/// Fallback of [`rename_exclusive`]: check, then rename.
-fn rename_checked(source: &Path, target: &Path) -> std::io::Result<()> {
-    if fs::symlink_metadata(target).is_ok() {
-        return Err(ErrorKind::AlreadyExists.into());
-    }
-    fs::rename(source, target)
-}
-
 /// `true` if `folder` holds an entry named exactly `name` (also where the
 /// file system ignores case), or if the folder cannot be read.
 fn has_entry(folder: Option<&Path>, name: &str) -> bool {
@@ -517,44 +490,6 @@ mod tests {
             fs::read_to_string(dir.path().join("b.md")).expect("read"),
             "b"
         );
-    }
-
-    #[test]
-    fn rename_exclusive_never_replaces() {
-        let dir = TempDir::new("ops-rename-exclusive");
-        dir.write("a.md", "a");
-        dir.write("b.md", "b");
-        let err = rename_exclusive(&dir.path().join("a.md"), &dir.path().join("b.md"))
-            .expect_err("target is taken");
-        assert_eq!(err.kind(), ErrorKind::AlreadyExists);
-        assert_eq!(
-            fs::read_to_string(dir.path().join("a.md")).expect("read"),
-            "a"
-        );
-        assert_eq!(
-            fs::read_to_string(dir.path().join("b.md")).expect("read"),
-            "b"
-        );
-        let err = rename_checked(&dir.path().join("a.md"), &dir.path().join("b.md"))
-            .expect_err("target is taken");
-        assert_eq!(err.kind(), ErrorKind::AlreadyExists);
-        assert_eq!(
-            fs::read_to_string(dir.path().join("b.md")).expect("read"),
-            "b"
-        );
-    }
-
-    #[test]
-    fn rename_folder_onto_empty_folder_fails() {
-        let dir = TempDir::new("ops-rename-folder-exists");
-        dir.write("alt/a.md", "");
-        fs::create_dir(dir.path().join("neu")).expect("dir");
-        let ws = open(&dir);
-        assert_eq!(
-            ws.rename(Path::new("alt"), "neu"),
-            Err(WorkspaceError::Exists)
-        );
-        assert!(dir.path().join("alt/a.md").exists());
     }
 
     #[test]

@@ -15,8 +15,9 @@
 //! [`story`] says which period the story time of a book or chapter stands for.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
-//! field by field, [`entry_file`] creates entry files and saves those changes; it is the
-//! only module that writes files. Layout and fields are described for authors in
+//! field by field, [`entry_file`] creates entry files and saves those changes. [`reorder`]
+//! puts the chapters of a book and the scenes of a chapter into another order. These two
+//! are the only modules that write files. Layout and fields are described for authors in
 //! `docs/format.md`.
 //!
 //! Identifiers are English, YAML keys and messages German.
@@ -33,6 +34,7 @@ pub mod folder;
 pub mod form;
 pub mod goal;
 pub mod history;
+pub mod reorder;
 pub mod scene;
 pub mod series;
 pub mod stats;
@@ -62,6 +64,7 @@ pub use goal::{GoalError, set_book_word_goal, set_daily_word_goal};
 pub use history::{
     HISTORY_SECTION, HistoryKind, HistoryLine, MAX_HISTORY_LINES, StateLine, read_history, state_at,
 };
+pub use reorder::{ExpectedChapter, ReorderError, move_scene, reorder_chapters};
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use stats::{count_words, manuscript_words};

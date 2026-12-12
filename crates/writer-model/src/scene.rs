@@ -4,7 +4,9 @@
 //! document. A part without a paragraph of its own (for example the head of a chapter
 //! with title, subtitle and motto) is no scene. The workshop of the chapter
 //! (`workshop_start`, see [`crate::workshop`]) ends its scenes.
-//! Writer only reads scenes, it never writes them.
+//! Reading scenes writes nothing; [`crate::reorder`] moves a scene with [`scene_bodies`].
+
+use std::ops::Range;
 
 use writer_markdown::{Block, BlockKind, Pos, blocks};
 
@@ -64,6 +66,26 @@ pub fn read_scenes(markdown: &str) -> Vec<Scene> {
     scenes
 }
 
+/// What moves when a scene moves, as byte ranges of `markdown`, one per scene of
+/// [`read_scenes`] in the same order: the scene from its first block to its last. The first
+/// scene starts at its first paragraph, so the head of the chapter (title, subtitle, motto)
+/// stays where it is. The breaks and everything else between the ranges belong to no scene.
+#[must_use]
+pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
+    read_scenes(markdown)
+        .iter()
+        .enumerate()
+        .map(|(i, scene)| {
+            let start = if i == 0 {
+                scene.opening.bytes.start
+            } else {
+                scene.pos.bytes.start
+            };
+            start..scene.pos.bytes.end
+        })
+        .collect()
+}
+
 /// Index of the block that starts the workshop of a chapter: the first heading of level
 /// 2 starting with "Werkstatt" or "Anmerkungen" that has a paragraph before it. The
 /// scenes end there.
@@ -111,7 +133,7 @@ fn shorten(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::read_scenes;
+    use super::{read_scenes, scene_bodies};
 
     fn openings(text: &str) -> Vec<String> {
         read_scenes(text)
@@ -137,6 +159,15 @@ mod tests {
             &text[scenes[1].opening.bytes.start..scenes[1].opening.bytes.end],
             "Zwei."
         );
+    }
+
+    #[test]
+    fn the_bodies_leave_the_head_the_breaks_and_the_workshop() {
+        let text = "---\ntitel: A\n---\n\n# Titel\n\n> Motto\n\nEins.\n\n- Liste\n\n---\n\n\
+                    ### Später\n\nZwei.\n\n## Werkstatt\n\n- Notiz\n";
+        let bodies: Vec<&str> = scene_bodies(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(bodies, ["Eins.\n\n- Liste", "### Später\n\nZwei."]);
+        assert!(scene_bodies("# Titel\n").is_empty());
     }
 
     #[test]

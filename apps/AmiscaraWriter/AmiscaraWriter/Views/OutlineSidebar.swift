@@ -3,8 +3,10 @@ import SwiftUI
 /// The outline of a series as a tree: on top "Übersicht", the way back to
 /// the series overview, then the series, its books (open at
 /// first), their chapters and the scenes of chapters with more than one
-/// (closed at first), with stage and status in German. Below, the
-/// count of errors and hints of the core; a click shows them.
+/// (closed at first), with stage and status in German. Chapters can be
+/// dragged to another place in their book and scenes to another place in
+/// their chapter; the context menu of a row moves it one place up or down.
+/// Below, the count of errors and hints of the core; a click shows them.
 struct OutlineSidebar: View {
     @Bindable var session: SeriesSession
     let outline: SeriesOutline
@@ -29,8 +31,17 @@ struct OutlineSidebar: View {
             DisclosureGroup(isExpanded: $seriesExpanded) {
                 ForEach(outline.books, id: \.folder) { book in
                     DisclosureGroup(isExpanded: expanded(book.folder)) {
-                        ForEach(book.chapters, id: \.file) { chapter in
+                        ForEach(Array(book.chapters.enumerated()), id: \.element.file) { index, chapter in
                             chapterRow(chapter, ref: ChapterRef(bookFolder: book.folder, file: chapter.file))
+                                .moveDisabled(session.isReordering)
+                                .contextMenu {
+                                    moveButtons(at: index, count: book.chapters.count) { destination in
+                                        await session.moveChapters(in: book.folder, from: [index], to: destination)
+                                    }
+                                }
+                        }
+                        .onMove { offsets, destination in
+                            Task { await session.moveChapters(in: book.folder, from: Array(offsets), to: destination) }
                         }
                     } label: {
                         row(book.label, detail: book.status?.label)
@@ -45,15 +56,30 @@ struct OutlineSidebar: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             footer
         }
+        // Open chapters stay open under their new file names.
+        .onChange(of: session.renameRevision) {
+            if let renames = session.chapterRenames {
+                expandedChapters = renames.applied(to: expandedChapters)
+            }
+        }
     }
 
     @ViewBuilder private func chapterRow(_ chapter: ChapterOutline, ref: ChapterRef) -> some View {
         let tag = OutlineSelection(chapter: ref, scene: nil)
         if chapter.listsScenes {
             DisclosureGroup(isExpanded: expanded(ref)) {
-                ForEach(chapter.scenes, id: \.number) { scene in
+                ForEach(Array(chapter.scenes.enumerated()), id: \.element.number) { index, scene in
                     row(scene.label, detail: nil)
                         .tag(OutlineSelection(chapter: ref, scene: scene.number))
+                        .moveDisabled(session.isReordering)
+                        .contextMenu {
+                            moveButtons(at: index, count: chapter.scenes.count) { destination in
+                                await session.moveScene(of: ref, from: [index], to: destination)
+                            }
+                        }
+                }
+                .onMove { offsets, destination in
+                    Task { await session.moveScene(of: ref, from: Array(offsets), to: destination) }
                 }
             } label: {
                 row(chapter.label, detail: chapter.stage?.label)
@@ -63,6 +89,23 @@ struct OutlineSidebar: View {
             row(chapter.label, detail: chapter.stage?.label)
                 .tag(tag)
         }
+    }
+
+    /// "Nach oben" and "Nach unten" for the row at `index` of `count`; `move`
+    /// gets where the row is dropped.
+    @ViewBuilder private func moveButtons(
+        at index: Int, count: Int, move: @escaping @MainActor (Int) async -> Void
+    ) -> some View {
+        let up = OutlineReorder.destination(movingRowAt: index, up: true, count: count)
+        let down = OutlineReorder.destination(movingRowAt: index, up: false, count: count)
+        Button("Nach oben") {
+            if let up { Task { await move(up) } }
+        }
+        .disabled(up == nil || session.isReordering)
+        Button("Nach unten") {
+            if let down { Task { await move(down) } }
+        }
+        .disabled(down == nil || session.isReordering)
     }
 
     private func expanded(_ chapter: ChapterRef) -> Binding<Bool> {

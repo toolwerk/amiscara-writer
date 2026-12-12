@@ -52,11 +52,22 @@ extension SeriesSession {
         case .notStarted:
             break
         case .failed(let text, let final):
-            // A step the files no longer allow would block the ones before it.
-            if final {
+            // A step the files no longer allow would block the ones before
+            // it; so would one whose book or chapter the outline, loaded
+            // again since, no longer has.
+            if final || isGone(step) {
                 dropLastReorderStep()
                 info = String(localized: "\(text) Dieser Schritt lässt sich nicht mehr zurücknehmen.")
             }
+        }
+    }
+
+    /// Whether the outline is loaded and no longer has what `step` changed.
+    private func isGone(_ step: ReorderStep) -> Bool {
+        guard outline != nil else { return false }
+        switch step {
+        case .chapters(let bookFolder, _): return book(folder: bookFolder) == nil
+        case .scene(let chapter, _, _, _): return self.chapter(chapter) == nil
         }
     }
 
@@ -103,7 +114,9 @@ extension SeriesSession {
         switch result {
         case .success(let renamed):
             let names = Dictionary(renamed.map { ($0.from, $0.to) }, uniquingKeysWith: { first, _ in first })
-            chaptersRenamed(inBook: bookFolder, names, previousOrder: undoing ? nil : before.map { names[$0] ?? $0 })
+            chaptersRenamed(
+                inBook: bookFolder, names,
+                previousOrder: undoing ? nil : OutlineReorder.orderBefore(before, renamed: names))
             await reloadAfterReorder()
             return .done
         case .failure(let error):

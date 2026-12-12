@@ -950,6 +950,18 @@ mod tests {
     }
 
     #[test]
+    fn double_breaks_and_parts_without_a_paragraph_stay_in_place() {
+        let text =
+            "Eins.\n\n---\n\n***\n\nZwei.\n\n---\n\n## Zwischentitel\n\n---\n\nDrei.\n\n---\n";
+        let moved = move_scene_in(text, 3, 1).expect("move");
+        assert_eq!(
+            moved,
+            "Drei.\n\n---\n\n***\n\nEins.\n\n---\n\n## Zwischentitel\n\n---\n\nZwei.\n\n---\n"
+        );
+        assert_eq!(move_scene_in(&moved, 1, 3).as_deref(), Ok(text));
+    }
+
+    #[test]
     fn a_scene_that_is_not_there_is_refused() {
         assert_eq!(move_scene_in(CHAPTER, 0, 1), Err(ReorderError::Changed));
         assert_eq!(move_scene_in(CHAPTER, 1, 4), Err(ReorderError::Changed));

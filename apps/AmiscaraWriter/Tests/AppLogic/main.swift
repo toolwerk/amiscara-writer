@@ -659,6 +659,14 @@ do {
           == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")],
           "aufgeklappte Kapitel sollen dem neuen Dateinamen folgen")
 
+    // Die Reihenfolge davor, in den Namen danach: Sie nimmt das Umordnen zurück.
+    check(OutlineReorder.orderBefore(["01-a.md", "02-b.md", "03-c.md"], renamed: names) == ["02-a.md", "01-b.md", "03-c.md"],
+          "die alte Reihenfolge soll die neuen Dateinamen nennen")
+    let swapped = ["01-kapitel.md": "02-kapitel.md", "02-kapitel.md": "01-kapitel.md"]
+    check(OutlineReorder.orderBefore(["01-kapitel.md", "02-kapitel.md"], renamed: swapped) == ["02-kapitel.md", "01-kapitel.md"],
+          "getauschte Namen: zurück führt die umgekehrte Reihenfolge")
+    check(OutlineReorder.orderBefore(["01-a.md"], renamed: [:]) == ["01-a.md"], "ohne Umbenennung bleibt die Reihenfolge")
+
     var history = ReorderHistory()
     check(history.isEmpty && history.last == nil, "am Anfang gibt es keinen Schritt")
     history.push(.scene(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), from: 1, to: 2, textAfter: "t"))

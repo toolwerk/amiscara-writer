@@ -42,6 +42,12 @@ enum OutlineReorder {
         return index < count - 1 ? index + 2 : nil
     }
 
+    /// The order the chapters `before` stood in, told in the names they have
+    /// after the files got the new names `names`: what takes the reordering back.
+    static func orderBefore(_ before: [String], renamed names: [String: String]) -> [String] {
+        before.map { names[$0] ?? $0 }
+    }
+
     /// The number scene `number` has after scene `from` moved to place `to`.
     static func sceneNumber(_ number: UInt32, afterMoveFrom from: UInt32, to: UInt32) -> UInt32 {
         if number == from { return to }
@@ -85,7 +91,7 @@ enum ReorderStep: Equatable, Sendable {
 
 /// The steps of reordering in one window that can be taken back, newest last.
 struct ReorderHistory: Equatable, Sendable {
-    /// Older steps than this many are forgotten.
+    /// Older steps than this many are forgotten (`docs/format.md`, "Umordnen").
     static let limit = 50
 
     private(set) var steps: [ReorderStep] = []

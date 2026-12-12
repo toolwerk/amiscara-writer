@@ -143,3 +143,51 @@ pub fn move_scene_back(
         ExpectedChapter::Text(&expected_text),
     )?)
 }
+
+#[cfg(test)]
+mod tests {
+    use writer_model::ReorderError;
+
+    use super::ReorderFailure;
+
+    /// The app drops a step of "Umordnen rückgängig" for good only on `ChangedOnDisk` and
+    /// `Partial`, so which error becomes which case decides what the author can retry.
+    #[test]
+    fn every_error_of_the_core_keeps_its_text_and_gets_its_case() {
+        let name = || "01-a.md".to_owned();
+        let cases = [
+            (ReorderError::Changed, "ChangedOnDisk"),
+            (ReorderError::ChangedOnDisk(name()), "ChangedOnDisk"),
+            (ReorderError::NoNumber(name()), "Refused"),
+            (ReorderError::Ambiguous, "Refused"),
+            (ReorderError::Taken(name()), "Refused"),
+            (ReorderError::Number(name()), "Refused"),
+            (ReorderError::Scenes, "Refused"),
+            (ReorderError::Link(name()), "Refused"),
+            (ReorderError::NoBook, "Refused"),
+            (ReorderError::Read("nicht lesbar".into()), "Read"),
+            (ReorderError::Write("voll".into()), "Write"),
+            (
+                ReorderError::Partial {
+                    reason: "voll".into(),
+                    files: vec![name()],
+                },
+                "Partial",
+            ),
+        ];
+        for (error, case) in cases {
+            let text = error.to_string();
+            let failure = ReorderFailure::from(error);
+            let found = match &failure {
+                ReorderFailure::Refused { .. } => "Refused",
+                ReorderFailure::ChangedOnDisk { .. } => "ChangedOnDisk",
+                ReorderFailure::Read { .. } => "Read",
+                ReorderFailure::Write { .. } => "Write",
+                ReorderFailure::Partial { .. } => "Partial",
+            };
+            assert_eq!(found, case, "{text}");
+            assert_eq!(failure.to_string(), text);
+            assert!(!text.is_empty());
+        }
+    }
+}

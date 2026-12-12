@@ -405,6 +405,42 @@ fn links_are_never_followed() {
     assert_eq!(files(&manuscript(real.path())), before);
 }
 
+#[test]
+fn a_failure_in_the_middle_takes_everything_back() {
+    let dir = series(&[
+        ("01-kapitel.md", "---\nkapitel: 1\n---\nErstes.\n"),
+        ("02-kapitel.md", "---\nkapitel: 2\n---\nZweites.\n"),
+    ]);
+    let root = dir.path();
+    let folder = manuscript(root);
+    // The two chapters swap their names, so one has to wait under another name, and
+    // every such name is taken: the numbers are written, then renaming fails.
+    fs::write(folder.join("01-kapitel.umordnen.md"), "Rest.\n").expect("write");
+    for n in 2..=100 {
+        fs::write(
+            folder.join(format!("01-kapitel.umordnen-{n}.md")),
+            "Rest.\n",
+        )
+        .expect("write");
+    }
+    let before = files(&folder);
+    let mut order: Vec<String> = outline(root).into_iter().map(|(file, _)| file).collect();
+    let first = order
+        .iter()
+        .position(|f| f == "01-kapitel.md")
+        .expect("first");
+    let second = order
+        .iter()
+        .position(|f| f == "02-kapitel.md")
+        .expect("second");
+    order.swap(first, second);
+    assert_eq!(
+        reorder_chapters(root, BOOK, &order),
+        Err(ReorderError::Taken("01-kapitel.umordnen.md".into()))
+    );
+    assert_eq!(files(&folder), before);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_folder_without_the_right_to_create_files_is_refused_before_any_write() {

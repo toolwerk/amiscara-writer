@@ -814,4 +814,18 @@ Writer liest aus `fassung.yml` nur diese einfache Form: je Zeile `feld: wert`, d
 
 Ein Ordner unter `fassungen/` ohne lesbare `fassung.yml` gilt nicht als Fassung, Writer übergeht ihn. Liegt auf dem Weg zu einer Datei eine Verknüpfung, im Reihenordner oder in einer Fassung, gilt die Datei als nicht vorhanden. Ist `fassungen` eine Verknüpfung, legt Writer dort nichts ab und liest dort nichts.
 
+### Wiederherstellen und Löschen
+
+Im Blatt "Fassungen vergleichen" lässt sich eine Fassung zurückholen, wenn sie mit dem aktuellen Stand verglichen wird: eine einzelne Datei oder alle Dateien der Fassung. Writer fragt vorher nach und geht dann so vor:
+
+- Zuerst hält er den aktuellen Stand in einem Schnappschuss mit dem Namen "Vor Wiederherstellung" fest: bei einer Kapiteldatei das Kapitel, bei einer anderen Datei eines Bandes den Band, sonst den Umfang der Fassung. Gelingt das nicht, schreibt er nichts.
+- Dann schreibt er die Dateien der Fassung an ihren Platz im Reihenordner. Dateien, die schon den Inhalt der Fassung haben, fasst er nicht an; sind alle gleich, entsteht auch kein Schnappschuss.
+- Er löscht dabei keine Datei. Was es im Reihenordner gibt und in der Fassung nicht, bleibt liegen. Wurden Kapitel seit der Fassung umbenannt oder umgeordnet, liegen danach die alten neben den neuen Dateien.
+- Liegt am Ziel oder auf dem Weg dorthin eine Verknüpfung, schreibt er nichts.
+- Hat das offene Kapitel ungesicherten Text oder wartet es auf eine Entscheidung (Konflikt, fehlende Datei), überschreibt Writer es nicht und sagt das.
+
+Jede Datei schreibt Writer erst vollständig unter dem Namen `.<dateiname>.wiederherstellen` neben das Ziel und benennt sie dann um. Bricht er dabei ab, kann eine solche Datei liegen bleiben; sie zählt nicht als Kapitel und wird beim nächsten Wiederherstellen ersetzt.
+
+Löschen entfernt nach Rückfrage den Ordner der Fassung endgültig, nicht in den Papierkorb. Writer löscht nur einen Ordner direkt unter `fassungen/`, den er als Fassung liest, folgt dabei keiner Verknüpfung und fasst außerhalb von `fassungen/` nichts an. Der Ordner heißt währenddessen `.weg-<ordnername>`.
+
 Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder eine Fassung und den aktuellen Stand gegenüber. Verglichen wird der Umfang, den beide Seiten gemeinsam haben: ein Kapitel gegen seinen Band ergibt nur dieses Kapitel. Haben zwei Fassungen keinen gemeinsamen Umfang, zum Beispiel zwei verschiedene Bände, gibt es nichts zu vergleichen.

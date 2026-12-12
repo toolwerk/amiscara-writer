@@ -2,7 +2,7 @@
 # Prüft die Regeln der Mac-App, die ohne AppKit auskommen (z. B. das Öffnen
 # von Reihen über Adressen von außen, das Sichern eines Kapitels, die
 # Statistik, die Schreibmodi, Schnappschüsse, den Vergleich zweier
-# Fassungen und das Umordnen in der Gliederung), mit einem
+# Fassungen, das Umordnen in der Gliederung und die Einstellungen), mit einem
 # kleinen Testprogramm.
 set -euo pipefail
 
@@ -22,6 +22,7 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/WritingLogStore.swift" \
     "$APP/AmiscaraWriter/Editor/WritingMode.swift" \
     "$APP/AmiscaraWriter/Series/Versions.swift" \
+    "$APP/AmiscaraWriter/Settings/SettingsRules.swift" \
     "$APP/Tests/AppLogic/main.swift" \
     -o "$OUT/app-logic"
 

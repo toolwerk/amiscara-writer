@@ -3,9 +3,9 @@
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
-// Schnappschüsse samt Vergleich zweier Fassungen (Versions) und das Umordnen
-// in der Gliederung (OutlineReorder). Aufruf über
-// scripts/app-logic-test.sh.
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions), das Umordnen
+// in der Gliederung (OutlineReorder) und die Einstellungen (SettingsRules).
+// Aufruf über scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -689,6 +689,82 @@ do {
     }
     check(history.steps.count == ReorderHistory.limit, "der Stapel soll begrenzt bleiben")
     check(history.steps.first == .chapters(bookFolder: "5", previousOrder: []), "die ältesten Schritte fallen weg")
+}
+
+// Einstellungen: Start, Kalenderdatei, Auswahl der Reihe, Namen der Ordner
+do {
+    let suite = "amiscara-writer-app-logic-einstellungen-\(UUID().uuidString)"
+    if let defaults = UserDefaults(suiteName: suite) {
+        check(SettingsRules.restoresAtLaunch(defaults), "ohne gespeicherten Wert sollen die Reihen wieder öffnen")
+        check(SettingsRules.toRestore(["/a", "/b"], in: defaults) == ["/a", "/b"], "die Reihen des letzten Endes sollen öffnen")
+        defaults.set(false, forKey: SettingsRules.restoreKey)
+        check(!SettingsRules.restoresAtLaunch(defaults), "ausgeschalteter Schalter nicht gelesen")
+        check(SettingsRules.toRestore(["/a", "/b"], in: defaults).isEmpty, "mit Schalter aus soll keine Reihe öffnen")
+        defaults.set(true, forKey: SettingsRules.restoreKey)
+        check(SettingsRules.toRestore(["/a"], in: defaults) == ["/a"], "eingeschalteter Schalter nicht gelesen")
+        // Die Einstellungen der App liegen in dieser Ablage, nicht in einer Reihe.
+        defaults.set(FocusMode.paragraph.rawValue, forKey: WritingMode.focusKey)
+        let stored = Set(defaults.persistentDomain(forName: suite)?.keys.map { $0 } ?? [])
+        check(stored == [SettingsRules.restoreKey, WritingMode.focusKey], "Einstellungen der App nicht in den Voreinstellungen: \(stored)")
+        defaults.removePersistentDomain(forName: suite)
+    } else {
+        check(false, "eigene Ablage für den Test nicht angelegt")
+    }
+
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("amiscara-writer-app-logic-einstellungen-\(ProcessInfo.processInfo.processIdentifier)")
+    let series = root.appendingPathComponent("reihe")
+    let zeit = series.appendingPathComponent("almanach/zeit")
+    let outside = root.appendingPathComponent("fremd")
+    do {
+        try FileManager.default.createDirectory(at: zeit, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data().write(to: zeit.appendingPathComponent("kalender.md"))
+        try Data().write(to: outside.appendingPathComponent("kalender.md"))
+        try FileManager.default.createSymbolicLink(
+            at: zeit.appendingPathComponent("link.md"), withDestinationURL: outside.appendingPathComponent("kalender.md"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link-reihe"), withDestinationURL: series)
+    } catch {
+        check(false, "Ordner für den Test der Einstellungen nicht angelegt: \(error)")
+    }
+    let choose = { (file: String) in SettingsRules.calendarPath(chosen: file, seriesPath: series.path) }
+    check(choose(zeit.appendingPathComponent("kalender.md").path) == .success("almanach/zeit/kalender.md"),
+          "Kalender im Reihenordner soll relativ zum Ordner stehen")
+    check(choose(series.path + "/almanach/../almanach/zeit/Neu.MD") == .success("almanach/zeit/Neu.MD"),
+          "Umwege im Pfad und große Endung sollen gelten")
+    check(SettingsRules.calendarPath(
+        chosen: zeit.appendingPathComponent("kalender.md").path,
+        seriesPath: root.appendingPathComponent("link-reihe").path + "/") == .success("almanach/zeit/kalender.md"),
+          "ein Link auf den Reihenordner zählt als der Ordner")
+    check(choose(outside.appendingPathComponent("kalender.md").path) == .failure(.outside),
+          "Kalender außerhalb des Reihenordners angenommen")
+    check(choose(zeit.appendingPathComponent("link.md").path) == .failure(.outside),
+          "Link aus dem Reihenordner hinaus angenommen")
+    check(choose(series.path) == .failure(.outside), "der Reihenordner selbst ist keine Kalenderdatei")
+    check(choose(series.path + "-zwei/kalender.md") == .failure(.outside),
+          "Ordner mit gleichem Namensanfang gilt nicht als Reihenordner")
+    check(choose(zeit.appendingPathComponent("kalender.yml").path) == .failure(.notMarkdown),
+          "Datei ohne Endung .md angenommen")
+    check(choose(zeit.appendingPathComponent(".md").path) == .failure(.notMarkdown), "Datei ohne Namen angenommen")
+    check(!SettingsRules.CalendarRefusal.outside.text.isEmpty && !SettingsRules.CalendarRefusal.notMarkdown.text.isEmpty,
+          "Ablehnung ohne Text")
+    try? FileManager.default.removeItem(at: root)
+
+    check(SettingsRules.selection(current: nil, open: []) == nil, "ohne offene Reihe gibt es keine Auswahl")
+    check(SettingsRules.selection(current: "/a", open: []) == nil, "eine geschlossene Reihe bleibt nicht gewählt")
+    check(SettingsRules.selection(current: nil, open: ["/a", "/b"]) == "/b", "ohne Wahl gilt die zuletzt geöffnete Reihe")
+    check(SettingsRules.selection(current: "/a", open: ["/a", "/b"]) == "/a", "die Wahl bleibt, solange die Reihe offen ist")
+    check(SettingsRules.selection(current: "/c", open: ["/a", "/b"]) == "/b", "nach dem Schließen gilt die zuletzt geöffnete Reihe")
+
+    check(SettingsRules.abbreviated("/Users/a/Bücher/reich", home: "/Users/a") == "~/Bücher/reich", "Heimordner nicht gekürzt")
+    check(SettingsRules.abbreviated("/Users/a", home: "/Users/a") == "~", "der Heimordner selbst nicht gekürzt")
+    check(SettingsRules.abbreviated("/Users/ab/reich", home: "/Users/a") == "/Users/ab/reich", "fremder Ordner gekürzt")
+    check(SettingsRules.abbreviated("/tmp/reich", home: "") == "/tmp/reich", "ohne Heimordner bleibt der Pfad")
+    check(SettingsRules.labels(for: ["/Users/a/reich", "/Users/a/hafen"], home: "/Users/a")
+        == ["/Users/a/reich": "reich", "/Users/a/hafen": "hafen"], "eindeutige Ordner sollen ihren Namen zeigen")
+    check(SettingsRules.labels(for: ["/Users/a/reich", "/Users/a/alt/reich", "/tmp/hafen"], home: "/Users/a")
+        == ["/Users/a/reich": "~/reich", "/Users/a/alt/reich": "~/alt/reich", "/tmp/hafen": "hafen"],
+          "gleiche Ordnernamen sollen den Pfad zeigen")
 }
 
 if failures > 0 {

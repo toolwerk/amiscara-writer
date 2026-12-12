@@ -1,0 +1,126 @@
+//! The list of findings of the wrapper: a run, an intended finding and a proposal.
+
+use std::fs;
+use std::path::Path;
+
+use writer_ffi::{
+    ReviewFailure, SeriesError, apply_finding_suggestion, review_series, set_finding_intended,
+};
+use writer_model::testdaten::reihe_pfad;
+
+fn path_string(path: &Path) -> String {
+    path.to_str().expect("UTF-8 path").to_owned()
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    fs::write(path, text).expect("write");
+}
+
+const MERLE: &str = "almanach/figuren/merle.md";
+
+/// Merle with an age that does not fit and a chapter after her death.
+fn series() -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("dir");
+    write(root.path(), "reihe.yml", "titel: Testreihe\nsprache: de\n");
+    write(
+        root.path(),
+        "baende/01-erster/band.yml",
+        "band: 1\ntitel: Erster\nerzaehlzeit:\n  beginn: 2026-05\n  ende: 2026-06\n",
+    );
+    write(
+        root.path(),
+        MERLE,
+        "---\nname: Merle Fanholt\ngeburt: 1990-01-01\ntod: 2026-04-01\n---\n\n## Verlauf\n\n- am 2026-03-01 | Alter | 31 | Akte\n",
+    );
+    write(
+        root.path(),
+        "baende/01-erster/manuskript/01-ankunft.md",
+        "# Ankunft\n\nAm Morgen kam [[Merle Fanholt]] ins Amt.\n",
+    );
+    root
+}
+
+#[test]
+fn the_list_matches_the_core() {
+    let root = reihe_pfad();
+    let core = writer_check::review(&root, &writer_model::load_series(&root).expect("core"));
+    let review = review_series(path_string(&root)).expect("wrapper");
+    assert_eq!(review.note, core.note);
+    assert_eq!(review.findings.len(), core.findings.len());
+    for (finding, core) in review.findings.iter().zip(&core.findings) {
+        assert_eq!(finding.message, core.finding.message);
+        assert_eq!(finding.origin, core.origin.label());
+        assert_eq!(finding.line, core.finding.line.map(|l| l as u64));
+        assert_eq!(finding.path, core.mark.path);
+    }
+}
+
+#[test]
+fn a_missing_folder_is_an_error_with_text() {
+    let error = review_series("/gibt/es/nicht".to_owned()).expect_err("missing");
+    assert_eq!(error, SeriesError::NotAFolder);
+}
+
+#[test]
+fn a_run_an_intended_finding_and_a_proposal() {
+    let root = series();
+    let path = path_string(root.path());
+    let review = review_series(path.clone()).expect("review");
+    assert_eq!(review.findings.len(), 2);
+
+    let age = &review.findings[0];
+    assert_eq!(age.origin, "Konsistenz");
+    assert_eq!(age.path, MERLE);
+    assert_eq!(age.chapter, None);
+    assert_eq!(age.line, Some(9));
+    assert_eq!(
+        age.excerpt.as_deref(),
+        Some("- am 2026-03-01 | Alter | 31 | Akte")
+    );
+    let suggestion = age.suggestion.clone().expect("proposal");
+    assert_eq!(suggestion.text, "Alter 36 statt 31 eintragen.");
+
+    let chapter = &review.findings[1];
+    let place = chapter.chapter.as_ref().expect("chapter");
+    assert_eq!(place.book_folder, "01-erster");
+    assert_eq!(place.file, "01-ankunft.md");
+    assert_eq!(chapter.suggestion, None);
+
+    set_finding_intended(path.clone(), chapter.mark.clone(), true).expect("intended");
+    let again = review_series(path.clone()).expect("review");
+    assert!(again.findings[1].intended);
+    assert!(!again.findings[0].intended);
+    set_finding_intended(path.clone(), chapter.mark.clone(), false).expect("taken back");
+    assert!(!review_series(path.clone()).expect("review").findings[1].intended);
+
+    apply_finding_suggestion(path.clone(), MERLE.to_owned(), suggestion.clone()).expect("applied");
+    let text = fs::read_to_string(root.path().join(MERLE)).expect("read");
+    assert!(text.ends_with("- am 2026-03-01 | Alter | 36 | Akte\n"));
+    assert_eq!(
+        review_series(path.clone()).expect("review").findings.len(),
+        1
+    );
+
+    let error = apply_finding_suggestion(path.clone(), MERLE.to_owned(), suggestion.clone())
+        .expect_err("gone");
+    assert_eq!(error, ReviewFailure::Changed);
+    assert!(error.to_string().contains("neu prüfen"));
+    let error =
+        apply_finding_suggestion(path, "../x.md".to_owned(), suggestion).expect_err("outside");
+    assert_eq!(error, ReviewFailure::Path);
+}
+
+#[test]
+fn an_unreadable_list_is_a_failure_with_text() {
+    let root = series();
+    write(root.path(), "pruefung/gewollt.yml", "art: alter\n");
+    let path = path_string(root.path());
+    let review = review_series(path.clone()).expect("review");
+    assert!(review.note.is_some());
+    let error =
+        set_finding_intended(path, review.findings[0].mark.clone(), true).expect_err("refused");
+    assert!(matches!(error, ReviewFailure::Store { .. }));
+    assert!(error.to_string().contains("gewollt.yml"));
+}

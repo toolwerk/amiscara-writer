@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { parseHostMessage, PROTOCOL_VERSION } from "./protocol";
 
 describe("parseHostMessage", () => {
-  test("kennt Protokollversion 4", () => {
-    expect(PROTOCOL_VERSION).toBe(5);
+  test("kennt Protokollversion 6", () => {
+    expect(PROTOCOL_VERSION).toBe(6);
   });
 
   test.each([
@@ -15,6 +15,12 @@ describe("parseHostMessage", () => {
     { type: "replace", text: "Neu", version: 4 },
     { type: "getText" },
     { type: "focus" },
+    { type: "findings", funde: [] },
+    { type: "findings", funde: [{ zeile: 1, text: "Fund" }, { zeile: 12, text: "" }] },
+    { type: "findings", funde: [{ zeile: 3, text: "Fund", verborgen: true }], behalten: true },
+    { type: "findings", funde: [{ zeile: 3, text: "Fund", verborgen: false }], behalten: false },
+    { type: "selectLine", zeile: 3 },
+    { type: "selectLine", zeile: -1 },
     { type: "settings" },
     { type: "settings", typografie: {} },
     { type: "settings", typografie: { anfuehrungszeichen: "deutsch", gedankenstrich: "halbgeviert" } },
@@ -32,6 +38,12 @@ describe("parseHostMessage", () => {
   ])("liest $type als Objekt und als JSON-String", (message) => {
     expect(parseHostMessage(message)).toEqual({ message });
     expect(parseHostMessage(JSON.stringify(message))).toEqual({ message });
+  });
+
+  test("lässt unbekannte Felder eines Funds weg", () => {
+    expect(parseHostMessage({ type: "findings", funde: [{ zeile: 2, text: "a", art: "alter" }] })).toEqual({
+      message: { type: "findings", funde: [{ zeile: 2, text: "a" }] },
+    });
   });
 
   test("lässt unbekannte Felder weg", () => {
@@ -67,6 +79,25 @@ describe("parseHostMessage", () => {
     ["select ohne cursor", { type: "select" }, "select braucht cursor als ganze Zahl"],
     ["select mit cursor als String", { type: "select", cursor: "3" }, "select braucht cursor als ganze Zahl"],
     ["select mit halbem cursor", { type: "select", cursor: 1.5 }, "select braucht cursor als ganze Zahl"],
+    ["findings ohne funde", { type: "findings" }, "findings braucht das Feld funde als Liste"],
+    ["findings mit funde als Objekt", { type: "findings", funde: {} }, "findings braucht das Feld funde als Liste"],
+    ["findings mit Fund als Zahl", { type: "findings", funde: [1] }, "findings braucht jeden Fund als Objekt"],
+    ["findings mit Zeile 0", { type: "findings", funde: [{ zeile: 0, text: "a" }] }, "findings braucht zeile als ganze Zahl ab 1"],
+    ["findings mit halber Zeile", { type: "findings", funde: [{ zeile: 1.5, text: "a" }] }, "findings braucht zeile als ganze Zahl ab 1"],
+    ["findings ohne text", { type: "findings", funde: [{ zeile: 1 }] }, "findings braucht text als String"],
+    [
+      "findings mit verborgen als Zahl",
+      { type: "findings", funde: [{ zeile: 1, text: "a", verborgen: 1 }] },
+      "findings braucht verborgen als Boolean",
+    ],
+    ["findings mit behalten als String", { type: "findings", funde: [], behalten: "ja" }, "findings braucht behalten als Boolean"],
+    [
+      "findings mit zu vielen Funden",
+      { type: "findings", funde: Array.from({ length: 1001 }, () => ({ zeile: 1, text: "a" })) },
+      "findings nimmt höchstens 1000 Funde",
+    ],
+    ["selectLine ohne zeile", { type: "selectLine" }, "selectLine braucht zeile als ganze Zahl"],
+    ["selectLine mit zeile als String", { type: "selectLine", zeile: "3" }, "selectLine braucht zeile als ganze Zahl"],
     ["replace ohne text", { type: "replace", version: 0 }, "replace braucht das Feld text als String"],
     ["replace ohne version", { type: "replace", text: "a" }, "replace braucht version als ganze Zahl"],
     ["replace mit version als String", { type: "replace", text: "a", version: "0" }, "replace braucht version als ganze Zahl"],

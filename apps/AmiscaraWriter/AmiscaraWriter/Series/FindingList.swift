@@ -1,0 +1,196 @@
+import Foundation
+
+/// Rules of the list of findings. Foundation only, so
+/// `scripts/app-logic-test.sh` tests them without the app.
+
+/// What tells one finding from another, also after the next check: kind,
+/// file, message and the fingerprint of its line, as the core gives them.
+struct FindingKey: Hashable, Sendable {
+    let kind: String
+    let path: String
+    let message: String
+    let place: String?
+}
+
+/// What Writer proposes to settle a finding.
+struct FindingProposal: Equatable, Sendable {
+    /// The proposal for the author.
+    let text: String
+    let line: UInt64
+    let old: String
+    let new: String
+}
+
+/// A finding of the last check.
+struct FindingItem: Identifiable, Equatable, Sendable {
+    /// Place in the list of the check; two findings may share a key.
+    let id: Int
+    let key: FindingKey
+    /// Name of the check, e.g. "Konsistenz".
+    let origin: String
+    /// The file relative to the series folder.
+    let path: String
+    /// The chapter, if the file is one.
+    let chapter: ChapterRef?
+    /// 1-based line in the file.
+    let line: UInt64?
+    /// The line of the finding, shortened.
+    let excerpt: String?
+    let message: String
+    let proposal: FindingProposal?
+    /// Whether the author marked it as intended; kept in the series folder.
+    var intended: Bool
+}
+
+/// What the author decided about a finding.
+enum FindingState: Equatable, Sendable {
+    case open
+    /// Marked as intended; kept in the series folder.
+    case intended
+    /// Set aside while the window is open; nothing is kept.
+    case dismissed
+}
+
+/// A line of the open chapter with what was found there.
+struct FindingLine: Equatable, Sendable {
+    let line: UInt64
+    let text: String
+    /// The finding is settled: the editor keeps its place but does not mark it.
+    let hidden: Bool
+}
+
+/// The findings of the last check and what was set aside since the window
+/// opened. A new check replaces the findings and keeps what was set aside.
+struct FindingList: Equatable, Sendable {
+    /// Most lines sent to the editor surface in one message (its limit).
+    static let maxMarks = 1000
+
+    private(set) var items: [FindingItem] = []
+    private(set) var dismissed: Set<FindingKey> = []
+    /// Chapters whose file changed since the check read it: the lines of
+    /// their findings may no longer be right.
+    private(set) var stale: Set<ChapterRef> = []
+
+    /// Intended wins: marking a finding set aside as intended keeps it.
+    func state(of item: FindingItem) -> FindingState {
+        if item.intended { return .intended }
+        return dismissed.contains(item.key) ? .dismissed : .open
+    }
+
+    var openCount: Int {
+        items.count { state(of: $0) == .open }
+    }
+
+    /// The checks with findings, in the order of their first finding.
+    var origins: [String] {
+        var seen = Set<String>()
+        return items.map(\.origin).filter { seen.insert($0).inserted }
+    }
+
+    /// The findings to show: of `origin` (`nil` for all), the open ones and
+    /// with `showDone` also the intended ones and those set aside.
+    func visible(origin: String?, showDone: Bool) -> [FindingItem] {
+        items.filter { item in
+            (origin == nil || item.origin == origin) && (showDone || state(of: item) == .open)
+        }
+    }
+
+    /// The findings of a new check; `stale`: the chapters whose file
+    /// changed while it ran.
+    mutating func replace(with new: [FindingItem], stale: Set<ChapterRef> = []) {
+        items = new
+        self.stale = stale
+    }
+
+    /// The file of `chapter` changed since the check.
+    mutating func markStale(_ chapter: ChapterRef) {
+        stale.insert(chapter)
+    }
+
+    /// Whether the lines of the findings of `chapter` still fit its file.
+    func isStale(_ chapter: ChapterRef) -> Bool {
+        stale.contains(chapter)
+    }
+
+    /// Whether a finding is about a chapter whose file changed since the check.
+    var hasStaleFindings: Bool {
+        items.contains { item in item.chapter.map(stale.contains) ?? false }
+    }
+
+    mutating func dismiss(_ key: FindingKey) {
+        dismissed.insert(key)
+    }
+
+    /// Takes back setting aside.
+    mutating func restore(_ key: FindingKey) {
+        dismissed.remove(key)
+    }
+
+    /// Every finding with the key, once the series folder holds the decision.
+    mutating func setIntended(_ key: FindingKey, _ intended: Bool) {
+        for index in items.indices where items[index].key == key {
+            items[index].intended = intended
+        }
+    }
+
+    /// The lines of `chapter` for the editor: its findings that have a line,
+    /// in the order of the list, at most `maxMarks`; those not open are
+    /// hidden. The lines are those of the file the check read, so they only
+    /// fit a text loaded from that file (`isStale`).
+    func marks(for chapter: ChapterRef) -> [FindingLine] {
+        var lines: [FindingLine] = []
+        for item in items where item.chapter == chapter {
+            guard let line = item.line, line >= 1 else { continue }
+            lines.append(FindingLine(line: line, text: item.message, hidden: state(of: item) != .open))
+            if lines.count == Self.maxMarks { break }
+        }
+        return lines
+    }
+
+    /// What the editor gets for `chapter`. With `keepingPlaces` (after a
+    /// decision) every line, since the editor knows where they stand now.
+    /// Else the lines place the marks, which only fits a text that is the
+    /// file the check read: nothing for a chapter changed since, and
+    /// nothing while the editor holds text not saved yet (`unsavedInput`).
+    func lines(for chapter: ChapterRef, keepingPlaces: Bool, unsavedInput: Bool) -> [FindingLine] {
+        keepingPlaces || (!isStale(chapter) && !unsavedInput) ? marks(for: chapter) : []
+    }
+
+    /// Chapter files of the book in `bookFolder` got new names (`names`:
+    /// old to new) while their text stayed: findings, what was set aside
+    /// and the chapters changed since the check follow them.
+    mutating func renameChapters(inBook bookFolder: String, _ names: [String: String]) {
+        guard !names.isEmpty else { return }
+        func renamed(_ chapter: ChapterRef) -> ChapterRef {
+            guard chapter.bookFolder == bookFolder, let file = names[chapter.file] else { return chapter }
+            return ChapterRef(bookFolder: bookFolder, file: file)
+        }
+        /// The path of a chapter file as the core writes it.
+        func path(_ chapter: ChapterRef) -> String {
+            "baende/\(chapter.bookFolder)/manuskript/\(chapter.file)"
+        }
+        var paths: [String: String] = [:]
+        for (old, new) in names {
+            paths[path(ChapterRef(bookFolder: bookFolder, file: old))] = path(ChapterRef(bookFolder: bookFolder, file: new))
+        }
+        func renamed(_ key: FindingKey) -> FindingKey {
+            guard let new = paths[key.path] else { return key }
+            return FindingKey(kind: key.kind, path: new, message: key.message, place: key.place)
+        }
+        items = items.map { item in
+            guard let chapter = item.chapter, renamed(chapter) != chapter else { return item }
+            return FindingItem(
+                id: item.id, key: renamed(item.key), origin: item.origin, path: paths[item.path] ?? item.path,
+                chapter: renamed(chapter), line: item.line, excerpt: item.excerpt, message: item.message,
+                proposal: item.proposal, intended: item.intended)
+        }
+        dismissed = Set(dismissed.map(renamed))
+        stale = Set(stale.map(renamed))
+    }
+
+    /// "<Kapitel>, Zeile 14" or "<Datei>, Zeile 9"; without a line the name alone.
+    static func place(name: String, line: UInt64?) -> String {
+        guard let line else { return name }
+        return "\(name), Zeile \(line)"
+    }
+}

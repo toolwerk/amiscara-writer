@@ -7,6 +7,7 @@
 //! "Ereignisse".
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crate::calendar::{Anchors, Calendar, DateSpan};
 use crate::entry::Event;
@@ -18,6 +19,8 @@ use crate::wiki::Resolution;
 pub struct SeriesEvent {
     /// Id of the entry.
     pub id: String,
+    /// File of the entry relative to the series folder, see [`crate::Entry::path`].
+    pub path: PathBuf,
     /// `name`.
     pub name: String,
     /// `datum`; `None` if it is missing or cannot be read, or without a calendar.

@@ -4,7 +4,7 @@ import SwiftUI
 /// hint while no series was opened yet, and the series of the last session
 /// whose folder is gone.
 /// Opens the series of the last quit and closes itself as soon as a series
-/// window is open.
+/// window is open, unless it still names series that are gone.
 struct StartView: View {
     let library: SeriesLibrary
     @Environment(\.openWindow) private var openWindow
@@ -30,10 +30,13 @@ struct StartView: View {
                             .textSelection(.enabled)
                             .help(path)
                     }
-                    Button("OK") { library.dismissMissing() }
+                    Button("OK") {
+                        library.dismissMissing()
+                        if !library.openSeries.isEmpty { dismissWindow() }
+                    }
                 }
             }
-            if library.recentSeries.isEmpty {
+            if library.recentSeries.isEmpty, library.missingAtRestore.isEmpty {
                 Text("Noch keine Reihe geöffnet. Eine Reihe ist ein Ordner, in dem eine reihe.yml liegt.")
                     .foregroundStyle(.secondary)
             }
@@ -59,10 +62,11 @@ struct StartView: View {
         .onAppear {
             library.openWindowAction = { openWindow(value: $0) }
             library.restore()
-            if !library.openSeries.isEmpty { dismissWindow() }
+            if !library.openSeries.isEmpty, library.missingAtRestore.isEmpty { dismissWindow() }
         }
         .onChange(of: library.openSeries.isEmpty) { _, isEmpty in
-            if !isEmpty { dismissWindow() }
+            // Stays while it names series that are gone, until the author has seen them.
+            if !isEmpty, library.missingAtRestore.isEmpty { dismissWindow() }
         }
     }
 }

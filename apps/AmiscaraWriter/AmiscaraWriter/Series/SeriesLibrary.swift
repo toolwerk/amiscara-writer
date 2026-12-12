@@ -161,6 +161,14 @@ final class SeriesLibrary {
         return failed
     }
 
+    /// Waits until every window has finished its work on the copies for
+    /// recovery (`SeriesSession.finishRecoveryWork`).
+    func finishRecoveryWork() async {
+        for session in liveSessions {
+            await session.finishRecoveryWork()
+        }
+    }
+
     /// Compares every open chapter with its file.
     func checkDiskAll() async {
         for session in liveSessions {

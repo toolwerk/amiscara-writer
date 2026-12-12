@@ -65,7 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 false
             }
-            if quit { library.isTerminating = true }
+            if quit {
+                library.isTerminating = true
+                // A copy for recovery of text saved just now goes first.
+                await library.finishRecoveryWork()
+            }
             NSApp.reply(toApplicationShouldTerminate: quit)
         }
         return .terminateLater

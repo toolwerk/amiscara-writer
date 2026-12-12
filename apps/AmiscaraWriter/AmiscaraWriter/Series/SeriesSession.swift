@@ -140,6 +140,9 @@ final class SeriesSession {
     /// What this window last asked of the store; the next waits for it, so
     /// a copy is never removed before it is written.
     @ObservationIgnored private var recoveryWork: Task<Void, Never>?
+    /// The unsaved text was put to `werkstatt/konflikte` before closing or
+    /// quitting; until the author types again, nothing new is kept.
+    @ObservationIgnored private var rescued = false
     /// Text found there from earlier runs, oldest first, until the author
     /// puts it aside or discards it (`SeriesSession+Recovery.swift`).
     var recovered: [RecoveryFind] = []
@@ -261,6 +264,7 @@ final class SeriesSession {
         // Late messages about a chapter already closed or not yet shown.
         guard document != nil, case .text = chapterState else { return }
         if !saving.hasUnsavedInput { firstUnsaved = Date() }
+        rescued = false
         perform(saving.changed(version: version))
     }
 
@@ -396,7 +400,7 @@ final class SeriesSession {
     /// it now (`RecoveryRule.needsCopy`), in place of what this window kept
     /// for the chapter before.
     private func keepRecovery(_ text: String) {
-        guard let document, let chapter = openSelection?.chapter,
+        guard !rescued, let document, let chapter = openSelection?.chapter,
             RecoveryRule.needsCopy(phase: saving.phase, text: text, fileText: document.text())
         else { return }
         // Under another name after a renaming: the old copy goes first.
@@ -613,6 +617,7 @@ final class SeriesSession {
         let result = await Task.detached { Result { try writeConflictCopy(chapterPath: document.path(), text: text.text) } }.value
         // Without a copy in the series the one on this Mac stays for the next start.
         if case .failure(let error) = result { return documentFailureText(error) }
+        rescued = true
         await settleRecovery()
         return nil
     }
@@ -621,6 +626,12 @@ final class SeriesSession {
     /// the app quits.
     private func settleRecovery() async {
         dropRecovery()
+        await finishRecoveryWork()
+    }
+
+    /// Waits until the store has done what this window asked of it; before
+    /// the app quits, so no copy of text saved meanwhile is left behind.
+    func finishRecoveryWork() async {
         await recoveryWork?.value
     }
 
@@ -765,6 +776,7 @@ final class SeriesSession {
     private func show(_ text: String) {
         saving = ChapterSaveState()
         firstUnsaved = nil
+        rescued = false
         // After a choice for the version from outside the own text lies in
         // werkstatt/konflikte.
         dropRecovery()

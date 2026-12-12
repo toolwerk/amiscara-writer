@@ -68,6 +68,15 @@ struct ChapterPane: View {
             ) {
                 Button("Als Kopie ablegen") { Task { await session.recoverAsCopy(find) } }
                 Button("Verwerfen …") { discarding = find }
+                // The copy failed, e.g. the book folder is gone: a way to
+                // take the text elsewhere before discarding it.
+                if session.recoveryError != nil {
+                    Button("Text kopieren") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(find.entry.text, forType: .string)
+                    }
+                    .help("Den gefundenen Text in die Zwischenablage legen")
+                }
             }
             .confirmationDialog(
                 "Gefundenen Text verwerfen?",

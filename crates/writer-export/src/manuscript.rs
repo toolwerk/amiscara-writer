@@ -4,7 +4,8 @@
 //! [`export_chapter`] read the chapters of a loaded series folder for it. They follow no
 //! link, read only regular files, none above `MAX_MARKDOWN_BYTES` and no more than
 //! `MAX_SERIES_BYTES` for a book, and write nothing. If a chapter cannot be read there is
-//! no manuscript at all, so that nobody passes on one with a gap.
+//! no manuscript at all, so that nobody passes on one with a gap. The e-book
+//! reads a book the same way and reports the same errors.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -204,6 +205,45 @@ fn book_within(
     options: &ManuscriptOptions,
     budget: u64,
 ) -> Result<Manuscript, ExportError> {
+    let loaded = load_book(series, book, budget)?;
+    let document = Document {
+        title: loaded.title,
+        subtitle: loaded.subtitle,
+        title_page: true,
+        chapters: loaded.chapters,
+    };
+    Ok(Manuscript {
+        file_name: format!("{}.rtf", loaded.folder),
+        rtf: write(&document, &loaded.texts, options),
+    })
+}
+
+/// A book read for an export: what every format makes its file of.
+pub(crate) struct LoadedBook {
+    /// The name of its folder under `baende/`, as the loaded series has it.
+    pub folder: String,
+    /// The title of the book, without `band.yml` the name of its folder.
+    pub title: String,
+    /// The series and the number of the book, as far as they are known.
+    pub subtitle: Option<String>,
+    /// The chapters in the order of their file names.
+    pub chapters: Vec<ChapterText>,
+    /// The manuscript text of each chapter as prose, in the same order.
+    pub texts: Vec<Prose>,
+}
+
+/// Reads the chapters of the book in the folder `book` of `series`, no more than `budget`
+/// bytes in all.
+///
+/// # Errors
+///
+/// If there is no such book, it has no chapters, none of them has manuscript text, one
+/// of them cannot be read or they are larger than `budget` in all.
+pub(crate) fn load_book(
+    series: &SeriesFolder,
+    book: &str,
+    budget: u64,
+) -> Result<LoadedBook, ExportError> {
     let folder = find_book(series, book)?;
     if folder.chapters.is_empty() {
         return Err(ExportError::NoChapters {
@@ -240,15 +280,12 @@ fn book_within(
         (None, Some(number)) => Some(format!("Band {number}")),
         (None, None) => None,
     };
-    let document = Document {
+    Ok(LoadedBook {
+        folder: folder.folder.clone(),
         title,
         subtitle,
-        title_page: true,
         chapters,
-    };
-    Ok(Manuscript {
-        file_name: format!("{}.rtf", folder.folder),
-        rtf: write(&document, &texts, options),
+        texts,
     })
 }
 

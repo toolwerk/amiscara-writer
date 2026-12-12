@@ -66,7 +66,10 @@ extension SeriesSession {
     private func isGone(_ step: ReorderStep) -> Bool {
         guard outline != nil else { return false }
         switch step {
-        case .chapters(let bookFolder, _): return book(folder: bookFolder) == nil
+        case .chapters(let bookFolder, let previousOrder):
+            // Also a book that lost its chapters, e.g. with its folder `manuskript`.
+            guard let files = book(folder: bookFolder)?.chapters.map(\.file) else { return true }
+            return !previousOrder.isEmpty && Set(files).isDisjoint(with: previousOrder)
         case .scene(let chapter, _, _, _): return self.chapter(chapter) == nil
         }
     }

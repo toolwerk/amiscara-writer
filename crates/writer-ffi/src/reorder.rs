@@ -150,8 +150,9 @@ mod tests {
 
     use super::ReorderFailure;
 
-    /// The app drops a step of "Umordnen rückgängig" for good only on `ChangedOnDisk` and
-    /// `Partial`, so which error becomes which case decides what the author can retry.
+    /// The app takes `ChangedOnDisk` and `Partial` as final when a step of "Umordnen
+    /// rückgängig" fails, so which error becomes which case decides what the author can
+    /// retry.
     #[test]
     fn every_error_of_the_core_keeps_its_text_and_gets_its_case() {
         let name = || "01-a.md".to_owned();

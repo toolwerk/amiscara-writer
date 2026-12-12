@@ -279,7 +279,7 @@ Diese Passage kürzen?
 
 Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines einzelnen Kapitels als bearbeitbare Textdatei (RTF). Hinein geht nur der Manuskripttext (siehe "Werkstatt und Kommentare"): kein Front Matter, keine Werkstatt, keine Kommentare.
 
-- Ein Band enthält ein Titelblatt (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`. Jedes Kapitel beginnt auf einer neuen Seite. Ein einzelnes Kapitel hat kein Titelblatt. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt im Band; hat es einen `titel`, steht er allein auf seiner Seite.
+- Ein Band enthält ein Titelblatt (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`. Jedes Kapitel beginnt auf einer neuen Seite; je nach Programm steht über seiner Überschrift eine Leerzeile mehr. Ein einzelnes Kapitel hat kein Titelblatt. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt im Band; hat es einen `titel`, steht er allein auf seiner Seite.
 - Beginnt ein Kapitel nicht mit einer Überschrift der ersten Ebene, steht sein `titel` aus dem Front Matter als Überschrift darüber.
 - Es gibt zwei Layouts, beide auf A4 in dicktengleicher Schrift mit 12 Punkt, linksbündig und ohne Silbentrennung:
   - **Normseite**: 30 Zeilen zu höchstens 60 Zeichen je Seite, anderthalbzeilig. Szenenwechsel als zentriertes `***`.

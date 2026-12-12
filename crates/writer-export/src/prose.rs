@@ -14,7 +14,9 @@ use comrak::{Arena, parse_document};
 /// that a text with thousands of nested quotes cannot exhaust the stack.
 const MAX_DEPTH: usize = 32;
 
-/// The text of a chapter, block by block.
+/// The text of a chapter, block by block. A block that would show nothing (a quote of
+/// an image only, a heading without text, an empty list, table or code block) is not
+/// part of it: prose without blocks has nothing to print.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Prose {
     pub blocks: Vec<Block>,
@@ -117,39 +119,58 @@ impl<'a> Reader<'a> {
                     out.push(Block::Paragraph(text));
                 }
             }
-            NodeValue::Heading(h) => out.push(Block::Heading {
-                level: h.level,
-                text: self.inlines(node, depth, in_note),
-            }),
+            NodeValue::Heading(h) => {
+                let text = self.inlines(node, depth, in_note);
+                if !text.is_empty() {
+                    out.push(Block::Heading {
+                        level: h.level,
+                        text,
+                    });
+                }
+            }
             NodeValue::ThematicBreak => out.push(Block::SceneBreak),
             NodeValue::CodeBlock(code) => {
                 let text = code.literal.strip_suffix('\n').unwrap_or(&code.literal);
-                out.push(Block::Code(text.to_owned()));
+                if !text.trim().is_empty() {
+                    out.push(Block::Code(text.to_owned()));
+                }
             }
             _ if depth >= MAX_DEPTH => flat(out),
             NodeValue::BlockQuote
             | NodeValue::MultilineBlockQuote(_)
             | NodeValue::Alert(_)
             | NodeValue::Callout(_) => {
-                out.push(Block::Quote(self.blocks(node, depth + 1, in_note)));
+                let inner = self.blocks(node, depth + 1, in_note);
+                if !inner.is_empty() {
+                    out.push(Block::Quote(inner));
+                }
             }
-            NodeValue::List(list) => out.push(Block::List {
-                ordered: list.list_type == ListType::Ordered,
-                start: list.start,
-                items: node
+            NodeValue::List(list) => {
+                let items: Vec<Vec<Block>> = node
                     .children()
                     .map(|item| self.blocks(item, depth + 1, in_note))
-                    .collect(),
-            }),
-            NodeValue::Table(_) => out.push(Block::Table(
-                node.children()
+                    .collect();
+                if items.iter().any(|item| !item.is_empty()) {
+                    out.push(Block::List {
+                        ordered: list.list_type == ListType::Ordered,
+                        start: list.start,
+                        items,
+                    });
+                }
+            }
+            NodeValue::Table(_) => {
+                let rows: Vec<Vec<Vec<Inline>>> = node
+                    .children()
                     .map(|row| {
                         row.children()
                             .map(|cell| self.inlines(cell, depth, in_note))
                             .collect()
                     })
-                    .collect(),
-            )),
+                    .collect();
+                if rows.iter().flatten().any(|cell| !cell.is_empty()) {
+                    out.push(Block::Table(rows));
+                }
+            }
             // Any other block: its blocks, or its text as a paragraph.
             _ => {
                 if node.children().any(|c| c.data().value.block()) {
@@ -407,6 +428,33 @@ mod tests {
                     vec![vec![text("1")], vec![text("2")]],
                 ]),
             ]
+        );
+    }
+
+    #[test]
+    fn blocks_that_show_nothing_are_no_blocks() {
+        for nothing in [
+            ">\n",
+            "> ![Bild](x.png)\n",
+            "> <div>x</div>\n",
+            "# \n",
+            "```\n```\n",
+            "-\n-\n",
+            "- ![Bild](x.png)\n",
+            "| |\n|---|\n| |\n",
+            "![[karte.png]]\n",
+        ] {
+            assert_eq!(read_prose(nothing).blocks, vec![], "{nothing:?}");
+        }
+        // An empty item among others stays, so that the numbers stay.
+        let prose = read_prose("1. Eins\n2.\n3. Drei\n");
+        assert_eq!(
+            prose.blocks,
+            vec![Block::List {
+                ordered: true,
+                start: 1,
+                items: vec![vec![para("Eins")], vec![], vec![para("Drei")]],
+            }]
         );
     }
 

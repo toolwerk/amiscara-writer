@@ -334,7 +334,19 @@ fn chapters_without_manuscript_text() {
         "---\ntitel: Geplant\n---\n",
     );
     write(dir.path(), "baende/b/manuskript/04.md", "Vier.\n");
+    write(dir.path(), "baende/b/manuskript/05.md", ">\n");
+    write(
+        dir.path(),
+        "baende/b/manuskript/06.md",
+        "> ![Bild](bild.png)\n",
+    );
+    write(dir.path(), "baende/b/manuskript/07.md", "Sieben.\n");
     write(dir.path(), "baende/leer/manuskript/01.md", "");
+    write(
+        dir.path(),
+        "baende/leer/manuskript/03.md",
+        "> ![Bild](bild.png)\n",
+    );
     write(
         dir.path(),
         "baende/leer/manuskript/02.md",
@@ -346,9 +358,14 @@ fn chapters_without_manuscript_text() {
     // In a book a chapter without text and title is left out, one with a title is a
     // page with its heading.
     let rtf = export_book(&series, "b", &o).expect("manuscript").rtf;
-    assert_eq!(rtf.matches("\\page\\par").count(), 3, "{rtf}");
+    assert_eq!(rtf.matches("\\page\\par").count(), 4, "{rtf}");
+    // Chapters of blocks that show nothing are left out like empty ones: no empty page.
+    assert!(!rtf.contains("\\page\\page"), "{rtf}");
+    at(&rtf, "Vier.\\page\\par");
+    at(&rtf, "Sieben.\\par");
+    let e = export_chapter(&series, "b", "06.md", &o).expect_err("no text");
+    assert!(matches!(e, ExportError::NoText { .. }), "{e:?}");
     assert!(at(&rtf, "Eins.\\page\\par") < at(&rtf, "\\b Geplant\\page\\par"));
-    at(&rtf, "Vier.\\par");
 
     let e = export_chapter(&series, "b", "02.md", &o).expect_err("no text");
     assert_eq!(

@@ -186,7 +186,7 @@ pub enum VersionFailure {
     Write { reason: String },
     /// A file could not be written back; files before it stay restored.
     Restore { reason: String },
-    /// The snapshot could not be removed.
+    /// The snapshot could not be removed, or not all of it: the text says which.
     Delete { reason: String },
 }
 
@@ -365,7 +365,7 @@ pub fn restore_snapshot(
 /// # Errors
 ///
 /// `Missing` if there is no such snapshot, `Invalid` if `fassungen/` is a link or leads
-/// out of the series, `Delete` if the folder cannot be removed.
+/// out of the series, `Delete` if the folder cannot be removed or not all of it.
 #[uniffi::export]
 pub fn delete_snapshot(series_path: String, id: String) -> Result<(), VersionFailure> {
     Ok(writer_versions::delete(Path::new(&series_path), &id)?)

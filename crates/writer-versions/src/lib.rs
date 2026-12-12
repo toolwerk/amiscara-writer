@@ -38,7 +38,6 @@ const SERIES_FILE: &str = "reihe.yml";
 const BOOK_FILE: &str = "band.yml";
 /// Start of the folder a snapshot is written to until it is whole.
 const UNFINISHED: &str = ".neu-";
-/// Folders below `almanach/` deeper than this are not copied.
 /// Start of the folder a snapshot is moved to while it is deleted.
 const DELETING: &str = ".weg-";
 /// End of the file a restored file is written to until it is whole; its name starts
@@ -46,6 +45,7 @@ const DELETING: &str = ".weg-";
 const RESTORING: &str = ".wiederherstellen";
 /// Name of the snapshot [`restore`] makes of the current state before it writes.
 pub const BACKUP_NAME: &str = "Vor Wiederherstellung";
+/// Folders below `almanach/` deeper than this are not copied.
 const MAX_ALMANAC_DEPTH: usize = 16;
 const CREATED_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 /// A diff of two files takes no longer; after that it gets coarser instead.
@@ -179,7 +179,7 @@ pub enum VersionError {
     /// A file could not be written back. Files written before it stay restored; what
     /// they held is in the snapshot made before.
     Restore(String),
-    /// The snapshot could not be removed.
+    /// The snapshot could not be removed, or not all of it: the text says which.
     Delete(String),
 }
 
@@ -191,7 +191,7 @@ impl fmt::Display for VersionError {
             Self::Read(reason) => write!(f, "Lesen fehlgeschlagen: {reason}"),
             Self::Write(reason) => write!(f, "Die Fassung wurde nicht angelegt: {reason}"),
             Self::Restore(reason) => write!(f, "Wiederherstellen fehlgeschlagen: {reason}"),
-            Self::Delete(reason) => write!(f, "Die Fassung wurde nicht gelöscht: {reason}"),
+            Self::Delete(reason) => write!(f, "Löschen fehlgeschlagen: {reason}"),
         }
     }
 }
@@ -848,11 +848,24 @@ fn write_back(root: &Path, relative: &Path, bytes: &[u8]) -> io::Result<()> {
     if fs::symlink_metadata(&beside).is_ok_and(|m| m.file_type().is_file()) {
         fs::remove_file(&beside)?;
     }
-    let written = write_new(&beside, bytes).and_then(|()| fs::rename(&beside, &target));
-    if written.is_err() {
+    // The file keeps the rights it had.
+    let rights = fs::symlink_metadata(&target).ok().map(|m| m.permissions());
+    match write_new(&beside, bytes) {
+        Ok(()) => {}
+        // Something else lies there (a link, a folder): not Writer's own, it stays.
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+        Err(e) => {
+            let _ = fs::remove_file(&beside);
+            return Err(e);
+        }
+    }
+    let moved = rights
+        .map_or(Ok(()), |rights| fs::set_permissions(&beside, rights))
+        .and_then(|()| fs::rename(&beside, &target));
+    if moved.is_err() {
         let _ = fs::remove_file(&beside);
     }
-    written
+    moved
 }
 
 /// Writes the files of the snapshot `id` back into the series folder `root`: the one
@@ -884,6 +897,13 @@ pub fn restore(
         return Err(VersionError::Missing(id.to_owned()));
     };
     let held = files_of(&folder, &scope)?;
+    // The scope comes from a `fassung.yml` anybody may have written: a chapter is a
+    // Markdown file, nothing else in `manuskript/` is written to.
+    if matches!(scope, Scope::Chapter { .. }) && held.iter().any(|f| !has_extension(f, &["md"])) {
+        return Err(invalid(
+            "Die Fassung hält keine Kapiteldatei mit der Endung .md, Writer stellt sie nicht wieder her.",
+        ));
+    }
     let wanted: BTreeSet<PathBuf> = match file {
         None => held.clone(),
         Some(path) => {
@@ -900,6 +920,7 @@ pub fn restore(
     // Everything is checked before anything is written.
     let mut differing = Vec::new();
     let mut existing = Vec::new();
+    let mut size: u64 = 0;
     for relative in wanted {
         if check_target(root, &relative)? {
             if same_content(&folder, root, &relative)? {
@@ -907,7 +928,15 @@ pub fn restore(
             }
             existing.push(relative.clone());
         }
+        let source = folder.join(&relative);
+        let meta = fs::symlink_metadata(&source).map_err(|e| read_error(&source, &e))?;
+        size = size.saturating_add(meta.len());
         differing.push(relative);
+    }
+    if size > MAX_SERIES_BYTES {
+        return Err(invalid(
+            "Die Fassung ist zu groß zum Wiederherstellen (über 256 MB).",
+        ));
     }
     let left = match file {
         None => files_of(root, &scope)?.difference(&held).count(),
@@ -928,7 +957,7 @@ pub fn restore(
     let current = files_of(root, &backup_scope)?;
     if let Some(outside) = existing.iter().find(|path| !current.contains(*path)) {
         return Err(invalid(format!(
-            "{}: Writer kann den aktuellen Stand dieser Datei nicht festhalten und überschreibt sie deshalb nicht.",
+            "{}: Writer kann den aktuellen Stand dieser Datei nicht festhalten und überschreibt sie deshalb nicht. Das kommt vor, wenn sich seit der Fassung nur die Groß- und Kleinschreibung des Namens geändert hat.",
             shown(outside)
         )));
     }
@@ -980,7 +1009,8 @@ pub fn restore(
 /// # Errors
 ///
 /// `Missing` if there is no such snapshot, `Invalid` if `fassungen/` is a link or leads
-/// out of the series, `Delete` if the folder cannot be removed.
+/// out of the series, `Delete` if the folder cannot be removed. If only emptying it
+/// failed, the snapshot is gone from the list and the message names what is left.
 pub fn delete(root: &Path, id: &str) -> Result<(), VersionError> {
     let (folder, _) = resolve(root, &Side::Snapshot(id.to_owned()))?;
     let versions = versions_folder(root)?;
@@ -1007,7 +1037,11 @@ pub fn delete(root: &Path, id: &str) -> Result<(), VersionError> {
     }
     fs::rename(&folder, &going).map_err(|e| failed(&folder, &e))?;
     // Removes links themselves, never what they point to.
-    fs::remove_dir_all(&going).map_err(|e| failed(&going, &e))
+    fs::remove_dir_all(&going).map_err(|e| {
+        VersionError::Delete(format!(
+            "Die Fassung steht nicht mehr in der Liste, ein Rest ihres Ordners liegt aber noch unter {VERSIONS}/{DELETING}{id}: {e}"
+        ))
+    })
 }
 
 /// Where the files of `side` lie, and the scope of a snapshot.

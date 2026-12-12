@@ -1180,3 +1180,59 @@ fn a_folder_left_from_a_broken_deletion_does_not_stand_in_the_way() {
     delete(root, &snapshot.id).expect("delete");
     assert_eq!(fs::read_dir(root.join(VERSIONS)).expect("list").count(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_restored_file_keeps_its_rights_and_a_foreign_leftover_stays() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &book("01-eins"), None, at(14, 30)).expect("create");
+    write(root, FIRST, "Neuer Text.\n");
+    write(root, SECOND, "Neue Mitte.\n");
+    fs::set_permissions(root.join(FIRST), fs::Permissions::from_mode(0o600)).expect("rights");
+    restore(root, &snapshot.id, Some(FIRST), at(15, 0)).expect("restore");
+    let mode = fs::metadata(root.join(FIRST))
+        .expect("meta")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    // A link under the name Writer writes to first is not Writer's own: it is neither
+    // written through nor removed, and the chapter keeps its text.
+    let outside = TempDir::new().expect("outside");
+    write(outside.path(), "ziel.md", "außerhalb");
+    let beside = root.join("baende/01-eins/manuskript/.02-mitte.md.wiederherstellen");
+    symlink(outside.path().join("ziel.md"), &beside).expect("link");
+    assert!(matches!(
+        restore(root, &snapshot.id, Some(SECOND), at(15, 1)),
+        Err(VersionError::Restore(_))
+    ));
+    assert!(
+        fs::symlink_metadata(&beside)
+            .expect("meta")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(read(outside.path(), "ziel.md"), "außerhalb");
+    assert_eq!(read(root, SECOND), "Neue Mitte.\n");
+}
+
+#[test]
+fn a_chapter_snapshot_of_another_kind_of_file_is_not_restored() {
+    let dir = series();
+    let root = dir.path();
+    // A `fassung.yml` from elsewhere may name any file of `manuskript/` as its chapter.
+    write(root, "baende/01-eins/manuskript/notiz.txt", "Alt.\n");
+    let snapshot =
+        create(root, &chapter("01-eins", "notiz.txt"), None, at(14, 30)).expect("create");
+    write(root, "baende/01-eins/manuskript/notiz.txt", "Neu.\n");
+    for file in [None, Some("baende/01-eins/manuskript/notiz.txt")] {
+        assert!(matches!(
+            restore(root, &snapshot.id, file, at(15, 0)),
+            Err(VersionError::Invalid(_))
+        ));
+    }
+    assert_eq!(read(root, "baende/01-eins/manuskript/notiz.txt"), "Neu.\n");
+    assert_eq!(list(root).expect("list").len(), 1);
+}

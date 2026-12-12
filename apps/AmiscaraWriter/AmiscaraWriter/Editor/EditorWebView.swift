@@ -10,7 +10,7 @@ import WebKit
 @Observable
 final class EditorController {
     /// Protocol version of the surface this app speaks.
-    static let expectedProtocol = 4
+    static let expectedProtocol = 5
 
     enum Status: Equatable {
         case loading
@@ -68,6 +68,11 @@ final class EditorController {
     /// Switches the read-only state alone, other settings stay.
     func setReadOnly(_ readOnly: Bool) {
         send(["type": "settings", "schreibgeschuetzt": readOnly])
+    }
+
+    /// Switches focus and typewriter mode alone, other settings stay.
+    func setWritingMode(_ mode: WritingMode) {
+        send(["type": "settings", "schreibmodus": mode.surfaceSettings])
     }
 
     /// Shows `text` with an empty history, the cursor at `cursor` (UTF-16

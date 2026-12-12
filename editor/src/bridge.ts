@@ -1,4 +1,11 @@
-import { type EditorMessage, parseHostMessage, type Typografie, TYPOGRAFIE_AUS } from "./protocol";
+import {
+  type EditorMessage,
+  parseHostMessage,
+  type Schreibmodus,
+  SCHREIBMODUS_AUS,
+  type Typografie,
+  TYPOGRAFIE_AUS,
+} from "./protocol";
 
 /** Teil des Editors, den die Brücke braucht. Stellen zählen in UTF-16-Einheiten. */
 export interface BridgeEditor {
@@ -18,6 +25,8 @@ export interface BridgeEditor {
   setTypografie(typografie: Typografie): void;
   /** Schaltet den Schreibschutz; er gilt auch nach `setText`, `setText` und `replaceText` wirken trotzdem. */
   setSchreibschutz(an: boolean): void;
+  /** Setzt Fokus und Schreibmaschine; der Stand gilt auch nach `setText`. Ändert keinen Text. */
+  setSchreibmodus(modus: Schreibmodus): void;
   /** Ruft `listener` nach jeder Änderung des Textes auf, außer durch `setText`. */
   onChange(listener: () => void): void;
 }
@@ -39,6 +48,7 @@ export function createBridge(
 ): Bridge {
   let version = 0;
   let typografie: Typografie = TYPOGRAFIE_AUS;
+  let schreibmodus: Schreibmodus = SCHREIBMODUS_AUS;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const cancelTimer = () => {
@@ -102,6 +112,10 @@ export function createBridge(
           typografie = { ...typografie, ...message.typografie };
           editor.setTypografie(typografie);
           if (message.schreibgeschuetzt !== undefined) editor.setSchreibschutz(message.schreibgeschuetzt);
+          if (message.schreibmodus !== undefined) {
+            schreibmodus = { ...schreibmodus, ...message.schreibmodus };
+            editor.setSchreibmodus(schreibmodus);
+          }
           break;
       }
     },

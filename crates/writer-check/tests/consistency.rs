@@ -271,6 +271,38 @@ fn an_event_after_the_death_is_found() {
     );
 }
 
+/// The findings name the files as the folders spell them, not `<id>.md`.
+#[test]
+fn findings_name_the_file_of_an_entry_with_another_case_of_the_extension() {
+    let text = figure(
+        "geburt: 1991-05-07\ntod: 2026-05-20\n",
+        "- am Band 1 | Alter | 31 | Akte\n",
+    );
+    let root = series(&[
+        ("almanach/figuren/Merle.MD", &text),
+        (
+            "almanach/ereignisse/Stempelfest.Md",
+            "---\nname: Stempelfest\ndatum: 2027-08-01\nbeteiligte: [Merle Fanholt]\n---\n",
+        ),
+    ]);
+    let found = findings(root.path());
+    assert_eq!(
+        short(&found),
+        [
+            (
+                FindingKind::Lifetime,
+                "almanach/ereignisse/Stempelfest.Md".to_owned(),
+                None
+            ),
+            (
+                FindingKind::Age,
+                "almanach/figuren/Merle.MD".to_owned(),
+                Some(9)
+            ),
+        ]
+    );
+}
+
 #[test]
 fn a_death_before_the_birth_is_found_and_stops_the_lifetime_checks() {
     let root = series(&[

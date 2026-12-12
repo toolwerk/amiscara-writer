@@ -28,6 +28,7 @@ struct AmiscaraWriterApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             SeriesCommands(library: appDelegate.library)
+            WritingModeCommands()
         }
     }
 }

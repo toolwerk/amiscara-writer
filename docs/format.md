@@ -318,8 +318,8 @@ Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines e
 - Es gibt zwei Layouts, beide auf A4 in dicktengleicher Schrift mit 12 Punkt, linksbündig und ohne Silbentrennung:
   - **Normseite**: 30 Zeilen zu höchstens 60 Zeichen je Seite, anderthalbzeilig. Szenenwechsel als zentriertes `***`.
   - **Standardmanuskript**: zweizeilig, Ränder rundum 2,54 cm. Szenenwechsel als zentriertes `#`.
-- Die Kopfzeile jeder Seite nennt rechts Autor, Titel und Seitenzahl, ohne Angabe eines Autors nur Titel und Seitenzahl. Der Name des Autors steht nicht in der Reihe, er wird beim Export angegeben.
-- Der erste Absatz nach einer Überschrift oder einem Szenenwechsel beginnt ohne Einzug, jeder weitere mit einem Einzug von fünf Zeichen.
+- Die Kopfzeile jeder Seite außer dem Titelblatt nennt rechts Autor, Titel und Seitenzahl, ohne Angabe eines Autors nur Titel und Seitenzahl. Der Name des Autors steht nicht in der Reihe, er wird beim Export angegeben.
+- Ein Absatz, der auf einen Absatz folgt, beginnt mit einem Einzug von fünf Zeichen. Ohne Einzug beginnt der erste Absatz eines Kapitels und der nach einer Überschrift, einem Szenenwechsel, einem Zitat, einer Liste, Code oder einer Tabelle, ebenso jeder Absatz in Zitaten, Listen und Fußnoten.
 - Kursiv, fett und durchgestrichen bleiben erhalten. Fußnoten werden Fußnoten am Seitenfuß, jede an der ersten Stelle, die auf sie verweist; weitere Verweise auf dieselbe Fußnote und eine Fußnote in einer Fußnote entfallen. Verweise `[[Name]]` und Links erscheinen als ihr Text, Bilder, Einbettungen und HTML entfallen. Zitate und Listen sind eingerückt, höchstens sechs Stufen tief, Tabellen stehen zeilenweise mit Tabulatoren zwischen den Zellen.
 - Der Text steht im Manuskript, wie er in der Datei steht. Die Regeln unter `typografie` wirken beim Tippen, nicht beim Export.
 - Lässt sich ein Kapitel nicht lesen, entsteht kein Manuskript, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn das Kapitel oder alle Kapitel des Bands keinen Manuskripttext haben oder die Kapitel eines Bands zusammen größer als 256 MB sind.

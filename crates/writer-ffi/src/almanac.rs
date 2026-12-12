@@ -328,6 +328,8 @@ pub fn load_almanac(path: String) -> Result<Almanac, SeriesError> {
 }
 
 type Key = (EntryKind, String);
+/// Index of a book in the series and of a chapter in the book.
+type Place = (usize, Option<usize>);
 /// A relation already listed: whose, direction, field, the other entry and, without one,
 /// the name as written.
 type Seen = (
@@ -432,22 +434,18 @@ fn almanac(folder: &SeriesFolder) -> Almanac {
         }
     }
 
-    let mut appearances: HashMap<Key, BTreeMap<(usize, Option<usize>), EntryAppearance>> =
-        HashMap::new();
-    let book_index = |book: &str| folder.books.iter().position(|b| b.folder == book);
-    let place = |book: &str, chapter: Option<&str>| -> Option<(usize, Option<usize>)> {
-        let b = book_index(book)?;
-        let c = match chapter {
-            Some(file) => Some(
-                folder.books[b]
-                    .chapters
-                    .iter()
-                    .position(|c| c.file == file)?,
-            ),
-            None => None,
-        };
-        Some((b, c))
-    };
+    let mut appearances: HashMap<Key, BTreeMap<Place, EntryAppearance>> = HashMap::new();
+    // Where a book and a chapter stand in the series, looked up once.
+    let mut places: HashMap<(&str, Option<&str>), Place> = HashMap::new();
+    for (b, book) in folder.books.iter().enumerate() {
+        places.entry((&book.folder, None)).or_insert((b, None));
+        for (c, chapter) in book.chapters.iter().enumerate() {
+            places
+                .entry((&book.folder, Some(&chapter.file)))
+                .or_insert((b, Some(c)));
+        }
+    }
+    let place = |book: &str, chapter: Option<&str>| places.get(&(book, chapter)).copied();
     let appearance = |book: &str, chapter: Option<&str>| EntryAppearance {
         book: book.to_owned(),
         chapter: chapter.map(str::to_owned),
@@ -477,19 +475,23 @@ fn almanac(folder: &SeriesFolder) -> Almanac {
             }
         }
     }
-    for entry in &folder.entries {
-        for source in &entry.sources {
-            let Some(found) = folder.source(source) else {
-                continue;
-            };
-            if let Some(at) = place(&found.book, found.chapter.as_deref()) {
-                appearances
-                    .entry(key(entry))
-                    .or_default()
-                    .entry(at)
-                    .or_insert_with(|| appearance(&found.book, found.chapter.as_deref()))
-                    .source = true;
-            }
+    let sources: Vec<(&Entry, &str)> = folder
+        .entries
+        .iter()
+        .flat_map(|entry| entry.sources.iter().map(move |s| (entry, s.as_str())))
+        .collect();
+    let found = folder.sources(sources.iter().map(|(_, source)| *source));
+    for ((entry, _), found) in sources.iter().zip(found) {
+        let Some(found) = found else {
+            continue;
+        };
+        if let Some(at) = place(&found.book, found.chapter.as_deref()) {
+            appearances
+                .entry(key(entry))
+                .or_default()
+                .entry(at)
+                .or_insert_with(|| appearance(&found.book, found.chapter.as_deref()))
+                .source = true;
         }
     }
 

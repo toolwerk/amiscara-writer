@@ -348,6 +348,17 @@ impl SeriesFolder {
         BookIndex::new(&self.books).place(text)
     }
 
+    /// [`SeriesFolder::source`] for every text of `texts`, in their order, with the books
+    /// looked through once for all of them.
+    #[must_use]
+    pub fn sources<'t>(
+        &self,
+        texts: impl IntoIterator<Item = &'t str>,
+    ) -> Vec<Option<SourcePlace>> {
+        let books = BookIndex::new(&self.books);
+        texts.into_iter().map(|text| books.place(text)).collect()
+    }
+
     fn readable_calendar(&self) -> Result<&Calendar, DateError> {
         self.calendar.as_ref().ok_or_else(|| {
             DateError(

@@ -26,6 +26,8 @@ fn the_outline_matches_the_core() {
         assert_eq!(book.number, core_book.number);
         assert_eq!(book.title.as_deref(), Some(core_book.title.as_str()));
         assert_eq!(book.status, core_book.status.clone().map(Into::into));
+        assert_eq!(book.story_start, core_book.story_time.start);
+        assert_eq!(book.story_end, core_book.story_time.end);
 
         assert_eq!(book.chapters.len(), folder.chapters.len());
         for (chapter, file) in book.chapters.iter().zip(&folder.chapters) {
@@ -206,4 +208,48 @@ fn scene_cursors_count_the_text_without_a_byte_order_mark() {
             .collect();
         assert_eq!(cursors, expected, "{}", chapter.file);
     }
+}
+
+#[test]
+fn a_book_carries_its_story_time_and_a_chapter_its_last_change() {
+    use std::time::{Duration, SystemTime};
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::write(root.join("reihe.yml"), "titel: Probe\n").expect("reihe.yml");
+    let book = root.join("baende").join("01-band");
+    let manuscript = book.join("manuskript");
+    std::fs::create_dir_all(&manuscript).expect("folders");
+    std::fs::write(
+        book.join("band.yml"),
+        "titel: Der Band\nerzaehlzeit:\n  beginn: 2026-05\n  ende: 2026-06\n",
+    )
+    .expect("band.yml");
+    let open_book = root.join("baende").join("02-offen");
+    std::fs::create_dir_all(open_book.join("manuskript")).expect("folders");
+    std::fs::write(open_book.join("band.yml"), "titel: Offen\n").expect("band.yml");
+
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let new = old + Duration::from_secs(86_400);
+    for (name, time) in [("01.md", old), ("02.md", new)] {
+        let path = manuscript.join(name);
+        std::fs::write(&path, "Ein Satz.\n").expect("chapter");
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_modified(time)
+            .expect("set time");
+    }
+
+    let outline = load_series(path_string(root)).expect("wrapper");
+    let first = &outline.books[0];
+    assert_eq!(first.story_start.as_deref(), Some("2026-05"));
+    assert_eq!(first.story_end.as_deref(), Some("2026-06"));
+    let times: Vec<_> = first.chapters.iter().map(|c| c.modified).collect();
+    assert_eq!(times, [Some(old), Some(new)]);
+
+    let second = &outline.books[1];
+    assert_eq!(second.story_start, None);
+    assert_eq!(second.story_end, None);
 }

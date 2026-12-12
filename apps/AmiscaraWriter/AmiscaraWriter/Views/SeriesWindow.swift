@@ -45,6 +45,8 @@ struct SeriesWindow: View {
     }
 
     var body: some View {
+        // A refused change of the screen changes nothing else the switch reads.
+        let _ = session.screenRefusals
         NavigationSplitView {
             Group {
                 if session.screen == .almanac {

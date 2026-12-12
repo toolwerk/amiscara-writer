@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Left side of the almanac screen: the kind with the count of its entries,
 /// "+" for a new entry, search and filter, and the entries that match, each
-/// with its stage and a mark for gaps. Below, the messages of the core.
+/// with its stage and a mark for gaps. Below, the messages of the core as
+/// of the last load of the almanac.
 struct AlmanacSidebar: View {
     let session: SeriesSession
     @Bindable var store: AlmanacStore
@@ -10,13 +11,15 @@ struct AlmanacSidebar: View {
 
     var body: some View {
         let visible = store.visibleItems
+        // A refused choice changes nothing else the controls read.
+        let _ = store.refusals
         VStack(spacing: 0) {
             header(shown: visible.count)
             Divider()
             list(visible)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            MessageFooter(messages: session.outline?.messages ?? [])
+            MessageFooter(messages: store.almanac?.messages ?? session.outline?.messages ?? [])
         }
         .sheet(isPresented: $showsNewEntry) {
             NewEntrySheet(store: store)

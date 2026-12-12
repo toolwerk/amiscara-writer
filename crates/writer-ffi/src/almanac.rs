@@ -14,7 +14,7 @@ use writer_model::{
     SeriesFolder, ValueKind,
 };
 
-use crate::SeriesError;
+use crate::{SeriesError, SeriesMessage};
 
 /// The kind of an entry, mirrors `writer_model::EntryKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -247,6 +247,8 @@ fn content(entry: &Entry) -> EntryContent {
 pub struct Almanac {
     /// By kind in the order of the forms and within a kind in the order of the file names.
     pub entries: Vec<AlmanacEntry>,
+    /// Every message about the folder as of this load, in the order of the core.
+    pub messages: Vec<SeriesMessage>,
 }
 
 /// An entry of the almanac with what its form shows.
@@ -532,7 +534,10 @@ fn almanac(folder: &SeriesFolder) -> Almanac {
             }
         })
         .collect();
-    Almanac { entries }
+    Almanac {
+        entries,
+        messages: folder.messages.iter().map(SeriesMessage::from).collect(),
+    }
 }
 
 /// Why the file of an entry was not created, read or changed, mirrors

@@ -29,8 +29,13 @@ final class AlmanacStore {
     private(set) var draft: EntryDraft?
     /// Why the last save, load or choice did not work.
     private(set) var problem: String?
-    /// Whether the entry is read or written right now.
-    private(set) var isBusy = false
+    /// Counts every choice of an entry, kind or screen that was refused because
+    /// the form could not be saved. The views read it, so a control that
+    /// already shows the refused choice goes back to what is chosen.
+    private(set) var refusals = 0
+    /// Counts every change written to the folder, so the window knows when
+    /// its outline is older than the almanac.
+    private(set) var writes = 0
 
     /// The form as the file holds it.
     @ObservationIgnored private var baseline: EntryDraft?
@@ -118,16 +123,24 @@ final class AlmanacStore {
 
     // MARK: Choosing
 
-    /// The screen is shown: loads the almanac at the first time.
+    /// The screen is shown: loads the almanac, the first time and again
+    /// every time after, since chapters may have changed meanwhile.
     func shown() async {
-        guard !wanted else { return }
         wanted = true
-        await reload(reopen: false)
+        await refresh()
+    }
+
+    /// Saves the form before another choice; counts the choice as refused
+    /// if that does not work.
+    private func savedForChoice() async -> Bool {
+        if await flush() { return true }
+        refusals += 1
+        return false
     }
 
     /// Shows the entries of another kind, after saving the form.
     func choose(kind new: EntryType) async {
-        guard new != kind, await flush() else { return }
+        guard new != kind, await savedForChoice() else { return }
         kind = new
         filter = AlmanacFilter()
         select(nil)
@@ -136,14 +149,14 @@ final class AlmanacStore {
     /// Chooses the entry `id` of the shown kind (or none), after saving the form.
     func choose(id: String?) async {
         let new = id.map { EntryRef(kind: kind, id: $0) }
-        guard new != selection, await flush() else { return }
+        guard new != selection, await savedForChoice() else { return }
         select(new)
     }
 
     /// Shows the entry `ref` of any kind, after saving the form; search and
     /// filter go if they would hide it.
     func open(_ ref: EntryRef) async {
-        guard ref != selection, entry(ref) != nil, await flush() else { return }
+        guard ref != selection, entry(ref) != nil, await savedForChoice() else { return }
         show(ref)
     }
 
@@ -162,14 +175,22 @@ final class AlmanacStore {
     /// Creates the entry `name` of the shown kind as a draft and chooses it.
     /// Returns the text of the core if that did not work.
     func create(name: String) async -> String? {
-        guard await flush() else { return problem }
+        guard await flush() else {
+            return problem ?? String(localized: "Das Formular des offenen Eintrags ist noch nicht gesichert.")
+        }
         let path = path
         let kind = kind
         let result = await Task.detached { Result { try EntryDocument.create(seriesPath: path, kind: kind, name: name) } }.value
         switch result {
         case .success(let document):
+            writes += 1
             await reload(reopen: false)
-            show(EntryRef(kind: kind, id: document.id()))
+            let ref = EntryRef(kind: kind, id: document.id())
+            guard entry(ref) != nil else {
+                // The file is there, but the almanac did not load it.
+                return loadError ?? String(localized: "Der Eintrag ist angelegt, Writer konnte ihn aber nicht laden.")
+            }
+            show(ref)
             return nil
         case .failure(let error):
             return entryFailureText(error)
@@ -179,14 +200,14 @@ final class AlmanacStore {
     /// Makes `new` the chosen entry and reads its file. The form must be saved before.
     private func select(_ new: EntryRef?) {
         openRequest += 1
-        isBusy = false
         selection = new
         document = nil
         draft = nil
         baseline = nil
         problem = nil
         guard let new else { return }
-        Task { await openDocument(of: new, request: openRequest) }
+        let request = openRequest
+        Task { await openDocument(of: new, request: request) }
     }
 
     /// Reads the file of `ref`; only the result for the latest choice counts.
@@ -196,7 +217,6 @@ final class AlmanacStore {
         guard let entry = entry(ref), let form = form(of: ref.kind) else { return }
         let path = path
         let file = entry.file
-        isBusy = true
         let result = await Task.detached { () -> Result<(EntryDocument, EntryContent?), Error> in
             Result {
                 let document = try EntryDocument.open(seriesPath: path, kind: ref.kind, file: file)
@@ -204,7 +224,6 @@ final class AlmanacStore {
             }
         }.value
         guard request == openRequest else { return }
-        isBusy = false
         switch result {
         case .success((let document, let content?)):
             self.document = document
@@ -267,6 +286,14 @@ final class AlmanacStore {
     }
 
     private func flushNow() async -> Bool {
+        guard hasUnsavedInput else { return true }
+        // A load from outside finishes first, so it never reads the file
+        // while this writes it.
+        while let running = runningLoad { await running.value }
+        if document == nil, selection != nil {
+            // The file could not be read before; it may be back by now.
+            await reload(reopen: true)
+        }
         guard let typed = draft, let old = baseline else { return true }
         let changes = typed.changes(against: old)
         guard !changes.isEmpty else { return true }
@@ -278,7 +305,6 @@ final class AlmanacStore {
             return false
         }
         let request = openRequest
-        isBusy = true
         let (failure, content) = await Task.detached { () -> (Error?, EntryContent?) in
             do {
                 for change in changes {
@@ -303,9 +329,9 @@ final class AlmanacStore {
             }
         }.value
         guard request == openRequest else { return false }
-        isBusy = false
         // Also after a failure: the changes before it are in the file.
         if let content { take(Self.draft(of: content, form: form)) }
+        writes += 1
         guard let failure else {
             problem = nil
             await reload(reopen: false)
@@ -331,6 +357,8 @@ final class AlmanacStore {
     /// the app comes to the front.
     func refresh() async {
         guard wanted else { return }
+        // Never read the file of the entry while the form writes it.
+        while let running = runningFlush { _ = await running.value }
         await reload(reopen: !hasUnsavedInput)
     }
 

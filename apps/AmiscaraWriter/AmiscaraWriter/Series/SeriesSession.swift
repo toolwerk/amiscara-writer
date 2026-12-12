@@ -36,6 +36,11 @@ final class SeriesSession {
     let almanac: AlmanacStore
     /// The screen the window shows; changed with `show(_:)`.
     private(set) var screen: SeriesScreen = .writing
+    /// Counts every change of the screen that was refused because the other
+    /// one could not be saved; the window reads it, so its switch goes back.
+    private(set) var screenRefusals = 0
+    /// `almanac.writes` at the last load of the outline.
+    @ObservationIgnored private var almanacWritesSeen = 0
     private(set) var outline: SeriesOutline?
     /// The text of the core if the last load failed.
     private(set) var loadError: String?
@@ -102,17 +107,28 @@ final class SeriesSession {
 
     // MARK: Screen
 
-    /// Changes the screen. The open chapter is saved and stays loaded behind
-    /// the almanac; the almanac is left only once its form is saved.
+    /// Changes the screen, each only once the other one is saved: a chapter
+    /// with a conflict keeps the writing screen, where its choices are shown,
+    /// and a form that cannot be saved keeps the almanac. The open chapter
+    /// stays loaded behind the almanac.
     func show(_ new: SeriesScreen) async {
         guard new != screen else { return }
         switch new {
         case .almanac:
+            guard await flush() else {
+                screenRefusals += 1
+                return
+            }
             screen = .almanac
-            await flush()
             await almanac.shown()
         case .writing:
-            if await almanac.flush() { screen = .writing }
+            guard await almanac.flush() else {
+                screenRefusals += 1
+                return
+            }
+            screen = .writing
+            // Entries changed in the form: messages and outline are older.
+            if almanac.writes != almanacWritesSeen { await reload() }
         }
     }
 
@@ -486,6 +502,7 @@ final class SeriesSession {
         defer { isLoading = false }
         let saved = await flush()
         await almanac.flush()
+        almanacWritesSeen = almanac.writes
         let path = path
         let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
         await almanac.refresh()

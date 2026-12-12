@@ -383,7 +383,7 @@ enum UnsavedEntries {
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Eintrag nicht gesichert")
         let name = session.almanac.selectedEntry?.name ?? ""
-        let reason = session.almanac.problem ?? ""
+        let reason = session.almanac.problem ?? String(localized: "Das Formular ließ sich nicht sichern.")
         alert.informativeText = String(
             localized: "„\(name)“ (\(session.title)): \(reason)\n\nOhne Sichern geht die Eingabe im Formular verloren.")
         let back = alert.addButton(withTitle: String(localized: "Zurück"))

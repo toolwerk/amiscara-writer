@@ -65,6 +65,10 @@ fn the_entries_match_the_core() {
     let core = writer_model::load_series(&root).expect("core");
     let almanac = load_almanac(path_string(&root)).expect("wrapper");
     assert_eq!(almanac.entries.len(), core.entries.len());
+    let messages: Vec<_> = core.messages.iter().map(ToString::to_string).collect();
+    let passed: Vec<_> = almanac.messages.iter().map(|m| m.text.clone()).collect();
+    assert_eq!(passed, messages);
+    assert!(!messages.is_empty());
     assert!(!almanac.entries.is_empty());
     for (entry, core_entry) in almanac.entries.iter().zip(&core.entries) {
         assert_eq!(entry.kind, core_entry.kind.into());

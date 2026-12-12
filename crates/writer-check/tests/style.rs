@@ -519,3 +519,109 @@ fn a_long_paragraph_of_brackets_and_comments_is_read_in_linear_time() {
     assert_eq!(found.len(), 1);
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
+
+#[test]
+fn a_forbidden_phrase_may_be_wrapped_but_does_not_span_paragraphs() {
+    let found = in_chapter(
+        "  regeln:\n    - name: Kein Zufall\n      verboten: [auf einmal]\n",
+        "Dann war auf\neinmal alles still, Auf  einmal.\n\nSie stand auf\n\neinmal mehr.\n",
+    );
+    let message = "Regel „Kein Zufall“: „auf einmal“ gefunden.";
+    assert_eq!(
+        short(&found),
+        [
+            (FindingKind::StyleRule, Some(1), message),
+            (FindingKind::StyleRule, Some(2), message),
+        ]
+    );
+}
+
+#[test]
+fn a_forbidden_text_with_blanks_is_not_found_where_no_blank_is_written() {
+    let found = in_chapter(
+        "  regeln:\n    - name: Kein Leerzeichen davor\n      verboten: [\" .\", \" ,\"]\n",
+        "Ein Wort[^1]. Noch eins <!-- x -->, dann Schluss .\n\n[^1]: Fußnote .\n",
+    );
+    assert_eq!(
+        short(&found),
+        [(
+            FindingKind::StyleRule,
+            Some(1),
+            "Regel „Kein Leerzeichen davor“: „.“ gefunden."
+        )]
+    );
+}
+
+#[test]
+fn code_link_targets_tags_and_embedded_files_are_not_checked() {
+    let style =
+        "  fuellwoerter: [quasi]\n  regeln:\n    - name: Punkte\n      verboten: [\"...\"]\n";
+    let found = in_chapter(
+        style,
+        "Mit `quasi ...` Code und [Link](http://quasi.de/quasi...) und <span class=\"quasi\">Text</span> und ![[quasi.png]] ist Schluss.\n",
+    );
+    assert_eq!(found, Vec::new());
+}
+
+#[test]
+fn a_quotation_opens_only_at_the_start_of_a_word() {
+    let style = "  dialogquote:\n    max: 0\n";
+    // An inch sign and the end of speech that began in the paragraph before.
+    for text in [
+        "Ein 15\" Monitor stand auf dem alten Tisch dort.\n",
+        "und ging fort.“ Danach kam er wieder nach Hause zurück.\n",
+    ] {
+        assert_eq!(in_chapter(style, text), Vec::new(), "{text}");
+    }
+    let found = in_chapter(style, "Er rief (\"Halt\") und *„Nein“* dazu.\n");
+    assert_eq!(found.len(), 1);
+    assert!(found[0].message.contains("33 %"), "{}", found[0].message);
+}
+
+#[test]
+fn many_rules_do_not_slow_down_a_chapter() {
+    // Each rule forbids the word of the text in ten spellings and has a long hint.
+    let spellings: Vec<String> = (0..10)
+        .map(|i| {
+            "abcdefghij"
+                .chars()
+                .enumerate()
+                .map(|(n, c)| if n == i { c.to_ascii_uppercase() } else { c })
+                .collect()
+        })
+        .collect();
+    let rule = |i: usize, forbidden: Vec<String>| StyleRule {
+        name: format!("Regel {i}"),
+        forbidden,
+        hint: Some("h".repeat(1000)),
+    };
+    let rules = StyleRules {
+        rules: (0..20).map(|i| rule(i, spellings.clone())).collect(),
+        ..StyleRules::default()
+    };
+    let text = "abcdefghij-abcdefghij abcdefghij ".repeat(20_000);
+    let started = std::time::Instant::now();
+    let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
+    assert_eq!(found.len(), MAX_FINDINGS);
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+
+    // Texts that are never found, in a chapter of many short paragraphs.
+    let rules = StyleRules {
+        rules: (0..20)
+            .map(|i| {
+                rule(
+                    i,
+                    (0..10)
+                        .map(|n| format!("x {i} {n} {}", "y".repeat(80)))
+                        .collect(),
+                )
+            })
+            .collect(),
+        ..StyleRules::default()
+    };
+    let text = "a a\n\n".repeat(100_000);
+    let started = std::time::Instant::now();
+    let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
+    assert_eq!(found, Vec::new());
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}

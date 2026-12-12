@@ -172,6 +172,9 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
     let root = tree(&arena, body);
     let mut out = Vec::new();
     let mut html = Vec::new();
+    // The paragraph or underlined heading the walk is in: text follows its block, and a
+    // block with text holds no further block.
+    let mut paragraph: Option<Paragraph> = None;
     for node in root.descendants() {
         let ast = node.data();
         let sp = ast.sourcepos;
@@ -237,23 +240,6 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                     && let Some(c) = body[start + o + 2..].find(CLOSE)
                 {
                     let open = start + o;
-                    let paragraph = node
-                        .ancestors()
-                        .skip(1)
-                        .find(|a| a.data().value.block())
-                        .filter(|a| match &a.data().value {
-                            NodeValue::Paragraph => true,
-                            // The lines above the underline read like those of a paragraph.
-                            NodeValue::Heading(heading) => heading.setext,
-                            _ => false,
-                        })
-                        .map(|a| {
-                            let at = a.data().sourcepos.start;
-                            Paragraph {
-                                line: index.byte_at(at.line, 1),
-                                start: byte(at.line, at.column),
-                            }
-                        });
                     let after_break = node.previous_sibling().is_none_or(|p| {
                         matches!(p.data().value, NodeValue::SoftBreak | NodeValue::LineBreak)
                     });
@@ -265,6 +251,18 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                         after_break,
                     });
                 }
+            }
+            value if value.block() => {
+                paragraph = match value {
+                    NodeValue::Paragraph => true,
+                    // The lines above the underline read like those of a paragraph.
+                    NodeValue::Heading(heading) => heading.setext,
+                    _ => false,
+                }
+                .then(|| Paragraph {
+                    line: index.byte_at(sp.start.line, 1),
+                    start,
+                });
             }
             _ => {}
         }

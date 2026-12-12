@@ -1,0 +1,519 @@
+//! Reordering chapters and scenes in the files of a series, only in temporary folders.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use writer_model::testdaten::reihe_pfad;
+use writer_model::{ReorderError, load_series, move_scene, reorder_chapters};
+
+const BOOK: &str = "01-band";
+
+/// A series with one book and the chapters `files` (name and text) in a temporary folder.
+fn series(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("temp");
+    let manuscript = dir.path().join("baende").join(BOOK).join("manuskript");
+    fs::create_dir_all(&manuscript).expect("folders");
+    fs::write(dir.path().join("reihe.yml"), "titel: Reihe\n").expect("reihe.yml");
+    fs::write(
+        dir.path().join("baende").join(BOOK).join("band.yml"),
+        "titel: Band\n",
+    )
+    .expect("band.yml");
+    for (name, text) in files {
+        fs::write(manuscript.join(name), text).expect("chapter");
+    }
+    dir
+}
+
+fn manuscript(root: &Path) -> PathBuf {
+    root.join("baende").join(BOOK).join("manuskript")
+}
+
+/// Every file of the folder with its bytes.
+fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+    fs::read_dir(folder)
+        .expect("read dir")
+        .map(|item| {
+            let item = item.expect("item");
+            let name = item.file_name().to_string_lossy().into_owned();
+            let bytes = fs::read(item.path()).unwrap_or_default();
+            (name, bytes)
+        })
+        .collect()
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|&n| n.to_owned()).collect()
+}
+
+fn text(root: &Path, name: &str) -> String {
+    fs::read_to_string(manuscript(root).join(name)).expect("read")
+}
+
+/// The chapters of the first book as the loader lists them: file and `kapitel`.
+fn outline(root: &Path) -> Vec<(String, Option<String>)> {
+    let folder = load_series(root).expect("load");
+    folder.books[0]
+        .chapters
+        .iter()
+        .map(|c| (c.file.clone(), c.chapter.number.clone()))
+        .collect()
+}
+
+fn four_chapters() -> tempfile::TempDir {
+    series(&[
+        ("00-prolog.md", "---\nkapitel: Prolog\n---\nVorher.\n"),
+        (
+            "01-ankunft.md",
+            "---\ntitel: Ankunft\nkapitel: 1 # eins\n---\nAnkunft.\n",
+        ),
+        ("02-flut.md", "Ohne Front Matter.\n"),
+        (
+            "03-abschied.md",
+            "---\nkapitel: 2\ntags: [a]\n---\nAbschied.\n",
+        ),
+    ])
+}
+
+#[test]
+fn names_and_numbers_follow_the_new_order() {
+    let dir = four_chapters();
+    let root = dir.path();
+    let renamed = reorder_chapters(
+        root,
+        BOOK,
+        &names(&[
+            "00-prolog.md",
+            "03-abschied.md",
+            "01-ankunft.md",
+            "02-flut.md",
+        ]),
+    )
+    .expect("reorder");
+    assert_eq!(
+        renamed,
+        [
+            ("03-abschied.md".to_owned(), "01-abschied.md".to_owned()),
+            ("01-ankunft.md".to_owned(), "02-ankunft.md".to_owned()),
+            ("02-flut.md".to_owned(), "03-flut.md".to_owned()),
+        ]
+    );
+    assert_eq!(
+        outline(root),
+        [
+            ("00-prolog.md".to_owned(), Some("Prolog".to_owned())),
+            ("01-abschied.md".to_owned(), Some("1".to_owned())),
+            ("02-ankunft.md".to_owned(), Some("2".to_owned())),
+            ("03-flut.md".to_owned(), None),
+        ]
+    );
+    // Only the line of the number changed.
+    assert_eq!(
+        text(root, "01-abschied.md"),
+        "---\nkapitel: 1\ntags: [a]\n---\nAbschied.\n"
+    );
+    assert_eq!(
+        text(root, "02-ankunft.md"),
+        "---\ntitel: Ankunft\nkapitel: 2 # eins\n---\nAnkunft.\n"
+    );
+    assert_eq!(text(root, "03-flut.md"), "Ohne Front Matter.\n");
+    assert_eq!(files(&manuscript(root)).len(), 4);
+}
+
+#[test]
+fn the_old_order_brings_every_byte_back() {
+    let dir = four_chapters();
+    let root = dir.path();
+    let before = files(&manuscript(root));
+    reorder_chapters(
+        root,
+        BOOK,
+        &names(&[
+            "03-abschied.md",
+            "00-prolog.md",
+            "01-ankunft.md",
+            "02-flut.md",
+        ]),
+    )
+    .expect("reorder");
+    assert_ne!(files(&manuscript(root)), before);
+    // The old order, in the names the chapters have now.
+    reorder_chapters(
+        root,
+        BOOK,
+        &names(&[
+            "01-prolog.md",
+            "02-ankunft.md",
+            "03-flut.md",
+            "00-abschied.md",
+        ]),
+    )
+    .expect("back");
+    assert_eq!(files(&manuscript(root)), before);
+}
+
+#[test]
+fn chapters_with_the_same_rest_swap_names_and_keep_their_text() {
+    let dir = series(&[
+        ("01-kapitel.md", "---\nkapitel: 1\n---\nErstes.\n"),
+        ("02-kapitel.md", "---\nkapitel: 2\n---\nZweites.\n"),
+        ("03-kapitel.md", "---\nkapitel: 3\n---\nDrittes.\n"),
+    ]);
+    let root = dir.path();
+    let before = files(&manuscript(root));
+    reorder_chapters(
+        root,
+        BOOK,
+        &names(&["03-kapitel.md", "01-kapitel.md", "02-kapitel.md"]),
+    )
+    .expect("reorder");
+    assert_eq!(
+        text(root, "01-kapitel.md"),
+        "---\nkapitel: 1\n---\nDrittes.\n"
+    );
+    assert_eq!(
+        text(root, "02-kapitel.md"),
+        "---\nkapitel: 2\n---\nErstes.\n"
+    );
+    assert_eq!(
+        text(root, "03-kapitel.md"),
+        "---\nkapitel: 3\n---\nZweites.\n"
+    );
+    assert_eq!(files(&manuscript(root)).len(), 3, "no waiting name is left");
+    reorder_chapters(
+        root,
+        BOOK,
+        &names(&["02-kapitel.md", "03-kapitel.md", "01-kapitel.md"]),
+    )
+    .expect("back");
+    assert_eq!(files(&manuscript(root)), before);
+}
+
+#[test]
+fn encoding_and_line_endings_of_a_renumbered_chapter_stay() {
+    let dir = series(&[("02-b.md", "Zwei.\n")]);
+    let root = dir.path();
+    // UTF-8 with byte order mark and CRLF.
+    let first = "\u{feff}---\r\nkapitel: 1\r\n---\r\nÄrger über Öl.\r\n";
+    fs::write(manuscript(root).join("01-a.md"), first).expect("write");
+    fs::write(
+        manuscript(root).join("03-c.md"),
+        "---\nkapitel: 7\n---\nDrei.\n",
+    )
+    .expect("write");
+    reorder_chapters(root, BOOK, &names(&["03-c.md", "02-b.md", "01-a.md"])).expect("reorder");
+    assert_eq!(
+        text(root, "03-a.md"),
+        "\u{feff}---\r\nkapitel: 7\r\n---\r\nÄrger über Öl.\r\n"
+    );
+    assert_eq!(text(root, "01-c.md"), "---\nkapitel: 1\n---\nDrei.\n");
+}
+
+#[test]
+fn the_same_order_writes_nothing() {
+    let dir = four_chapters();
+    let root = dir.path();
+    let before = files(&manuscript(root));
+    let order = names(&[
+        "00-prolog.md",
+        "01-ankunft.md",
+        "02-flut.md",
+        "03-abschied.md",
+    ]);
+    assert_eq!(reorder_chapters(root, BOOK, &order), Ok(Vec::new()));
+    assert_eq!(files(&manuscript(root)), before);
+}
+
+#[test]
+fn what_cannot_be_done_safely_is_refused_and_nothing_is_written() {
+    let dir = four_chapters();
+    let root = dir.path();
+    let folder = manuscript(root);
+    fs::write(folder.join("anhang.md"), "Anhang.\n").expect("write");
+    fs::create_dir(folder.join("01-flut.md")).expect("folder in the way");
+    let before = files(&folder);
+    let all = [
+        "00-prolog.md",
+        "01-ankunft.md",
+        "02-flut.md",
+        "03-abschied.md",
+        "anhang.md",
+    ];
+
+    // A chapter the book does not have, and one missing in the order.
+    let mut other = names(&all);
+    other[0] = "09-fremd.md".into();
+    assert_eq!(
+        reorder_chapters(root, BOOK, &other),
+        Err(ReorderError::Changed)
+    );
+    assert_eq!(
+        reorder_chapters(root, BOOK, &names(&all[..4])),
+        Err(ReorderError::Changed)
+    );
+    // A name without a number would have to change.
+    let mut order = names(&all);
+    order.swap(3, 4);
+    assert_eq!(
+        reorder_chapters(root, BOOK, &order),
+        Err(ReorderError::NoNumber("anhang.md".into()))
+    );
+    // Something else lies at a new name.
+    let mut order = names(&all);
+    order.swap(1, 2);
+    assert_eq!(
+        reorder_chapters(root, BOOK, &order),
+        Err(ReorderError::Taken("01-flut.md".into()))
+    );
+    // Names that are no plain names.
+    for book in ["", "..", "a/b", ".versteckt"] {
+        assert_eq!(
+            reorder_chapters(root, book, &names(&all)),
+            Err(ReorderError::NoBook)
+        );
+    }
+    assert_eq!(
+        reorder_chapters(root, "02-fehlt", &names(&all)),
+        Err(ReorderError::NoBook)
+    );
+    assert_eq!(files(&folder), before);
+}
+
+#[test]
+fn an_unusual_number_refuses_the_whole_change() {
+    let dir = series(&[
+        ("01-a.md", "---\nkapitel: 1\nkapitel: 1\n---\nEins.\n"),
+        ("02-b.md", "---\nkapitel: 2\n---\nZwei.\n"),
+    ]);
+    let root = dir.path();
+    let before = files(&manuscript(root));
+    // The loader takes the first of the two fields, so the number would have to change.
+    assert_eq!(
+        reorder_chapters(root, BOOK, &names(&["02-b.md", "01-a.md"])),
+        Err(ReorderError::Number("01-a.md".into()))
+    );
+    assert_eq!(files(&manuscript(root)), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_are_never_followed() {
+    use std::os::unix::fs::symlink;
+
+    let outside = tempfile::tempdir().expect("temp");
+    fs::write(
+        outside.path().join("fremd.md"),
+        "---\nkapitel: 9\n---\nFremd.\n",
+    )
+    .expect("write");
+
+    // A link among the chapters is no chapter: it stays, and its target is not touched.
+    let dir = four_chapters();
+    let root = dir.path();
+    symlink(
+        outside.path().join("fremd.md"),
+        manuscript(root).join("04-link.md"),
+    )
+    .expect("link");
+    reorder_chapters(
+        root,
+        BOOK,
+        &names(&[
+            "03-abschied.md",
+            "00-prolog.md",
+            "01-ankunft.md",
+            "02-flut.md",
+        ]),
+    )
+    .expect("reorder without the link");
+    assert!(manuscript(root).join("04-link.md").is_symlink());
+    assert_eq!(
+        fs::read_to_string(outside.path().join("fremd.md")).expect("read"),
+        "---\nkapitel: 9\n---\nFremd.\n"
+    );
+    assert_eq!(
+        move_scene(root, BOOK, "04-link.md", 1, 1, None),
+        Err(ReorderError::Link("04-link.md".into()))
+    );
+
+    // A link at a name a chapter would get is in the way.
+    let dir = four_chapters();
+    let root = dir.path();
+    symlink(
+        outside.path().join("fremd.md"),
+        manuscript(root).join("01-flut.md"),
+    )
+    .expect("link");
+    assert_eq!(
+        reorder_chapters(
+            root,
+            BOOK,
+            &names(&[
+                "00-prolog.md",
+                "02-flut.md",
+                "01-ankunft.md",
+                "03-abschied.md"
+            ]),
+        ),
+        Err(ReorderError::Taken("01-flut.md".into()))
+    );
+
+    // A folder `manuskript` that is a link is not entered.
+    let dir = tempfile::tempdir().expect("temp");
+    let book = dir.path().join("baende").join(BOOK);
+    fs::create_dir_all(&book).expect("folders");
+    let real = four_chapters();
+    symlink(manuscript(real.path()), book.join("manuskript")).expect("link");
+    let before = files(&manuscript(real.path()));
+    assert_eq!(
+        reorder_chapters(
+            dir.path(),
+            BOOK,
+            &names(&[
+                "03-abschied.md",
+                "00-prolog.md",
+                "01-ankunft.md",
+                "02-flut.md"
+            ]),
+        ),
+        Err(ReorderError::Link("manuskript".into()))
+    );
+    assert_eq!(
+        move_scene(dir.path(), BOOK, "01-ankunft.md", 1, 1, None),
+        Err(ReorderError::Link("manuskript".into()))
+    );
+    assert_eq!(files(&manuscript(real.path())), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failure_while_renaming_takes_the_numbers_back() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = four_chapters();
+    let root = dir.path();
+    let folder = manuscript(root);
+    let before = files(&folder);
+    // In a folder without the right to write, the numbers are still written into the
+    // files, but no file can be renamed.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("lock");
+    let result = reorder_chapters(
+        root,
+        BOOK,
+        &names(&[
+            "00-prolog.md",
+            "03-abschied.md",
+            "01-ankunft.md",
+            "02-flut.md",
+        ]),
+    );
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("unlock");
+    assert!(matches!(result, Err(ReorderError::Write(_))), "{result:?}");
+    assert_eq!(files(&folder), before);
+}
+
+const SCENES: &str = "---\ntitel: A\n---\n# Titel\n\nEins.\n\n---\n\nZwei.\n\n---\n\nDrei.\n\n## Werkstatt\n\n- Notiz\n";
+
+#[test]
+fn a_scene_moves_in_the_file_and_back() {
+    let dir = series(&[("01-a.md", SCENES)]);
+    let root = dir.path();
+    let moved = move_scene(root, BOOK, "01-a.md", 3, 1, None).expect("move");
+    assert_eq!(
+        moved,
+        "---\ntitel: A\n---\n# Titel\n\nDrei.\n\n---\n\nEins.\n\n---\n\nZwei.\n\n## Werkstatt\n\n- Notiz\n"
+    );
+    assert_eq!(text(root, "01-a.md"), moved);
+    let back = move_scene(root, BOOK, "01-a.md", 1, 3, Some(&moved)).expect("back");
+    assert_eq!(back, SCENES);
+    assert_eq!(text(root, "01-a.md"), SCENES);
+}
+
+#[test]
+fn a_scene_moves_with_byte_order_mark_and_crlf() {
+    let dir = series(&[]);
+    let root = dir.path();
+    let original = format!("\u{feff}{}", SCENES.replace('\n', "\r\n"));
+    fs::write(manuscript(root).join("01-a.md"), &original).expect("write");
+    let moved = move_scene(root, BOOK, "01-a.md", 1, 2, None).expect("move");
+    assert!(moved.starts_with("---\ntitel: A\n---\n# Titel\n\nZwei.\n\n---\n\nEins.\n"));
+    let on_disk = text(root, "01-a.md");
+    assert!(on_disk.starts_with('\u{feff}'));
+    assert_eq!(
+        on_disk.matches("\r\n").count(),
+        on_disk.matches('\n').count()
+    );
+    move_scene(root, BOOK, "01-a.md", 2, 1, Some(&moved)).expect("back");
+    assert_eq!(text(root, "01-a.md"), original);
+}
+
+#[test]
+fn a_scene_does_not_move_in_another_text_than_expected() {
+    let dir = series(&[("01-a.md", SCENES)]);
+    let root = dir.path();
+    assert_eq!(
+        move_scene(root, BOOK, "01-a.md", 1, 2, Some("Anderer Text.\n")),
+        Err(ReorderError::Changed)
+    );
+    assert_eq!(
+        move_scene(root, BOOK, "01-a.md", 1, 4, None),
+        Err(ReorderError::Changed)
+    );
+    for file in ["", "..", "../band.yml", ".versteckt.md"] {
+        assert_eq!(
+            move_scene(root, BOOK, file, 1, 2, None),
+            Err(ReorderError::NoBook)
+        );
+    }
+    assert!(matches!(
+        move_scene(root, BOOK, "02-fehlt.md", 1, 2, None),
+        Err(ReorderError::Read(_))
+    ));
+    assert_eq!(text(root, "01-a.md"), SCENES);
+}
+
+/// Copies the folder `from` to `to` with everything in it.
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("folder");
+    for item in fs::read_dir(from).expect("read dir") {
+        let item = item.expect("item");
+        let target = to.join(item.file_name());
+        if item.file_type().expect("type").is_dir() {
+            copy_folder(&item.path(), &target);
+        } else {
+            fs::copy(item.path(), &target).expect("copy");
+        }
+    }
+}
+
+#[test]
+fn the_chapters_of_the_test_series_are_listed_like_the_loader_does() {
+    let dir = tempfile::tempdir().expect("temp");
+    copy_folder(&reihe_pfad(), dir.path());
+    let root = dir.path();
+    let folder = load_series(root).expect("load");
+    assert!(!folder.books.is_empty());
+    for book in &folder.books {
+        let order: Vec<String> = book.chapters.iter().map(|c| c.file.clone()).collect();
+        // Another list than the one of the loader would be refused as changed.
+        assert_eq!(reorder_chapters(root, &book.folder, &order), Ok(Vec::new()));
+    }
+    // And a real change in a copy of the real chapters has its way back.
+    let book = &folder.books[0];
+    let folder_path = root.join("baende").join(&book.folder).join("manuskript");
+    let before = files(&folder_path);
+    let mut order: Vec<String> = book.chapters.iter().map(|c| c.file.clone()).collect();
+    order.rotate_left(1);
+    let renamed = reorder_chapters(root, &book.folder, &order).expect("reorder");
+    assert!(!renamed.is_empty());
+    let now: Vec<String> = load_series(root).expect("load").books[0]
+        .chapters
+        .iter()
+        .map(|c| c.file.clone())
+        .collect();
+    let mut back = now.clone();
+    back.rotate_right(1);
+    reorder_chapters(root, &book.folder, &back).expect("back");
+    assert_eq!(files(&folder_path), before);
+}

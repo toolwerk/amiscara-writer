@@ -176,14 +176,14 @@ fn set_count(
 }
 
 /// What follows `key:` if `line` is the line of that key at the left edge.
-fn after_key<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn after_key<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let rest = line.strip_prefix(key)?.trim_start_matches([' ', '\t']);
     let rest = rest.strip_prefix(':')?;
     (rest.is_empty() || rest.starts_with([' ', '\t', '\n', '\r'])).then_some(rest)
 }
 
 /// The value and the comment behind it, both trimmed; the comment starts with `#`.
-fn split_comment(rest: &str) -> (&str, &str) {
+pub(crate) fn split_comment(rest: &str) -> (&str, &str) {
     let rest = rest.trim();
     if rest.starts_with('#') {
         return ("", rest);

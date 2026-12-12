@@ -13,6 +13,16 @@ pub enum FindingKind {
     /// A figure appears before its birth or after its death, or its dates of birth and
     /// death do not fit.
     Lifetime,
+    /// A word stands again within the distance the style rules allow.
+    Repetition,
+    /// A filler word of the style rules.
+    Filler,
+    /// A sentence is longer than the style rules allow.
+    SentenceLength,
+    /// The share of dialogue of a chapter is outside the bounds of the style rules.
+    DialogueShare,
+    /// A text that a rule of the author forbids.
+    StyleRule,
 }
 
 impl FindingKind {
@@ -22,11 +32,17 @@ impl FindingKind {
         match self {
             FindingKind::Age => "alter",
             FindingKind::Lifetime => "lebenszeit",
+            FindingKind::Repetition => "wortwiederholung",
+            FindingKind::Filler => "fuellwort",
+            FindingKind::SentenceLength => "satzlaenge",
+            FindingKind::DialogueShare => "dialogquote",
+            FindingKind::StyleRule => "stilregel",
         }
     }
 }
 
-/// A place where the series contradicts itself, in German for the author.
+/// A place where the series contradicts itself or breaks its style rules, in German for
+/// the author.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     pub kind: FindingKind,
@@ -71,5 +87,6 @@ mod tests {
         finding.line = None;
         assert_eq!(finding.to_string(), "almanach/figuren/merle.md: Text.");
         assert_eq!(FindingKind::Lifetime.id(), "lebenszeit");
+        assert_eq!(FindingKind::StyleRule.id(), "stilregel");
     }
 }

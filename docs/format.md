@@ -175,6 +175,7 @@ tagesziel_woerter: 1000
 | `sprache` | nein | Sprachkennung, zum Beispiel `de` oder `de-AT` | `de` |
 | `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner und in ihm, zum Beispiel `almanach/zeit/kalender.md`; Leerraum am Rand fällt weg | gregorianischer Kalender |
 | `typografie` | nein | Regeln des Editors, siehe unten | alles `aus` |
+| `stil` | nein | Stilregeln der Reihe, siehe "Stilregeln" | keine Stilprüfung |
 | `tagesziel_woerter` | nein | Tagesziel in Wörtern als ganze Zahl ab 0, siehe "Wortzahl und Ziele" | kein Tagesziel |
 
 `typografie` hat zwei Felder. Ein unbekannter Wert ergibt einen Hinweis, dann gilt `aus`.
@@ -183,6 +184,42 @@ tagesziel_woerter: 1000
 |---|---|---|
 | `anfuehrungszeichen` | `deutsch` („…“ und ‚…‘), `franzoesisch` (»…« und ›…‹), `schweizerisch` («…» und ‹…›), `aus` | `aus` |
 | `gedankenstrich` | `halbgeviert` (Halbgeviertstrich), `geviert` (Geviertstrich), `aus` | `aus` |
+
+### Stilregeln
+
+`stil` ist das Regelwerk der Reihe für die Stilprüfung (siehe "Stil prüfen"). Jede Regel ist aus, solange sie nicht gesetzt ist.
+
+```yaml
+stil:
+  wortwiederholung: 30
+  fuellwoerter: [standard, quasi]
+  satzlaenge: 40
+  dialogquote:
+    min: 10
+    max: 60
+  regeln:
+    - name: Keine Gedankenstriche
+      verboten: ["\u2014", "\u2013"]
+      hinweis: Bindestrich schreiben.
+    - name: Kein Zufall
+      verboten: [plötzlich, auf einmal]
+```
+
+| Feld | Inhalt | Grenzen |
+|---|---|---|
+| `wortwiederholung` | Abstand in Wörtern: Steht dasselbe Wort innerhalb dieses Abstands noch einmal, ist das ein Fund | 1 bis 1000; `0` heißt aus |
+| `fuellwoerter` | Liste einzelner Wörter aus Buchstaben und Ziffern, Groß- und Kleinschreibung egal. Der Eintrag `standard` steht für die mitgelieferte deutsche Liste | höchstens 500 Wörter, die mitgelieferten eingerechnet |
+| `satzlaenge` | Höchstzahl der Wörter eines Satzes | 1 bis 1000; `0` heißt aus |
+| `dialogquote` | `min` und `max`: Anteil der Wörter in Anführungszeichen je Kapitel in Prozent. Eines der beiden genügt | je 0 bis 100, `min` nicht über `max` |
+| `regeln` | Eigene Regeln, jede mit `name` (Pflicht), `verboten` (Pflicht, ein Text oder eine Liste) und `hinweis` (frei, steht im Fund) | höchstens 20 Regeln, je Regel 10 Einträge in `verboten`, je Eintrag 100 Zeichen und 8 Wörter |
+
+- Ein Wert über der Grenze ist ein Fehler, das Feld gilt dann als nicht gesetzt. Liegt `min` über `max`, prüft Writer die Dialogquote nicht. Bei zu vielen Füllwörtern, Regeln oder Einträgen nimmt Writer die ersten und gibt einen Hinweis.
+- Ein Eintrag in `fuellwoerter`, der kein einzelnes Wort ist (etwa `ein bisschen`), zählt nicht und ergibt einen Hinweis. Mehrere Wörter und Zeichen gehören in eine Regel.
+- Eine Regel ohne `name` oder ohne Eintrag in `verboten` ist ein Fehler, Writer wendet sie nicht an. Leere Einträge und doppelte fallen weg, ein Eintrag mit mehr als 100 Zeichen, mit mehr als 8 Wörtern oder mit Steuerzeichen wie Tabulator oder Zeilenumbruch zählt nicht und ergibt einen Hinweis.
+- `verboten` steht wie geschrieben, Leerzeichen am Rand zählen mit. Zeichen, die sich schlecht tippen lassen, schreibt man in doppelten Anführungszeichen mit ihrem Code: `"\u2014"` ist der Geviertstrich, `"\u2013"` der Halbgeviertstrich.
+- Die Stilregeln hängen nicht an `typografie`: Die Typografie ersetzt beim Tippen, die Stilregeln melden, was im Text steht.
+
+Die mitgelieferte Liste der Füllwörter: eigentlich, irgendwie, irgendwo, sozusagen, quasi, gewissermaßen, ziemlich, einigermaßen, durchaus, regelrecht, geradezu, förmlich, letztlich, letztendlich, schlichtweg, nämlich, übrigens, überhaupt, bekanntlich, offenbar, offensichtlich, selbstverständlich, natürlich, sicherlich, wohl, halt, einfach, wirklich, tatsächlich, relativ, vergleichsweise, ungefähr, womöglich, grundsätzlich.
 
 ## band.yml
 
@@ -308,6 +345,30 @@ Diese Passage kürzen?
   - Steht ein Kommentar mitten im Absatz am Zeilenende, fallen auch die Leerzeichen vor ihm weg. Zwei Leerzeichen am Zeilenende wären sonst ein harter Zeilenumbruch.
   - Sonst fallen nur die Zeichen des Kommentars weg.
 - Fußnoten (`[^1]: …`) und Linkziele (`[name]: adresse`), die in der Werkstatt oder dahinter stehen, aber im Text davor benutzt werden, bleiben Teil des Manuskripttexts; ebenso, was eine so behaltene Fußnote benutzt. Sie folgen an seinem Ende: Fußnoten wie geschrieben, ohne Kommentare, Linkziele neu geschrieben als `[name]: <adresse> "Titel"`. Als Linkziel zählt nur, was Markdown als solches liest, nicht etwa eine Zeile `[name]: …` mitten in einem Absatz oder in Code. Steht ein Linkziel schon vor der Werkstatt, gilt dieses. Was nur die Werkstatt benutzt, fällt weg.
+
+### Manuskript-Export
+
+Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines einzelnen Kapitels als bearbeitbare Textdatei (RTF). Hinein geht nur der Manuskripttext (siehe "Werkstatt und Kommentare"): kein Front Matter, keine Werkstatt, keine Kommentare.
+
+- Ein Band enthält ein Titelblatt (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`. Jedes Kapitel beginnt auf einer neuen Seite; je nach Programm steht über seiner Überschrift eine Leerzeile mehr. Ein einzelnes Kapitel hat kein Titelblatt. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt im Band; hat es einen `titel`, steht er allein auf seiner Seite.
+- Beginnt ein Kapitel nicht mit einer Überschrift der ersten Ebene, steht sein `titel` aus dem Front Matter als Überschrift darüber.
+- Es gibt zwei Layouts, beide auf A4 in dicktengleicher Schrift mit 12 Punkt, linksbündig und ohne Silbentrennung:
+  - **Normseite**: 30 Zeilen zu höchstens 60 Zeichen je Seite, anderthalbzeilig. Szenenwechsel als zentriertes `***`.
+  - **Standardmanuskript**: zweizeilig, Ränder rundum 2,54 cm. Szenenwechsel als zentriertes `#`.
+- Die Kopfzeile jeder Seite außer dem Titelblatt nennt rechts Autor, Titel und Seitenzahl, ohne Angabe eines Autors nur Titel und Seitenzahl. Der Name des Autors steht nicht in der Reihe, er wird beim Export angegeben.
+- Ein Absatz, der auf einen Absatz folgt, beginnt mit einem Einzug von fünf Zeichen. Ohne Einzug beginnt der erste Absatz eines Kapitels und der nach einer Überschrift, einem Szenenwechsel, einem Zitat, einer Liste, Code oder einer Tabelle, ebenso jeder Absatz in Zitaten, Listen und Fußnoten.
+- Kursiv, fett und durchgestrichen bleiben erhalten. Fußnoten werden Fußnoten am Seitenfuß, jede an der ersten Stelle, die auf sie verweist; weitere Verweise auf dieselbe Fußnote und eine Fußnote in einer Fußnote entfallen. Verweise `[[Name]]` und Links erscheinen als ihr Text, Bilder, Einbettungen und HTML entfallen. Zitate und Listen sind eingerückt, höchstens sechs Stufen tief, Tabellen stehen zeilenweise mit Tabulatoren zwischen den Zellen.
+- Der Text steht im Manuskript, wie er in der Datei steht. Die Regeln unter `typografie` wirken beim Tippen, nicht beim Export.
+- Lässt sich ein Kapitel nicht lesen, entsteht kein Manuskript, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn das Kapitel oder alle Kapitel des Bands keinen Manuskripttext haben oder die Kapitel eines Bands zusammen größer als 256 MB sind.
+- Die Datei braucht eine Textverarbeitung, die Fußnoten und Seitenränder aus RTF liest. Ein Programm, das nur einen Teil von RTF liest, zeigt den Text, aber unter Umständen keine Fußnoten und keine Kopfzeile.
+
+Bis der Befehl `amiscara-writer` und die App den Export anbieten, erzeugt ein Probeaufruf im Repository die Datei:
+
+```bash
+cargo run -p writer-export --example manuskript -- <reihe> <band> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>] <ziel.rtf>
+```
+
+`<band>` ist der Name des Ordners unter `baende/`, `<datei>` der Dateiname des Kapitels. Ohne `--layout` gilt `normseite`.
 
 ### Wortzahl und Ziele
 
@@ -525,6 +586,28 @@ Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihre
 | "Feld `geburt`: ... Writer prüft ohne diese Angabe." (ebenso `tod`) | `lebenszeit` | Der Kalender kann das Datum nicht lesen; die Prüfung rechnet ohne es. |
 
 Die Art eines Funds bleibt gleich, auch wenn sich sein Text ändert. Die Hinweise beim Laden, etwa "Widerspruch" im Verlauf, bleiben daneben bestehen. Namen und Daten stehen im Fund wie in den Meldungen beim Laden: Steuerzeichen und Zeilenumbrüche werden zu Leerzeichen, nach 40 Zeichen ist gekürzt. Nach 1000 Funden hört die Prüfung auf.
+
+### Stil prüfen
+
+Die Stilprüfung wendet die Stilregeln aus `reihe.yml` (siehe "Stilregeln") auf die Kapitel an. Sie läuft ohne KI, ändert nichts und liefert Funde mit Datei und Zeile, in derselben Form wie die Prüfung der Konsistenz. Ohne Stilregeln und ohne lesbare `reihe.yml` liefert sie keine Funde.
+
+- **Was geprüft wird.** Nur der Fließtext: die Absätze eines Kapitels bis zur Werkstatt. Front Matter, Überschriften, Zitate, Listen, Tabellen, Code, Kommentare, Fußnotentexte und die Werkstatt prüft Writer nicht. Im Absatz zählen nicht mit: Code in Backticks, das Ziel eines Links (`[Text](ziel)`), HTML-Tags, eingebettete Dateien (`![[bild.png]]`) und Fußnotenmarken wie `[^1]`. Bei einem Verweis mit Anzeigetext (`[[Ziel|Text]]`) zählt nur der Anzeigetext. Code, Linkziel, Tag und Verweis erkennt Writer nur, wenn sie nach höchstens 200 Byte enden.
+- **Wort.** Eine Folge aus Buchstaben und Ziffern. Ein Bindestrich oder Apostroph zwischen zwei Buchstaben gehört dazu (`Robben-Volk` ist ein Wort), ebenso Punkt oder Komma zwischen zwei Ziffern (`2,5`).
+- **Wortwiederholung.** Verglichen wird die Wortform ohne Rücksicht auf Groß- und Kleinschreibung, ab fünf Buchstaben und über Absätze hinweg im selben Kapitel. Gebeugte Formen gelten als verschiedene Wörter (`Haus` und `Häuser`). Die Wörter aus `name` und `aliase` der Almanach-Einträge sind keine Wiederholung, auch nicht mit angehängtem `s`. Der Fund steht an der Wiederholung und nennt Abstand und Zeile des Vorkommens davor.
+- **Füllwörter.** Jedes Vorkommen ist ein Fund.
+- **Satzlänge.** Ein Satz endet an `.`, `!`, `?` oder `…` vor einem Leerraum, auch wenn schließende Anführungszeichen oder Klammern dazwischen stehen, und am Ende des Absatzes. Wörtliche Rede mit Begleitsatz (`„Komm!“, rief sie.`) ist ein Satz. Eine Abkürzung oder Ordnungszahl mit Punkt vor einem Leerraum (`z. B.`, `am 3. Mai`) beendet für Writer den Satz; Sätze werden dadurch nur kürzer gezählt, nie länger. Der Fund steht an der Zeile, in der der Satz beginnt.
+- **Dialogquote.** Als Dialog zählen die Wörter zwischen „ und “, » und «, « und », “ und ” und zwischen zwei geraden `"`. Einfache Anführungszeichen zählen nicht. Ein Zeichen öffnet nur am Wortanfang, also nach Leerraum, Klammer, Strich oder Hervorhebung und nicht vor Leerraum: Das Zollzeichen in `15"` öffnet nichts, und Anführungszeichen mit Abstand zum Wort (`« Text »`) zählen nicht als Dialog. Fehlt das schließende Zeichen, endet der Dialog mit dem Absatz. Geht eine Rede über mehrere Absätze, zählt ein Absatz nur, wenn er selbst mit einem öffnenden Zeichen beginnt. Die Quote wird je Kapitel auf ganze Prozent gerundet; ein Kapitel ohne Fließtext ergibt keinen Fund. Der Fund nennt keine Zeile.
+- **Eigene Regeln.** Jedes Vorkommen eines Eintrags aus `verboten` ist ein Fund. Beginnt und endet der Eintrag mit einem Buchstaben oder einer Ziffer, sucht Writer ihn ohne Rücksicht auf Groß- und Kleinschreibung und nur als ganzes Wort oder ganze Wortfolge: `plötzlich` findet `Plötzlich` und `halb-plötzlich`, nicht `urplötzlich`. Ganzes Wort heißt hier: zwischen Zeichen, die weder Buchstabe noch Ziffer sind; der Eintrag `2` trifft deshalb auch in `2,5`. Bei einer Wortfolge muss zwischen den Wörtern stehen, was im Eintrag steht. Leerraum jeder Länge gilt dabei als ein Leerzeichen, auch ein Zeilenumbruch im Absatz, und die Zeichen einer Hervorhebung (`*`, `_`) und die eckigen Klammern eines Verweises zählen nicht: `auf einmal` findet auch `auf *einmal*` und `auf [[einmal]]`, nicht `auf, einmal`. Über einen Kommentar, Code, ein Verweisziel oder eine Absatzgrenze hinweg findet Writer keine Wortfolge. Nennt eine Regel denselben Eintrag in mehreren Schreibweisen (`Halt`, `halt`), gibt es je Stelle einen Fund. Jeder andere Eintrag, etwa ein Strich oder `...`, wird überall gefunden, genau wie geschrieben. Muster mit Platzhaltern gibt es nicht.
+
+| Fund | Art | Ursache |
+|---|---|---|
+| "„Wort“ steht schon 12 Wörter davor (Zeile 8)." | `wortwiederholung` | Dasselbe Wort steht innerhalb des Abstands aus `wortwiederholung` noch einmal. |
+| "Füllwort „eigentlich“." | `fuellwort` | Das Wort steht in `fuellwoerter`. |
+| "Der Satz hat 52 Wörter, das Regelwerk erlaubt höchstens 40." | `satzlaenge` | Der Satz ist länger als `satzlaenge`. |
+| "Die Dialogquote liegt bei 4 %, das Regelwerk verlangt mindestens 10 %." (ebenso "erlaubt höchstens") | `dialogquote` | Der Anteil der Wörter in Anführungszeichen liegt unter `min` oder über `max`. Der Fund nennt keine Zeile. |
+| "Regel „Name“: „Text“ gefunden." | `stilregel` | Ein Eintrag aus `verboten` einer eigenen Regel steht im Fließtext. Dahinter steht der `hinweis` der Regel, höchstens 200 Zeichen. |
+
+Die Funde stehen nach Datei und Zeile, der Fund zum ganzen Kapitel zuerst. Namen und Texte stehen im Fund wie in den Meldungen beim Laden. Nach 1000 Funden hört die Prüfung auf und liest nicht weiter; im Kapitel, in dem das geschieht, können deshalb Funde zu Zeichen wie Strichen aus früheren Zeilen und der Fund zur Dialogquote fehlen. Ein Kapitel, das Writer beim Laden nicht lesen konnte, prüft sie nicht; das Laden hat es gemeldet.
 
 ### Verweise
 

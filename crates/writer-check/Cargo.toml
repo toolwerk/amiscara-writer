@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+writer-markdown = { path = "../writer-markdown" }
 writer-model = { path = "../writer-model" }
 
 [dev-dependencies]

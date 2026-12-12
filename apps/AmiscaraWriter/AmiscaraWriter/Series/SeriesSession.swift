@@ -712,11 +712,15 @@ final class SeriesSession {
             chapterState != .loading
         else { return false }
         isReordering = true
+        // At once, not with the next update of the view: what is typed from
+        // here on would not be in the text saved before the files change.
+        editor?.setReadOnly(true)
         return true
     }
 
     func endReorder() {
         isReordering = false
+        editor?.setReadOnly(!isWritable)
     }
 
     /// Closes the file of the open chapter if it lies in the book

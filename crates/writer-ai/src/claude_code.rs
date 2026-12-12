@@ -30,16 +30,18 @@ use stream::Stream;
 pub const ID: &str = "claude-code";
 /// Name in the interface; Claude Code itself is only named in plain text.
 pub const NAME: &str = "Claude (über Claude Code)";
-/// Oldest version whose flags and stream are verified (spike #11).
-/// Newer versions are allowed.
-pub const MIN_VERSION: (u32, u32, u32) = (2, 1, 322);
+/// Oldest version that is allowed; newer ones are too. Flags and stream
+/// are verified since 2.1.322 (spike #11), but `mcp add-json` reads the
+/// entry from stdin only since 2.1.327 ([`mcp_add_args`]): 2.1.326 and
+/// older take the `-` as the entry itself and fail.
+pub const MIN_VERSION: (u32, u32, u32) = (2, 1, 327);
 
 /// Name of the MCP server in the configuration; its tools are
 /// `mcp__amiscara-writer__*`.
 const MCP_NAME: &str = "amiscara-writer";
 /// How long `claude --version` and `claude auth status` may take.
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
-/// How long each of `claude mcp remove` and `claude mcp add` may take.
+/// How long each of `claude mcp remove` and `claude mcp add-json` may take.
 const MCP_SETUP_LIMIT: Duration = Duration::from_secs(30);
 /// How long a run may take before Claude Code is ended, unless the
 /// request sets its own [`Request::timeout`].
@@ -888,8 +890,8 @@ mod fake_tests {
         let root = tempfile::tempdir().expect("tempdir");
         let first = root.path().join("a");
         let second = root.path().join("b");
-        fake(&first, "2.1.322", LOGGED_IN, 0, "exit 0");
-        fake(&second, "2.1.322", LOGGED_IN, 0, "exit 0");
+        fake(&first, "2.1.327", LOGGED_IN, 0, "exit 0");
+        fake(&second, "2.1.327", LOGGED_IN, 0, "exit 0");
         fs::create_dir_all(root.path().join("leer")).expect("dir");
         let path_var =
             std::env::join_paths([root.path().join("leer"), first.clone()]).expect("join");
@@ -952,9 +954,9 @@ mod fake_tests {
 
     #[test]
     fn version_and_login() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         let ready = s.claude.check().expect("ready");
-        assert_eq!(ready.version, "2.1.322");
+        assert_eq!(ready.version, "2.1.327");
         assert_eq!(ready.auth_method, "claude.ai");
         assert_eq!(s.claude.id(), ID);
         assert_eq!(s.claude.name(), NAME);
@@ -964,33 +966,33 @@ mod fake_tests {
             assert_eq!(s.claude.check().expect("newer").version, newer);
         }
 
-        let s = setup("2.1.321", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.326", LOGGED_IN, 0, "exit 0");
         let err = s.claude.check().expect_err("too old");
         assert_eq!(
             err,
             ProviderError::TooOld {
-                version: "2.1.321".into()
+                version: "2.1.326".into()
             }
         );
         assert!(err.to_string().contains("zu alt"));
-        assert!(MIN_VERSION > (2, 1, 321));
+        assert!(MIN_VERSION > (2, 1, 326));
 
         let s = setup("kaputt", LOGGED_IN, 0, "exit 0");
         assert!(matches!(s.claude.check(), Err(ProviderError::Failed(_))));
 
-        let s = setup("2.1.322", LOGGED_OUT, 1, "exit 0");
+        let s = setup("2.1.327", LOGGED_OUT, 1, "exit 0");
         assert_eq!(s.claude.check(), Err(ProviderError::NotLoggedIn));
 
-        let s = setup("2.1.322", r#"{"authMethod":"none"}"#, 0, "exit 0");
+        let s = setup("2.1.327", r#"{"authMethod":"none"}"#, 0, "exit 0");
         assert_eq!(s.claude.check(), Err(ProviderError::NotLoggedIn));
 
-        let s = setup("2.1.322", "keine Ausgabe in JSON", 1, "exit 0");
+        let s = setup("2.1.327", "keine Ausgabe in JSON", 1, "exit 0");
         assert!(matches!(s.claude.check(), Err(ProviderError::Failed(_))));
     }
 
     #[test]
     fn arguments_without_mcp_and_empty_working_folder() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         stream(
             &s.bin,
             &[
@@ -1039,7 +1041,7 @@ mod fake_tests {
 
     #[test]
     fn arguments_with_mcp_model_and_resume() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         stream(
             &s.bin,
             &[r#"{"type":"result","is_error":false,"result":"ok"}"#],
@@ -1099,7 +1101,7 @@ mod fake_tests {
 
     #[test]
     fn environment_without_keys_and_with_the_folder_of_claude() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         let program = s.bin.join("claude");
         let command = s
             .claude
@@ -1130,7 +1132,7 @@ mod fake_tests {
 
     #[test]
     fn events_while_running() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         let first = delta("Kurzer ");
         let second = delta("Text");
         stream(
@@ -1175,7 +1177,7 @@ mod fake_tests {
 
     #[test]
     fn reached_limit_blocks_the_next_run_without_starting() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 1");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 1");
         let resets_at = super::now() + 3600;
         let reached = format!(
             r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"rejected","rateLimitType":"five_hour","resetsAt":{resets_at}}}}}"#
@@ -1216,7 +1218,7 @@ mod fake_tests {
 
     #[test]
     fn limit_in_the_past_does_not_block_and_429_blocks_until_the_latest_reset() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 1");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 1");
         stream(
             &s.bin,
             &[
@@ -1274,7 +1276,7 @@ mod fake_tests {
     #[test]
     fn a_child_holding_stdout_does_not_delay_the_end() {
         // With a result: the answer comes without waiting for the child.
-        let s = setup("2.1.322", LOGGED_IN, 0, "(sleep 30) &\nexit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "(sleep 30) &\nexit 0");
         stream(
             &s.bin,
             &[r#"{"type":"result","is_error":false,"result":"fertig"}"#],
@@ -1291,7 +1293,7 @@ mod fake_tests {
         );
 
         // Without a result: failed a while after the end, no timeout.
-        let s = setup("2.1.322", LOGGED_IN, 0, "(sleep 30) &\nexit 4");
+        let s = setup("2.1.327", LOGGED_IN, 0, "(sleep 30) &\nexit 4");
         let started = Instant::now();
         assert_eq!(
             run(&s.claude, &request("x")).0,
@@ -1310,7 +1312,7 @@ mod fake_tests {
         let path = root.path().join("claude");
         fs::write(
             &path,
-            "#!/bin/sh\n(sleep 30) &\necho '2.1.322 (Claude Code)'\nexit 0\n",
+            "#!/bin/sh\n(sleep 30) &\necho '2.1.327 (Claude Code)'\nexit 0\n",
         )
         .expect("write");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -1331,7 +1333,7 @@ mod fake_tests {
 
     #[test]
     fn not_logged_in_and_failures() {
-        let s = setup("2.1.322", LOGGED_OUT, 1, "exit 1");
+        let s = setup("2.1.327", LOGGED_OUT, 1, "exit 1");
         stream(
             &s.bin,
             &[
@@ -1345,7 +1347,7 @@ mod fake_tests {
         );
 
         let s = setup(
-            "2.1.322",
+            "2.1.327",
             LOGGED_IN,
             0,
             "echo 'error: unknown option' >&2; exit 2",
@@ -1356,7 +1358,7 @@ mod fake_tests {
             Err(ProviderError::Failed("error: unknown option".into()))
         );
 
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 3");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 3");
         assert_eq!(
             run(&s.claude, &request("x")).0,
             Err(ProviderError::Failed(
@@ -1367,7 +1369,7 @@ mod fake_tests {
 
     #[test]
     fn cancel_after_first_text_ends_quickly() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exec sleep 30");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exec sleep 30");
         let first = delta("Erstes");
         stream(&s.bin, &[INIT, &first]);
         let cancel = Cancel::new();
@@ -1391,7 +1393,7 @@ mod fake_tests {
     #[test]
     fn timeout_ends_the_run() {
         let s = setup_with_limit(
-            "2.1.322",
+            "2.1.327",
             LOGGED_IN,
             0,
             "exec sleep 30",
@@ -1404,7 +1406,7 @@ mod fake_tests {
 
     #[test]
     fn timeout_of_the_request_wins() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exec sleep 30");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exec sleep 30");
         let request = Request {
             timeout: Some(Duration::from_millis(300)),
             ..request("x")
@@ -1425,7 +1427,7 @@ mod fake_tests {
 
     #[test]
     fn mcp_server_is_entered_through_claude_code() {
-        let s = setup("2.1.322", LOGGED_IN, 0, &mcp_body("exit 0"));
+        let s = setup("2.1.327", LOGGED_IN, 0, &mcp_body("exit 0"));
         s.claude
             .add_mcp_server("http://127.0.0.1:47322/mcp", "amw_abc")
             .expect("added");
@@ -1444,7 +1446,7 @@ mod fake_tests {
     #[test]
     fn a_failed_mcp_add_brings_its_message() {
         let s = setup(
-            "2.1.322",
+            "2.1.327",
             LOGGED_IN,
             0,
             &mcp_body("echo 'Invalid header' >&2; exit 1"),
@@ -1459,7 +1461,7 @@ mod fake_tests {
     fn a_failed_mcp_add_never_shows_the_token() {
         // Repeats every argument on stderr and stdout, the header too.
         let s = setup(
-            "2.1.322",
+            "2.1.327",
             LOGGED_IN,
             0,
             &mcp_body("echo \"Invalid: $*\" >&2; echo \"$*\"; exit 1"),
@@ -1480,7 +1482,7 @@ mod fake_tests {
     #[test]
     fn a_failed_mcp_add_with_only_stdout_never_shows_the_token() {
         // Empty stderr: the message comes from stdout alone.
-        let s = setup("2.1.322", LOGGED_IN, 0, &mcp_body("echo \"$*\"; exit 1"));
+        let s = setup("2.1.327", LOGGED_IN, 0, &mcp_body("echo \"$*\"; exit 1"));
         let Err(ProviderError::Failed(message)) = s
             .claude
             .add_mcp_server("http://127.0.0.1:1/mcp", "amw_geheim")
@@ -1500,7 +1502,7 @@ mod fake_tests {
         // first, its end `bcdef` would be left.
         let token = "amw_0123456789abcdef";
         let s = setup(
-            "2.1.322",
+            "2.1.327",
             LOGGED_IN,
             0,
             &mcp_body(&format!(
@@ -1519,7 +1521,7 @@ mod fake_tests {
     #[test]
     fn a_failed_mcp_add_after_remove_says_the_entry_is_gone() {
         let body = "[ \"$2\" = remove ] && exit 0\necho 'Invalid header' >&2; exit 1";
-        let s = setup("2.1.322", LOGGED_IN, 0, body);
+        let s = setup("2.1.327", LOGGED_IN, 0, body);
         assert_eq!(
             s.claude.add_mcp_server("http://127.0.0.1:1/mcp", "amw_abc"),
             Err(ProviderError::Failed(

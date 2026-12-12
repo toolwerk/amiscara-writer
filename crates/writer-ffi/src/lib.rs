@@ -6,13 +6,15 @@
 //! logic stays in `writer-model`; `chapter` adds the steps of settling a conflict on top
 //! of `writer_core::Document` (conflict copies, keeping or taking a version). `versions`
 //! passes on snapshots and named versions of `writer_versions`, `reorder` the reordering
-//! of chapters and scenes of `writer_model::reorder`. The almanac follows with M3.
+//! of chapters and scenes of `writer_model::reorder`, `settings` the settings a series
+//! keeps in its `reihe.yml` (typography, calendar file). The almanac follows with M3.
 
 use std::path::Path;
 
 mod chapter;
 mod goals;
 mod reorder;
+mod settings;
 mod versions;
 
 pub use chapter::{
@@ -26,6 +28,7 @@ pub use versions::{
 
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
 pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
+pub use settings::{SettingFailure, set_series_calendar, set_series_typography};
 
 uniffi::setup_scaffolding!();
 
@@ -81,6 +84,9 @@ pub struct SeriesOutline {
     pub typography: SeriesTypography,
     /// `tagesziel_woerter` from `reihe.yml`.
     pub daily_word_goal: Option<u64>,
+    /// `kalender` from `reihe.yml`: path of the calendar file relative to the series
+    /// folder; `None` means the Gregorian calendar.
+    pub calendar: Option<String>,
     /// The books under `baende/`, in the order of their folder names.
     pub books: Vec<BookOutline>,
     /// Every message about the folder, in the order of the core.
@@ -269,6 +275,10 @@ impl From<writer_model::SeriesFolder> for SeriesOutline {
             .unwrap_or_default()
             .into();
         Self {
+            calendar: folder
+                .series
+                .as_ref()
+                .and_then(|series| series.calendar.clone()),
             daily_word_goal: folder
                 .series
                 .as_ref()

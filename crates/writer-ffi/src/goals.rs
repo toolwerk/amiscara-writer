@@ -152,11 +152,13 @@ fn plain_file(root: &Path, parts: &[&str], name: &str) -> Result<PathBuf, GoalFa
     Ok(path)
 }
 
-/// Reads the file at `parts` under `root`, applies `change` and saves the result.
-fn set_goal(
+/// Reads the file at `parts` under `root`, applies `change` and saves the result. A
+/// refusal of `change` becomes [`GoalFailure::Refused`] with its text. Also used for the
+/// settings in `reihe.yml` (`settings`).
+pub(crate) fn set_goal<E: std::fmt::Display>(
     root: &Path,
     parts: &[&str],
-    change: impl FnOnce(&str) -> Result<String, GoalError>,
+    change: impl FnOnce(&str) -> Result<String, E>,
 ) -> Result<(), GoalFailure> {
     let name = parts.join("/");
     let path = plain_file(root, parts, &name)?;
@@ -176,7 +178,9 @@ fn set_goal(
         reason: format!("„{name}“: {e}"),
     })?;
     let text = document.text();
-    let changed = change(&text)?;
+    let changed = change(&text).map_err(|e| GoalFailure::Refused {
+        reason: e.to_string(),
+    })?;
     if changed == text {
         return Ok(());
     }

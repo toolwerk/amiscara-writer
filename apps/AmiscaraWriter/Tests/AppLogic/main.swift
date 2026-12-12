@@ -3,8 +3,9 @@
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
-// Schnappschüsse samt Vergleich zweier Fassungen (Versions) und das Umordnen
-// in der Gliederung (OutlineReorder). Aufruf über
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions), das Umordnen
+// in der Gliederung (OutlineReorder) und die Lage der Einträge auf dem
+// Zeitstrahl (Timeline). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -689,6 +690,87 @@ do {
     }
     check(history.steps.count == ReorderHistory.limit, "der Stapel soll begrenzt bleiben")
     check(history.steps.first == .chapters(bookFolder: "5", previousOrder: []), "die ältesten Schritte fallen weg")
+}
+
+// Zeitstrahl: Lage in beiden Sichten, Zeilen ohne Überdeckung, Sprungziel
+do {
+    func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+    let first = ChapterRef(bookFolder: "01", file: "01-a.md")
+    let entries = [
+        // Tage 0 bis 49 von 100, erster Platz
+        TimelineEntry(tracks: [0], days: 0...49, slot: 0, chapter: first),
+        // überdeckt den ersten in der erzählten Zeit, liegt auf zwei Spuren
+        TimelineEntry(tracks: [0, 1], days: 25...74, slot: 1, chapter: ChapterRef(bookFolder: "01", file: "02-b.md")),
+        // beginnt, wo der erste endet
+        TimelineEntry(tracks: [0], days: 50...99, slot: 1, chapter: nil),
+        // ohne Datum und ohne Platz
+        TimelineEntry(tracks: [1], days: nil, slot: nil, chapter: nil),
+    ]
+    check(TimelineLayout.extent(of: entries) == 0...99, "die Spanne reicht vom ersten bis zum letzten Tag")
+    check(TimelineLayout.extent(of: [entries[3]]) == nil, "ohne Datum gibt es keine Spanne")
+
+    let story = TimelineLayout.make(entries: entries, axis: .storyTime, trackCount: 2, slots: 2)
+    check(story.leftOut == 1, "ein Eintrag ohne Datum steht nicht in der erzählten Zeit")
+    check(story.rows == [2, 1], "zwei Zeilen auf der ersten Spur, eine auf der zweiten")
+    check(story.bars.map(\.entry) == [0, 1, 2, 1] && story.bars.map(\.track) == [0, 0, 0, 1],
+          "Balken je Spur von links nach rechts: \(story.bars)")
+    check(story.bars.map(\.row) == [0, 1, 0, 0], "wer überdeckt, rutscht eine Zeile tiefer; wer anschließt, nicht: \(story.bars)")
+    check(near(story.bars[0].start, 0) && near(story.bars[0].width, 0.5), "50 von 100 Tagen sind die halbe Achse")
+    check(near(story.bars[1].start, 0.25) && near(story.bars[2].start, 0.5), "der Beginn folgt dem ersten Tag")
+    for bar in story.bars {
+        for other in story.bars where other.track == bar.track && other.row == bar.row && other.entry != bar.entry {
+            check(bar.start + bar.width <= other.start + 1e-9 || other.start + other.width <= bar.start + 1e-9,
+                  "Balken einer Zeile überdecken sich: \(bar) und \(other)")
+        }
+    }
+
+    let publication = TimelineLayout.make(entries: entries, axis: .publication, trackCount: 2, slots: 2)
+    check(publication.leftOut == 1, "ein Eintrag ohne Platz steht nicht in der Erscheinungsreihenfolge")
+    check(publication.bars.allSatisfy { near($0.width, 0.5) }, "jeder Platz ist gleich breit")
+    check(publication.bars.filter { $0.track == 0 }.map(\.start) == [0, 0.5, 0.5], "der Beginn folgt dem Platz")
+    check(publication.rows == [2, 1], "zwei Einträge am selben Platz stehen untereinander")
+
+    // Ein einzelner Tag unter vielen bleibt breit genug und in der Achse
+    let wide = [
+        TimelineEntry(tracks: [0], days: 0...0, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 365_000_000...365_000_000, slot: nil, chapter: nil),
+    ]
+    let far = TimelineLayout.make(entries: wide, axis: .storyTime, trackCount: 1, slots: 0)
+    check(far.bars.count == 2 && far.bars.allSatisfy { near($0.width, TimelineLayout.minWidth) }, "Mindestbreite fehlt")
+    check(near(far.bars[1].start + far.bars[1].width, 1), "der letzte Balken ragt über die Achse")
+    check(far.rows == [1], "zwei weit entfernte Tage stehen in einer Zeile")
+    check(far.leftOut == 0, "datierte Einträge fehlen")
+
+    // Nur ein Tag insgesamt: keine Division durch null, der Balken füllt die Achse
+    let single = TimelineLayout.make(entries: [wide[0]], axis: .storyTime, trackCount: 1, slots: 0)
+    check(single.bars.count == 1 && near(single.bars[0].start, 0) && near(single.bars[0].width, 1), "ein einziger Tag: \(single.bars)")
+
+    // Ohne Kapitel hat nichts einen Platz; Spuren außerhalb werden übergangen
+    let none = TimelineLayout.make(entries: entries, axis: .publication, trackCount: 2, slots: 0)
+    check(none.bars.isEmpty && none.leftOut == 4 && none.rows == [1, 1], "ohne Plätze steht nichts auf der Achse")
+    let outside = TimelineLayout.make(
+        entries: [TimelineEntry(tracks: [5, -1], days: 0...1, slot: 0, chapter: nil)], axis: .storyTime, trackCount: 1, slots: 1)
+    check(outside.bars.isEmpty && outside.rows == [1], "eine unbekannte Spur ergibt keinen Balken")
+    let beyond = TimelineLayout.make(
+        entries: [TimelineEntry(tracks: [0], days: nil, slot: 3, chapter: nil)], axis: .publication, trackCount: 1, slots: 2)
+    check(beyond.bars.isEmpty && beyond.leftOut == 1, "ein Platz hinter dem letzten Kapitel steht nicht auf der Achse")
+    check(TimelineLayout.make(entries: [], axis: .storyTime, trackCount: 0, slots: 0) == TimelineLayout(bars: [], rows: [], leftOut: 0),
+          "ein leerer Zeitstrahl hat keine Balken")
+
+    // Marken der Achse
+    check(near(TimelineLayout.position(ofDay: 50, in: 0...99), 0.5), "Tag 50 von 100 liegt in der Mitte")
+    check(TimelineLayout.position(ofDay: -5, in: 0...99) == 0 && TimelineLayout.position(ofDay: 500, in: 0...99) == 1,
+          "ein Tag außerhalb liegt am Rand")
+    check(near(TimelineLayout.position(ofSlot: 3, slots: 6), 0.5) && TimelineLayout.position(ofSlot: 1, slots: 0) == 0,
+          "Platz 3 von 6 liegt in der Mitte, ohne Plätze am Anfang")
+
+    // Sprungziel: das Kapitel ohne Szene, sonst keins
+    check(TimelineLayout.target(of: entries[0]) == OutlineSelection(chapter: first, scene: nil), "ein Eintrag mit Kapitel führt dorthin")
+    check(TimelineLayout.target(of: entries[2]) == nil, "ein Eintrag ohne Kapitel führt nirgends hin")
+
+    check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
+          "Name, Datum und Fundstelle je in einer Zeile")
+    check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
 }
 
 if failures > 0 {

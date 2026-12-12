@@ -1,0 +1,179 @@
+//! The timeline of a series for the Mac app: chapters and events on tracks per figure
+//! and thread, with their days in the calendar and their slots in the order of
+//! publication. The rules stay in `writer_model::timeline`; this only loads the folder
+//! and passes the values on. Writes nothing.
+
+use std::path::Path;
+
+use crate::SeriesError;
+
+/// The chapters and events of a series on tracks, mirrors `writer_model::Timeline`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SeriesTimeline {
+    /// Figures, then threads, then the track for the rest; only tracks with items.
+    pub tracks: Vec<TimelineTrack>,
+    /// The chapters in the order of the books, then the events.
+    pub items: Vec<TimelineItem>,
+    /// The books with their slots, in the order of the outline.
+    pub books: Vec<TimelineBook>,
+    /// Number of slots in the order of publication: one per chapter.
+    pub slots: u32,
+    /// Marks for the axis of the story time, by day.
+    pub ticks: Vec<TimelineTick>,
+}
+
+/// What a track stands for, mirrors `writer_model::TrackKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TimelineTrackKind {
+    Figure,
+    Thread,
+    /// Items that belong to no figure and no thread.
+    Rest,
+}
+
+/// A row of the timeline.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TimelineTrack {
+    pub kind: TimelineTrackKind,
+    /// Id of the entry; empty for the rest.
+    pub id: String,
+    /// Name of the entry; for the rest the German name of that track.
+    pub name: String,
+}
+
+/// What an item is, mirrors `writer_model::ItemKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TimelineItemKind {
+    Chapter,
+    Event,
+}
+
+/// A chapter or an event on the timeline.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TimelineItem {
+    pub kind: TimelineItemKind,
+    /// Title of the chapter or name of the event.
+    pub name: String,
+    /// First day of its period in the calendar; `None` without a readable date.
+    pub first_day: Option<i64>,
+    /// Last day of its period (included); `None` exactly when `first_day` is.
+    pub last_day: Option<i64>,
+    /// The period for the author; empty without a date.
+    pub date_text: String,
+    /// Folder under `baende/` of the book that tells it; `None` for an event without a
+    /// source that names a book of the series.
+    pub book_folder: Option<String>,
+    /// File name in `manuskript/` of the chapter that tells it; `None` if only the book
+    /// is known.
+    pub chapter_file: Option<String>,
+    /// Where it is told, for the author; empty for an event without a source.
+    pub told_in: String,
+    /// Place in the order of publication, from 0.
+    pub slot: Option<u32>,
+    /// Indexes into `SeriesTimeline::tracks`, ascending; never empty.
+    pub tracks: Vec<u32>,
+}
+
+/// A book on the axis of the order of publication.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TimelineBook {
+    /// Folder under `baende/`.
+    pub folder: String,
+    /// `Band <n>`, without `band` the name of the folder.
+    pub label: String,
+    /// Slot of its first chapter.
+    pub first_slot: u32,
+    /// Number of its chapters.
+    pub slots: u32,
+}
+
+/// A mark on the axis of the story time.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TimelineTick {
+    /// Day number in the calendar.
+    pub day: i64,
+    /// The year, as the calendar writes it.
+    pub label: String,
+}
+
+/// A count of the core as the app takes it. A series never has more chapters or tracks
+/// than fit; if it did, the largest value stands for it.
+fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+impl From<writer_model::Timeline> for SeriesTimeline {
+    fn from(timeline: writer_model::Timeline) -> Self {
+        Self {
+            tracks: timeline
+                .tracks
+                .into_iter()
+                .map(|track| TimelineTrack {
+                    kind: match track.kind {
+                        writer_model::TrackKind::Figure => TimelineTrackKind::Figure,
+                        writer_model::TrackKind::Thread => TimelineTrackKind::Thread,
+                        writer_model::TrackKind::Rest => TimelineTrackKind::Rest,
+                    },
+                    id: track.id,
+                    name: track.name,
+                })
+                .collect(),
+            items: timeline.items.into_iter().map(Into::into).collect(),
+            books: timeline
+                .books
+                .into_iter()
+                .map(|book| TimelineBook {
+                    folder: book.folder,
+                    label: book.label,
+                    first_slot: count(book.first_slot),
+                    slots: count(book.slots),
+                })
+                .collect(),
+            slots: count(timeline.slots),
+            ticks: timeline
+                .ticks
+                .into_iter()
+                .map(|tick| TimelineTick {
+                    day: tick.day,
+                    label: tick.label,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<writer_model::TimelineItem> for TimelineItem {
+    fn from(item: writer_model::TimelineItem) -> Self {
+        let (book_folder, chapter_file) = match item.place {
+            Some(place) => (Some(place.book), place.chapter),
+            None => (None, None),
+        };
+        Self {
+            kind: match item.kind {
+                writer_model::ItemKind::Chapter => TimelineItemKind::Chapter,
+                writer_model::ItemKind::Event => TimelineItemKind::Event,
+            },
+            name: item.name,
+            first_day: item.date.as_ref().map(|date| date.first),
+            last_day: item.date.as_ref().map(|date| date.last),
+            date_text: item.date_text,
+            book_folder,
+            chapter_file,
+            told_in: item.told_in,
+            slot: item.slot.map(count),
+            tracks: item.tracks.into_iter().map(count).collect(),
+        }
+    }
+}
+
+/// Loads the series folder at `path` and returns its timeline. Writes nothing.
+///
+/// # Errors
+///
+/// If `path` is not a folder, cannot be read or has no `reihe.yml`.
+#[uniffi::export]
+pub fn load_timeline(path: String) -> Result<SeriesTimeline, SeriesError> {
+    Ok(writer_model::load_series(Path::new(&path))?
+        .timeline()
+        .into())
+}

@@ -40,7 +40,22 @@
     "Zuletzt geöffnet": {},
     "Öffnen": {},
     "Überarbeitet": {},
-    "Überarbeitung": {}
+    "Überarbeitung": {},
+    "Zeitstrahl": {},
+    "Ansicht": {},
+    "Erzählte Zeit": {},
+    "Erscheinungsreihenfolge": {},
+    "Schließen": {},
+    "Zeitstrahl nicht geladen": {},
+    "Noch keine Kapitel oder Ereignisse.": {},
+    "Strang: %@": {},
+    "Ereignis": {},
+    "Kapitel": {},
+    "erzählt in %@": {},
+    "Keine Quelle nennt ein Kapitel, kein Sprung möglich.": {},
+    "Nicht auf dieser Achse: %lld ohne lesbares Datum.": {},
+    "Nicht auf dieser Achse: %lld ohne Platz in einem Band.": {},
+    "Das offene Kapitel ist nicht gesichert. Der Zeitstrahl zeigt es, wie es in der Datei steht.": {}
   },
   "version": "1.0"
 }

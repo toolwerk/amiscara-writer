@@ -747,6 +747,12 @@ impl Calendar {
         Ok(())
     }
 
+    /// A year as text, with the abbreviation of the count if the calendar has one.
+    #[must_use]
+    pub fn year_label(&self, year: i64) -> String {
+        self.year_text(year)
+    }
+
     fn year_text(&self, year: i64) -> String {
         if self.abbreviation.is_empty() {
             year.to_string()

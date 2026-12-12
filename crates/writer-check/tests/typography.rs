@@ -190,6 +190,26 @@ fn a_straight_apostrophe_becomes_a_typographic_one() {
         ]
     );
     assert_eq!(found[0].message, "Spalte 8: Gerader Apostroph ' statt ’.");
+    // A word that lost its start has an apostrophe, and opens no quotation.
+    let found = check(
+        "'ne Menge, so 'n Ding. 's ist spät. Hans' Hut, 'raus hier.\n",
+        GERMAN,
+    );
+    assert_eq!(
+        short(&found),
+        vec![
+            hit(1, 1, "'", "’"),
+            hit(1, 15, "'", "’"),
+            hit(1, 24, "'", "’"),
+            hit(1, 41, "'", "’"),
+            hit(1, 48, "'", "’"),
+        ]
+    );
+    // The apostrophe of a genitive inside a single quotation stays.
+    assert_eq!(
+        check("Er rief ‚Hans’ Haus‘ und ‚Max’ Hof‘.\n", GERMAN),
+        vec![]
+    );
     // A typographic apostrophe is none of the quotation marks.
     assert_eq!(
         check("So geht’s. Hans’ Haus. ’s ist gut.\n", GERMAN),
@@ -233,6 +253,7 @@ fn hyphens_that_are_no_dash_stay() {
         "Text davor.\n\n---\n\nText danach --- und so.\n",
         "Eine Zeile\n-- so beginnt keine Zeile mit einem Strich.\n",
         "Nicht \\- hier und nicht \\-- da.\n",
+        "Ein Wort\u{feff} bleibt.\n",
     ] {
         assert_eq!(
             check(text, typography(Quotes::German, Dash::EmDash)),
@@ -326,6 +347,36 @@ fn lines_and_columns_count_characters_in_every_kind_of_line_break() {
     assert_eq!(
         short(&found),
         vec![hit(1, 15, "\"", "„"), hit(1, 18, "\"", "“")]
+    );
+}
+
+#[test]
+fn a_byte_order_mark_is_no_column() {
+    let found = check("\u{feff}\"\"Komm\" - sagte sie.\n", GERMAN);
+    assert_eq!(
+        short(&found),
+        vec![
+            hit(1, 1, "\"", "„"),
+            hit(1, 2, "\"", "„"),
+            hit(1, 7, "\"", "“"),
+            hit(1, 9, "-", "–"),
+        ]
+    );
+    let found = check("\u{feff}---\ntitel: Eins\n---\n\n\"Komm\".\n", GERMAN);
+    assert_eq!(
+        short(&found),
+        vec![hit(5, 1, "\"", "„"), hit(5, 6, "\"", "“")]
+    );
+}
+
+#[test]
+fn a_backslash_escapes_one_character() {
+    assert_eq!(check("Ein \\\"Wort\\\" und \\'so\\'.\n", GERMAN), vec![]);
+    // An escaped backslash escapes nothing.
+    let found = check("Ein \\\\\"Wort\".\n", GERMAN);
+    assert_eq!(
+        short(&found),
+        vec![hit(1, 7, "\"", "“"), hit(1, 12, "\"", "“")]
     );
 }
 

@@ -138,6 +138,20 @@ fn ends_phrase(c: char) -> bool {
     matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | '…' | ')' | ']' | '}')
 }
 
+/// German words that are written with an apostrophe for their dropped start.
+const ELIDED: &[&str] = &[
+    "s", "n", "ne", "nen", "nem", "ner", "nes", "rum", "ran", "rauf", "raus", "rein", "runter",
+    "rüber",
+];
+
+/// Whether `rest`, the text behind an apostrophe, starts with a whole word of [`ELIDED`].
+fn elided(rest: &str) -> bool {
+    ELIDED.iter().any(|word| {
+        rest.strip_prefix(word)
+            .is_some_and(|behind| !behind.starts_with(|c: char| c.is_alphanumeric()))
+    })
+}
+
 /// Whether `c` (`None` at the edge of the paragraph) is white space or the edge.
 fn blank(c: Option<char>) -> bool {
     c.is_none_or(char::is_whitespace)
@@ -155,7 +169,13 @@ fn chapter_findings(markdown: &str, marks: &Marks, path: &Path, limit: usize) ->
         }
         // The line of the paragraph and the column before its first character.
         let line = lines.partition_point(|&start| start <= from);
-        let column = markdown[lines[line - 1]..from].chars().count();
+        // A byte order mark is no character of the first line: columns count the way an
+        // editor shows them and the way [`writer_core::Document`] reads the file.
+        let line_start = match lines[line - 1] {
+            0 if markdown.starts_with('\u{feff}') => '\u{feff}'.len_utf8().min(from),
+            start => start,
+        };
+        let column = markdown[line_start..from].chars().count();
         Paragraph {
             marks,
             path,
@@ -197,6 +217,8 @@ struct Paragraph<'a> {
 struct State {
     /// The character before.
     prev: Option<char>,
+    /// The character before is a backslash that takes the meaning from this one.
+    escaped: bool,
     /// The character before, passing over the marks of emphasis `*` and `_`.
     before: Option<char>,
     /// `before` is a quotation mark that opens.
@@ -289,7 +311,7 @@ impl Paragraph<'_> {
             } else {
                 word(&mut state, &text[at..], c);
                 // A backslash takes the meaning from the character behind it.
-                if state.prev != Some('\\') {
+                if !state.escaped {
                     if self.marks.double.is_some() {
                         opens = self.quote(&mut state, at, c, next);
                     }
@@ -302,6 +324,8 @@ impl Paragraph<'_> {
                 }
             }
             state.prev = Some(c);
+            // `\\"`: the second backslash is the escaped one and escapes nothing.
+            state.escaped = c == '\\' && !state.escaped;
             if c != '*' && c != '_' {
                 state.before = Some(c);
                 state.before_opens = opens;
@@ -396,8 +420,16 @@ impl Paragraph<'_> {
         let letter_before = state.prev.is_some_and(char::is_alphanumeric);
         let letter_behind = next.is_some_and(char::is_alphanumeric);
         if c == APOSTROPHE {
-            // An apostrophe, unless it ends a single quotation: `‚So’`.
-            if !letter_behind && state.single_open && Self::role(state, next) == Role::Closing {
+            // An apostrophe, unless it ends a single quotation: `‚So’`. Behind a sibilant
+            // it is the apostrophe of a genitive, `‚Hans’ Haus‘`.
+            let genitive = state
+                .prev
+                .is_some_and(|p| matches!(p, 's' | 'ß' | 'x' | 'z' | 'S' | 'X' | 'Z'));
+            if !letter_behind
+                && !genitive
+                && state.single_open
+                && Self::role(state, next) == Role::Closing
+            {
                 state.single_open = false;
                 self.find(FindingKind::Quotes, at, old, Some(single_close));
             }
@@ -407,6 +439,11 @@ impl Paragraph<'_> {
             return false;
         }
         match Self::role(state, next) {
+            // `'ne Menge`, `'s ist spät`: a word that lost its start.
+            Role::Opening if elided(&self.text[at + 1..]) => {
+                self.find(FindingKind::Quotes, at, old, Some(APOSTROPHE));
+                false
+            }
             Role::Opening => {
                 state.single_open = true;
                 self.find(FindingKind::Quotes, at, old, Some(single_open));

@@ -698,6 +698,27 @@ fn accepting_a_mark_changes_that_one_place_and_nothing_else() {
 }
 
 #[test]
+fn accepting_a_mark_behind_a_byte_order_mark_changes_the_mark_meant() {
+    // Two equal proposals side by side in the first line.
+    let text = "\u{feff}\"\"Komm\", sagte sie.\n";
+    let root = typed_series(text);
+    let all = proposals(root.path());
+    assert_eq!(all.len(), 3);
+    assert_eq!((all[0].column, all[1].column), (Some(1), Some(2)));
+    apply_suggestion(root.path(), Path::new(CHAPTER), &all[0]).expect("applied");
+    assert_eq!(
+        fs::read_to_string(root.path().join(CHAPTER)).expect("read"),
+        "\u{feff}„\"Komm\", sagte sie.\n"
+    );
+    let all = proposals(root.path());
+    apply_suggestion(root.path(), Path::new(CHAPTER), all.last().expect("last")).expect("applied");
+    assert_eq!(
+        fs::read_to_string(root.path().join(CHAPTER)).expect("read"),
+        "\u{feff}„\"Komm“, sagte sie.\n"
+    );
+}
+
+#[test]
 fn accepting_two_hyphens_replaces_both() {
     let root = typed_series("Sie kam -- spät.\n");
     let all = proposals(root.path());

@@ -11,7 +11,7 @@
 //! [`scene`] reads the scenes of a chapter, [`workshop`] its workshop and comments and
 //! the manuscript text without them.
 //! [`stats`] counts the words of that text, [`goal`] sets the word goals in `reihe.yml`
-//! and `band.yml`.
+//! and `band.yml`, [`setting`] the typography and the calendar file in `reihe.yml`.
 //! [`story`] says which period the story time of a book or chapter stands for.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
@@ -37,6 +37,7 @@ pub mod history;
 pub mod reorder;
 pub mod scene;
 pub mod series;
+pub mod setting;
 pub mod stats;
 pub mod story;
 pub mod testdaten;
@@ -67,6 +68,7 @@ pub use history::{
 pub use reorder::{ExpectedChapter, ReorderError, move_scene, reorder_chapters};
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
+pub use setting::{SettingError, set_calendar, set_typography};
 pub use stats::{count_words, manuscript_words};
 pub use story::StorySpan;
 pub use wiki::{LinkSource, Resolution, WikiLink};

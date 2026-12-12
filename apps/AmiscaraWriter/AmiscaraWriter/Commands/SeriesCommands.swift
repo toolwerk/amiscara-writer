@@ -11,6 +11,12 @@ struct SeriesCommands: Commands {
     @FocusedValue(SeriesSession.self) private var session
     @Environment(\.openWindow) private var openWindow
 
+    /// One sheet at a time: not over the timeline.
+    private func openVersions(_ sheet: VersionsSheet) {
+        guard let session, !session.showsTimeline else { return }
+        session.versionsSheet = sheet
+    }
+
     var body: some Commands {
         // The menu exists before any window, so it opens the start window
         // of a start by an address or a folder
@@ -55,11 +61,11 @@ struct SeriesCommands: Commands {
                 .keyboardShortcut("0")
                 .disabled(session?.selection == nil)
             Divider()
-            Button("Schnappschuss anlegen …") { session?.versionsSheet = .snapshot }
+            Button("Schnappschuss anlegen …") { openVersions(.snapshot) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(session?.outline == nil)
-            Button("Fassungen vergleichen …") { session?.versionsSheet = .compare }
-                .disabled(session?.outline == nil)
+                .disabled(session?.outline == nil || session?.showsTimeline == true)
+            Button("Fassungen vergleichen …") { openVersions(.compare) }
+                .disabled(session?.outline == nil || session?.showsTimeline == true)
         }
         CommandGroup(after: .undoRedo) {
             Button("Umordnen rückgängig") {

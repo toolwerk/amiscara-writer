@@ -1,0 +1,51 @@
+import Foundation
+
+/// Why the timeline did not load; the text for the author.
+struct TimelineProblem: Error, Equatable {
+    let text: String
+}
+
+/// The timeline of the series of the window. The rules are in
+/// `Timeline.swift` and in the core; loading runs in the background.
+extension SeriesSession {
+    /// The timeline as the files hold it now. The open chapter is saved
+    /// first, so that its front matter and links count as typed; if that
+    /// fails, `saved` is false and the timeline shows the files as they are.
+    func loadTimeline() async -> (saved: Bool, result: Result<SeriesTimeline, TimelineProblem>) {
+        let saved = await flush()
+        let path = path
+        let result = await Task.detached { Result { try AmiscaraWriter.loadTimeline(path: path) } }.value
+        return (saved, result.mapError { TimelineProblem(text: seriesErrorText($0)) })
+    }
+
+    /// Whether a click on `entry` can open its chapter now: it names one the
+    /// outline still has, and no reordering runs.
+    func canJump(to entry: TimelineEntry) -> Bool {
+        guard let target = TimelineLayout.target(of: entry) else { return false }
+        return !isReordering && chapter(target.chapter) != nil
+    }
+
+    /// Chooses the chapter of `entry` in the outline and closes the timeline.
+    /// Does nothing if the chapter is gone or a reordering runs.
+    func jump(to entry: TimelineEntry) {
+        guard canJump(to: entry), let target = TimelineLayout.target(of: entry) else { return }
+        if selection?.chapter != target.chapter {
+            selection = target
+        }
+        showsTimeline = false
+    }
+}
+
+extension TimelineEntry {
+    init(_ item: TimelineItem) {
+        var days: ClosedRange<Int64>?
+        if let first = item.firstDay, let last = item.lastDay, first <= last {
+            days = first...last
+        }
+        var chapter: ChapterRef?
+        if let book = item.bookFolder, let file = item.chapterFile {
+            chapter = ChapterRef(bookFolder: book, file: file)
+        }
+        self.init(tracks: item.tracks.map(Int.init), days: days, slot: item.slot.map(Int.init), chapter: chapter)
+    }
+}

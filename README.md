@@ -32,6 +32,8 @@ Solange kein Kapitel gewählt ist, steht rechts die Reihenübersicht: die Bände
 
 Unter dem Editor steht die Statistik: die Wörter des Kapitels und seines Bandes (ohne Front Matter, Werkstatt und Kommentare), dazu die in dieser Sitzung und heute geschriebenen. "Statistik" öffnet die Ziele und den Verlauf der letzten 14 Tage. Das Tagesziel steht als `tagesziel_woerter` in der `reihe.yml`, der Ziel-Umfang als `ziel_woerter` in der `band.yml`; den Verlauf merkt sich die App auf dem Mac unter `~/Library/Application Support/AmiscaraWriter/schreibverlauf.json`, nicht im Reihenordner. Regeln der Zählung: [`docs/format.md`](docs/format.md), Abschnitt "Wortzahl und Ziele".
 
+"Darstellung > Zeitstrahl" (⇧⌘T) zeigt die Kapitel und Ereignisse der Reihe auf Spuren je Figur und Strang, nach erzählter Zeit oder in der Erscheinungsreihenfolge; ein Klick öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Zeitstrahl".
+
 ## Editor-Fläche
 
 Die Schreibfläche für Kapitel ist eine Webkomponente in `editor/`. Welche Node-Versionen sie braucht, steht unter `engines` in `editor/package.json`:

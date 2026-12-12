@@ -13,6 +13,7 @@
 //! [`stats`] counts the words of that text, [`goal`] sets the word goals in `reihe.yml`
 //! and `band.yml`.
 //! [`story`] says which period the story time of a book or chapter stands for.
+//! [`timeline`] puts the chapters and events of a series on tracks per figure and thread.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes. [`reorder`]
@@ -40,6 +41,7 @@ pub mod series;
 pub mod stats;
 pub mod story;
 pub mod testdaten;
+pub mod timeline;
 pub mod wiki;
 pub mod workshop;
 mod yaml;
@@ -69,6 +71,10 @@ pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use stats::{count_words, manuscript_words};
 pub use story::StorySpan;
+pub use timeline::{
+    ItemKind, MAX_TICKS, REST_TRACK, Timeline, TimelineBook, TimelineItem, TimelineTick,
+    TimelineTrack, TrackKind,
+};
 pub use wiki::{LinkSource, Resolution, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};
 pub use yaml::MAX_YAML_BYTES;

@@ -1,7 +1,8 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
 // Argument ist, und prüft Gliederung (samt Erzählzeit und letzter Änderung), Typografie und Fehler, dazu Sichern,
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele
-// und das Umordnen von Kapiteln und Szenen. Aufruf über scripts/ffi-smoke.sh.
+// das Umordnen von Kapiteln und Szenen und den Zeitstrahl. Aufruf über
+// scripts/ffi-smoke.sh.
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -234,6 +235,39 @@ do {
     fail("Umordnen: unerwarteter Fehler \(error)")
 }
 try? FileManager.default.removeItem(at: temp)
+
+// Zeitstrahl: Spuren je Figur und Strang, jedes Kapitel mit seinem Platz und seiner Datei.
+do {
+    let timeline = try loadTimeline(path: seriesPath)
+    guard timeline.slots == 6, timeline.books.map(\.label) == ["Band 1", "Band 2", "Band 7"] else {
+        fail("Zeitstrahl: Bände oder Plätze weichen ab: \(timeline.books), \(timeline.slots)")
+    }
+    guard timeline.tracks.contains(where: { $0.kind == .figure }),
+        timeline.tracks.contains(where: { $0.kind == .thread && $0.id == "fundsache-ring" }),
+        timeline.tracks.last?.kind == .rest
+    else { fail("Zeitstrahl: Spuren weichen ab: \(timeline.tracks)") }
+    let chapterItems = timeline.items.filter { $0.kind == .chapter }
+    guard chapterItems.count == 6, chapterItems.map(\.slot) == (0..<6).map({ UInt32($0) }),
+        chapterItems.allSatisfy({ $0.bookFolder != nil && $0.chapterFile != nil && $0.firstDay != nil && $0.lastDay != nil })
+    else { fail("Zeitstrahl: Kapitel weichen ab: \(chapterItems)") }
+    guard let event = timeline.items.first(where: { $0.kind == .event && $0.name == "Stempelfest" }),
+        event.firstDay == event.lastDay, event.slot == nil, !event.dateText.isEmpty,
+        event.tracks == [UInt32(timeline.tracks.count - 1)]
+    else { fail("Zeitstrahl: Ereignis weicht ab: \(timeline.items)") }
+    guard timeline.items.allSatisfy({ !$0.tracks.isEmpty && $0.tracks.allSatisfy { Int($0) < timeline.tracks.count } }),
+        timeline.ticks.count == 2
+    else { fail("Zeitstrahl: Spuren der Einträge oder Marken weichen ab") }
+} catch {
+    fail("Zeitstrahl nicht geladen: \(error)")
+}
+do {
+    _ = try loadTimeline(path: seriesPath + "/fehlt")
+    fail("Zeitstrahl eines fehlenden Ordners geladen")
+} catch SeriesError.NotAFolder(let message) {
+    guard !message.isEmpty else { fail("leere Meldung beim Zeitstrahl eines fehlenden Ordners") }
+} catch {
+    fail("Zeitstrahl: unerwarteter Fehler \(error)")
+}
 
 let chapters = outline.books.reduce(0) { $0 + $1.chapters.count }
 let scenes = outline.books.reduce(0) { $0 + $1.chapters.reduce(0) { $0 + $1.scenes.count } }

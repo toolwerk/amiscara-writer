@@ -333,6 +333,7 @@ impl SeriesFolder {
                 };
                 Some(SeriesEvent {
                     id: entry.id.clone(),
+                    path: entry.path(),
                     name: entry.name.clone(),
                     date,
                     end,
@@ -1000,7 +1001,13 @@ impl Loader<'_> {
                 };
                 let read = read_entry(kind, id, &text);
                 let mut diagnostics = read.diagnostics;
-                let entry = read.value.filter(|e| self.new_id(&mut ids, &path, e));
+                let entry = read
+                    .value
+                    .map(|e| Entry {
+                        file: child.name.clone(),
+                        ..e
+                    })
+                    .filter(|e| self.new_id(&mut ids, &path, e));
                 let history = entry
                     .iter()
                     .flat_map(|e| &e.sections)
@@ -1370,6 +1377,34 @@ mod tests {
         assert!(folder.series.is_some());
         assert!(folder.books.is_empty() && folder.entries.is_empty());
         assert!(folder.messages.is_empty());
+    }
+
+    #[test]
+    fn an_entry_knows_its_file_as_the_folder_spells_it() {
+        let dir = series();
+        write(
+            dir.path(),
+            "almanach/orte/Mole.MD",
+            "---\nname: Mole\n---\n",
+        );
+        write(
+            dir.path(),
+            "almanach/ereignisse/Fest.Md",
+            "---\nname: Fest\n---\n",
+        );
+        let folder = load(&dir);
+        let place = folder
+            .entries
+            .iter()
+            .find(|e| e.kind == EntryKind::Place)
+            .expect("place");
+        assert_eq!(place.id, "Mole");
+        assert_eq!(place.file, "Mole.MD");
+        assert_eq!(place.path(), Path::new("almanach/orte/Mole.MD"));
+        let events = folder.events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "Fest");
+        assert_eq!(events[0].path, Path::new("almanach/ereignisse/Fest.Md"));
     }
 
     /// Not every file system can hold `mole.md` and `mole.MD` side by side, so the

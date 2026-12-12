@@ -86,13 +86,19 @@ final class RecoveryStore: Sendable {
         return try? Data(contentsOf: url)
     }
 
-    /// Whether the folder of the book `bookFolder` lies in the series at
-    /// `seriesPath` itself: a plain name, and no link that leads elsewhere.
+    /// Whether the manuscript of the book `bookFolder` lies in the series
+    /// at `seriesPath` itself: a plain name, and neither the book nor its
+    /// folder `manuskript` a link that leads elsewhere. Folders that are
+    /// not there lead nowhere.
     static func bookLiesInSeries(_ bookFolder: String, seriesPath: String) -> Bool {
         guard isPlainName(bookFolder) else { return false }
-        let books = URL(fileURLWithPath: key(seriesPath), isDirectory: true).appendingPathComponent("baende")
-        let book = books.appendingPathComponent(bookFolder)
-        return book.resolvingSymlinksInPath().standardizedFileURL.path == book.standardizedFileURL.path
+        let book = URL(fileURLWithPath: key(seriesPath), isDirectory: true)
+            .appendingPathComponent("baende")
+            .appendingPathComponent(bookFolder)
+        // Each on its own: a path whose end is not there is not resolved.
+        return [book, book.appendingPathComponent("manuskript")].allSatisfy {
+            $0.resolvingSymlinksInPath().standardizedFileURL.path == $0.standardizedFileURL.path
+        }
     }
 
     private static func fileName(_ entry: RecoveryEntry, run: String) -> String? {
@@ -109,6 +115,8 @@ final class RecoveryStore: Sendable {
             // Only the author reads the text kept here.
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            // Also a folder that was there before, e.g. from a backup.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             let target = folder.appendingPathComponent(name)

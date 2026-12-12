@@ -1084,6 +1084,17 @@ do {
     check(RecoveryStore.bookLiesInSeries("fehlt", seriesPath: seriesFolder.path), "ein fehlender Band führt nirgends hin")
     check(!RecoveryStore.bookLiesInSeries("hinaus", seriesPath: seriesFolder.path), "ein Band als Verknüpfung führt hinaus")
     check(!RecoveryStore.bookLiesInSeries("..", seriesPath: seriesFolder.path), "kein einfacher Name, kein Band")
+    try? FileManager.default.createDirectory(
+        at: seriesFolder.appendingPathComponent("baende/02-band"), withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(
+        at: seriesFolder.appendingPathComponent("baende/02-band/manuskript"), withDestinationURL: temp)
+    check(!RecoveryStore.bookLiesInSeries("02-band", seriesPath: seriesFolder.path), "ein Manuskript als Verknüpfung führt hinaus")
+
+    // Ein vorhandener Ordner mit weiten Rechten wird beim Schreiben enger
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+    check(store.keep(later, run: "lauf2"), "Notkopie in den vorhandenen Ordner nicht geschrieben")
+    let folderMode = (try? FileManager.default.attributesOfItem(atPath: folder.path))?[.posixPermissions] as? NSNumber
+    check(folderMode?.intValue == 0o700, "den Ordner der Notkopien liest nur der Autor")
 
     // Löschen: das eigene Fenster nimmt nur seine Datei, ein Fund geht einzeln
     store.drop(series: series, bookFolder: "01-band", file: "01-anfang.md", run: "lauf1")

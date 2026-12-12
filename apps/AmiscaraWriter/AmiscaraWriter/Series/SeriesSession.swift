@@ -389,7 +389,13 @@ final class SeriesSession {
             return false
         case .failure(let error):
             perform(saving.saveFailed(documentFailureText(error)))
-            keepRecovery(text.text)
+            if case .failed = saving.phase {
+                keepRecovery(text.text)
+            } else {
+                // A conflict or a missing file meanwhile: the editor may
+                // hold more than the text of this save.
+                Task { await keepCurrentRecovery() }
+            }
             return false
         }
     }
@@ -489,7 +495,11 @@ final class SeriesSession {
             return
         }
         let theirs = document.text()
-        guard saving.startReplace(with: theirs) else { return }
+        guard saving.startReplace(with: theirs) else {
+            // Typed meanwhile: a conflict the pane shows, without an action.
+            Task { await keepCurrentRecovery() }
+            return
+        }
         booking.replacing(with: theirs)
         if theirs == before.text {
             saving.replaceNotNeeded()

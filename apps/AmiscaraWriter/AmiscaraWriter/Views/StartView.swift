@@ -64,6 +64,8 @@ struct StartView: View {
             library.restore()
             if !library.openSeries.isEmpty, library.missingAtRestore.isEmpty { dismissWindow() }
         }
+        // Closed by hand: the author has seen the series that are gone.
+        .onDisappear { library.dismissMissing() }
         .onChange(of: library.openSeries.isEmpty) { _, isEmpty in
             // Stays while it names series that are gone, until the author has seen them.
             if !isEmpty, library.missingAtRestore.isEmpty { dismissWindow() }

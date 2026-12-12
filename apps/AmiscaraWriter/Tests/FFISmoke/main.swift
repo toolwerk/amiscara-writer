@@ -1,6 +1,6 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
 // Argument ist, und prüft Gliederung, Typografie und Fehler, dazu Sichern,
-// Änderung von außen und Konfliktkopie einer Kapiteldatei und den Almanach
+// Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele und den Almanach
 // (Formulare, Beziehungen, Auftritte, Eintrag anlegen und ändern). Aufruf über scripts/ffi-smoke.sh.
 import Foundation
 
@@ -105,6 +105,71 @@ do {
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Kapiteldatei: unerwarteter Fehler \(error)")
+}
+
+// Fassungen: Schnappschuss des Kapitels, Liste, Vergleich mit dem aktuellen Stand.
+do {
+    let scope = SnapshotScope.chapter(book: "01", file: "01-kapitel.md")
+    let snapshot = try createSnapshot(seriesPath: temp.path, scope: scope, name: " Rohfassung ")
+    guard snapshot.name == "Rohfassung", snapshot.scope == scope, snapshot.files == 1,
+        try listSnapshots(seriesPath: temp.path) == [snapshot]
+    else { fail("Schnappschuss oder Liste der Fassungen weichen ab") }
+    let copy = temp.appendingPathComponent("fassungen/\(snapshot.id)/baende/01/manuskript/01-kapitel.md")
+    guard try Data(contentsOf: copy) == Data(contentsOf: chapterFile) else {
+        fail("Die Fassung hält das Kapitel nicht unverändert")
+    }
+    try Data("Danach\n".utf8).write(to: chapterFile)
+    let older = VersionSide.snapshot(id: snapshot.id)
+    let comparison = try compareVersions(seriesPath: temp.path, older: older, newer: .current)
+    guard comparison.changes == [VersionFileChange(path: "baende/01/manuskript/01-kapitel.md", kind: .changed)],
+        comparison.unchanged == 0
+    else { fail("Vergleich mit dem aktuellen Stand weicht ab") }
+    let lines = try diffVersionFile(
+        seriesPath: temp.path, older: older, newer: .current, path: comparison.changes[0].path)
+    guard lines.count == 2 else { fail("Vergleich der Datei hat \(lines.count) Zeilen statt 2") }
+    do {
+        _ = try compareVersions(seriesPath: temp.path, older: .current, newer: .current)
+        fail("Der aktuelle Stand ließ sich mit sich selbst vergleichen")
+    } catch VersionFailure.Invalid(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim Vergleich ohne Fassung") }
+    }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Fassungen: unerwarteter Fehler \(error)")
+}
+
+// Wortzahlen der Gliederung und Ziele in reihe.yml und band.yml.
+for book in outline.books {
+    guard book.words > 0, book.words == book.chapters.reduce(0, { $0 + $1.words }) else {
+        fail("Band \(book.folder): Wortzahl \(book.words) passt nicht zu den Kapiteln")
+    }
+}
+guard manuscriptWordCount(text: "---\ntitel: T\n---\nEins zwei. <!-- drei -->\n\n## Werkstatt\n\nvier\n") == 2 else {
+    fail("Wortzahl zählt nicht nur den Manuskripttext")
+}
+do {
+    let bookFolder = temp.appendingPathComponent("baende/01")
+    try Data("titel: Reihe\n".utf8).write(to: temp.appendingPathComponent("reihe.yml"))
+    try Data("titel: Band\n".utf8).write(to: bookFolder.appendingPathComponent("band.yml"))
+    try setDailyWordGoal(seriesPath: temp.path, goal: 1000)
+    try setBookWordGoal(seriesPath: temp.path, bookFolder: "01", goal: 90000)
+    let small = try loadSeries(path: temp.path)
+    guard small.dailyWordGoal == 1000, small.books.first?.wordGoal == 90000 else {
+        fail("Ziele nach dem Setzen nicht gelesen")
+    }
+    try setDailyWordGoal(seriesPath: temp.path, goal: nil)
+    guard try String(contentsOf: temp.appendingPathComponent("reihe.yml"), encoding: .utf8) == "titel: Reihe\n" else {
+        fail("geleertes Tagesziel hinterlässt etwas in der reihe.yml")
+    }
+    do {
+        try setBookWordGoal(seriesPath: temp.path, bookFolder: "../01", goal: 5)
+        fail("Ziel für einen Ordner außerhalb von baende gesetzt")
+    } catch GoalFailure.NoBook(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei fremdem Bandordner") }
+    }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Ziele: unerwarteter Fehler \(error)")
 }
 
 // Almanach: Formulare, Einträge der Testreihe mit Beziehungen und Auftritten,

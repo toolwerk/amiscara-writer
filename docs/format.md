@@ -25,6 +25,7 @@ meine-reihe/
       manuskript/
         00-prolog.md
         01-kapitel.md
+  fassungen/       Schnappschüsse und benannte Fassungen, legt Writer an
 ```
 
 Bände liegen nur unter `baende/`, jeder mit einer `band.yml`. Die Reihenfolge der Bände und Kapitel ergibt sich aus den Ordner- und Dateinamen.
@@ -46,7 +47,7 @@ Ohne Meldung übergeht Writer:
 
 - Dateien und Ordner, deren Name mit einem Punkt beginnt, zum Beispiel `.obsidian`,
 - in den Typ-Ordnern und in `manuskript/` Dateien ohne die Endung `.md`, zum Beispiel Bilder,
-- alles Weitere direkt im Reihenordner, zum Beispiel `ausgabe/`,
+- alles Weitere direkt im Reihenordner, zum Beispiel `ausgabe/` und `fassungen/`,
 - im Ordner eines Bandes alles außer `band.yml` und `manuskript/`,
 - Dateien direkt in `baende/` und Dateien ohne die Endung `.md` direkt in `almanach/`,
 - `almanach/zeit/` beim Laden der Einträge: Er hält keine Einträge. Den Kalender liest Writer aus der Datei, die `kalender` nennt, wo immer sie im Reihenordner liegt.
@@ -165,6 +166,7 @@ kalender: almanach/zeit/kalender.md
 typografie:
   anfuehrungszeichen: deutsch
   gedankenstrich: halbgeviert
+tagesziel_woerter: 1000
 ```
 
 | Feld | Pflicht | Inhalt | Ohne Angabe |
@@ -173,6 +175,7 @@ typografie:
 | `sprache` | nein | Sprachkennung, zum Beispiel `de` oder `de-AT` | `de` |
 | `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner und in ihm, zum Beispiel `almanach/zeit/kalender.md`; Leerraum am Rand fällt weg | gregorianischer Kalender |
 | `typografie` | nein | Regeln des Editors, siehe unten | alles `aus` |
+| `tagesziel_woerter` | nein | Tagesziel in Wörtern als ganze Zahl ab 0, siehe "Wortzahl und Ziele" | kein Tagesziel |
 
 `typografie` hat zwei Felder. Ein unbekannter Wert ergibt einen Hinweis, dann gilt `aus`.
 
@@ -199,7 +202,7 @@ ziel_woerter: 90000
 | `titel` | ja | Titel des Bandes |
 | `status` | nein | `idee`, `planung`, `in-schreibung`, `rohfassung`, `ueberarbeitung` oder `abgeschlossen`; ein anderer Wert bleibt erhalten und ergibt einen Hinweis |
 | `erzaehlzeit` | nein | `beginn` und `ende` als Datum im Kalender der Reihe |
-| `ziel_woerter` | nein | Ziel-Umfang als ganze Zahl ab 0 |
+| `ziel_woerter` | nein | Ziel-Umfang in Wörtern als ganze Zahl ab 0, siehe "Wortzahl und Ziele" |
 
 ## Kapitel
 
@@ -274,6 +277,19 @@ Diese Passage kürzen?
 - Der Editor zeigt die Werkstatt ab ihrer Überschrift zurückgenommen, mit einer Linie links der Spalte, Kommentare gedämpft. Beides bleibt bearbeitbar.
 - Export und Statistik nehmen nur den Manuskripttext: das Kapitel ohne Front Matter, Werkstatt und Kommentare. Alles andere bleibt Zeichen für Zeichen gleich.
 - Fußnoten (`[^1]: …`) und Linkziele (`[name]: adresse`), die in der Werkstatt oder dahinter stehen, aber im Text davor benutzt werden, bleiben Teil des Manuskripttexts; ebenso, was eine so behaltene Fußnote benutzt. Sie folgen an seinem Ende: Fußnoten wie geschrieben, ohne Kommentare, Linkziele neu geschrieben als `[name]: <adresse> "Titel"`. Als Linkziel zählt nur, was Markdown als solches liest, nicht etwa eine Zeile `[name]: …` mitten in einem Absatz oder in Code. Steht ein Linkziel schon vor der Werkstatt, gilt dieses. Was nur die Werkstatt benutzt, fällt weg.
+
+### Wortzahl und Ziele
+
+Writer zählt die Wörter des Manuskripttexts, also ohne Front Matter, Werkstatt und Kommentare.
+
+- Ein Wort ist eine Zeichenfolge zwischen Leerraum (Leerzeichen, Tabulator, Zeilenumbruch), die mindestens einen Buchstaben oder eine Ziffer enthält. `Robben-Volk`, `1488` und `„Nein“,` zählen je einmal.
+- Satzzeichen für sich zählen nicht: ein Strich zwischen Leerzeichen, eine Trennlinie, das `#` einer Überschrift. Der Text der Überschrift zählt.
+- Fußnotenmarken wie `[^1]` zählen nicht, der Text der Fußnote zählt.
+- Die Wortzahl eines Bandes ist die Summe seiner Kapitel.
+
+Der Ziel-Umfang eines Bandes steht als `ziel_woerter` in seiner `band.yml`, das Tagesziel als `tagesziel_woerter` in der `reihe.yml`. Beide lassen sich in Writer einstellen. Writer ändert dabei nur die eine Zeile des Felds: Er ersetzt die Zahl, hängt die Zeile am Ende der Datei an, wenn sie fehlt, und entfernt sie, wenn das Ziel geleert wird. Ein Kommentar hinter der Zahl bleibt stehen. Steht das Feld doppelt in der Datei, reicht sein Wert über mehrere Zeilen, ist die Datei als eine Tabelle in geschweiften Klammern geschrieben oder hat sie gemischte Zeilenenden, ändert Writer nichts und meldet das; der Wert lässt sich dann von Hand eintragen.
+
+Wie viele Wörter in einer Sitzung und an einem Tag dazugekommen sind, merkt sich Writer auf dem Rechner und nicht im Reihenordner.
 
 ## Almanach-Einträge
 
@@ -607,3 +623,62 @@ Ein Datum, etwa in `erzaehlzeit`, `geburt`, `datum` oder im Verlauf, steht in ei
 Hinter dem Jahr darf das Kürzel der Zählung stehen, zum Beispiel `1991 n.A.`. Monatsnamen sind unabhängig von Groß- und Kleinschreibung. Ein ungenaues Datum ist für Writer ein Zeitraum: `1991` reicht vom ersten bis zum letzten Tag des Jahres. Daraus folgen Alter und Abstände als kleinster und größter Wert, zum Beispiel "34 bis 35 Jahre". Ein Geburtstag am Schalttag zählt in Jahren ohne Schalttag am Folgetag. `Band <n>` und `Ende Band <n>` gelten als fester Zeitpunkt: Zwischen `Band 2` und `Band 2` liegen null Tage, auch wenn die Erzählzeit nur auf den Monat genau bekannt ist.
 
 Ein Datum, das es nicht gibt (`2027-02-29`, `31. April 2027`, ein Jahr vor dem ersten Jahr der Zählung oder nach 1.000.000), ein unbekannter Monat und ein `Band <n>` ohne passenden Band oder ohne lesbare Erzählzeit ergeben eine Meldung mit Grund. In der `erzaehlzeit` eines Bandes darf kein `Band <n>` stehen, in der eines Kapitels schon. Ist die `erzaehlzeit` eines Bandes nicht lesbar, gelten `Band <n>` und `Ende Band <n>` auch nicht für die lesbare Angabe.
+
+## Fassungen
+
+Ein Schnappschuss hält fest, wie ein Kapitel, ein Band oder die ganze Reihe gerade aussieht. Writer legt ihn nur an, wenn der Autor es verlangt ("Ablage > Schnappschuss anlegen …"), und ändert dabei keine Datei des Autors. Eine benannte Fassung ist ein Schnappschuss mit Namen, zum Beispiel "Rohfassung", "Probelese" oder "Lektorat".
+
+Jede Fassung ist ein Ordner unter `fassungen/` im Reihenordner:
+
+```
+meine-reihe/
+  fassungen/
+    2026-12-12-143000-rohfassung/
+      fassung.yml
+      reihe.yml
+      almanach/
+        figuren/merle-fanholt.md
+      baende/
+        01-erster-band/
+          band.yml
+          manuskript/
+            00-prolog.md
+            01-kapitel.md
+```
+
+Der Ordnername ist Datum und Uhrzeit in Ortszeit (`JJJJ-MM-TT-HHMMSS`), bei einer benannten Fassung gefolgt vom Namen in Kleinbuchstaben ohne Umlaute und Sonderzeichen. Gibt es den Namen schon, hängt Writer `-2`, `-3` und so weiter an. Die Dateien liegen im Ordner der Fassung unter demselben Pfad wie im Reihenordner und sind unveränderte Kopien. Eine Fassung lässt sich deshalb ohne Writer lesen, kopieren und löschen.
+
+Was eine Fassung enthält, hängt vom Umfang ab:
+
+| Umfang | Inhalt |
+|---|---|
+| Kapitel | die eine Kapiteldatei |
+| Band | `band.yml` und die Markdown-Dateien direkt in `manuskript/` |
+| Reihe | `reihe.yml`, jeder Band wie oben, dazu unter `almanach/` alle Dateien mit der Endung `.md`, `.yml` oder `.yaml`, auch in Unterordnern |
+
+Nicht kopiert werden Bilder und andere Dateien, alles Übrige im Ordner eines Bandes (zum Beispiel `werkstatt/`), Dateien und Ordner, deren Name mit einem Punkt beginnt, und Verknüpfungen. Eine Kalenderdatei außerhalb von `almanach/` gehört nicht dazu.
+
+`fassung.yml` beschreibt die Fassung:
+
+```yaml
+name: "Rohfassung"
+umfang: band
+band: "01-erster-band"
+erstellt: "2026-12-12T14:30:00"
+dateien: 3
+```
+
+| Feld | Bedeutung |
+|---|---|
+| `name` | Name der Fassung, höchstens 80 Zeichen; fehlt bei einem Schnappschuss ohne Namen |
+| `umfang` | `reihe`, `band` oder `kapitel` |
+| `band` | Ordnername des Bandes unter `baende/`, bei `band` und `kapitel` |
+| `kapitel` | Dateiname des Kapitels in `manuskript/`, bei `kapitel` |
+| `erstellt` | Datum und Uhrzeit in Ortszeit |
+| `dateien` | Zahl der kopierten Dateien |
+
+Writer liest aus `fassung.yml` nur diese einfache Form: je Zeile `feld: wert`, der Wert ohne oder in Anführungszeichen. Leere Zeilen und Zeilen, die mit `#` beginnen, sind erlaubt, ebenso ein Kommentar mit Leerzeichen und `#` hinter einem Wert, unbekannte Felder übergeht Writer. Listen, verschachtelte Angaben und mehrzeilige Werte liest er nicht.
+
+Ein Ordner unter `fassungen/` ohne lesbare `fassung.yml` gilt nicht als Fassung, Writer übergeht ihn. Liegt auf dem Weg zu einer Datei eine Verknüpfung, im Reihenordner oder in einer Fassung, gilt die Datei als nicht vorhanden. Ist `fassungen` eine Verknüpfung, legt Writer dort nichts ab und liest dort nichts.
+
+Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder eine Fassung und den aktuellen Stand gegenüber. Verglichen wird der Umfang, den beide Seiten gemeinsam haben: ein Kapitel gegen seinen Band ergibt nur dieses Kapitel. Haben zwei Fassungen keinen gemeinsamen Umfang, zum Beispiel zwei verschiedene Bände, gibt es nichts zu vergleichen.

@@ -13,6 +13,16 @@ pub enum FindingKind {
     /// A figure appears before its birth or after its death, or its dates of birth and
     /// death do not fit.
     Lifetime,
+    /// A word stands again within the distance the style rules allow.
+    Repetition,
+    /// A filler word of the style rules.
+    Filler,
+    /// A sentence is longer than the style rules allow.
+    SentenceLength,
+    /// The share of dialogue of a chapter is outside the bounds of the style rules.
+    DialogueShare,
+    /// A text that a rule of the author forbids.
+    StyleRule,
 }
 
 impl FindingKind {
@@ -22,6 +32,11 @@ impl FindingKind {
         match self {
             FindingKind::Age => "alter",
             FindingKind::Lifetime => "lebenszeit",
+            FindingKind::Repetition => "wortwiederholung",
+            FindingKind::Filler => "fuellwort",
+            FindingKind::SentenceLength => "satzlaenge",
+            FindingKind::DialogueShare => "dialogquote",
+            FindingKind::StyleRule => "stilregel",
         }
     }
 
@@ -30,6 +45,11 @@ impl FindingKind {
     pub fn origin(self) -> Origin {
         match self {
             FindingKind::Age | FindingKind::Lifetime => Origin::Consistency,
+            FindingKind::Repetition
+            | FindingKind::Filler
+            | FindingKind::SentenceLength
+            | FindingKind::DialogueShare
+            | FindingKind::StyleRule => Origin::Style,
         }
     }
 }
@@ -39,6 +59,8 @@ impl FindingKind {
 pub enum Origin {
     /// Ages and lifetimes, see [`crate::consistency`].
     Consistency,
+    /// The style rules of the series, see [`crate::style`].
+    Style,
 }
 
 impl Origin {
@@ -47,6 +69,7 @@ impl Origin {
     pub fn id(self) -> &'static str {
         match self {
             Origin::Consistency => "konsistenz",
+            Origin::Style => "stil",
         }
     }
 
@@ -55,6 +78,7 @@ impl Origin {
     pub fn label(self) -> &'static str {
         match self {
             Origin::Consistency => "Konsistenz",
+            Origin::Style => "Stil",
         }
     }
 }
@@ -82,7 +106,8 @@ impl Suggestion {
     }
 }
 
-/// A place where the series contradicts itself, in German for the author.
+/// A place where the series contradicts itself or breaks its style rules, in German for
+/// the author.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     pub kind: FindingKind,
@@ -130,6 +155,7 @@ mod tests {
         finding.line = None;
         assert_eq!(finding.to_string(), "almanach/figuren/merle.md: Text.");
         assert_eq!(FindingKind::Lifetime.id(), "lebenszeit");
+        assert_eq!(FindingKind::StyleRule.id(), "stilregel");
         assert_eq!(FindingKind::Age.origin().label(), "Konsistenz");
         assert_eq!(Origin::Consistency.id(), "konsistenz");
         let suggestion = Suggestion {
@@ -138,5 +164,8 @@ mod tests {
             new: "35".to_owned(),
         };
         assert_eq!(suggestion.text(), "Alter 35 statt 31 eintragen.");
+        assert_eq!(FindingKind::Filler.origin(), Origin::Style);
+        assert_eq!(Origin::Style.id(), "stil");
+        assert_eq!(Origin::Style.label(), "Stil");
     }
 }

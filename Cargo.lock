@@ -3021,6 +3021,7 @@ dependencies = [
  "uniffi",
  "writer-core",
  "writer-model",
+ "writer-versions",
 ]
 
 [[package]]
@@ -3080,6 +3081,17 @@ dependencies = [
  "sha2",
  "similar",
  "tempfile",
+]
+
+[[package]]
+name = "writer-versions"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "similar",
+ "tempfile",
+ "writer-model",
+ "yaml-rust2",
 ]
 
 [[package]]

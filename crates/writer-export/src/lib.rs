@@ -5,7 +5,7 @@
 //! 30 lines of 60 characters or the double-spaced standard manuscript. It takes only the
 //! manuscript text of a chapter (`writer_model::manuscript_text`): front matter, workshop
 //! and comments never get into an export. [`prose`] reads that text into the tree the
-//! writers of this crate work on, [`rtf`] writes the tree.
+//! writers of this crate work on, [`rtf`] writes the tree, [`xhtml`] writes it for an e-book.
 //!
 //! The crate reads chapter files and writes nothing; the caller saves the result.
 //! Identifiers are English, messages German.
@@ -13,6 +13,7 @@
 pub mod manuscript;
 pub mod prose;
 pub mod rtf;
+pub mod xhtml;
 
 pub use manuscript::{
     ChapterText, Document, ExportError, Manuscript, ManuscriptOptions, export_book, export_chapter,

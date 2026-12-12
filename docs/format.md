@@ -286,7 +286,7 @@ Writer zählt die Wörter des Manuskripttexts, also ohne Front Matter, Werkstatt
 - Fußnotenmarken wie `[^1]` zählen nicht, der Text der Fußnote zählt.
 - Die Wortzahl eines Bandes ist die Summe seiner Kapitel.
 
-Der Ziel-Umfang eines Bandes steht als `ziel_woerter` in seiner `band.yml`, das Tagesziel als `tagesziel_woerter` in der `reihe.yml`. Beide lassen sich in Writer einstellen. Writer ändert dabei nur die eine Zeile des Felds: Er ersetzt die Zahl, hängt die Zeile am Ende der Datei an, wenn sie fehlt, und entfernt sie, wenn das Ziel geleert wird. Ein Kommentar hinter der Zahl bleibt stehen. Steht das Feld doppelt in der Datei, reicht sein Wert über mehrere Zeilen oder ist die Datei als eine Tabelle in geschweiften Klammern geschrieben, ändert Writer nichts und meldet das; der Wert lässt sich dann von Hand eintragen.
+Der Ziel-Umfang eines Bandes steht als `ziel_woerter` in seiner `band.yml`, das Tagesziel als `tagesziel_woerter` in der `reihe.yml`. Beide lassen sich in Writer einstellen. Writer ändert dabei nur die eine Zeile des Felds: Er ersetzt die Zahl, hängt die Zeile am Ende der Datei an, wenn sie fehlt, und entfernt sie, wenn das Ziel geleert wird. Ein Kommentar hinter der Zahl bleibt stehen. Steht das Feld doppelt in der Datei, reicht sein Wert über mehrere Zeilen, ist die Datei als eine Tabelle in geschweiften Klammern geschrieben oder hat sie gemischte Zeilenenden, ändert Writer nichts und meldet das; der Wert lässt sich dann von Hand eintragen.
 
 Wie viele Wörter in einer Sitzung und an einem Tag dazugekommen sind, merkt sich Writer auf dem Rechner und nicht im Reihenordner.
 

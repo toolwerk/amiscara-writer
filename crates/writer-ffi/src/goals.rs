@@ -144,6 +144,20 @@ fn set_goal(
 ) -> Result<(), GoalFailure> {
     let name = parts.join("/");
     let path = plain_file(root, parts, &name)?;
+    // Saving writes every line with the one line ending of the file; with both kinds in
+    // it, more than the line of the goal would change.
+    let bytes = fs::read(&path).map_err(|e| GoalFailure::Read {
+        reason: format!("„{name}“ ist nicht zu lesen ({e})."),
+    })?;
+    let breaks = bytes.iter().filter(|b| **b == b'\n').count();
+    let returns = bytes.iter().filter(|b| **b == b'\r').count();
+    if returns != 0 && returns != breaks {
+        return Err(GoalFailure::Refused {
+            reason: format!(
+                "„{name}“ hat gemischte Zeilenenden, Writer ändert die Datei nicht. Bitte den Wert von Hand eintragen."
+            ),
+        });
+    }
     let document = Document::open(&path).map_err(|e| GoalFailure::Read {
         reason: format!("„{name}“: {e}"),
     })?;

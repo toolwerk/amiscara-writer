@@ -96,6 +96,8 @@ final class SeriesSession {
     /// Whether a goal is being written.
     private(set) var isSettingGoal = false
     @ObservationIgnored private var tracker = ChapterWordTracker()
+    /// The version from outside on its way into the editor, until the surface answers.
+    @ObservationIgnored private var replacingWith: String?
     @ObservationIgnored private let logStore: WritingLogStore
 
     init(path: String, logStore: WritingLogStore = .shared) {
@@ -170,15 +172,16 @@ final class SeriesSession {
     private func editorText(_ text: EditorText) {
         guard document != nil, case .text = chapterState else { return }
         log.debug("Text der Fläche, Version \(text.version)")
-        let replacing = saving.phase == .replacing
-        let action = saving.text(text)
         // The editor took the version from outside: its words are the new
         // state, written by nobody here. Not before, or input that turns the
         // replacement into a conflict would count the difference as written.
-        if replacing, saving.phase == .clean || saving.phase == .dirty {
-            countLoaded(text.text)
+        // Whatever the phase is by now: a second change from outside may
+        // have come before this answer.
+        if let outside = replacingWith {
+            replacingWith = nil
+            if outside == text.text { countLoaded(outside) }
         }
-        perform(action)
+        perform(saving.text(text))
     }
 
     private func perform(_ action: ChapterSaveAction) {
@@ -336,8 +339,10 @@ final class SeriesSession {
         }
         let theirs = document.text()
         guard saving.startReplace(with: theirs) else { return }
+        replacingWith = theirs
         if theirs == before.text {
             saving.replaceNotNeeded()
+            replacingWith = nil
             countLoaded(theirs)
             return
         }
@@ -607,6 +612,7 @@ final class SeriesSession {
         choiceError = nil
         firstUnsaved = nil
         tracker.closed()
+        replacingWith = nil
         chapterWords = nil
     }
 
@@ -628,6 +634,7 @@ final class SeriesSession {
 
     /// The file holds `text` now, read or taken from outside: nothing was written.
     private func countLoaded(_ text: String) {
+        replacingWith = nil
         tracker.loaded(words: Int(clamping: manuscriptWordCount(text: text)))
         chapterWords = tracker.words
     }

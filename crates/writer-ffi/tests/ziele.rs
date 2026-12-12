@@ -186,3 +186,17 @@ fn only_a_plain_file_of_limited_size_is_changed() {
     let refused = set_book_word_goal(root, "01-band".into(), Some(5)).expect_err("folder");
     assert!(matches!(refused, GoalFailure::Read { .. }), "{refused:?}");
 }
+
+#[test]
+fn a_file_with_mixed_line_endings_stays_untouched() {
+    let dir = series();
+    let file = dir.path().join("reihe.yml");
+    let mixed = "titel: Reihe\r\nsprache: de\n";
+    fs::write(&file, mixed).expect("write");
+    let refused = set_daily_word_goal(path_string(dir.path()), Some(7)).expect_err("mixed");
+    assert!(
+        matches!(refused, GoalFailure::Refused { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read_to_string(&file).expect("read"), mixed);
+}

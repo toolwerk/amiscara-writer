@@ -23,8 +23,7 @@ extension SeriesSession {
     /// Whether a click on `entry` can open its chapter now: it names one the
     /// outline still has, and no reordering runs.
     func canJump(to entry: TimelineEntry) -> Bool {
-        guard let target = TimelineLayout.target(of: entry) else { return false }
-        return !isReordering && chapter(target.chapter) != nil
+        canJump(toChapter: entry.chapter)
     }
 
     /// Chooses the chapter of `entry` in the outline and closes the timeline.

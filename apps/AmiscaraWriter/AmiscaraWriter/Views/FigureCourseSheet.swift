@@ -1,0 +1,311 @@
+import SwiftUI
+
+/// "Figurenverlauf": for one figure a line through all books of the series
+/// with its appearances as points and, under every book, what holds for the
+/// figure there. A click on an appearance opens the chapter that tells it.
+/// Where a figure appears and what holds is decided in the core, the rules
+/// of the sheet are in `FigureCourse.swift`.
+struct FigureCourseSheet: View {
+    let session: SeriesSession
+    @State private var state = LoadState.loading
+    /// Id of the figure shown.
+    @State private var selected: String?
+    /// Whether the open chapter could not be saved before the last load.
+    @State private var chapterUnsaved = false
+
+    private enum LoadState {
+        case loading
+        case failed(String)
+        case loaded([FigureCourse])
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Figurenverlauf")
+                    .font(.headline)
+                Spacer()
+                Button("Schließen") { session.showsFigureCourse = false }
+                    .keyboardShortcut(.cancelAction)
+            }
+            if let loadError = session.loadError {
+                // The series no longer loads; what the sheet showed is out of date.
+                problem(loadError)
+            } else {
+                content
+            }
+            if chapterUnsaved {
+                Text("Das offene Kapitel ist nicht gesichert. Der Figurenverlauf zeigt es, wie es in der Datei steht.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 760, idealWidth: 1000, minHeight: 440, idealHeight: 560)
+        // Loads again whenever the outline was loaded again.
+        .task(id: session.outlineRevision) {
+            let (saved, result) = await session.loadFigureCourses()
+            // A newer load is under way; its result counts.
+            guard !Task.isCancelled else { return }
+            chapterUnsaved = !saved
+            switch result {
+            case .success(let courses):
+                selected = FigureCourseChoice.keep(selected: selected, in: courses.map(\.option))
+                state = .loaded(courses)
+            case .failure(let problem):
+                state = .failed(problem.text)
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch state {
+        case .loading:
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let text):
+            problem(text)
+        case .loaded(let courses):
+            if courses.isEmpty {
+                Text("Noch keine Figuren im Almanach.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    List(courses, id: \.id, selection: $selected) { course in
+                        Text(course.name)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .foregroundStyle(course.option.appearances > 0 ? .primary : .secondary)
+                            .help(course.name)
+                    }
+                    .frame(width: 220)
+                    if let course = courses.first(where: { $0.id == selected }) {
+                        FigureCourseDetail(session: session, course: course)
+                    } else {
+                        Text("Keine Figur gewählt.")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+        }
+    }
+
+    private func problem(_ text: String) -> some View {
+        VStack(spacing: 8) {
+            Text("Figurenverlauf nicht geladen")
+                .font(.title3)
+            Text(text)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The line of one figure: its books next to each other, below them the
+/// events that belong to no book.
+private struct FigureCourseDetail: View {
+    let session: SeriesSession
+    let course: FigureCourse
+
+    /// Width of one book on the line.
+    private static let bookWidth: CGFloat = 250
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(course.name)
+                .font(.title3)
+            Text(
+                FigureCourseText.summary(
+                    inBooks: course.appearancesInBooks, elsewhere: course.elsewhere.count,
+                    booksWith: course.books.count(where: { !$0.appearances.isEmpty }), books: course.books.count)
+            )
+            .foregroundStyle(.secondary)
+            if course.books.isEmpty {
+                Text("Die Reihe hat noch keine Bände.")
+                    .foregroundStyle(.secondary)
+            }
+            ScrollView([.horizontal, .vertical]) {
+                VStack(alignment: .leading, spacing: 16) {
+                    // No spacing: the parts of the line join to one line.
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(Array(course.books.enumerated()), id: \.offset) { _, book in
+                            FigureCourseBookColumn(session: session, book: book)
+                                .frame(width: Self.bookWidth, alignment: .topLeading)
+                        }
+                    }
+                    if !course.elsewhere.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Ohne Band")
+                                .font(.headline)
+                            ForEach(Array(course.elsewhere.enumerated()), id: \.offset) { _, appearance in
+                                FigureCourseAppearanceRow(session: session, appearance: appearance)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// One book: its part of the line with the points of the appearances, the
+/// appearances by name and what holds for the figure.
+private struct FigureCourseBookColumn: View {
+    let session: SeriesSession
+    let book: CourseBook
+
+    private static let pointSize: CGFloat = 10
+    private static let lineHeight: CGFloat = 18
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(book.label)
+                    .font(.headline)
+                Text(book.dateText.isEmpty ? " " : book.dateText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(book.dateText)
+            }
+            .padding(.horizontal, 8)
+            line
+            VStack(alignment: .leading, spacing: 4) {
+                if book.appearances.isEmpty {
+                    Text("Kein Auftritt")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(book.appearances.enumerated()), id: \.offset) { _, appearance in
+                        FigureCourseAppearanceRow(session: session, appearance: appearance)
+                    }
+                }
+                Divider()
+                    .padding(.vertical, 2)
+                states
+            }
+            .padding(.horizontal, 8)
+        }
+    }
+
+    /// The part of the line of this book; fainter where the figure does not appear.
+    private var line: some View {
+        GeometryReader { geometry in
+            let positions = FigureCourseLine.positions(count: book.appearances.count)
+            ZStack(alignment: .topLeading) {
+                Rectangle()
+                    .fill(book.appearances.isEmpty ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.accentColor.opacity(0.6)))
+                    .frame(width: geometry.size.width, height: 2)
+                    .offset(y: (Self.lineHeight - 2) / 2)
+                // Where the book begins.
+                Rectangle()
+                    .fill(.separator)
+                    .frame(width: 1, height: Self.lineHeight)
+                ForEach(Array(positions.enumerated()), id: \.offset) { index, position in
+                    Circle()
+                        .fill(book.appearances[index].kind == .event ? Color.orange : Color.accentColor)
+                        .frame(width: Self.pointSize, height: Self.pointSize)
+                        .offset(
+                            x: position * geometry.size.width - Self.pointSize / 2,
+                            y: (Self.lineHeight - Self.pointSize) / 2)
+                }
+            }
+        }
+        .frame(height: Self.lineHeight)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var states: some View {
+        if !book.stateKnown {
+            Text("Kein Stand: Kalender oder Erzählzeit des Bandes nicht lesbar.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text("Zu Beginn")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if book.states.isEmpty {
+                Text("Keine Angabe")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(Array(book.states.enumerated()), id: \.offset) { _, state in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(verbatim: FigureCourseText.state(statement: state.statement, value: state.value, certain: state.certain))
+                        .font(.callout)
+                        .foregroundStyle(state.certain ? .primary : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if state.changed {
+                        Text("Wechsel")
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.2), in: Capsule())
+                    }
+                }
+                .help(FigureCourseText.origin(at: false, start: state.startText, source: state.source))
+            }
+            if !book.within.isEmpty {
+                Text("Im Band")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+                ForEach(Array(book.within.enumerated()), id: \.offset) { _, line in
+                    Text(
+                        verbatim: FigureCourseText.line(
+                            at: line.kind == .at, start: line.startText, statement: line.statement, value: line.value)
+                    )
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(FigureCourseText.origin(at: line.kind == .at, start: line.startText, source: line.source))
+                }
+            }
+        }
+    }
+}
+
+/// One appearance by name; a click opens the chapter that tells it.
+private struct FigureCourseAppearanceRow: View {
+    let session: SeriesSession
+    let appearance: CourseAppearance
+
+    var body: some View {
+        let canJump = session.canJump(toChapter: appearance.chapter)
+        Button {
+            session.jumpFromFigureCourse(to: appearance.chapter)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Circle()
+                    .fill(appearance.kind == .event ? Color.orange : Color.accentColor)
+                    .frame(width: 7, height: 7)
+                Text(appearance.name)
+                    .font(.callout)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(canJump ? .primary : .secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canJump)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private var help: String {
+        let kind = appearance.kind == .event ? String(localized: "Ereignis") : String(localized: "Kapitel")
+        let told = appearance.toldIn.isEmpty ? "" : String(localized: "erzählt in \(appearance.toldIn)")
+        let text = TimelineText.help(name: "\(appearance.name) (\(kind))", date: appearance.dateText, toldIn: told)
+        // Only an appearance whose sources name no chapter says so; one that cannot be opened right now does not.
+        guard appearance.chapter == nil else { return text }
+        return text + "\n" + String(localized: "Keine Quelle nennt ein Kapitel, kein Sprung möglich.")
+    }
+}

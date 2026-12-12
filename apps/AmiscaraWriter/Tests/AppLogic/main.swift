@@ -5,8 +5,8 @@
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
 // Schnappschüsse samt Vergleich zweier Fassungen (Versions), das Umordnen
 // in der Gliederung (OutlineReorder), die Lage der Einträge auf dem
-// Zeitstrahl (Timeline) und Liste und Formular des Almanachs
-// (AlmanacRules). Aufruf über
+// Zeitstrahl (Timeline), den Figurenverlauf (FigureCourse) und Liste und
+// Formular des Almanachs (AlmanacRules). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -772,6 +772,49 @@ do {
     check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
           "Name, Datum und Fundstelle je in einer Zeile")
     check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
+}
+
+// Figurenverlauf: Punkte auf der Linie, Wahl der Figur, Texte
+do {
+    check(FigureCourseLine.positions(count: 0).isEmpty, "ohne Auftritt gibt es keinen Punkt")
+    check(FigureCourseLine.positions(count: 1) == [0.5], "ein Auftritt liegt in der Mitte des Bandes")
+    let four = FigureCourseLine.positions(count: 4)
+    check(four == [0.125, 0.375, 0.625, 0.875], "vier Auftritte liegen gleichmäßig: \(four)")
+    check(FigureCourseLine.positions(count: -2).isEmpty, "eine negative Zahl ergibt keinen Punkt")
+    let many = FigureCourseLine.positions(count: 500)
+    check(many.count == 500 && many.allSatisfy { $0 > 0 && $0 < 1 } && zip(many, many.dropFirst()).allSatisfy { $0 < $1 },
+          "viele Auftritte bleiben im Band und in ihrer Reihenfolge")
+
+    let chapter = ChapterRef(bookFolder: "01", file: "01-a.md")
+    check(FigureCourseLine.target(chapter: chapter) == OutlineSelection(chapter: chapter, scene: nil), "ein Auftritt mit Kapitel führt dorthin")
+    check(FigureCourseLine.target(chapter: nil) == nil, "ein Auftritt ohne Kapitel führt nirgends hin")
+
+    let figures = [
+        FigureCourseOption(id: "ada", appearances: 0),
+        FigureCourseOption(id: "bo", appearances: 2),
+        FigureCourseOption(id: "cy", appearances: 1),
+    ]
+    check(FigureCourseChoice.keep(selected: nil, in: figures) == "bo", "ohne Wahl gilt die erste Figur mit Auftritt")
+    check(FigureCourseChoice.keep(selected: "ada", in: figures) == "ada", "die gewählte Figur bleibt, auch ohne Auftritt")
+    check(FigureCourseChoice.keep(selected: "weg", in: figures) == "bo", "eine entfernte Figur weicht der ersten mit Auftritt")
+    check(FigureCourseChoice.keep(selected: nil, in: [figures[0]]) == "ada", "ohne Auftritte gilt die erste Figur")
+    check(FigureCourseChoice.keep(selected: "ada", in: []) == nil, "ohne Figuren ist keine gewählt")
+
+    check(FigureCourseText.summary(inBooks: 0, elsewhere: 0, booksWith: 0, books: 3) == "Kein Auftritt", "ohne Auftritt")
+    check(FigureCourseText.summary(inBooks: 3, elsewhere: 0, booksWith: 1, books: 3) == "3 Auftritte in 1 von 3 Bänden", "mehrere Auftritte")
+    check(FigureCourseText.summary(inBooks: 1, elsewhere: 0, booksWith: 1, books: 1) == "1 Auftritt in 1 von 1 Band", "ein Auftritt, ein Band")
+    check(FigureCourseText.summary(inBooks: 2, elsewhere: 1, booksWith: 2, books: 3) == "2 Auftritte in 2 von 3 Bänden, dazu 1 ohne Band",
+          "Auftritte in und neben den Bänden")
+    check(FigureCourseText.summary(inBooks: 0, elsewhere: 2, booksWith: 0, books: 3) == "Kein Auftritt in einem Band, dazu 2 ohne Band",
+          "nur Auftritte ohne Band")
+
+    check(FigureCourseText.state(statement: "Beruf", value: "Lotsin", certain: true) == "Beruf: Lotsin", "sicherer Stand")
+    check(FigureCourseText.state(statement: "Beruf", value: "Lotsin", certain: false) == "Beruf: Lotsin (unsicher)", "unsicherer Stand")
+    check(FigureCourseText.line(at: true, start: "Band 1", statement: "Alter", value: "35") == "am Band 1: Alter: 35", "Zeile mit am")
+    check(FigureCourseText.line(at: false, start: "2026-06-10", statement: "Wohnort", value: "Turm") == "ab 2026-06-10: Wohnort: Turm", "Zeile mit ab")
+    check(FigureCourseText.origin(at: false, start: "Band 1", source: "Figurendatei") == "ab Band 1\nQuelle: Figurendatei", "Beginn und Quelle")
+    check(FigureCourseText.origin(at: true, start: "2026", source: nil) == "am 2026", "ohne Quelle nur der Beginn")
+    check(FigureCourseText.origin(at: false, start: "", source: "") == "", "leere Angaben fallen weg")
 }
 
 // Almanach: Suche und Filter der Liste

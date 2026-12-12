@@ -1,8 +1,9 @@
 // Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
 // von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
-// Kapitels samt Änderungen von außen (ChapterSaving) und Liste und Formular des
-// Almanachs (AlmanacRules). Aufruf über scripts/app-logic-test.sh.
+// Kapitels samt Änderungen von außen (ChapterSaving), die Schreibmodi
+// (WritingMode) und Liste und Formular des Almanachs (AlmanacRules).
+// Aufruf über scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -312,6 +313,40 @@ do {
 
     var unasked = StartWindowGate()
     check(!unasked.take(hasWindow: false, canOpen: true), "ohne Pfade von außen soll kein Startfenster öffnen")
+}
+
+// Schreibmodi: Abbildung auf die Editor-Fläche, Rückfall und Ablage
+do {
+    check(FocusMode.allCases.map(\.surfaceValue) == ["aus", "absatz", "satz"], "Stufen des Fokus falsch abgebildet")
+    check(WritingMode() == WritingMode(focus: .off, typewriter: false), "ohne Angabe sollen beide Modi aus sein")
+    check(WritingMode(focusRaw: "sentence", typewriter: true) == WritingMode(focus: .sentence, typewriter: true),
+          "gespeicherte Stufe nicht gelesen")
+    check(WritingMode(focusRaw: nil, typewriter: false).focus == .off, "fehlende Stufe soll aus sein")
+    check(WritingMode(focusRaw: "wort", typewriter: true) == WritingMode(focus: .off, typewriter: true),
+          "unbekannte Stufe soll aus sein, die Schreibmaschine bleibt")
+
+    let settings = WritingMode(focus: .paragraph, typewriter: true).surfaceSettings
+    check(settings.count == 2, "schreibmodus soll genau zwei Felder haben")
+    check(settings["fokus"] as? String == "absatz", "fokus fehlt in den Einstellungen der Fläche")
+    check(settings["schreibmaschine"] as? Bool == true, "schreibmaschine fehlt in den Einstellungen der Fläche")
+    // Als JSON muss die Schreibmaschine ein Boolean bleiben, keine Zahl.
+    let json = (try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]))
+        .flatMap { String(data: $0, encoding: .utf8) }
+    check(json == #"{"fokus":"absatz","schreibmaschine":true}"#, "Einstellungen der Fläche als JSON falsch: \(json ?? "nil")")
+
+    let suite = "amiscara-writer-app-logic-\(UUID().uuidString)"
+    if let defaults = UserDefaults(suiteName: suite) {
+        check(WritingMode.stored(in: defaults) == WritingMode(), "ohne gespeicherte Werte sollen beide Modi aus sein")
+        defaults.set(FocusMode.sentence.rawValue, forKey: WritingMode.focusKey)
+        defaults.set(true, forKey: WritingMode.typewriterKey)
+        check(WritingMode.stored(in: defaults) == WritingMode(focus: .sentence, typewriter: true),
+              "gespeicherte Modi nicht gelesen")
+        defaults.set(7, forKey: WritingMode.focusKey)
+        check(WritingMode.stored(in: defaults).focus == .off, "ein fremder Wert soll als aus gelten")
+        defaults.removePersistentDomain(forName: suite)
+    } else {
+        check(false, "eigene Ablage für den Test nicht angelegt")
+    }
 }
 
 // Almanach: Suche und Filter der Liste

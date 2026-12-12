@@ -28,6 +28,7 @@ function fakeEditor() {
     focus: vi.fn(),
     setTypografie: vi.fn(),
     setSchreibschutz: vi.fn(),
+    setSchreibmodus: vi.fn(),
     onChange: (next: () => void) => {
       listener = next;
     },
@@ -262,6 +263,32 @@ describe("settings", () => {
     const { editor, sent, bridge } = setup();
     bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" }, schreibgeschuetzt: "ja" });
     expect(editor.setSchreibschutz).not.toHaveBeenCalled();
+    expect(editor.setTypografie).not.toHaveBeenCalled();
+    expect(sent.map((m) => m.type)).toEqual(["error"]);
+  });
+
+  test("setzt die Schreibmodi nur mit vorhandenem Feld und mischt fehlende Felder aus dem Stand", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" }, schreibgeschuetzt: true });
+    expect(editor.setSchreibmodus).not.toHaveBeenCalled();
+    bridge.receive({ type: "settings", schreibmodus: { fokus: "satz" } });
+    expect(editor.setSchreibmodus).toHaveBeenLastCalledWith({ fokus: "satz", schreibmaschine: false });
+    // Die anderen Einstellungen bleiben, wie sie sind.
+    expect(editor.setTypografie).toHaveBeenLastCalledWith({ anfuehrungszeichen: "deutsch", gedankenstrich: "aus" });
+    expect(editor.setSchreibschutz).toHaveBeenCalledOnce();
+    bridge.receive({ type: "load", text: "Neu" });
+    bridge.receive({ type: "settings", schreibmodus: { schreibmaschine: true } });
+    expect(editor.setSchreibmodus).toHaveBeenLastCalledWith({ fokus: "satz", schreibmaschine: true });
+    bridge.receive({ type: "settings", schreibmodus: {} });
+    expect(editor.setSchreibmodus).toHaveBeenLastCalledWith({ fokus: "satz", schreibmaschine: true });
+    vi.runAllTimers();
+    expect(sent).toEqual([]);
+  });
+
+  test("ungültige Schreibmodi ändern nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" }, schreibmodus: { fokus: "wort" } });
+    expect(editor.setSchreibmodus).not.toHaveBeenCalled();
     expect(editor.setTypografie).not.toHaveBeenCalled();
     expect(sent.map((m) => m.type)).toEqual(["error"]);
   });

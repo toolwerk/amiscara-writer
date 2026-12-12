@@ -1,8 +1,11 @@
 // Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
 // von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
-// das Startfenster beim Start von außen (StartWindowGate) und das Sichern eines
-// Kapitels samt Änderungen von außen (ChapterSaving) und die Schreibmodi
-// (WritingMode). Aufruf über scripts/app-logic-test.sh.
+// das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
+// Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
+// (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions) und das Umordnen
+// in der Gliederung (OutlineReorder). Aufruf über
+// scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -314,6 +317,182 @@ do {
     check(!unasked.take(hasWindow: false, canOpen: true), "ohne Pfade von außen soll kein Startfenster öffnen")
 }
 
+// Statistik: Tage als Schlüssel in Ortszeit
+do {
+    var berlin = Calendar(identifier: .gregorian)
+    berlin.timeZone = TimeZone(identifier: "Europe/Berlin")!
+    func date(_ iso: String) -> Date { ISO8601DateFormatter().date(from: iso)! }
+    check(WritingDay.key(for: date("2026-12-12T10:00:00Z"), calendar: berlin) == "2026-12-12", "Tag als JJJJ-MM-TT")
+    check(WritingDay.key(for: date("2026-12-12T23:30:00Z"), calendar: berlin) == "2026-12-13",
+          "kurz nach Mitternacht Ortszeit zählt der neue Tag")
+    check(WritingDay.key(for: date("2026-01-04T22:59:59Z"), calendar: berlin) == "2026-01-04",
+          "kurz vor Mitternacht Ortszeit zählt der alte Tag")
+    let recent = WritingDay.recent(3, until: date("2026-03-01T12:00:00Z"), calendar: berlin)
+        .map { WritingDay.key(for: $0, calendar: berlin) }
+    check(recent == ["2026-03-01", "2026-02-28", "2026-02-27"], "letzte Tage, neuester zuerst, über die Monatsgrenze")
+    check(WritingDay.recent(0, until: Date(), calendar: berlin).isEmpty, "null Tage sind keine")
+
+    // Verlauf je Tag
+    var log = WritingLog()
+    log.add(300, on: "2026-12-11")
+    log.add(120, on: "2026-12-12")
+    log.add(-20, on: "2026-12-12")
+    log.add(0, on: "2026-12-10")
+    check(log.words(on: "2026-12-12") == 100, "Saldo des Tages: Gelöschtes zieht ab")
+    check(log.words(on: "2026-12-11") == 300 && log.words(on: "2026-12-09") == 0, "andere Tage bleiben, fehlende sind 0")
+    check(log.days["2026-12-10"] == nil, "ein Sichern ohne Änderung legt keinen Tag an")
+    let rows = log.recent(4, until: date("2026-12-12T10:00:00Z"), calendar: berlin)
+    check(rows.map(\.words) == [100, 300, 0, 0], "Verlauf mit Tagen ohne Schreiben")
+    log.add(-500, on: "2026-12-13")
+    check(log.words(on: "2026-12-13") == -500, "ein Tag darf im Minus stehen")
+
+    // Höchstens 400 Tage, die ältesten gehen
+    var long = WritingLog()
+    for day in 0..<(WritingLog.keptDays + 5) {
+        long.add(1, on: String(format: "2000-%04d", day))
+    }
+    check(long.days.count == WritingLog.keptDays, "Verlauf wird auf die aufbewahrten Tage gekürzt")
+    check(long.words(on: "2000-0004") == 0 && long.words(on: "2000-0005") == 1, "die ältesten Tage gehen zuerst")
+
+    // Datei des Verlaufs: je Reihe, lesbar nach dem Schreiben, Unbekanntes scheitert sauber
+    var file = WritingLogFile()
+    file.series["/reihe"] = log
+    let data = try! JSONEncoder().encode(file)
+    check((try? JSONDecoder().decode(WritingLogFile.self, from: data)) == file, "Verlaufsdatei liest sich wie geschrieben")
+    check(String(data: data, encoding: .utf8)!.contains("\"reihen\""), "Verlaufsdatei nennt die Reihen")
+    check((try? JSONDecoder().decode(WritingLogFile.self, from: Data("[]".utf8))) == nil, "fremder Inhalt ist kein Verlauf")
+
+    // Wörter des offenen Kapitels von Sichern zu Sichern
+    var tracker = ChapterWordTracker()
+    check(tracker.words == nil, "ohne Kapitel keine Wortzahl")
+    check(tracker.saved(words: 50) == 0 && tracker.words == 50, "Sichern ohne geladenen Stand zählt nichts")
+    tracker.loaded(words: 1000)
+    check(tracker.saved(words: 1040) == 40, "neue Wörter zählen beim Sichern")
+    check(tracker.saved(words: 1040) == 0, "Sichern ohne Änderung zählt nichts")
+    check(tracker.saved(words: 1010) == -30, "gelöschte Wörter ziehen ab")
+    tracker.loaded(words: 5000)
+    check(tracker.saved(words: 5003) == 3, "eine Fassung von außen zählt nicht, erst was danach geschrieben wird")
+    tracker.closed()
+    check(tracker.words == nil, "nach dem Schließen keine Wortzahl")
+
+    // Ziele
+    check(WritingGoal.percent(words: 999, goal: 1000) == 99, "Prozent abgerundet, 100 erst am Ziel")
+    check(WritingGoal.percent(words: 1500, goal: 1000) == 150, "Prozent über dem Ziel")
+    check(WritingGoal.percent(words: Int.max, goal: 50) == Int.max, "riesige Wortzahl bricht die Prozente nicht ab")
+    check(WritingGoal.percent(words: -5, goal: 1000) == 0 && WritingGoal.percent(words: 5, goal: 0) == nil,
+          "Prozent nie unter 0, ohne Ziel keine")
+    check(WritingGoal.parse("") == .none && WritingGoal.parse("  ") == .none, "leeres Feld heißt kein Ziel")
+    check(WritingGoal.parse("90000") == .goal(90000) && WritingGoal.parse(" 0 ") == .goal(0), "Zahl als Ziel")
+    check(WritingGoal.parse("90.000") == .goal(90000) && WritingGoal.parse("1 500") == .goal(1500),
+          "Tausender mit Punkt oder Leerzeichen")
+    for wrong in ["viele", "-5", "+5", "1,5", "12a", ".", "5.", "١٢", "99999999999999999999", "100000001"] {
+        check(WritingGoal.parse(wrong) == .invalid, "„\(wrong)“ ist kein Ziel")
+    }
+    check(WritingGoal.parse("100000000") == .goal(WritingGoal.maximum), "das größte Ziel gilt noch")
+
+    // Buchung eines Fensters: Sitzung, offenes Kapitel, Bände
+    let chapters: [(file: String, words: UInt64)] = [("01.md", 100), ("02.md", 200), ("03.md", 300)]
+    let first = WordBooking.key(bookFolder: "01-band", file: "01.md")
+    let second = WordBooking.key(bookFolder: "01-band", file: "02.md")
+    var booking = WordBooking()
+    check(booking.session == 0 && booking.chapterWords == nil, "neues Fenster: Sitzung 0, kein Kapitel")
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 600, "Band als Summe der Gliederung")
+    booking.loaded(chapter: first, words: 100)
+    check(booking.saved(words: 600) == 500 && booking.session == 500 && booking.chapterWords == 600,
+          "Sichern bucht den Saldo auf die Sitzung")
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 1100, "Band mit dem Stand des offenen Kapitels")
+    booking.closed()
+    booking.loaded(chapter: second, words: 200)
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 1100,
+          "nach dem Kapitelwechsel behält der Band die Wörter des vorigen Kapitels")
+    check(booking.bookWords(folder: "02-band", chapters: chapters) == 600,
+          "gleiche Dateinamen in einem anderen Band bleiben beim Stand der Gliederung")
+    check(booking.saved(words: 180) == -20 && booking.session == 480, "Gelöschtes zieht von der Sitzung ab")
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 1080, "Band folgt jedem Sichern")
+    let reloaded: [(file: String, words: UInt64)] = [("01.md", 610), ("02.md", 150), ("03.md", 300)]
+    booking.outlineLoaded()
+    check(booking.bookWords(folder: "01-band", chapters: reloaded) == 1090,
+          "neu geladene Gliederung gilt, nur das offene Kapitel behält seinen Stand")
+    booking.closed()
+    booking.outlineLoaded()
+    check(booking.bookWords(folder: "01-band", chapters: reloaded) == 1060, "ohne offenes Kapitel gilt die Gliederung ganz")
+    check(booking.session == 480, "die Sitzung übersteht Schließen und Neuladen")
+
+    // Fassung von außen: zählt erst als Stand, wenn der Editor sie zeigt, und nie als geschrieben
+    var outside = WordBooking()
+    outside.loaded(chapter: first, words: 100)
+    outside.replacing(with: "von außen")
+    check(outside.chapterWords == 100, "vor der Antwort der Fläche gilt der alte Stand")
+    check(!outside.tookOutside("getippt"), "anderer Text der Fläche ist nicht die Fassung von außen")
+    check(outside.saved(words: 101) == 1 && outside.session == 1,
+          "Konflikt nach Eingabe: meine Fassung zählt gegen den Stand davor, nicht gegen die Fassung von außen")
+    outside.replacing(with: "von außen")
+    check(outside.tookOutside("von außen"), "die Fläche zeigt die Fassung von außen")
+    check(!outside.tookOutside("von außen"), "dieselbe Antwort zählt nur einmal")
+    outside.loaded(chapter: first, words: 600)
+    check(outside.session == 1 && outside.chapterWords == 600, "die Fassung von außen ändert den Stand, nicht die Sitzung")
+    check(outside.saved(words: 603) == 3 && outside.session == 4, "danach zählt, was dazukommt")
+    outside.replacing(with: "noch eine")
+    outside.closed()
+    check(!outside.tookOutside("noch eine"), "nach dem Schließen wartet kein Ersetzen mehr")
+    var unnamed = WordBooking()
+    unnamed.loaded(chapter: nil, words: 10)
+    check(unnamed.saved(words: 15) == 5 && unnamed.bookWords(folder: "01-band", chapters: chapters) == 600,
+          "ohne Schlüssel zählt die Sitzung, der Band bleibt bei der Gliederung")
+    check(WordBooking().bookWords(folder: "01-band", chapters: []) == 0, "Band ohne Kapitel hat keine Wörter")
+}
+
+// Ablage des Verlaufs: je Reihe, übersteht einen neuen Start, überschreibt nichts Unverstandenes
+do {
+    let folder = temp.appendingPathComponent("verlauf")
+    try? FileManager.default.removeItem(at: folder)
+    let file = folder.appendingPathComponent("schreibverlauf.json")
+    let store = WritingLogStore(file: file)
+    check(store.log(forSeriesAt: "/reihe/a").days.isEmpty, "ohne Datei ist der Verlauf leer")
+    check(store.add(120, on: "2026-12-12", forSeriesAt: "/reihe/a").words(on: "2026-12-12") == 120, "Sichern bucht auf den Tag")
+    store.add(-20, on: "2026-12-12", forSeriesAt: "/reihe/a")
+    store.add(7, on: "2026-12-12", forSeriesAt: "/reihe/b")
+    let again = WritingLogStore(file: file)
+    check(again.log(forSeriesAt: "/reihe/a").words(on: "2026-12-12") == 100, "der Verlauf übersteht einen neuen Start")
+    check(again.log(forSeriesAt: "/reihe/b").words(on: "2026-12-12") == 7, "jede Reihe hat ihren Verlauf")
+    check(again.log(forSeriesAt: "/reihe/a/../a/").words(on: "2026-12-12") == 100, "Umwege im Pfad zählen als dieselbe Reihe")
+
+    // Unverstandene Datei: beiseitegelegt, dann neu begonnen
+    try? Data("kein Verlauf".utf8).write(to: file)
+    let fresh = WritingLogStore(file: file)
+    let aside = folder.appendingPathComponent("schreibverlauf-unlesbar.json")
+    check(fresh.log(forSeriesAt: "/reihe/a").days.isEmpty, "eine unverstandene Datei ergibt einen leeren Verlauf")
+    check((try? String(contentsOf: aside, encoding: .utf8)) == "kein Verlauf", "die unverstandene Datei liegt beiseite")
+    fresh.add(5, on: "2026-12-13", forSeriesAt: "/reihe/a")
+    check(WritingLogStore(file: file).log(forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 5,
+          "nach dem Beiseitelegen wird wieder gesichert")
+
+    // Vorhanden, aber nicht zu lesen: dieser Lauf schreibt nichts darüber
+    let blocked = folder.appendingPathComponent("gesperrt.json")
+    WritingLogStore(file: blocked).add(40, on: "2026-12-10", forSeriesAt: "/reihe/a")
+    let held = try? Data(contentsOf: blocked)
+    check(held != nil, "Datei für den gesperrten Fall nicht angelegt")
+    try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: blocked.path)
+    if (try? Data(contentsOf: blocked)) == nil {
+        let unreadable = WritingLogStore(file: blocked)
+        check(unreadable.log(forSeriesAt: "/reihe/a").days.isEmpty, "eine nicht lesbare Datei ergibt einen leeren Verlauf")
+        unreadable.add(9, on: "2026-12-13", forSeriesAt: "/reihe/a")
+        check(unreadable.log(forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 9, "die Zahlen des Laufs bleiben im Speicher")
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blocked.path)
+        check((try? Data(contentsOf: blocked)) == held, "was nicht zu lesen ist, wird nicht ersetzt")
+        check(WritingLogStore(file: blocked).log(forSeriesAt: "/reihe/a").words(on: "2026-12-10") == 40,
+              "die Tage der gesperrten Datei sind nach dem Lauf noch da")
+    } else {
+        // Als root ist jede Datei lesbar; der Fall lässt sich dann nicht stellen.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blocked.path)
+    }
+
+    // Ohne Datei nur im Speicher
+    let memory = WritingLogStore(file: nil)
+    check(memory.add(3, on: "2026-12-13", forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 3, "ohne Datei zählt der Lauf")
+    try? FileManager.default.removeItem(at: temp)
+}
+
 // Schreibmodi: Abbildung auf die Editor-Fläche, Rückfall und Ablage
 do {
     check(FocusMode.allCases.map(\.surfaceValue) == ["aus", "absatz", "satz"], "Stufen des Fokus falsch abgebildet")
@@ -346,6 +525,170 @@ do {
     } else {
         check(false, "eigene Ablage für den Test nicht angelegt")
     }
+}
+
+// Fassungen: Umfang eines Schnappschusses folgt der Auswahl in der Gliederung
+do {
+    let chapter = ChapterRef(bookFolder: "01-eins", file: "01-anfang.md")
+    check(SnapshotDraft.scopes(for: nil) == [.series], "ohne Kapitel soll nur die ganze Reihe wählbar sein")
+    check(SnapshotDraft.scopes(for: OutlineSelection(chapter: chapter, scene: nil)) == [.chapter(chapter), .book("01-eins"), .series],
+          "mit Kapitel sollen Kapitel, sein Band und die Reihe wählbar sein, das Kapitel zuerst")
+    check(SnapshotDraft.scopes(for: OutlineSelection(chapter: chapter, scene: 2)).first == .chapter(chapter),
+          "eine gewählte Szene soll für ihr Kapitel stehen")
+
+    check(SnapshotDraft.name("  Rohfassung \n") == "Rohfassung", "der Name soll ohne Leerraum außen gelten")
+    check(SnapshotDraft.name("   ") == nil && SnapshotDraft.name("") == nil, "ein leerer Name ist ein Schnappschuss ohne Namen")
+    check(SnapshotDraft.isValid(name: "") && SnapshotDraft.isValid(name: "Für Lektorat (2. Runde)"), "leere und gewöhnliche Namen gelten")
+    check(!SnapshotDraft.isValid(name: "zwei\nZeilen"), "ein Name mit Zeilenumbruch soll nicht gelten")
+    check(!SnapshotDraft.isValid(name: "a\tb"), "ein Name mit Steuerzeichen soll nicht gelten")
+    check(SnapshotDraft.isValid(name: String(repeating: "ä", count: 80)), "80 Zeichen sollen gelten")
+    check(!SnapshotDraft.isValid(name: String(repeating: "x", count: 81)), "81 Zeichen sollen nicht gelten")
+    check(SnapshotDraft.isValid(name: "Fa\u{00AD}ssung \u{1F469}\u{200D}\u{1F4BB}"), "Formatzeichen wie der weiche Trennstrich sollen gelten, wie im Kern")
+    check(!SnapshotDraft.isValid(name: String(repeating: "e\u{0301}", count: 41)), "gezählt werden Zeichen wie im Kern, nicht sichtbare Buchstaben")
+    check(SnapshotDraft.suggestedNames == ["Rohfassung", "Probelese", "Lektorat"], "Vorschläge für Namen")
+}
+
+// Fassungen: Vorgabe und Erhalt der beiden Seiten im Vergleich
+do {
+    check(VersionPick.initial(snapshotIDs: []) == nil, "ohne Fassungen gibt es nichts zu vergleichen")
+    let start = VersionPick.initial(snapshotIDs: ["neu", "alt"])
+    check(start == VersionPick(older: .snapshot("neu"), newer: .current),
+          "Vorgabe soll die neueste Fassung gegen den aktuellen Stand sein")
+    check(start?.isComparable == true, "die Vorgabe soll vergleichbar sein")
+    check(!VersionPick(older: .current, newer: .current).isComparable, "der aktuelle Stand zweimal ist nicht vergleichbar")
+    check(!VersionPick(older: .snapshot("a"), newer: .snapshot("a")).isComparable, "dieselbe Fassung zweimal ist nicht vergleichbar")
+    check(VersionPick(older: .snapshot("a"), newer: .snapshot("b")).isComparable, "zwei Fassungen sind vergleichbar")
+
+    let pick = VersionPick(older: .snapshot("alt"), newer: .snapshot("neu"))
+    check(pick.kept(snapshotIDs: ["neu", "alt"]) == pick, "vorhandene Seiten sollen bleiben")
+    check(pick.kept(snapshotIDs: ["neu"]) == VersionPick(older: .snapshot("neu"), newer: .snapshot("neu")),
+          "eine verschwundene ältere Seite soll auf die neueste Fassung fallen")
+    check(pick.kept(snapshotIDs: ["alt"]) == VersionPick(older: .snapshot("alt"), newer: .current),
+          "eine verschwundene neuere Seite soll auf den aktuellen Stand fallen")
+    check(pick.kept(snapshotIDs: []) == nil, "ohne Fassungen bleibt keine Wahl")
+}
+
+// Fassungen: Texte der Liste
+check(VersionText.title(name: "Rohfassung", plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Band 1")
+      == "Rohfassung · 12.12.2026 14:30 · Band 1", "Titel einer Fassung mit Namen")
+check(VersionText.title(name: nil, plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Reihe")
+      == "Schnappschuss · 12.12.2026 14:30 · Reihe", "Titel eines Schnappschusses ohne Namen")
+check(VersionText.fileName(ofPath: "baende/01/manuskript/01-kapitel.md") == "01-kapitel.md", "Dateiname aus dem Pfad")
+check(VersionText.folder(ofPath: "baende/01/manuskript/01-kapitel.md") == "baende/01/manuskript", "Ordner aus dem Pfad")
+check(VersionText.fileName(ofPath: "reihe.yml") == "reihe.yml" && VersionText.folder(ofPath: "reihe.yml") == "",
+      "Datei direkt im Reihenordner")
+
+// Umordnen: Zeilen verschieben, wie die Liste es meldet
+do {
+    let rows = ["a", "b", "c", "d"]
+    check(OutlineReorder.moved(rows, from: [3], to: 1) == ["a", "d", "b", "c"], "letzte Zeile nach oben")
+    check(OutlineReorder.moved(rows, from: [0], to: 3) == ["b", "c", "a", "d"], "erste Zeile nach unten")
+    check(OutlineReorder.moved(rows, from: [0], to: 4) == ["b", "c", "d", "a"], "erste Zeile ans Ende")
+    check(OutlineReorder.moved(rows, from: [1], to: 1) == rows, "Ablegen vor sich selbst ändert nichts")
+    check(OutlineReorder.moved(rows, from: [1], to: 2) == rows, "Ablegen hinter sich selbst ändert nichts")
+    check(OutlineReorder.moved(rows, from: [3, 0], to: 2) == ["b", "a", "d", "c"], "mehrere Zeilen bleiben in ihrer Folge")
+    check(OutlineReorder.moved(rows, from: [9], to: 0) == rows, "eine Zeile außerhalb ändert nichts")
+    check(OutlineReorder.moved(rows, from: [], to: 0) == rows, "ohne Zeile ändert sich nichts")
+    check(OutlineReorder.moved(rows, from: [1], to: 99) == ["a", "c", "d", "b"], "ein Ziel hinter dem Ende gilt als Ende")
+    check(OutlineReorder.moved([String](), from: [0], to: 0).isEmpty, "leere Liste bleibt leer")
+}
+
+// Umordnen: eine Szene, wie der Kern sie verschiebt
+do {
+    func move(_ source: Int, _ destination: Int, _ count: Int) -> [UInt32]? {
+        OutlineReorder.sceneMove(from: [source], to: destination, count: count).map { [$0.from, $0.to] }
+    }
+    check(move(2, 0, 3) == [3, 1], "dritte Szene an den Anfang")
+    check(move(0, 3, 3) == [1, 3], "erste Szene ans Ende")
+    check(move(0, 2, 3) == [1, 2], "erste Szene hinter die zweite")
+    check(move(1, 1, 3) == nil && move(1, 2, 3) == nil, "Ablegen an derselben Stelle ist kein Zug")
+    check(move(3, 0, 3) == nil && move(0, 4, 3) == nil, "Szene oder Ziel außerhalb ist kein Zug")
+    check(OutlineReorder.sceneMove(from: [0, 1], to: 3, count: 3) == nil, "nur eine Szene je Zug")
+
+    // Der Zug aus der Liste und der Zug des Kerns ergeben dieselbe Reihenfolge.
+    for source in 0..<4 {
+        for destination in 0...4 {
+            let rows: [UInt32] = [1, 2, 3, 4]
+            let listed = OutlineReorder.moved(rows, from: [source], to: destination)
+            guard let move = OutlineReorder.sceneMove(from: [source], to: destination, count: 4) else {
+                check(listed == rows, "kein Zug, aber die Liste ändert sich (\(source) nach \(destination))")
+                continue
+            }
+            var core = rows
+            let scene = core.remove(at: Int(move.from) - 1)
+            core.insert(scene, at: Int(move.to) - 1)
+            check(core == listed, "Zug des Kerns weicht von der Liste ab (\(source) nach \(destination))")
+            // Jede Szene kennt danach ihre neue Nummer.
+            for number in rows {
+                let now = OutlineReorder.sceneNumber(number, afterMoveFrom: move.from, to: move.to)
+                check(listed[Int(now) - 1] == number, "neue Nummer der Szene \(number) falsch (\(source) nach \(destination))")
+            }
+        }
+    }
+}
+
+// Umordnen: eine Zeile nach oben oder unten
+check(OutlineReorder.destination(movingRowAt: 0, up: true, count: 3) == nil, "die erste Zeile geht nicht nach oben")
+check(OutlineReorder.destination(movingRowAt: 2, up: false, count: 3) == nil, "die letzte Zeile geht nicht nach unten")
+check(OutlineReorder.destination(movingRowAt: 5, up: true, count: 3) == nil, "eine Zeile außerhalb bewegt sich nicht")
+do {
+    let rows = ["a", "b", "c"]
+    let up = OutlineReorder.destination(movingRowAt: 2, up: true, count: 3)
+    let down = OutlineReorder.destination(movingRowAt: 0, up: false, count: 3)
+    check(up.map { OutlineReorder.moved(rows, from: [2], to: $0) } == ["a", "c", "b"], "eine Zeile nach oben")
+    check(down.map { OutlineReorder.moved(rows, from: [0], to: $0) } == ["b", "a", "c"], "eine Zeile nach unten")
+}
+
+// Umordnen: Auswahl und Schritte folgen neuen Dateinamen
+do {
+    let names = ["01-a.md": "02-a.md", "02-b.md": "01-b.md"]
+    let chosen = OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), scene: 2)
+    check(chosen.renamed(inBook: "01", names) == OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), scene: 2),
+          "die Auswahl soll dem neuen Dateinamen folgen")
+    check(chosen.renamed(inBook: "02", names) == chosen, "ein anderer Band ändert die Auswahl nicht")
+    check(chosen.renamed(inBook: "01", ["03-c.md": "04-c.md"]) == chosen, "eine andere Datei ändert die Auswahl nicht")
+    check(chosen.afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == 1, "die gewählte Szene bleibt dieselbe Szene")
+    check(chosen.afterSceneMove(in: chosen.chapter, from: 1, to: 3).scene == 1, "eine Szene davor rückt die gewählte nach vorn")
+    check(chosen.afterSceneMove(in: ChapterRef(bookFolder: "01", file: "09-x.md"), from: 2, to: 1) == chosen,
+          "ein Zug in einem anderen Kapitel ändert die Auswahl nicht")
+    check(OutlineSelection(chapter: chosen.chapter, scene: nil).afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == nil,
+          "ohne gewählte Szene bleibt es dabei")
+
+    let open: Set<ChapterRef> = [ChapterRef(bookFolder: "01", file: "01-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")]
+    check(ChapterRenames(bookFolder: "01", names: names).applied(to: open)
+          == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")],
+          "aufgeklappte Kapitel sollen dem neuen Dateinamen folgen")
+
+    // Die Reihenfolge davor, in den Namen danach: Sie nimmt das Umordnen zurück.
+    check(OutlineReorder.orderBefore(["01-a.md", "02-b.md", "03-c.md"], renamed: names) == ["02-a.md", "01-b.md", "03-c.md"],
+          "die alte Reihenfolge soll die neuen Dateinamen nennen")
+    let swapped = ["01-kapitel.md": "02-kapitel.md", "02-kapitel.md": "01-kapitel.md"]
+    check(OutlineReorder.orderBefore(["01-kapitel.md", "02-kapitel.md"], renamed: swapped) == ["02-kapitel.md", "01-kapitel.md"],
+          "getauschte Namen: zurück führt die umgekehrte Reihenfolge")
+    check(OutlineReorder.orderBefore(["01-a.md"], renamed: [:]) == ["01-a.md"], "ohne Umbenennung bleibt die Reihenfolge")
+
+    var history = ReorderHistory()
+    check(history.isEmpty && history.last == nil, "am Anfang gibt es keinen Schritt")
+    history.push(.scene(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), from: 1, to: 2, textAfter: "t"))
+    history.push(.chapters(bookFolder: "01", previousOrder: ["01-a.md", "02-b.md"]))
+    history.push(.chapters(bookFolder: "02", previousOrder: ["01-a.md"]))
+    history.renamed(inBook: "01", names)
+    check(history.steps == [
+        .scene(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), from: 1, to: 2, textAfter: "t"),
+        .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]),
+        .chapters(bookFolder: "02", previousOrder: ["01-a.md"]),
+    ], "ältere Schritte sollen die neuen Dateinamen nennen")
+    history.dropLast()
+    check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]), "der neueste Schritt geht zuerst")
+    history.dropLast()
+    history.dropLast()
+    history.dropLast()
+    check(history.isEmpty, "mehr Schritte als vorhanden zurückzunehmen ändert nichts")
+    for n in 0..<(ReorderHistory.limit + 5) {
+        history.push(.chapters(bookFolder: "\(n)", previousOrder: []))
+    }
+    check(history.steps.count == ReorderHistory.limit, "der Stapel soll begrenzt bleiben")
+    check(history.steps.first == .chapters(bookFolder: "5", previousOrder: []), "die ältesten Schritte fallen weg")
 }
 
 if failures > 0 {

@@ -64,6 +64,7 @@ reihe/
       werkstatt/            Notizen, Lektoratsprotokolle
         konflikte/          Fassungen, die Writer bei einem Konflikt beiseitelegt
   ausgabe/                  Vorlagen für Export
+  fassungen/                Schnappschüsse und benannte Fassungen, je ein Ordner mit Kopien
 ```
 
 ### Eintragstypen
@@ -177,6 +178,7 @@ Wie bei Edit: Vorschläge, die man im Text annimmt oder ablehnt, nie stilles Üb
 
 - Schnappschüsse pro Kapitel, Band und Reihe, Vergleich zweier Fassungen.
 - Fassungen nebeneinander (Rohfassung, Probelese, Lektorat), benannt.
+- Eine Fassung ist ein Ordner unter `fassungen/` im Reihenordner mit unveränderten Kopien der Dateien ihres Umfangs (Aufbau in `format.md`, Abschnitt "Fassungen"). So wandert sie mit Sync und Datensicherung mit und bleibt ohne Writer lesbar.
 - Dateien bleiben reines Markdown; Verlauf liegt außerhalb der Dateien wie in Edit. Git ist optional nutzbar, aber Pflicht ist es nicht (Autoren sind keine Entwickler).
 
 ### 9. MCP und Befehl

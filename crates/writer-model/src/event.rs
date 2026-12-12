@@ -198,6 +198,7 @@ mod tests {
                         .expect("chapter"),
                     scenes: Vec::new(),
                     byte_order_mark: false,
+                    words: 0,
                 })
                 .collect(),
         }

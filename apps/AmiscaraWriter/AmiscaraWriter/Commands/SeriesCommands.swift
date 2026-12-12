@@ -1,8 +1,11 @@
 import SwiftUI
 
 /// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
-/// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R) for the
-/// series in front.
+/// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R),
+/// "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
+/// series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
+/// reordering of chapters or scenes in the outline back; ⌘Z stays with the
+/// text in the editor.
 struct SeriesCommands: Commands {
     let library: SeriesLibrary
     @FocusedValue(SeriesSession.self) private var session
@@ -48,6 +51,20 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("r")
             .disabled(session == nil)
+            Divider()
+            Button("Schnappschuss anlegen …") { session?.versionsSheet = .snapshot }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(session?.outline == nil)
+            Button("Fassungen vergleichen …") { session?.versionsSheet = .compare }
+                .disabled(session?.outline == nil)
+        }
+        CommandGroup(after: .undoRedo) {
+            Button("Umordnen rückgängig") {
+                guard let session else { return }
+                Task { await session.undoReorder() }
+            }
+            .keyboardShortcut("z", modifiers: [.command, .option])
+            .disabled(session?.canUndoReorder != true)
         }
     }
 }

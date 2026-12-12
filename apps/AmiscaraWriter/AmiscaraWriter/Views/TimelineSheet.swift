@@ -34,27 +34,11 @@ struct TimelineSheet: View {
                 Button("Schließen") { session.showsTimeline = false }
                     .keyboardShortcut(.cancelAction)
             }
-            switch state {
-            case .loading:
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .failed(let text):
-                VStack(spacing: 8) {
-                    Text("Zeitstrahl nicht geladen")
-                        .font(.title3)
-                    Text(text)
-                        .multilineTextAlignment(.center)
-                        .textSelection(.enabled)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .loaded(let timeline, let entries):
-                if entries.isEmpty {
-                    Text("Noch keine Kapitel oder Ereignisse.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    TimelineChart(session: session, timeline: timeline, entries: entries, axis: axis)
-                }
+            if let loadError = session.loadError {
+                // The series no longer loads; what the sheet showed is out of date.
+                problem(loadError)
+            } else {
+                content
             }
             if chapterUnsaved {
                 Text("Das offene Kapitel ist nicht gesichert. Der Zeitstrahl zeigt es, wie es in der Datei steht.")
@@ -77,6 +61,37 @@ struct TimelineSheet: View {
                 state = .failed(problem.text)
             }
         }
+    }
+}
+
+extension TimelineSheet {
+    @ViewBuilder private var content: some View {
+        switch state {
+        case .loading:
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let text):
+            problem(text)
+        case .loaded(let timeline, let entries):
+            if entries.isEmpty {
+                Text("Noch keine Kapitel oder Ereignisse.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                TimelineChart(session: session, timeline: timeline, entries: entries, axis: axis)
+            }
+        }
+    }
+
+    private func problem(_ text: String) -> some View {
+        VStack(spacing: 8) {
+            Text("Zeitstrahl nicht geladen")
+                .font(.title3)
+            Text(text)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -235,15 +250,15 @@ private struct TimelineChart: View {
         let kind = item.kind == .event ? String(localized: "Ereignis") : String(localized: "Kapitel")
         let told = item.toldIn.isEmpty ? "" : String(localized: "erzählt in \(item.toldIn)")
         let text = TimelineText.help(name: "\(item.name) (\(kind))", date: item.dateText, toldIn: told)
-        // Only an item that names no chapter says so; one that cannot be opened right now does not.
+        // Only an item whose sources name no chapter says so; one that cannot be opened right now does not.
         guard TimelineLayout.target(of: TimelineEntry(item)) == nil else { return text }
-        return text + "\n" + String(localized: "Keine Quelle mit Kapitel, kein Sprung möglich.")
+        return text + "\n" + String(localized: "Keine Quelle nennt ein Kapitel, kein Sprung möglich.")
     }
 
     private func leftOutText(_ count: Int) -> String {
         switch axis {
         case .storyTime: String(localized: "Nicht auf dieser Achse: \(count) ohne lesbares Datum.")
-        case .publication: String(localized: "Nicht auf dieser Achse: \(count) ohne Quelle, die zu einem Kapitel führt.")
+        case .publication: String(localized: "Nicht auf dieser Achse: \(count) ohne Platz in einem Band.")
         }
     }
 }

@@ -77,7 +77,7 @@ pub struct TimelineItem {
     /// `date` for the author, such as `1. Mai 2026 bis 31. Mai 2026`; empty without a date.
     pub date_text: String,
     /// The chapter itself, or the book or chapter the first readable source of the event
-    /// names (one with a chapter comes first).
+    /// names: one with a chapter comes first, then one with a book that has chapters.
     pub place: Option<SourcePlace>,
     /// `place` for the author, such as `Band 1, Kapitel 2`; for an event its source as
     /// written. Empty if an event has no source.
@@ -251,11 +251,17 @@ impl SeriesFolder {
                 (Some(date), Some(end)) => date.through(&end).or(Some(date)),
                 (date, _) => date,
             };
-            // A source with a chapter says more than one with a book only.
+            // A source with a chapter says more than one with a book only, and a book
+            // with chapters more than one without: only that one has a slot.
             let told = event
                 .sources
                 .iter()
                 .find(|(_, place)| matches!(place, Some(p) if p.chapter.is_some()))
+                .or_else(|| {
+                    event.sources.iter().find(|(_, place)| {
+                        matches!(place, Some(p) if first_slot_of.contains_key(p.book.as_str()))
+                    })
+                })
                 .or_else(|| event.sources.iter().find(|(_, place)| place.is_some()))
                 .or_else(|| event.sources.first());
             let (told_in, place) = told.cloned().unwrap_or_default();

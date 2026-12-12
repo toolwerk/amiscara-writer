@@ -182,6 +182,11 @@ fn small_series() -> TempDir {
         "almanach/ereignisse/sage.md",
         "---\nname: Sage\ndatum: 2026-05-20\nquelle: [\"mündlich\", \"Band 3\"]\n---\n",
     );
+    write(
+        root,
+        "almanach/ereignisse/zug.md",
+        "---\nname: Zug\nquelle: [\"Band 3\", \"Band 2\"]\n---\n",
+    );
     dir
 }
 
@@ -238,6 +243,11 @@ fn events_stand_at_their_source_and_on_their_threads() {
         tracks_of(&timeline, item(&timeline, "Kapitel 2")),
         ["Faden"]
     );
+
+    // A book with chapters counts before one without, whatever the order of the sources.
+    let both = item(&timeline, "Zug");
+    assert_eq!(both.told_in, "Band 2");
+    assert_eq!(both.slot, Some(2));
 
     let empty = &timeline.books[2];
     assert_eq!(

@@ -52,9 +52,9 @@
     "Ereignis": {},
     "Kapitel": {},
     "erzählt in %@": {},
-    "Keine Quelle mit Kapitel, kein Sprung möglich.": {},
+    "Keine Quelle nennt ein Kapitel, kein Sprung möglich.": {},
     "Nicht auf dieser Achse: %lld ohne lesbares Datum.": {},
-    "Nicht auf dieser Achse: %lld ohne Quelle, die zu einem Kapitel führt.": {},
+    "Nicht auf dieser Achse: %lld ohne Platz in einem Band.": {},
     "Das offene Kapitel ist nicht gesichert. Der Zeitstrahl zeigt es, wie es in der Datei steht.": {}
   },
   "version": "1.0"

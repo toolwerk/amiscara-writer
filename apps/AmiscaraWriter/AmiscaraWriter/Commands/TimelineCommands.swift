@@ -7,7 +7,11 @@ struct TimelineCommands: Commands {
 
     var body: some Commands {
         CommandGroup(before: .sidebar) {
-            Button("Zeitstrahl") { session?.showsTimeline = true }
+            Button("Zeitstrahl") {
+                // One sheet at a time: not over a sheet for versions.
+                guard let session, session.versionsSheet == nil else { return }
+                session.showsTimeline = true
+            }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(session?.outline == nil || session?.versionsSheet != nil)
             Divider()

@@ -90,6 +90,12 @@ extension TimelineSheet {
             Text(text)
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)
+            // Loading the series again loads the timeline again.
+            Button("Erneut laden") {
+                state = .loading
+                Task { await session.reload() }
+            }
+            .disabled(session.isLoading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

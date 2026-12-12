@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// The window without series: "Reihe öffnen …" and "Zuletzt geöffnet".
+/// The window without series: "Reihe öffnen …" and "Zuletzt geöffnet", a
+/// hint while no series was opened yet, and the series of the last session
+/// whose folder is gone.
 /// Opens the series of the last quit and closes itself as soon as a series
 /// window is open.
 struct StartView: View {
@@ -15,6 +17,26 @@ struct StartView: View {
             Button("Reihe öffnen …") { library.panelOpen() }
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
+            if !library.missingAtRestore.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Nicht mehr gefunden", systemImage: "questionmark.folder")
+                        .font(.headline)
+                    Text("Diese Reihen waren zuletzt offen, ihr Ordner ist nicht mehr da:")
+                        .foregroundStyle(.secondary)
+                    ForEach(library.missingAtRestore, id: \.self) { path in
+                        Text(verbatim: path)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .help(path)
+                    }
+                    Button("OK") { library.dismissMissing() }
+                }
+            }
+            if library.recentSeries.isEmpty {
+                Text("Noch keine Reihe geöffnet. Eine Reihe ist ein Ordner, in dem eine reihe.yml liegt.")
+                    .foregroundStyle(.secondary)
+            }
             if !library.recentSeries.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Zuletzt geöffnet")

@@ -19,6 +19,9 @@ final class SeriesLibrary {
     private(set) var recentSeries: [String]
     /// Paths with an open window in this run, in the order they opened.
     private(set) var openSeries: [String] = []
+    /// Series open at the last quit whose folder is gone, for the start
+    /// window, until the author has seen them.
+    private(set) var missingAtRestore: [String] = []
 
     /// Opens the window of a series; set by the first window that appears.
     /// Paths that arrive before (an `amiscara-writer://` URL or a folder at
@@ -90,25 +93,27 @@ final class SeriesLibrary {
         open(path: url.path)
     }
 
-    /// Opens the series open at the last quit, once per start. Paths
-    /// without a folder leave both lists without a message.
+    /// Opens the series open at the last quit, once per start; after a
+    /// crash these are the series open then. Paths without a folder leave
+    /// both lists, and the start window names them (`missingAtRestore`).
     func restore() {
         guard !restored else { return }
         restored = true
-        let paths = toRestore
+        let (found, gone) = RestorePlan.split(toRestore, exists: Self.isFolder)
         toRestore = []
-        var gone: [String] = []
-        for path in paths {
-            if Self.isFolder(path) {
-                open(path: path, remember: false)
-            } else {
-                gone.append(path)
-            }
+        for path in found {
+            open(path: path, remember: false)
         }
         guard !gone.isEmpty else { return }
+        missingAtRestore = gone
         recentSeries.removeAll { gone.contains($0) }
         defaults.set(recentSeries, forKey: Self.recentKey)
         gone.forEach(forgetOpen)
+    }
+
+    /// The author has seen the series that are gone.
+    func dismissMissing() {
+        missingAtRestore = []
     }
 
     /// Takes `path` out of the series to open at the next start.

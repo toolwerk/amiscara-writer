@@ -981,6 +981,18 @@ do {
         check(renamed.isStale(neuAbschied) && !renamed.isStale(abschied), "veraltetes Kapitel folgt dem neuen Namen nicht")
         check(renamed.items[0] == found[0], "ein Fund im Almanach ändert sich beim Umbenennen")
         check(renamed.items[4].chapter == neuAbschied && renamed.items[4].intended, "gewollter Fund folgt dem neuen Namen nicht")
+        // Ein Tausch: Jeder neue Name ist zugleich ein alter, ersetzt wird in einem Schritt.
+        var swapped = FindingList()
+        swapped.replace(with: found, stale: [markt])
+        swapped.dismiss(found[4].key)
+        swapped.renameChapters(inBook: "01-erster", ["02-markt.md": "03-abschied.md", "03-abschied.md": "02-markt.md"])
+        check(swapped.marks(for: abschied).map(\.line) == [14, 20, 14] && swapped.marks(for: markt).map(\.line) == [3],
+              "nach einem Tausch der Namen stehen die Funde nicht im jeweils anderen Kapitel")
+        check(swapped.items[1].path == "baende/01-erster/manuskript/03-abschied.md"
+              && swapped.items[4].key.path == "baende/01-erster/manuskript/02-markt.md", "Pfade nach dem Tausch falsch")
+        check(swapped.isStale(abschied) && !swapped.isStale(markt), "veraltetes Kapitel folgt dem Tausch nicht")
+        check(swapped.dismissed == [swapped.items[4].key], "Verworfenes folgt dem Tausch nicht")
+
         var other = FindingList()
         other.replace(with: found)
         other.renameChapters(inBook: "02-zweiter", ["02-markt.md": "09-markt.md"])

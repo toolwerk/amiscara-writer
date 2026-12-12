@@ -60,6 +60,11 @@ struct FindingsPanel: View {
                     String(localized: "Seit der Prüfung wurde Text geändert. Zeilen und Markierungen stimmen erst nach erneutem Prüfen wieder."),
                     symbol: "clock.arrow.circlepath", color: .secondary)
             }
+            if review.unsavedEntry {
+                notice(
+                    String(localized: "Der Eintrag im Almanach war nicht gesichert. Geprüft wurde der Stand seiner Datei."),
+                    symbol: "exclamationmark.triangle.fill", color: .orange)
+            }
             if let error = review.actionError {
                 notice(error, symbol: "exclamationmark.circle.fill", color: .red)
             }

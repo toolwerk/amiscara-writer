@@ -96,7 +96,7 @@ Lädt die Webansicht die Seite neu (etwa nach einem Absturz ihres Prozesses), ko
 
 ## Protokollversionen
 
-`PROTOCOL_VERSION` (`src/protocol.ts`) ist `5` (#19) und zählt unabhängig von anderen Brücken. Jede Änderung an den Nachrichten erhöht die Zahl und ergänzt diesen Abschnitt und die Tabellen.
+`PROTOCOL_VERSION` (`src/protocol.ts`) ist `6` (#48) und zählt unabhängig von anderen Brücken. Jede Änderung an den Nachrichten erhöht die Zahl und ergänzt diesen Abschnitt und die Tabellen.
 
 | Version | Inhalt |
 |---|---|
@@ -105,3 +105,4 @@ Lädt die Webansicht die Seite neu (etwa nach einem Absturz ihres Prozesses), ko
 | 3 | dazu `schreibgeschuetzt` in `settings` |
 | 4 | dazu `select`; `load` mit `cursor` rollt dessen Zeile nach oben |
 | 5 | dazu `schreibmodus` in `settings` |
+| 6 | dazu `findings` (Funde an Zeilen, mit `verborgen` und `behalten`) und `selectLine` |

@@ -101,6 +101,55 @@ fn findings_come_with_origin_place_and_proposal() {
 }
 
 #[test]
+fn style_findings_stand_in_the_list_and_are_told_apart_by_their_line() {
+    let root = merle_series();
+    write(
+        root.path(),
+        "reihe.yml",
+        "titel: Testreihe\nsprache: de\nstil:\n  fuellwoerter: [eigentlich]\n",
+    );
+    write(
+        root.path(),
+        "baende/01-erster/manuskript/02-markt.md",
+        "# Markt\n\nDer Markt war eigentlich leer.\n\nSie wollte eigentlich nur Brot.\n",
+    );
+    let found = run(root.path());
+    let style: Vec<_> = found
+        .findings
+        .iter()
+        .filter(|f| f.origin == Origin::Style)
+        .collect();
+    assert_eq!(style.len(), 2);
+    assert!(style.iter().all(|f| f.finding.kind == FindingKind::Filler));
+    assert!(style.iter().all(|f| f.finding.suggestion.is_none()));
+    assert_eq!(style[0].finding.message, style[1].finding.message);
+    assert_eq!(style[0].finding.line, Some(3));
+    assert_eq!(style[1].finding.line, Some(5));
+    assert_ne!(style[0].mark, style[1].mark);
+    // Consistency and style stand together, sorted by path and line.
+    assert_eq!(found.findings.len(), 4);
+    let places: Vec<_> = found
+        .findings
+        .iter()
+        .map(|f| (f.mark.path.clone(), f.finding.line))
+        .collect();
+    let mut sorted = places.clone();
+    sorted.sort();
+    assert_eq!(places, sorted);
+
+    // Intended holds for the one line only.
+    set_intended(root.path(), &style[0].mark, true).expect("intended");
+    let again = run(root.path());
+    let style: Vec<_> = again
+        .findings
+        .iter()
+        .filter(|f| f.origin == Origin::Style)
+        .collect();
+    assert!(style[0].intended);
+    assert!(!style[1].intended);
+}
+
+#[test]
 fn an_age_with_several_possible_values_has_no_proposal() {
     let root = series(&[(
         MERLE,

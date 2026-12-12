@@ -25,6 +25,9 @@ final class FindingsReview {
     private(set) var list = FindingList()
     /// Why the intended findings could not be read; all count as open then.
     private(set) var note: String?
+    /// Whether the entry open in the almanac could not be saved before the
+    /// last check: its findings are those of the file, not of the form.
+    private(set) var unsavedEntry = false
     /// Why the last decision was not carried out.
     private(set) var actionError: String?
     /// Whether a decision that writes is under way.
@@ -75,15 +78,22 @@ final class FindingsReview {
         actionError = nil
         // The checks read the files; what is typed must be in them first.
         // An entry open in the form of the almanac as well.
-        await session?.almanac.flush()
+        let entrySaved = await session?.almanac.flush() ?? true
         let saved = await session?.flush() ?? true
         changedDuringRun = []
         renamedDuringRun = false
         let path = path
         let result = await Task.detached { Result { try reviewSeries(path: path) } }.value
         guard run == runs else { return }
-        if renamedDuringRun {
-            // The paths of this result are older than the files: read again.
+        // Reordering renames files: a result read meanwhile may hold old or
+        // new names, and the list is told the new ones only at its end.
+        var reordered = renamedDuringRun
+        while session?.isReordering == true {
+            reordered = true
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        guard run == runs else { return }
+        if reordered || renamedDuringRun {
             await check()
             return
         }
@@ -98,6 +108,7 @@ final class FindingsReview {
                 with: review.findings.enumerated().map { FindingItem(id: $0.offset, finding: $0.element) },
                 stale: stale)
             note = review.note
+            unsavedEntry = !entrySaved
             if let origin, !list.origins.contains(origin) { self.origin = nil }
             phase = .done
         case .failure(let error):
@@ -123,6 +134,14 @@ final class FindingsReview {
             })
         // A run under way read the old names: its findings would point at other files.
         if isRunning { renamedDuringRun = true }
+    }
+
+    /// Reordering the book in `bookFolder` failed half way: some of `files`
+    /// may have new names. Their findings count as changed until the next check.
+    func chaptersUncertain(inBook bookFolder: String, files: [String]) {
+        for file in files {
+            chapterChanged(ChapterRef(bookFolder: bookFolder, file: file))
+        }
     }
 
     /// Carries out the proposal of `item`, then loads and checks again.
@@ -175,8 +194,11 @@ final class FindingsReview {
     private func act(_ work: @escaping @Sendable () throws -> Void) async -> Bool {
         actionError = nil
         // A proposal changes a file; what is typed must be in the files first,
-        // also an entry open in the form of the almanac.
-        await session?.almanac.flush()
+        // also an entry open in the form of the almanac, which the proposal may be about.
+        guard await session?.almanac.flush() ?? true else {
+            actionError = String(localized: "Der Eintrag im Almanach ist nicht gesichert. Kläre das erst dort, dann lässt sich der Fund entscheiden.")
+            return false
+        }
         _ = await session?.flush()
         let result = await Task.detached { Result { try work() } }.value
         if case .failure(let error) = result {

@@ -86,7 +86,7 @@ pub struct SeriesReview {
 /// A finding in the list.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ReviewFinding {
-    /// Name of the check the finding comes from, for the author, e.g. `Konsistenz`.
+    /// Name of the check the finding comes from, for the author, `Konsistenz` or `Stil`.
     pub origin: String,
     /// The file relative to the series folder, parts joined with `/`.
     pub path: String,

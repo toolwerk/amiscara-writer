@@ -744,8 +744,13 @@ final class SeriesSession {
         pendingLine = line.map { (chapter, $0) }
         if shownChapter == chapter {
             lineJumpRevision += 1
+        } else if selection?.chapter == chapter {
+            // Chosen already: its text is on the way, or it cannot be read.
+            if chapterState != .loading { pendingLine = nil }
         } else {
             selection = OutlineSelection(chapter: chapter, scene: nil)
+            // The choice was refused, e.g. while chapters are reordered.
+            if selection?.chapter != chapter { pendingLine = nil }
         }
     }
 

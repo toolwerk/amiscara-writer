@@ -22,6 +22,7 @@ use yaml_rust2::scanner::TScalarStyle;
 
 use crate::consistency::{MAX_FINDINGS, check_consistency};
 use crate::finding::{Finding, Origin, Suggestion};
+use crate::style::check_style;
 
 /// Folder of the series that holds what the author decided about findings.
 pub const REVIEW_FOLDER: &str = "pruefung";
@@ -123,11 +124,19 @@ impl fmt::Display for ReviewError {
 
 impl std::error::Error for ReviewError {}
 
-/// The findings of every check on `folder`, at most [`MAX_FINDINGS`].
+/// The findings of every check on `folder`: consistency, then style, as long as there
+/// is room. Sorted by path, then by line, findings about a file as a whole first, those
+/// of consistency before those of style at the same place; at most [`MAX_FINDINGS`].
 #[must_use]
 pub fn all_findings(folder: &SeriesFolder) -> Vec<Finding> {
     let mut findings = check_consistency(folder);
     findings.truncate(MAX_FINDINGS);
+    if findings.len() < MAX_FINDINGS {
+        let room = MAX_FINDINGS - findings.len();
+        findings.extend(check_style(folder).into_iter().take(room));
+    }
+    // Stable: the order of the checks holds at the same place.
+    findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     findings
 }
 

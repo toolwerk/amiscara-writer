@@ -5,7 +5,7 @@
 //! link, read only regular files, none above `MAX_MARKDOWN_BYTES` and no more than
 //! `MAX_SERIES_BYTES` for a book, and write nothing. If a chapter cannot be read there is
 //! no manuscript at all, so that nobody passes on one with a gap. The e-book
-//! reads a book the same way and reports the same errors.
+//! ([`crate::epub`]) reads a book the same way and reports the same errors.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -78,6 +78,8 @@ pub enum ExportError {
     TooLarge { book: String },
     /// A chapter cannot be read; `path` is relative to the series folder.
     Read { path: PathBuf, reason: String },
+    /// The file of the book cannot be put together.
+    Write { book: String },
 }
 
 impl fmt::Display for ExportError {
@@ -122,6 +124,11 @@ impl fmt::Display for ExportError {
                 f,
                 "Die Kapitel im Band `{}` sind zusammen zu groß, Writer liest sie nicht. Es \
                  wurde nichts exportiert.",
+                one_line(book)
+            ),
+            Self::Write { book } => write!(
+                f,
+                "Die Datei zum Band `{}` ließ sich nicht schreiben. Es wurde nichts exportiert.",
                 one_line(book)
             ),
             Self::Read { path, reason } => write!(
@@ -224,7 +231,11 @@ pub(crate) struct LoadedBook {
     pub folder: String,
     /// The title of the book, without `band.yml` the name of its folder.
     pub title: String,
-    /// The series and the number of the book, as far as they are known.
+    /// The title of the series, if `reihe.yml` can be loaded.
+    pub series: Option<String>,
+    /// The number of the book as written in `band.yml`.
+    pub number: Option<String>,
+    /// The series and the number of the book in one line, as far as they are known.
     pub subtitle: Option<String>,
     /// The chapters in the order of their file names.
     pub chapters: Vec<ChapterText>,
@@ -274,15 +285,17 @@ pub(crate) fn load_book(
         None => (folder.folder.clone(), None),
     };
     let series_title = series.series.as_ref().map(|s| s.title.clone());
-    let subtitle = match (series_title, number) {
+    let subtitle = match (&series_title, &number) {
         (Some(series), Some(number)) => Some(format!("{series}, Band {number}")),
-        (Some(series), None) => Some(series),
+        (Some(series), None) => Some(series.clone()),
         (None, Some(number)) => Some(format!("Band {number}")),
         (None, None) => None,
     };
     Ok(LoadedBook {
         folder: folder.folder.clone(),
         title,
+        series: series_title,
+        number,
         subtitle,
         chapters,
         texts,

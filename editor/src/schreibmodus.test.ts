@@ -104,6 +104,15 @@ describe("satzUm", () => {
     expect(satz(text, 5)).toBe(text);
   });
 
+  test("bleibt bei vielen angefangenen Fußnotenverweisen nach Satzzeichen schnell", () => {
+    for (const stueck of [".[^a", ".[^a.b", ".[^a]"]) {
+      const text = `${stueck.repeat(80_000)}x`;
+      const beginn = performance.now();
+      expect(satz(text, 5)).toBe(text);
+      expect(performance.now() - beginn).toBeLessThan(2000);
+    }
+  });
+
   test("geht über einen Zeilenwechsel im Absatz", () => {
     const text = "Der Satz geht\nweiter. Der nächste.";
     expect(satz(text, 15)).toBe("Der Satz geht\nweiter.");

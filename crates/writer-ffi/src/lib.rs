@@ -4,12 +4,20 @@
 //! number and stage, the typography rules of the series, and every message about the
 //! folder as German text, and the chapter file open in the editor (`chapter`). The outline
 //! logic stays in `writer-model`; `chapter` adds the steps of settling a conflict on top
-//! of `writer_core::Document` (conflict copies, keeping or taking a version). The almanac
-//! follows with M3.
+//! of `writer_core::Document` (conflict copies, keeping or taking a version). `almanac`
+//! passes on the forms of the entries, the entries with their relations and appearances,
+//! and the file of an entry open for the changes of its form.
 
 use std::path::Path;
 
+mod almanac;
 mod chapter;
+
+pub use almanac::{
+    Almanac, AlmanacEntry, EntryAppearance, EntryContent, EntryDocument, EntryFailure,
+    EntryFieldValue, EntryForm, EntryFormField, EntryRef, EntryRelation, EntrySectionText,
+    EntryType, FieldNeed, FieldType, FormValue, RelationDirection, entry_forms, load_almanac,
+};
 
 pub use chapter::{
     ChapterDocument, DiskChangeKind, DiskListener, DocumentFailure, write_conflict_copy,

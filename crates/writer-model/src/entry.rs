@@ -609,8 +609,8 @@ mod tests {
     use super::{
         EntryDetails, EntryKind, EntryStage, Event, Figure, Group, Item, Place, Rule, read_entry,
     };
-    use crate::entry_edit::FieldValue;
     use crate::diagnostic::{Diagnostic, Severity};
+    use crate::entry_edit::FieldValue;
     use crate::yaml::{MAX_YAML_BYTES, UNREADABLE};
 
     #[test]

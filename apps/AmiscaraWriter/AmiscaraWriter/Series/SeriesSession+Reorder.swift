@@ -24,10 +24,13 @@ extension SeriesSession {
     /// Puts the scene at `offsets` of the chapter before the one at
     /// `destination`, as the outline reports a move.
     func moveScene(of chapter: ChapterRef, from offsets: [Int], to destination: Int) async {
-        guard let count = self.chapter(chapter)?.scenes.count,
-            let move = OutlineReorder.sceneMove(from: offsets, to: destination, count: count)
+        guard let scenes = self.chapter(chapter)?.scenes,
+            let move = OutlineReorder.sceneMove(from: offsets, to: destination, count: scenes.count)
         else { return }
-        if case .done = await applySceneMove(in: chapter, from: move.from, to: move.to, expected: nil, undoing: false) {
+        // The scenes as the outline shows them: if the file has others by
+        // now, the numbers would mean other scenes, and the core refuses.
+        let seen = SceneCheck.openings(scenes.map(\.opening))
+        if case .done = await applySceneMove(in: chapter, from: move.from, to: move.to, expected: seen) {
             info = String(localized: "Szene verschoben. Zurück über Bearbeiten > Umordnen rückgängig.")
         }
     }
@@ -40,7 +43,7 @@ extension SeriesSession {
         case .chapters(let bookFolder, let previousOrder):
             outcome = await orderChapters(previousOrder, in: bookFolder, undoing: true)
         case .scene(let chapter, let from, let to, let textAfter):
-            outcome = await applySceneMove(in: chapter, from: to, to: from, expected: textAfter, undoing: true)
+            outcome = await applySceneMove(in: chapter, from: to, to: from, expected: .text(textAfter))
         }
         switch outcome {
         case .done:
@@ -78,7 +81,13 @@ extension SeriesSession {
     }
 
     private func orderChapters(_ order: [String], in bookFolder: String, undoing: Bool) async -> ReorderOutcome {
-        guard let before = book(folder: bookFolder)?.chapters.map(\.file) else { return .notStarted }
+        guard let before = book(folder: bookFolder)?.chapters.map(\.file) else {
+            guard undoing else { return .notStarted }
+            // The outline no longer has the book: the step can never be taken back.
+            let text = String(localized: "Der Band ist nicht mehr in der Gliederung.")
+            info = text
+            return .failed(text: text, final: outline != nil)
+        }
         guard await startReorder() else { return .notStarted }
         defer { endReorder() }
         // A file renamed under the open chapter would look removed: its
@@ -102,19 +111,35 @@ extension SeriesSession {
         }
     }
 
+    /// What the file of a chapter must hold for a scene to move in it.
+    private enum SceneCheck: Sendable {
+        /// The first words of its scenes, for a move from the outline.
+        case openings([String])
+        /// Exactly the text a move left, to take that move back.
+        case text(String)
+    }
+
     private func applySceneMove(
-        in chapter: ChapterRef, from: UInt32, to: UInt32, expected: String?, undoing: Bool
+        in chapter: ChapterRef, from: UInt32, to: UInt32, expected: SceneCheck
     ) async -> ReorderOutcome {
         guard await startReorder() else { return .notStarted }
         defer { endReorder() }
         let path = path
         let result = await Task.detached {
             Result {
-                try AmiscaraWriter.moveScene(
-                    seriesPath: path, bookFolder: chapter.bookFolder, file: chapter.file,
-                    from: from, to: to, expectedText: expected)
+                switch expected {
+                case .openings(let openings):
+                    try AmiscaraWriter.moveScene(
+                        seriesPath: path, bookFolder: chapter.bookFolder, file: chapter.file,
+                        from: from, to: to, openings: openings)
+                case .text(let text):
+                    try moveSceneBack(
+                        seriesPath: path, bookFolder: chapter.bookFolder, file: chapter.file,
+                        from: from, to: to, expectedText: text)
+                }
             }
         }.value
+        let undoing = if case .text = expected { true } else { false }
         switch result {
         case .success(let text):
             sceneMoved(in: chapter, from: from, to: to, textAfter: undoing ? nil : text)
@@ -136,7 +161,7 @@ extension SeriesSession {
         while isLoading {
             try? await Task.sleep(for: .milliseconds(20))
         }
-        await reload()
+        await reload(whileReordering: true)
     }
 }
 
@@ -144,12 +169,14 @@ extension SeriesSession {
 /// the same step again cannot help.
 func reorderFailure(_ error: Error) -> (text: String, final: Bool) {
     switch error {
+    // A file that cannot be read is most often gone; a step kept for it
+    // would block the ones before it.
     case ReorderFailure.Refused(let message),
          ReorderFailure.ChangedOnDisk(let message),
+         ReorderFailure.Read(let message),
          ReorderFailure.Partial(let message):
         return (message, true)
-    case ReorderFailure.Read(let message),
-         ReorderFailure.Write(let message):
+    case ReorderFailure.Write(let message):
         return (message, false)
     default:
         return (String(localized: "Unerwarteter Fehler im Kern."), false)

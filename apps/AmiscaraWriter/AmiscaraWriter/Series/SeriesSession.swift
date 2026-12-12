@@ -33,6 +33,11 @@ final class SeriesSession {
     var selection: OutlineSelection? {
         didSet {
             guard !applyingSelection else { return }
+            // The outline may still show file names from before the reordering.
+            guard !isReordering else {
+                setSelection(oldValue)
+                return
+            }
             switch OutlineSelection.change(from: oldValue, to: selection) {
             case .none: break
             case .load: switchChapter()
@@ -468,8 +473,9 @@ final class SeriesSession {
     /// Loads the folder again in the background, after saving the open
     /// chapter. The chosen chapter stays only if it still exists; its file
     /// is then compared with what the editor knows.
-    func reload() async {
-        guard !isLoading else { return }
+    func reload(whileReordering: Bool = false) async {
+        // A reordering loads the folder itself once the files are in place.
+        guard !isLoading, whileReordering || !isReordering else { return }
         isLoading = true
         defer { isLoading = false }
         let saved = await flush()
@@ -685,7 +691,7 @@ final class SeriesSession {
         switch result {
         case .success:
             // A load under way may have read the file before the goal was written.
-            while isLoading {
+            while isLoading || isReordering {
                 try? await Task.sleep(for: .milliseconds(20))
             }
             await reload()

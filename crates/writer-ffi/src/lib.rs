@@ -25,7 +25,7 @@ pub use versions::{
 };
 
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
-pub use reorder::{ChapterRename, ReorderFailure, move_scene, reorder_chapters};
+pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
 
 uniffi::setup_scaffolding!();
 

@@ -64,7 +64,7 @@ pub use goal::{GoalError, set_book_word_goal, set_daily_word_goal};
 pub use history::{
     HISTORY_SECTION, HistoryKind, HistoryLine, MAX_HISTORY_LINES, StateLine, read_history, state_at,
 };
-pub use reorder::{ReorderError, move_scene, reorder_chapters};
+pub use reorder::{ExpectedChapter, ReorderError, move_scene, reorder_chapters};
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use stats::{count_words, manuscript_words};

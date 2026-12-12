@@ -7,14 +7,15 @@
 //! `9.5`) and chapters without the field stay. Moving a scene makes the texts of the
 //! scenes change places in the chapter file; its head, the breaks and the workshop stay.
 //! Both ways are their own reverse: the old order gives back the old names, numbers and
-//! text byte by byte.
+//! text byte by byte (but for mixed line endings, see below).
 //!
 //! Nothing is written before the whole change is planned and checked. Writing goes
 //! through [`writer_core::Document`] and [`writer_core::rename_exclusive`]: a file changed
 //! from outside is never overwritten, no link is followed, and no file is replaced by a
 //! rename (where the file system cannot rename exclusively, e.g. SMB or exFAT, the name
 //! is checked right before, see `rename_exclusive`). A folder in which no files can be
-//! created is refused before anything is written, so every save replaces its file whole. If a step fails, the steps before it are taken back. If the machine stops in
+//! created is refused before anything is written, so every save replaces its file whole.
+//! If a step fails, the steps before it are taken back. If the machine stops in
 //! the middle, every file lies under its old name, its new name or, for names that swap,
 //! under a name ending in `.umordnen.md`, with its whole text. As with every save of a
 //! `Document`, a file that mixes line endings gets the most frequent one in every line.
@@ -29,7 +30,7 @@ use writer_core::{Document, DocumentError, rename_exclusive};
 use crate::chapter::read_chapter;
 use crate::folder::{BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, natural};
 use crate::goal::{after_key, split_comment};
-use crate::scene::scene_bodies;
+use crate::scene::{read_scenes, scene_bodies};
 use crate::stats::manuscript_words;
 use crate::yaml;
 
@@ -201,10 +202,10 @@ pub fn renumber(numbers: &[Option<String>], order: &[usize]) -> Vec<Option<Strin
         .collect()
 }
 
-/// Sets the value of `kapitel` in the front matter of `text` to `value`, changing only
-/// that line; a comment behind the value stays. `None` if the field is missing, stands
-/// twice, runs over several lines or the chapter would not read as before but for the
-/// number.
+/// Sets the whole number in `kapitel` in the front matter of `text` to `value`, changing
+/// only its digits; quotes, blanks and a comment behind it stay. `None` if the field is
+/// missing, stands twice, runs over several lines, holds no whole number or the chapter
+/// would not read as before but for the number.
 #[must_use]
 pub fn set_chapter_number(text: &str, value: &str) -> Option<String> {
     let (front, offset) = yaml::front_matter(text)?;
@@ -216,26 +217,31 @@ pub fn set_chapter_number(text: &str, value: &str) -> Option<String> {
     if found.next().is_some() {
         return None;
     }
-    let (written, comment) = split_comment(rest);
+    let (written, _) = split_comment(rest);
     let continued = lines
         .get(index + 1)
         .is_some_and(|next| next.starts_with([' ', '\t']) && !next.trim().is_empty());
-    if continued || written.starts_with(['|', '>', '[', '{', '&', '*', '!']) {
+    // Only a whole number, plain or in quotes, is replaced, and only its digits: blanks,
+    // quotes and a comment stay, so the way back gives the same bytes.
+    let digits = [
+        written.strip_prefix('"').and_then(|w| w.strip_suffix('"')),
+        written
+            .strip_prefix('\'')
+            .and_then(|w| w.strip_suffix('\'')),
+    ]
+    .into_iter()
+    .flatten()
+    .next()
+    .unwrap_or(written);
+    if continued || !is_whole_number(digits) {
         return None;
     }
-    let mut out = String::with_capacity(text.len() + 8);
-    lines[..index].iter().for_each(|line| out.push_str(line));
-    out.push_str(&format!("{NUMBER_KEY}: {value}"));
-    if !comment.is_empty() {
-        out.push(' ');
-        out.push_str(comment);
-    }
-    if lines[index].ends_with('\n') {
-        out.push('\n');
-    }
-    lines[index + 1..]
-        .iter()
-        .for_each(|line| out.push_str(line));
+    // `digits` is a part of `text`: its place is where it starts in there.
+    let start = digits.as_ptr() as usize - text.as_ptr() as usize;
+    let mut out = String::with_capacity(text.len() + value.len());
+    out.push_str(&text[..start]);
+    out.push_str(value);
+    out.push_str(&text[start + digits.len()..]);
 
     let after = read_chapter(&out);
     let mut wanted = before.value.clone()?;
@@ -640,9 +646,19 @@ fn one_sentence(cause: &ReorderError) -> String {
     cause.to_string().trim_end_matches('.').to_owned()
 }
 
+/// What a chapter file must hold for a scene to be moved in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpectedChapter<'a> {
+    /// Exactly this text, as [`Document::text`] gives it.
+    Text(&'a str),
+    /// Scenes that begin with exactly these words, as `Scene::opening_text` of the outline
+    /// gives them: the numbers of the move then mean the scenes the author saw.
+    Openings(&'a [String]),
+}
+
 /// Moves scene `from` of the chapter `file` in the book `book_folder` of the series at
-/// `root` to place `to` (both from 1) and saves the file. With `expected`, the file must
-/// hold exactly that text (as [`Document::text`] gives it). Returns the new text.
+/// `root` to place `to` (both from 1) and saves the file, if it holds what `expected`
+/// says. Returns the new text.
 ///
 /// # Errors
 ///
@@ -653,7 +669,7 @@ pub fn move_scene(
     file: &str,
     from: u32,
     to: u32,
-    expected: Option<&str>,
+    expected: ExpectedChapter<'_>,
 ) -> Result<String, ReorderError> {
     let manuscript = manuscript_folder(root, book_folder)?;
     if !is_plain_name(file) {
@@ -672,7 +688,14 @@ pub fn move_scene(
     }
     let document = open_chapter(&manuscript, file)?;
     let text = document.text();
-    if expected.is_some_and(|expected| expected != text) {
+    let as_expected = match expected {
+        ExpectedChapter::Text(expected) => expected == text,
+        ExpectedChapter::Openings(expected) => read_scenes(&text)
+            .iter()
+            .map(|scene| &scene.opening_text)
+            .eq(expected),
+    };
+    if !as_expected {
         return Err(ReorderError::Changed);
     }
     let moved = move_scene_in(&text, from, to)?;
@@ -822,19 +845,41 @@ mod tests {
     }
 
     #[test]
-    fn only_the_line_of_the_number_changes() {
+    fn only_the_digits_of_the_number_change() {
         let text =
             "---\ntitel: Flut\nkapitel:  3   # gezählt\nstand: skizze\n---\n# Flut\n\nkapitel: 3\n";
         assert_eq!(
             set_chapter_number(text, "12").as_deref(),
             Some(
-                "---\ntitel: Flut\nkapitel: 12 # gezählt\nstand: skizze\n---\n# Flut\n\nkapitel: 3\n"
+                "---\ntitel: Flut\nkapitel:  12   # gezählt\nstand: skizze\n---\n# Flut\n\nkapitel: 3\n"
             )
         );
-        assert_eq!(
-            set_chapter_number("---\nkapitel: \"3\"\n---\nText.\n", "4").as_deref(),
-            Some("---\nkapitel: 4\n---\nText.\n")
-        );
+    }
+
+    #[test]
+    fn the_old_number_gives_the_old_bytes_back() {
+        for line in [
+            "kapitel: 3",
+            "kapitel: \"3\"",
+            "kapitel: '3'",
+            "kapitel:   3   # drei",
+            "kapitel : 3",
+            "kapitel: 3  ",
+            "kapitel: 03",
+        ] {
+            let text = format!("---\ntitel: A\n{line}\n---\nText.\n");
+            let changed = set_chapter_number(&text, "12").unwrap_or_else(|| panic!("{line:?}"));
+            assert_eq!(
+                changed,
+                text.replacen('3', "12", 1).replace("012", "12"),
+                "{line:?}"
+            );
+            let number = if line.contains("03") { "03" } else { "3" };
+            assert_eq!(
+                set_chapter_number(&changed, number).as_deref(),
+                Some(text.as_str())
+            );
+        }
     }
 
     #[test]
@@ -845,6 +890,8 @@ mod tests {
             "---\nkapitel: 3\nkapitel: 4\n---\n",
             "---\nkapitel: >\n  3\n---\n",
             "---\nkapitel: 3\nrandnotiz: Kiel: Wasser\n---\n",
+            "---\nkapitel: Prolog\n---\n",
+            "---\nkapitel: !!str 3\n---\n",
         ] {
             assert_eq!(set_chapter_number(text, "7"), None, "{text:?}");
         }

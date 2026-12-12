@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::Path;
 
-use writer_ffi::{ChapterRename, ReorderFailure, load_series, move_scene, reorder_chapters};
+use writer_ffi::{
+    ChapterRename, ReorderFailure, load_series, move_scene, move_scene_back, reorder_chapters,
+};
 
 const BOOK: &str = "01-band";
 
@@ -99,17 +101,17 @@ fn the_outline_shows_the_new_order_of_the_scenes() {
         "01-anfang.md".into(),
         2,
         1,
-        None,
+        openings(),
     )
     .expect("move");
     assert_eq!(openings(), ["Zwei.", "Eins."]);
-    let back = move_scene(
+    let back = move_scene_back(
         path_string(root),
         BOOK.into(),
         "01-anfang.md".into(),
         1,
         2,
-        Some(moved),
+        moved,
     )
     .expect("back");
     assert!(back.contains("Eins.\n\n---\n\nZwei."));
@@ -133,17 +135,30 @@ fn failures_come_with_the_text_of_the_core() {
         matches!(no_book, ReorderFailure::Refused { .. }),
         "{no_book:?}"
     );
-    let stale = move_scene(
+    let stale = move_scene_back(
         path_string(root),
         BOOK.into(),
         "01-anfang.md".into(),
         1,
         2,
-        Some("Anderer Text.\n".into()),
+        "Anderer Text.\n".into(),
     )
     .expect_err("another text");
     assert!(
         matches!(stale, ReorderFailure::ChangedOnDisk { .. }),
         "{stale:?}"
+    );
+    let old_outline = move_scene(
+        path_string(root),
+        BOOK.into(),
+        "01-anfang.md".into(),
+        1,
+        2,
+        vec!["Zwei.".into(), "Eins.".into()],
+    )
+    .expect_err("other scenes than seen");
+    assert!(
+        matches!(old_outline, ReorderFailure::ChangedOnDisk { .. }),
+        "{old_outline:?}"
     );
 }

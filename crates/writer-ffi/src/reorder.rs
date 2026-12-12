@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use writer_model::ReorderError;
+use writer_model::{ExpectedChapter, ReorderError};
 
 /// Why nothing was reordered, mirrors `writer_model::ReorderError`.
 ///
@@ -92,8 +92,9 @@ pub fn reorder_chapters(
 }
 
 /// Moves scene `from` of the chapter `file` to place `to` (both from 1, `to` counted in
-/// the new order) and saves the file. With `expected_text`, the file must hold exactly
-/// that text (as `ChapterDocument::text` gives it). Returns the new text.
+/// the new order) and saves the file. `openings` are the first words of all its scenes as
+/// the outline shows them (`SceneOutline::opening`): if the file has other scenes by now,
+/// nothing is moved. Returns the new text.
 ///
 /// # Errors
 ///
@@ -105,7 +106,7 @@ pub fn move_scene(
     file: String,
     from: u32,
     to: u32,
-    expected_text: Option<String>,
+    openings: Vec<String>,
 ) -> Result<String, ReorderFailure> {
     Ok(writer_model::move_scene(
         Path::new(&series_path),
@@ -113,6 +114,32 @@ pub fn move_scene(
         &file,
         from,
         to,
-        expected_text.as_deref(),
+        ExpectedChapter::Openings(&openings),
+    )?)
+}
+
+/// Takes a move of [`move_scene`] back: moves scene `from` of the chapter `file` to place
+/// `to`, if the file holds exactly `expected_text` (the text that move returned).
+/// Returns the new text.
+///
+/// # Errors
+///
+/// See [`ReorderFailure`]; nothing is written then.
+#[uniffi::export]
+pub fn move_scene_back(
+    series_path: String,
+    book_folder: String,
+    file: String,
+    from: u32,
+    to: u32,
+    expected_text: String,
+) -> Result<String, ReorderFailure> {
+    Ok(writer_model::move_scene(
+        Path::new(&series_path),
+        &book_folder,
+        &file,
+        from,
+        to,
+        ExpectedChapter::Text(&expected_text),
     )?)
 }

@@ -5,9 +5,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use writer_model::testdaten::reihe_pfad;
-use writer_model::{ReorderError, load_series, move_scene, reorder_chapters};
+use writer_model::{ExpectedChapter, ReorderError, load_series, move_scene, reorder_chapters};
 
 const BOOK: &str = "01-band";
+
+/// The scenes of [`SCENES`] as the outline shows them.
+fn seen() -> Vec<String> {
+    ["Eins.", "Zwei.", "Drei."].map(String::from).to_vec()
+}
 
 /// A series with one book and the chapters `files` (name and text) in a temporary folder.
 fn series(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -333,7 +338,14 @@ fn links_are_never_followed() {
         "---\nkapitel: 9\n---\nFremd.\n"
     );
     assert_eq!(
-        move_scene(root, BOOK, "04-link.md", 1, 1, None),
+        move_scene(
+            root,
+            BOOK,
+            "04-link.md",
+            1,
+            1,
+            ExpectedChapter::Openings(&seen())
+        ),
         Err(ReorderError::Link("04-link.md".into()))
     );
 
@@ -380,7 +392,14 @@ fn links_are_never_followed() {
         Err(ReorderError::Link("manuskript".into()))
     );
     assert_eq!(
-        move_scene(dir.path(), BOOK, "01-ankunft.md", 1, 1, None),
+        move_scene(
+            dir.path(),
+            BOOK,
+            "01-ankunft.md",
+            1,
+            1,
+            ExpectedChapter::Openings(&seen())
+        ),
         Err(ReorderError::Link("manuskript".into()))
     );
     assert_eq!(files(&manuscript(real.path())), before);
@@ -409,7 +428,14 @@ fn a_folder_without_the_right_to_create_files_is_refused_before_any_write() {
             "04-szenen.md",
         ]),
     );
-    let scene = move_scene(root, BOOK, "04-szenen.md", 1, 2, None);
+    let scene = move_scene(
+        root,
+        BOOK,
+        "04-szenen.md",
+        1,
+        2,
+        ExpectedChapter::Openings(&seen()),
+    );
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("unlock");
     assert!(
         matches!(chapters, Err(ReorderError::Write(_))),
@@ -425,13 +451,22 @@ const SCENES: &str = "---\ntitel: A\n---\n# Titel\n\nEins.\n\n---\n\nZwei.\n\n--
 fn a_scene_moves_in_the_file_and_back() {
     let dir = series(&[("01-a.md", SCENES)]);
     let root = dir.path();
-    let moved = move_scene(root, BOOK, "01-a.md", 3, 1, None).expect("move");
+    let moved = move_scene(
+        root,
+        BOOK,
+        "01-a.md",
+        3,
+        1,
+        ExpectedChapter::Openings(&seen()),
+    )
+    .expect("move");
     assert_eq!(
         moved,
         "---\ntitel: A\n---\n# Titel\n\nDrei.\n\n---\n\nEins.\n\n---\n\nZwei.\n\n## Werkstatt\n\n- Notiz\n"
     );
     assert_eq!(text(root, "01-a.md"), moved);
-    let back = move_scene(root, BOOK, "01-a.md", 1, 3, Some(&moved)).expect("back");
+    let back =
+        move_scene(root, BOOK, "01-a.md", 1, 3, ExpectedChapter::Text(&moved)).expect("back");
     assert_eq!(back, SCENES);
     assert_eq!(text(root, "01-a.md"), SCENES);
 }
@@ -442,7 +477,15 @@ fn a_scene_moves_with_byte_order_mark_and_crlf() {
     let root = dir.path();
     let original = format!("\u{feff}{}", SCENES.replace('\n', "\r\n"));
     fs::write(manuscript(root).join("01-a.md"), &original).expect("write");
-    let moved = move_scene(root, BOOK, "01-a.md", 1, 2, None).expect("move");
+    let moved = move_scene(
+        root,
+        BOOK,
+        "01-a.md",
+        1,
+        2,
+        ExpectedChapter::Openings(&seen()),
+    )
+    .expect("move");
     assert!(moved.starts_with("---\ntitel: A\n---\n# Titel\n\nZwei.\n\n---\n\nEins.\n"));
     let on_disk = text(root, "01-a.md");
     assert!(on_disk.starts_with('\u{feff}'));
@@ -450,8 +493,28 @@ fn a_scene_moves_with_byte_order_mark_and_crlf() {
         on_disk.matches("\r\n").count(),
         on_disk.matches('\n').count()
     );
-    move_scene(root, BOOK, "01-a.md", 2, 1, Some(&moved)).expect("back");
+    move_scene(root, BOOK, "01-a.md", 2, 1, ExpectedChapter::Text(&moved)).expect("back");
     assert_eq!(text(root, "01-a.md"), original);
+}
+
+#[test]
+fn a_scene_does_not_move_if_the_outline_is_older_than_the_file() {
+    // The author saw three scenes; meanwhile a new one stands before them.
+    let now = SCENES.replace("Eins.", "Neu.\n\n---\n\nEins.");
+    let dir = series(&[("01-a.md", &now)]);
+    let root = dir.path();
+    assert_eq!(
+        move_scene(
+            root,
+            BOOK,
+            "01-a.md",
+            3,
+            1,
+            ExpectedChapter::Openings(&seen())
+        ),
+        Err(ReorderError::Changed)
+    );
+    assert_eq!(text(root, "01-a.md"), now);
 }
 
 #[test]
@@ -459,27 +522,55 @@ fn a_scene_does_not_move_in_another_text_than_expected() {
     let dir = series(&[("01-a.md", SCENES)]);
     let root = dir.path();
     assert_eq!(
-        move_scene(root, BOOK, "01-a.md", 1, 2, Some("Anderer Text.\n")),
+        move_scene(
+            root,
+            BOOK,
+            "01-a.md",
+            1,
+            2,
+            ExpectedChapter::Text("Anderer Text.\n")
+        ),
         Err(ReorderError::Changed)
     );
     assert_eq!(
-        move_scene(root, BOOK, "01-a.md", 1, 4, None),
+        move_scene(
+            root,
+            BOOK,
+            "01-a.md",
+            1,
+            4,
+            ExpectedChapter::Openings(&seen())
+        ),
         Err(ReorderError::Changed)
     );
     for file in ["", "..", "../band.yml", ".versteckt.md"] {
         assert_eq!(
-            move_scene(root, BOOK, file, 1, 2, None),
+            move_scene(root, BOOK, file, 1, 2, ExpectedChapter::Openings(&seen())),
             Err(ReorderError::NoBook)
         );
     }
     assert_eq!(
-        move_scene(root, BOOK, "02-fehlt.md", 1, 2, None),
+        move_scene(
+            root,
+            BOOK,
+            "02-fehlt.md",
+            1,
+            2,
+            ExpectedChapter::Openings(&seen())
+        ),
         Err(ReorderError::Changed)
     );
     // Only chapters: another file of the folder is not rewritten.
     fs::write(manuscript(root).join("notizen.txt"), SCENES).expect("write");
     assert_eq!(
-        move_scene(root, BOOK, "notizen.txt", 1, 2, None),
+        move_scene(
+            root,
+            BOOK,
+            "notizen.txt",
+            1,
+            2,
+            ExpectedChapter::Openings(&seen())
+        ),
         Err(ReorderError::Changed)
     );
     assert_eq!(

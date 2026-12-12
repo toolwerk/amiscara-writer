@@ -190,19 +190,28 @@ do {
         try String(contentsOf: second, encoding: .utf8) == "---\nkapitel: 2\n---\nEins.\n\n---\n\nZwei.\n"
     else { fail("Kapitel nach dem Umordnen weichen ab: \(renamed)") }
     let moved = try moveScene(
-        seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 2, to: 1, expectedText: nil)
+        seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 2, to: 1,
+        openings: ["Eins.", "Zwei."])
     guard moved == "---\nkapitel: 2\n---\nZwei.\n\n---\n\nEins.\n",
         try String(contentsOf: second, encoding: .utf8) == moved
     else { fail("Szene nach dem Verschieben weicht ab: \(moved)") }
     do {
         _ = try moveScene(
             seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2,
+            openings: ["Eins.", "Zwei."])
+        fail("Szene nach einer veralteten Gliederung verschoben")
+    } catch ReorderFailure.ChangedOnDisk(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei veralteter Gliederung") }
+    }
+    do {
+        _ = try moveSceneBack(
+            seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2,
             expectedText: "Anderer Text.\n")
-        fail("Szene in einem anderen Text als erwartet verschoben")
+        fail("Szene in einem anderen Text als erwartet zurückgenommen")
     } catch ReorderFailure.ChangedOnDisk(let message) {
         guard !message.isEmpty else { fail("leere Meldung bei geändertem Kapitel") }
     }
-    _ = try moveScene(
+    _ = try moveSceneBack(
         seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2, expectedText: moved)
     _ = try reorderChapters(
         seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])

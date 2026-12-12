@@ -16,6 +16,7 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/StartWindowGate.swift" \
     "$APP/AmiscaraWriter/Series/ChapterSaving.swift" \
     "$APP/AmiscaraWriter/Series/WritingStats.swift" \
+    "$APP/AmiscaraWriter/Series/WritingLogStore.swift" \
     "$APP/Tests/AppLogic/main.swift" \
     -o "$OUT/app-logic"
 

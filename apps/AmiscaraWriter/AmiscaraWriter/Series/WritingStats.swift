@@ -112,16 +112,91 @@ struct ChapterWordTracker: Equatable, Sendable {
     }
 }
 
+/// Books what is written in one series window: the words of the open
+/// chapter from save to save, the balance of the session, and the words of
+/// every chapter read or saved since the outline was last loaded, so a book
+/// counts them as their files hold them now.
+struct WordBooking: Equatable, Sendable {
+    /// The words written since the window opened; negative if more went than came.
+    private(set) var session = 0
+    private var tracker = ChapterWordTracker()
+    /// Key of the open chapter.
+    private var open: String?
+    /// The version from outside on its way into the editor, until the surface answers.
+    private var replacingWith: String?
+    /// Words of chapters as their files hold them, newer than the outline.
+    private var known: [String: Int] = [:]
+
+    /// The words of the open chapter as its file holds them.
+    var chapterWords: Int? { tracker.words }
+
+    static func key(bookFolder: String, file: String) -> String {
+        "\(bookFolder)/\(file)"
+    }
+
+    /// The chapter `key` was read with `words`, or a version from outside
+    /// taken into the editor: nothing was written.
+    mutating func loaded(chapter key: String?, words: Int) {
+        open = key
+        replacingWith = nil
+        tracker.loaded(words: words)
+        if let key { known[key] = words }
+    }
+
+    /// The app wrote the open chapter with `words`: returns what came or
+    /// went since the state before, already added to the session.
+    mutating func saved(words: Int) -> Int {
+        let delta = tracker.saved(words: words)
+        if let open { known[open] = words }
+        session += delta
+        return delta
+    }
+
+    /// The version from outside, `text`, goes into the editor. Its words
+    /// only count as the state of the file once the surface shows it
+    /// (`tookOutside`): input in between makes it a conflict, and keeping
+    /// the own version then must count against the state before.
+    mutating func replacing(with text: String) {
+        replacingWith = text
+    }
+
+    /// The surface reported `text`: whether that is the version from
+    /// outside it was to take. The caller then counts it with `loaded`.
+    mutating func tookOutside(_ text: String) -> Bool {
+        guard let outside = replacingWith else { return false }
+        replacingWith = nil
+        return outside == text
+    }
+
+    /// The chapter was closed. What is known of its words stays.
+    mutating func closed() {
+        tracker.closed()
+        open = nil
+        replacingWith = nil
+    }
+
+    /// The outline was loaded again and counts every file anew; only the
+    /// open chapter keeps its count, the editor may be ahead of the outline.
+    mutating func outlineLoaded() {
+        known = [:]
+        if let open, let words = tracker.words { known[open] = words }
+    }
+
+    /// The words of the book in `folder`: the sum of its chapters as the
+    /// outline counted them, with the newer count of every chapter read or
+    /// saved since.
+    func bookWords(folder: String, chapters: [(file: String, words: UInt64)]) -> Int {
+        chapters.reduce(0) { sum, chapter in
+            let words = known[Self.key(bookFolder: folder, file: chapter.file)] ?? Int(clamping: chapter.words)
+            return sum.addingReportingOverflow(max(words, 0)).partialValue
+        }
+    }
+}
+
 /// Goals in words: the daily goal of a series and the word goal of a book.
 enum WritingGoal {
     /// The largest goal the fields take.
     static let maximum: UInt64 = 100_000_000
-
-    /// How far `words` reach `goal`, from 0 to 1; `nil` without a goal (also 0).
-    static func progress(words: Int, goal: UInt64?) -> Double? {
-        guard let goal, goal > 0 else { return nil }
-        return min(max(Double(words), 0) / Double(goal), 1)
-    }
 
     /// Whole percent of `goal`, rounded down and not capped, so 100 only
     /// shows when the goal is reached; `nil` without a goal.
@@ -155,14 +230,5 @@ enum WritingGoal {
             let value = UInt64(digits), value <= maximum
         else { return .invalid }
         return .goal(value)
-    }
-
-    /// The words of a book: the sum of its chapters as the outline counted
-    /// them, with the count of the open chapter in place of its own.
-    static func bookWords(chapters: [(file: String, words: UInt64)], open: (file: String, words: Int)?) -> Int {
-        chapters.reduce(0) { sum, chapter in
-            if let open, open.file == chapter.file { return sum + max(open.words, 0) }
-            return sum + Int(clamping: chapter.words)
-        }
     }
 }

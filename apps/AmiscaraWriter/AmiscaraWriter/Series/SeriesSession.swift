@@ -85,19 +85,18 @@ final class SeriesSession {
     @ObservationIgnored private var runningFlush: Task<Bool, Never>?
     @ObservationIgnored private var firstUnsaved: Date?
 
+    /// The words of this window: session, open chapter and books (`WordBooking`).
+    private var booking = WordBooking()
     /// The words written in this window since it opened; negative if more went than came.
-    private(set) var sessionWords = 0
+    var sessionWords: Int { booking.session }
     /// The words written in this series per day, on this Mac.
     private(set) var writingLog: WritingLog
     /// The words of the open chapter as its file holds them.
-    private(set) var chapterWords: Int?
+    var chapterWords: Int? { booking.chapterWords }
     /// The reason the last change of a goal failed.
     private(set) var goalError: String?
     /// Whether a goal is being written.
     private(set) var isSettingGoal = false
-    @ObservationIgnored private var tracker = ChapterWordTracker()
-    /// The version from outside on its way into the editor, until the surface answers.
-    @ObservationIgnored private var replacingWith: String?
     @ObservationIgnored private let logStore: WritingLogStore
 
     init(path: String, logStore: WritingLogStore = .shared) {
@@ -177,10 +176,7 @@ final class SeriesSession {
         // replacement into a conflict would count the difference as written.
         // Whatever the phase is by now: a second change from outside may
         // have come before this answer.
-        if let outside = replacingWith {
-            replacingWith = nil
-            if outside == text.text { countLoaded(outside) }
-        }
+        if booking.tookOutside(text.text) { countLoaded(text.text) }
         perform(saving.text(text))
     }
 
@@ -339,10 +335,9 @@ final class SeriesSession {
         }
         let theirs = document.text()
         guard saving.startReplace(with: theirs) else { return }
-        replacingWith = theirs
+        booking.replacing(with: theirs)
         if theirs == before.text {
             saving.replaceNotNeeded()
-            replacingWith = nil
             countLoaded(theirs)
             return
         }
@@ -481,6 +476,7 @@ final class SeriesSession {
         switch result {
         case .success(let outline):
             self.outline = outline
+            booking.outlineLoaded()
             loadError = nil
             outlineRevision += 1
             guard let selection else { return }
@@ -611,9 +607,7 @@ final class SeriesSession {
         saving = ChapterSaveState()
         choiceError = nil
         firstUnsaved = nil
-        tracker.closed()
-        replacingWith = nil
-        chapterWords = nil
+        booking.closed()
     }
 
     /// Ends watching when the window closes.
@@ -634,18 +628,15 @@ final class SeriesSession {
 
     /// The file holds `text` now, read or taken from outside: nothing was written.
     private func countLoaded(_ text: String) {
-        replacingWith = nil
-        tracker.loaded(words: Int(clamping: manuscriptWordCount(text: text)))
-        chapterWords = tracker.words
+        let key = openSelection.map { WordBooking.key(bookFolder: $0.chapter.bookFolder, file: $0.chapter.file) }
+        booking.loaded(chapter: key, words: Int(clamping: manuscriptWordCount(text: text)))
     }
 
     /// The app wrote `text` to the file: what came or went since the state
     /// before counts for the session and the day.
     private func countSaved(_ text: String) {
-        let delta = tracker.saved(words: Int(clamping: manuscriptWordCount(text: text)))
-        chapterWords = tracker.words
+        let delta = booking.saved(words: Int(clamping: manuscriptWordCount(text: text)))
         guard delta != 0 else { return }
-        sessionWords += delta
         writingLog = logStore.add(delta, on: WritingDay.key(for: Date()), forSeriesAt: path)
     }
 
@@ -665,13 +656,10 @@ final class SeriesSession {
         return book(folder: ref.bookFolder)
     }
 
-    /// The words of `book`, with the open chapter as its file holds it now.
+    /// The words of `book`, with every chapter read or saved since the
+    /// outline was loaded as its file holds it now.
     func words(of book: BookOutline) -> Int {
-        var open: (file: String, words: Int)?
-        if let ref = openSelection?.chapter, ref.bookFolder == book.folder, let chapterWords {
-            open = (ref.file, chapterWords)
-        }
-        return WritingGoal.bookWords(chapters: book.chapters.map { ($0.file, $0.words) }, open: open)
+        booking.bookWords(folder: book.folder, chapters: book.chapters.map { ($0.file, $0.words) })
     }
 
     /// Writes the daily goal to `reihe.yml`; `nil` removes it.

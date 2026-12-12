@@ -30,6 +30,7 @@ struct AmiscaraWriterApp: App {
             SeriesCommands(library: appDelegate.library)
             WritingModeCommands()
             TimelineCommands()
+            ReviewCommands()
         }
     }
 }

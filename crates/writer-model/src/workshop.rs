@@ -41,7 +41,8 @@ pub fn read_workshop(markdown: &str) -> Workshop {
 /// The manuscript text of a chapter file: without byte order mark, front matter (with
 /// the line break of its closing line), comments and workshop. Everything else stays
 /// byte for byte as it is, but for the lines of the comments: these are cut so that the
-/// rest reads as Markdown as before (see [`comment_cuts`]). Definitions in or behind the
+/// rest reads as Markdown as before, where needed with a backslash before a mark that
+/// would start a block (see [`comment_cuts`]). Definitions in or behind the
 /// workshop that the manuscript needs stay and follow at the end, each after a blank
 /// line: footnote definitions that the text before the workshop or a footnote kept this
 /// way refers to, in their order in the file and without comments, then the definitions
@@ -291,6 +292,41 @@ mod tests {
             manuscript_text("Text.\n\n- a\n  <!-- x -->\n- b\n\n## Werkstatt\n\n<!-- y --> z\n"),
             "Text.\n\n- a\n- b\n\n"
         );
+    }
+
+    #[test]
+    fn the_rest_of_a_line_reads_as_in_the_chapter() {
+        // Each chapter reads as paragraphs only, and so does its manuscript text.
+        for (chapter, expected) in [
+            ("Eins\n--- <!-- x -->\n", "Eins\n\\---\n"),
+            (
+                "Eins.\n\n---  <!-- Szenenwechsel -->\n\nZwei.\n",
+                "Eins.\n\n\\---\n\nZwei.\n",
+            ),
+            ("*<!-- x -->\n", "\\*\n"),
+            ("1986<!-- x -->. Jahr\n", "1986\\. Jahr\n"),
+            ("#<!-- x --> Titel\n", "\\# Titel\n"),
+            ("*<!-- x --> <!--*\n", "\\* <!--*\n"),
+            ("Eins\n    > <!-- x -->\nzwei.\n", "Eins\n    >\nzwei.\n"),
+        ] {
+            let manuscript = manuscript_text(chapter);
+            assert_eq!(manuscript, expected);
+            assert_eq!(kinds(&manuscript), kinds(chapter), "{chapter:?}");
+            assert!(kinds(chapter).iter().all(|k| *k == "p"), "{chapter:?}");
+            assert!(
+                read_workshop(&manuscript).comments.is_empty(),
+                "{chapter:?}"
+            );
+        }
+        // Text behind a comment on lines of its own is a paragraph, whatever it starts with.
+        for (chapter, expected) in [
+            ("<!-- x --> # Titel\n", "\\# Titel\n\n"),
+            ("<!-- x --> - a\n", "\\- a\n\n"),
+        ] {
+            let manuscript = manuscript_text(chapter);
+            assert_eq!(manuscript, expected);
+            assert_eq!(kinds(&manuscript), ["p"], "{chapter:?}");
+        }
     }
 
     #[test]

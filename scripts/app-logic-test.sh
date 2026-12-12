@@ -4,7 +4,8 @@
 # Statistik, die Schreibmodi, Schnappschüsse, den Vergleich zweier
 # Fassungen, die Reihenübersicht, das Umordnen in der Gliederung, die Lage
 # der Einträge auf dem Zeitstrahl, Liste und Formular des Almanachs, die
-# Zuordnung beim Import von Dateien), mit einem kleinen Testprogramm.
+# Zuordnung beim Import von Dateien und die Fundliste), mit einem kleinen
+# Testprogramm.
 set -euo pipefail
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,6 +28,7 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/Versions.swift" \
     "$APP/AmiscaraWriter/Series/SeriesOverview.swift" \
     "$APP/AmiscaraWriter/Series/Timeline.swift" \
+    "$APP/AmiscaraWriter/Series/FindingList.swift" \
     "$APP/Tests/AppLogic/main.swift" \
     -o "$OUT/app-logic"
 

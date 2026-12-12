@@ -114,6 +114,13 @@ final class SeriesSession {
     @ObservationIgnored private var runningFlush: Task<Bool, Never>?
     @ObservationIgnored private var firstUnsaved: Date?
 
+    /// The list of findings of the series.
+    let review: FindingsReview
+    /// A line to put the cursor in once its chapter is shown (a finding).
+    @ObservationIgnored private var pendingLine: (chapter: ChapterRef, line: UInt64)?
+    /// Counts every wish for a line of the chapter already shown.
+    private(set) var lineJumpRevision = 0
+
     /// The words of this window: session, open chapter and books (`WordBooking`).
     private var booking = WordBooking()
     /// The words written in this window since it opened; negative if more went than came.
@@ -137,6 +144,8 @@ final class SeriesSession {
         self.logStore = logStore
         writingLog = logStore.log(forSeriesAt: path)
         almanac = AlmanacStore(path: path)
+        review = FindingsReview(path: path)
+        review.session = self
     }
 
     // MARK: Screen
@@ -254,7 +263,10 @@ final class SeriesSession {
         // replacement into a conflict would count the difference as written.
         // Whatever the phase is by now: a second change from outside may
         // have come before this answer.
-        if booking.tookOutside(text.text) { countLoaded(text.text) }
+        if booking.tookOutside(text.text) {
+            countLoaded(text.text)
+            chapterChangedSinceReview()
+        }
         perform(saving.text(text))
     }
 
@@ -445,6 +457,7 @@ final class SeriesSession {
             let copy = try document.takeTheirs(text: text.text)
             let theirs = document.text()
             return { session in
+                session.chapterChangedSinceReview()
                 session.show(theirs)
                 session.info = copyInfo(copy, of: String(localized: "Deine Fassung"))
             }
@@ -623,6 +636,7 @@ final class SeriesSession {
             } else {
                 editor?.setReadOnly(!isWritable)
                 setSelection(openSelection)
+                pendingLine = nil
             }
         }
     }
@@ -634,6 +648,7 @@ final class SeriesSession {
         // saves before, so this only catches input in a gap.
         if document != nil, !saving.mayCloseDocument {
             setSelection(openSelection)
+            pendingLine = nil
             editor?.setReadOnly(!isWritable)
             return
         }
@@ -664,6 +679,8 @@ final class SeriesSession {
                 }
                 show(document.text())
             case .failure(let error):
+                // No text to put the cursor in; a later choice of the chapter is no jump.
+                pendingLine = nil
                 chapterState = .failed(documentFailureText(error))
             }
         }
@@ -710,6 +727,57 @@ final class SeriesSession {
         }
     }
 
+    // MARK: Findings
+
+    /// The chapter whose text the editor shows.
+    var shownChapter: ChapterRef? {
+        guard case .text = chapterState else { return nil }
+        return openSelection?.chapter
+    }
+
+    /// Shows `chapter` in the writing screen with the cursor in `line`
+    /// (1-based, of a finding). A chapter the outline no longer has stays
+    /// closed, and so does everything if the almanac cannot be left.
+    func show(chapter: ChapterRef, line: UInt64?) async {
+        await show(.writing)
+        guard screen == .writing else { return }
+        guard self.chapter(chapter) != nil else {
+            info = String(localized: "Das Kapitel steht nicht mehr in der Gliederung. Bitte neu prüfen.")
+            return
+        }
+        pendingLine = line.map { (chapter, $0) }
+        if shownChapter == chapter {
+            lineJumpRevision += 1
+        } else if selection?.chapter == chapter {
+            // Chosen already: its text is on the way (the chapter before is
+            // still being saved, or the file is being read), or it cannot be read.
+            if !isSwitching, chapterState != .loading { pendingLine = nil }
+        } else {
+            selection = OutlineSelection(chapter: chapter, scene: nil)
+            // The choice was refused, e.g. while chapters are reordered.
+            if selection?.chapter != chapter { pendingLine = nil }
+        }
+    }
+
+    /// Whether the editor holds text the file does not have yet.
+    var hasUnsavedInput: Bool {
+        document != nil && saving.hasUnsavedInput
+    }
+
+    /// The file of the open chapter is no longer the one the last check
+    /// read: its lines may have moved.
+    private func chapterChangedSinceReview() {
+        guard let chapter = openSelection?.chapter else { return }
+        review.chapterChanged(chapter)
+    }
+
+    /// The line wished for the chapter shown now; asked once.
+    func takePendingLine() -> UInt64? {
+        guard let pending = pendingLine else { return nil }
+        pendingLine = nil
+        return pending.chapter == shownChapter ? pending.line : nil
+    }
+
     // MARK: Statistics
 
     /// The file holds `text` now, read or taken from outside: nothing was written.
@@ -721,6 +789,7 @@ final class SeriesSession {
     /// The app wrote `text` to the file: what came or went since the state
     /// before counts for the session and the day.
     private func countSaved(_ text: String) {
+        chapterChangedSinceReview()
         let delta = booking.saved(words: Int(clamping: manuscriptWordCount(text: text)))
         if let chapter = openSelection?.chapter { savedAt[chapter] = Date() }
         guard delta != 0 else { return }
@@ -878,6 +947,7 @@ final class SeriesSession {
             reorderHistory.push(.chapters(bookFolder: bookFolder, previousOrder: previousOrder))
         }
         guard !names.isEmpty else { return }
+        review.chaptersRenamed(inBook: bookFolder, names)
         savedAt = RecentChapters.renamed(savedAt, inBook: bookFolder, names)
         chapterRenames = ChapterRenames(bookFolder: bookFolder, names: names)
         renameRevision += 1
@@ -891,6 +961,8 @@ final class SeriesSession {
         if let textAfter {
             reorderHistory.push(.scene(chapter: chapter, from: from, to: to, textAfter: textAfter))
         }
+        // The file was written anew: the lines of its findings moved.
+        review.chapterChanged(chapter)
         openSelection = openSelection?.afterSceneMove(in: chapter, from: from, to: to)
         if let selection { setSelection(selection.afterSceneMove(in: chapter, from: from, to: to)) }
     }

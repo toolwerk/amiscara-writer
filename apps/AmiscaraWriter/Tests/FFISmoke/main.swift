@@ -1,7 +1,7 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
 // Argument ist, und prüft Gliederung, Typografie und Fehler, dazu Sichern,
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele,
-// das Umordnen von Kapiteln und Szenen, den Zeitstrahl und den Almanach (Formulare,
+// das Umordnen von Kapiteln und Szenen, den Zeitstrahl, den Figurenverlauf und den Almanach (Formulare,
 // Beziehungen, Auftritte, Eintrag anlegen und ändern). Aufruf über
 // scripts/ffi-smoke.sh.
 import Foundation
@@ -312,6 +312,39 @@ do {
     guard !message.isEmpty else { fail("leere Meldung beim Zeitstrahl eines fehlenden Ordners") }
 } catch {
     fail("Zeitstrahl: unerwarteter Fehler \(error)")
+}
+
+// Figurenverlauf: jede Figur mit allen Bänden, Auftritten und dem Stand je Band.
+do {
+    let courses = try loadFigureCourses(path: seriesPath)
+    guard courses.count == 8, courses.allSatisfy({ $0.books.map(\.label) == ["Band 1", "Band 2", "Band 7"] }) else {
+        fail("Figurenverlauf: Figuren oder Bände weichen ab: \(courses.map(\.id))")
+    }
+    guard let bernadette = courses.first(where: { $0.id == "bernadette" }) else { fail("Figurenverlauf: Bernadette fehlt") }
+    let first = bernadette.books[0]
+    guard first.appearances.map(\.name) == ["Prolog", "Platzhalter A", "Platzhalter B"],
+        first.appearances.allSatisfy({ $0.kind == .chapter && $0.bookFolder == first.folder && $0.chapterFile != nil }),
+        first.stateKnown, !first.dateText.isEmpty,
+        first.states.map(\.statement) == ["geboren", "Beruf"], first.states.allSatisfy({ $0.certain && !$0.changed }),
+        first.within.map(\.kind) == [.at, .at], first.within.map(\.value) == ["35", "31"]
+    else { fail("Figurenverlauf: Band 1 weicht ab: \(first)") }
+    guard bernadette.books[1].appearances.isEmpty,
+        bernadette.books[1].states.contains(where: { $0.statement == "Beruf" && $0.changed && $0.line > 0 })
+    else { fail("Figurenverlauf: Band 2 weicht ab: \(bernadette.books[1])") }
+    guard let adalbert = courses.first(where: { $0.id == "adalbert" }),
+        adalbert.elsewhere.map(\.name) == ["Aktenfurt-Untersuchungskommission"],
+        adalbert.elsewhere[0].kind == .event, adalbert.elsewhere[0].bookFolder == nil
+    else { fail("Figurenverlauf: Ereignis ohne Band weicht ab") }
+} catch {
+    fail("Figurenverlauf nicht geladen: \(error)")
+}
+do {
+    _ = try loadFigureCourses(path: seriesPath + "/fehlt")
+    fail("Figurenverlauf eines fehlenden Ordners geladen")
+} catch SeriesError.NotAFolder(let message) {
+    guard !message.isEmpty else { fail("leere Meldung beim Figurenverlauf eines fehlenden Ordners") }
+} catch {
+    fail("Figurenverlauf: unerwarteter Fehler \(error)")
 }
 
 let chapters = outline.books.reduce(0) { $0 + $1.chapters.count }

@@ -503,15 +503,7 @@ fn almanac(folder: &SeriesFolder) -> Almanac {
         .map(|entry| {
             let k = key(entry);
             let content = content(entry);
-            let gaps = entry
-                .kind
-                .form()
-                .fields
-                .iter()
-                .filter(|f| f.need == Need::Recommended)
-                .filter(|f| entry.field_value(f.key) == Some(FieldValue::Empty))
-                .map(|f| f.key.to_owned())
-                .collect();
+            let gaps = entry.gaps.iter().map(|key| (*key).to_owned()).collect();
             let mut related = relations.remove(&k).unwrap_or_default();
             related.extend(incoming.remove(&k).unwrap_or_default());
             AlmanacEntry {
@@ -628,8 +620,9 @@ impl EntryDocument {
     ///
     /// # Errors
     ///
-    /// `Read` if `file` is no plain file name, the file is a link or cannot be read as
-    /// text, `TooLarge` above the size the core reads.
+    /// `Read` if `file` is no plain name of a Markdown file, if `almanach/`, the folder of
+    /// the kind or the file is a link, or if the file cannot be read as text; `TooLarge`
+    /// above the size the core reads.
     #[uniffi::constructor]
     pub fn open(
         series_path: String,
@@ -637,18 +630,33 @@ impl EntryDocument {
         file: String,
     ) -> Result<Arc<Self>, EntryFailure> {
         let name = Path::new(&file);
-        let plain =
-            name.file_name().is_some_and(|n| n == name.as_os_str()) && !file.contains(['/', '\\']);
+        let plain = name.file_name().is_some_and(|n| n == name.as_os_str())
+            && !file.contains(['/', '\\', '\0'])
+            && name
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"));
         if !plain {
             return Err(EntryFailure::Read {
-                reason: "Der Dateiname des Eintrags ist kein schlichter Dateiname.".into(),
+                reason: "Der Dateiname des Eintrags ist kein schlichter Name einer Markdown-Datei."
+                    .into(),
             });
         }
         let kind = EntryKind::from(kind);
-        let path = Path::new(&series_path)
-            .join(writer_model::ALMANAC)
-            .join(kind.folder())
-            .join(name);
+        // The series loader passes over links, so no entry is changed through one.
+        let mut folder = Path::new(&series_path).to_path_buf();
+        for part in [writer_model::ALMANAC, kind.folder()] {
+            folder.push(part);
+            let real = std::fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_dir());
+            if !real {
+                return Err(EntryFailure::Read {
+                    reason: format!(
+                        "Der Ordner `{}` fehlt oder ist eine Verknüpfung, Writer ändert dort nichts.",
+                        folder.display()
+                    ),
+                });
+            }
+        }
+        let path = folder.join(name);
         Ok(Arc::new(Self {
             file: EntryFile::open(&path, kind)?,
         }))

@@ -210,6 +210,19 @@ fn relations_and_appearances_of_an_entry() {
     // A recommended field without value is a gap.
     let adalbert = entry(&almanac.entries, EntryType::Figure, "adalbert");
     assert!(adalbert.gaps.contains(&"geburt".to_owned()));
+
+    // A field that names an entry shows there as an incoming relation with its label.
+    let aktenberg = entry(&almanac.entries, EntryType::Place, "aktenberg");
+    assert!(aktenberg.relations.iter().any(|r| {
+        r.direction == Incoming
+            && r.field.as_deref() == Some("Herkunft")
+            && r.name == "Bernadette von Aktenberg"
+            && r.target
+                == Some(EntryRef {
+                    kind: EntryType::Figure,
+                    id: "bernadette".into(),
+                })
+    }));
 }
 
 /// A series folder with one place, enough for the files of entries.
@@ -328,9 +341,49 @@ fn an_entry_is_created_and_changed_field_by_field() {
     let place =
         EntryDocument::open(root.clone(), EntryType::Place, "mole.md".into()).expect("open");
     place.set_field("art".into(), text("Hafen")).expect("field");
+    let mole_file = dir.path().join("almanach/orte/mole.md");
     assert_eq!(
-        fs::read_to_string(dir.path().join("almanach/orte/mole.md")).expect("file"),
+        fs::read_to_string(&mole_file).expect("file"),
         "---\n# bleibt\nname: Mole\nart: Hafen\neigenes: 7\n---\nAm Wasser.\n"
+    );
+    // Prose and sections change only their place too.
+    place
+        .set_section("Verlauf".into(), "- ab 1488 | Art | Hafen".into())
+        .expect("section");
+    place
+        .set_prose("Am Wasser, bei Flut darunter.".into())
+        .expect("prose");
+    let changed = fs::read_to_string(&mole_file).expect("file");
+    assert!(
+        changed.starts_with("---\n# bleibt\nname: Mole\nart: Hafen\neigenes: 7\n---\n"),
+        "{changed}"
+    );
+    assert!(
+        changed.contains("Am Wasser, bei Flut darunter.\n"),
+        "{changed}"
+    );
+    assert!(
+        changed.contains("## Verlauf\n\n- ab 1488 | Art | Hafen\n"),
+        "{changed}"
+    );
+    place
+        .set_section("Verlauf".into(), String::new())
+        .expect("emptied section");
+    assert_eq!(
+        fs::read_to_string(&mole_file).expect("file"),
+        "---\n# bleibt\nname: Mole\nart: Hafen\neigenes: 7\n---\n\nAm Wasser, bei Flut darunter.\n"
+    );
+
+    // A value of the wrong kind is an error of the core, no gap.
+    fs::write(
+        dir.path().join("almanach/figuren/falsch.md"),
+        "---\nname: Falsch\nart: [a]\nberuf: \"\"\ngeburt: 1\n---\n",
+    )
+    .expect("entry");
+    let almanac = load_almanac(root.clone()).expect("almanac");
+    assert_eq!(
+        entry(&almanac.entries, EntryType::Figure, "falsch").gaps,
+        ["beruf"]
     );
 }
 
@@ -370,7 +423,16 @@ fn only_a_plain_file_name_is_opened() {
     let dir = small_series();
     let root = path_string(dir.path());
     fs::write(dir.path().join("geheim.md"), "---\nname: Geheim\n---\n").expect("file");
-    for name in ["../../geheim.md", "/etc/hosts", "..", "", "unter/mole.md"] {
+    for name in [
+        "../../geheim.md",
+        "/etc/hosts",
+        "..",
+        "",
+        "unter/mole.md",
+        "unter\\mole.md",
+        "mole",
+        "mole.txt",
+    ] {
         assert!(
             matches!(
                 EntryDocument::open(root.clone(), EntryType::Place, name.into()),
@@ -385,6 +447,21 @@ fn only_a_plain_file_name_is_opened() {
         std::os::unix::fs::symlink(dir.path().join("geheim.md"), &link).expect("link");
         assert!(matches!(
             EntryDocument::open(root.clone(), EntryType::Place, "link.md".into()),
+            Err(EntryFailure::Read { .. })
+        ));
+        // A folder of a kind that is a link leads out of the series: nothing is opened.
+        let outside = tempfile::tempdir().expect("tempdir");
+        let target = outside.path().join("fremd.md");
+        fs::write(&target, "---\nname: Fremd\n---\n").expect("file");
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("almanach/gruppen"))
+            .expect("link");
+        assert!(matches!(
+            EntryDocument::open(root.clone(), EntryType::Group, "fremd.md".into()),
+            Err(EntryFailure::Read { .. })
+        ));
+        // A folder that is missing is none to open a file in.
+        assert!(matches!(
+            EntryDocument::open(root.clone(), EntryType::Item, "fehlt.md".into()),
             Err(EntryFailure::Read { .. })
         ));
     }

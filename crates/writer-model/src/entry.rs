@@ -99,6 +99,9 @@ pub struct Entry {
     pub module: Option<String>,
     /// `typ_pruefen`: the kind still has to be checked, for example after an import.
     pub check_kind: bool,
+    /// Keys of the recommended fields of the form that are missing, empty or blank, in
+    /// the order of the form; a value of the wrong kind is no gap.
+    pub gaps: Vec<&'static str>,
     pub details: EntryDetails,
     /// The text under the front matter without the sections in `sections`, without blank
     /// lines at its edges.
@@ -355,7 +358,7 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     let module = f.text("modul", &mut d);
     let check_kind = f.boolean("typ_pruefen", &mut d).unwrap_or(false);
     let details = details(kind, &f, &mut d);
-    gaps(kind, &f, &mut d);
+    let gaps = gaps(kind, &f, &mut d);
     let (body, first_line) = yaml::body(markdown);
     let (prose, sections) = split_text(body, first_line, kind.form().sections, &mut d);
     Read {
@@ -370,6 +373,7 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
             category,
             module,
             check_kind,
+            gaps,
             details,
             prose,
             sections,
@@ -378,11 +382,13 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
     }
 }
 
-/// A hint for every recommended field of the form that is missing.
-fn gaps(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) {
+/// A hint for every recommended field of the form that is missing; returns their keys.
+fn gaps(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<&'static str> {
+    let mut keys = Vec::new();
     let recommended = kind.form().fields.iter();
     for field in recommended.filter(|field| field.need == Need::Recommended) {
         if f.absent(field.key) {
+            keys.push(field.key);
             let (line, column) = f.key_position(field.key);
             push(
                 d,
@@ -395,6 +401,7 @@ fn gaps(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) {
             );
         }
     }
+    keys
 }
 
 fn details(kind: EntryKind, f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> EntryDetails {
@@ -611,6 +618,7 @@ mod tests {
     };
     use crate::diagnostic::{Diagnostic, Severity};
     use crate::entry_edit::FieldValue;
+    use crate::form::ValueKind;
     use crate::yaml::{MAX_YAML_BYTES, UNREADABLE};
 
     #[test]
@@ -650,6 +658,46 @@ mod tests {
         assert_eq!(value("ort"), FieldValue::Empty);
         // A field of another kind is none of this form.
         assert_eq!(entry.field_value("beruf"), None);
+    }
+
+    /// Every own field of every kind with a value of its own, so none is mixed up.
+    #[test]
+    fn field_values_of_every_kind_come_from_their_own_field() {
+        for kind in EntryKind::ALL {
+            let fields = kind.form().fields;
+            let mut text = String::from("---\n");
+            for field in fields {
+                match field.value {
+                    ValueKind::List | ValueKind::References => {
+                        text.push_str(&format!("{}: [w-{}]\n", field.key, field.key));
+                    }
+                    ValueKind::Choice(options) => {
+                        text.push_str(&format!("{}: {}\n", field.key, options[0]));
+                    }
+                    ValueKind::Flag => text.push_str(&format!("{}: true\n", field.key)),
+                    _ => text.push_str(&format!("{}: w-{}\n", field.key, field.key)),
+                }
+            }
+            text.push_str("---\n");
+            let entry = read_entry(kind, "x", &text).value.expect("entry");
+            assert!(entry.gaps.is_empty(), "{kind:?}");
+            for field in fields {
+                let wanted = match field.value {
+                    ValueKind::List | ValueKind::References => {
+                        FieldValue::List(vec![format!("w-{}", field.key)])
+                    }
+                    ValueKind::Choice(options) => FieldValue::Text(options[0].to_owned()),
+                    ValueKind::Flag => FieldValue::Flag(true),
+                    _ => FieldValue::Text(format!("w-{}", field.key)),
+                };
+                assert_eq!(
+                    entry.field_value(field.key),
+                    Some(wanted),
+                    "{kind:?} {}",
+                    field.key
+                );
+            }
+        }
     }
 
     #[test]
@@ -768,6 +816,8 @@ mod tests {
                 (Severity::Hint, 4, Some("beruf".into()))
             ]
         );
+        // The entry lists the same gaps as the hints.
+        assert_eq!(read.value.expect("entry").gaps, ["beruf"]);
         let read = read_entry(EntryKind::Figure, "x", "---\nname: [a]\n---\n");
         assert!(read.value.is_none());
         assert_eq!(read.diagnostics.len(), 4);

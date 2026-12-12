@@ -1555,6 +1555,12 @@ mod tests {
         let prologue = folder.source("Band 1, Prolog").expect("place");
         assert_eq!(prologue.chapter.as_deref(), Some("00-prolog.md"));
         assert_eq!(folder.source("Band 9"), None);
+        // Many at once give the same, in their order.
+        let texts = ["Band 2", "Hafenbuch", "Band 1, Prolog", "Band 9"];
+        let singly: Vec<_> = texts.iter().map(|text| folder.source(text)).collect();
+        assert_eq!(folder.sources(texts), singly);
+        assert_eq!(singly[0].as_ref().map(|p| p.chapter.is_none()), Some(true));
+        assert!(folder.sources([]).is_empty());
         // Names in fields are no wiki-links.
         assert!(folder.links.is_empty());
     }

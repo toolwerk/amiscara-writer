@@ -191,12 +191,18 @@ fn only_a_plain_file_of_limited_size_is_changed() {
 fn a_file_with_mixed_line_endings_stays_untouched() {
     let dir = series();
     let file = dir.path().join("reihe.yml");
-    let mixed = "titel: Reihe\r\nsprache: de\n";
-    fs::write(&file, mixed).expect("write");
-    let refused = set_daily_word_goal(path_string(dir.path()), Some(7)).expect_err("mixed");
-    assert!(
-        matches!(refused, GoalFailure::Refused { .. }),
-        "{refused:?}"
-    );
-    assert_eq!(fs::read_to_string(&file).expect("read"), mixed);
+    // The last one has as many `\r` as `\n`.
+    for mixed in [
+        "titel: Reihe\r\nsprache: de\n",
+        "titel: Reihe\nsprache: de\r\n",
+        "titel: Reihe\r\n# a\rsprache: de\n",
+    ] {
+        fs::write(&file, mixed).expect("write");
+        let refused = set_daily_word_goal(path_string(dir.path()), Some(7)).expect_err("mixed");
+        assert!(
+            matches!(refused, GoalFailure::Refused { .. }),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read_to_string(&file).expect("read"), mixed);
+    }
 }

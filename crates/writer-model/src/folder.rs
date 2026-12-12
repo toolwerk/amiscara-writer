@@ -39,8 +39,10 @@ pub const MAX_SERIES_BYTES: u64 = 256 * 1024 * 1024;
 // Ten times eight books of 2 MB and an almanac of 4 MB.
 const _: () = assert!(MAX_SERIES_BYTES >= 10 * (8 * 2 + 4) * 1024 * 1024);
 
-const SERIES_FILE: &str = "reihe.yml";
-const BOOK_FILE: &str = "band.yml";
+/// File of the series in the series folder.
+pub const SERIES_FILE: &str = "reihe.yml";
+/// File of a book in its folder.
+pub const BOOK_FILE: &str = "band.yml";
 /// Folder of the almanac in the series folder.
 pub const ALMANAC: &str = "almanach";
 /// Folder of the books in the series folder.

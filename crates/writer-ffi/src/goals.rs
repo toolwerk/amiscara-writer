@@ -10,10 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use writer_core::{Document, DocumentError};
-use writer_model::{BOOKS, GoalError, MAX_YAML_BYTES};
-
-const SERIES_FILE: &str = "reihe.yml";
-const BOOK_FILE: &str = "band.yml";
+use writer_model::{BOOK_FILE, BOOKS, GoalError, MAX_YAML_BYTES, SERIES_FILE};
 
 /// Why a goal was not set. Nothing was written then.
 ///
@@ -104,6 +101,25 @@ pub fn set_book_word_goal(
     })
 }
 
+/// Whether `bytes` break lines in more than one of the ways `\r\n`, `\n` and `\r`.
+fn mixed_line_endings(bytes: &[u8]) -> bool {
+    let (mut both, mut feeds, mut returns) = (false, false, false);
+    let mut i = 0;
+    while i < bytes.len() {
+        match (bytes[i], bytes.get(i + 1)) {
+            (b'\r', Some(b'\n')) => {
+                both = true;
+                i += 1;
+            }
+            (b'\r', _) => returns = true,
+            (b'\n', _) => feeds = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    u8::from(both) + u8::from(feeds) + u8::from(returns) > 1
+}
+
 /// The path of the file at `parts` under `root`, if no part of it is a link and it is a
 /// plain file of at most [`MAX_YAML_BYTES`].
 fn plain_file(root: &Path, parts: &[&str], name: &str) -> Result<PathBuf, GoalFailure> {
@@ -149,9 +165,7 @@ fn set_goal(
     let bytes = fs::read(&path).map_err(|e| GoalFailure::Read {
         reason: format!("„{name}“ ist nicht zu lesen ({e})."),
     })?;
-    let breaks = bytes.iter().filter(|b| **b == b'\n').count();
-    let returns = bytes.iter().filter(|b| **b == b'\r').count();
-    if returns != 0 && returns != breaks {
+    if mixed_line_endings(&bytes) {
         return Err(GoalFailure::Refused {
             reason: format!(
                 "„{name}“ hat gemischte Zeilenenden, Writer ändert die Datei nicht. Bitte den Wert von Hand eintragen."

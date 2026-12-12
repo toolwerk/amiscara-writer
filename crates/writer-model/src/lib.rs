@@ -54,8 +54,8 @@ pub use entry_edit::{EditError, FieldValue, set_field, set_prose, set_section};
 pub use entry_file::{EntryFile, EntryFileError, file_id};
 pub use event::{Named, SeriesEvent, SourcePlace};
 pub use folder::{
-    ALMANAC, BOOKS, BookFolder, ChapterFile, LoadError, MANUSCRIPT, MAX_MARKDOWN_BYTES,
-    MAX_SERIES_BYTES, Message, SeriesFolder, load_series,
+    ALMANAC, BOOK_FILE, BOOKS, BookFolder, ChapterFile, LoadError, MANUSCRIPT, MAX_MARKDOWN_BYTES,
+    MAX_SERIES_BYTES, Message, SERIES_FILE, SeriesFolder, load_series,
 };
 pub use form::{Form, FormField, Need, ValueKind};
 pub use goal::{GoalError, set_book_word_goal, set_daily_word_goal};

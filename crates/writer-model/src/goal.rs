@@ -8,14 +8,9 @@
 
 use std::fmt;
 
-use crate::book::read_book;
+use crate::book::{BOOK_GOAL_KEY, read_book};
 use crate::diagnostic::{Diagnostic, Read, Severity};
-use crate::series::read_series;
-
-/// `tagesziel_woerter` in `reihe.yml`.
-pub const DAILY_GOAL_KEY: &str = "tagesziel_woerter";
-/// `ziel_woerter` in `band.yml`.
-pub const BOOK_GOAL_KEY: &str = "ziel_woerter";
+use crate::series::{DAILY_GOAL_KEY, read_series};
 
 /// Why a goal was not set. The text stays unchanged then.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -184,6 +184,10 @@ pub enum VersionFailure {
     Read { reason: String },
     /// The snapshot cannot be written; nothing of it is left behind.
     Write { reason: String },
+    /// A file could not be written back; files before it stay restored.
+    Restore { reason: String },
+    /// The snapshot could not be removed.
+    Delete { reason: String },
 }
 
 impl VersionFailure {
@@ -193,6 +197,8 @@ impl VersionFailure {
             Self::Missing { id } => VersionError::Missing(id.clone()),
             Self::Read { reason } => VersionError::Read(reason.clone()),
             Self::Write { reason } => VersionError::Write(reason.clone()),
+            Self::Restore { reason } => VersionError::Restore(reason.clone()),
+            Self::Delete { reason } => VersionError::Delete(reason.clone()),
         }
     }
 }
@@ -212,6 +218,8 @@ impl From<VersionError> for VersionFailure {
             VersionError::Missing(id) => Self::Missing { id },
             VersionError::Read(reason) => Self::Read { reason },
             VersionError::Write(reason) => Self::Write { reason },
+            VersionError::Restore(reason) => Self::Restore { reason },
+            VersionError::Delete(reason) => Self::Delete { reason },
         }
     }
 }
@@ -308,11 +316,67 @@ pub fn diff_version_file(
     )
 }
 
+/// What `restore_snapshot` did, mirrors `writer_versions::Restored`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VersionRestored {
+    /// The snapshot of the state before; `None` if nothing was written or there was
+    /// nothing to hold.
+    pub backup: Option<SnapshotInfo>,
+    /// How many files were written.
+    pub restored: u64,
+    /// How many files of the scope the series has that the snapshot does not; they are
+    /// left as they are.
+    pub left: u64,
+}
+
+/// Writes the files of the snapshot `id` back into the series folder at `series_path`:
+/// the one file `file` (as in `VersionFileChange`), or without it every file the
+/// snapshot holds. Before the first file is written, the current state is held in a
+/// snapshot of its own, made now. Removes no file and follows no link.
+///
+/// # Errors
+///
+/// `Missing` if the snapshot does not exist; `Invalid`, `Read` or `Write` if it cannot
+/// be restored, nothing was changed then; `Restore` if a file could not be written,
+/// files before it stay restored.
+#[uniffi::export]
+pub fn restore_snapshot(
+    series_path: String,
+    id: String,
+    file: Option<String>,
+) -> Result<VersionRestored, VersionFailure> {
+    let done = writer_versions::restore(
+        Path::new(&series_path),
+        &id,
+        file.as_deref(),
+        Local::now().naive_local(),
+    )?;
+    Ok(VersionRestored {
+        backup: done.backup.map(Into::into),
+        restored: done.restored as u64,
+        left: done.left as u64,
+    })
+}
+
+/// Removes the snapshot `id` of the series folder at `series_path` with everything in
+/// it. Touches nothing outside `fassungen/` and follows no link. The caller asks the
+/// author first.
+///
+/// # Errors
+///
+/// `Missing` if there is no such snapshot, `Invalid` if `fassungen/` is a link or leads
+/// out of the series, `Delete` if the folder cannot be removed.
+#[uniffi::export]
+pub fn delete_snapshot(series_path: String, id: String) -> Result<(), VersionFailure> {
+    Ok(writer_versions::delete(Path::new(&series_path), &id)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         SnapshotScope, VersionChangeKind, VersionDiffLine, VersionFailure, VersionSide,
-        compare_versions, create_snapshot, diff_version_file, list_snapshots,
+        compare_versions, create_snapshot, delete_snapshot, diff_version_file, list_snapshots,
+        restore_snapshot,
     };
     use std::fs;
     use tempfile::TempDir;
@@ -365,5 +429,43 @@ mod tests {
         .expect_err("missing");
         assert!(matches!(missing, VersionFailure::Missing { .. }));
         assert!(missing.to_string().contains("fehlt"));
+    }
+
+    #[test]
+    fn a_snapshot_is_restored_and_deleted() {
+        let dir = TempDir::new().expect("temp");
+        let root = dir.path().to_str().expect("UTF-8 path").to_owned();
+        let chapter = dir.path().join("baende/01/manuskript/01-kapitel.md");
+        fs::create_dir_all(chapter.parent().expect("parent")).expect("folder");
+        fs::write(&chapter, "Alt.\n").expect("write");
+        let scope = SnapshotScope::Chapter {
+            book: "01".into(),
+            file: "01-kapitel.md".into(),
+        };
+        let made = create_snapshot(root.clone(), scope, None).expect("create");
+        fs::write(&chapter, "Neu.\n").expect("write");
+
+        let done = restore_snapshot(
+            root.clone(),
+            made.id.clone(),
+            Some("baende/01/manuskript/01-kapitel.md".into()),
+        )
+        .expect("restore");
+        assert_eq!((done.restored, done.left), (1, 0));
+        assert_eq!(fs::read_to_string(&chapter).expect("read"), "Alt.\n");
+        let backup = done.backup.expect("backup");
+        assert_eq!(backup.name.as_deref(), Some("Vor Wiederherstellung"));
+        let held = dir
+            .path()
+            .join("fassungen")
+            .join(&backup.id)
+            .join("baende/01/manuskript/01-kapitel.md");
+        assert_eq!(fs::read_to_string(held).expect("read"), "Neu.\n");
+
+        delete_snapshot(root.clone(), made.id.clone()).expect("delete");
+        assert_eq!(list_snapshots(root.clone()).expect("list"), [backup]);
+        let gone = delete_snapshot(root, made.id).expect_err("gone");
+        assert!(matches!(gone, VersionFailure::Missing { .. }));
+        assert_eq!(fs::read_to_string(&chapter).expect("read"), "Alt.\n");
     }
 }

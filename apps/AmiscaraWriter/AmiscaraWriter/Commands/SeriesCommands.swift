@@ -54,9 +54,9 @@ struct SeriesCommands: Commands {
             Divider()
             Button("Schnappschuss anlegen …") { session?.versionsSheet = .snapshot }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(session?.outline == nil)
+                .disabled(session?.outline == nil || session?.showsTimeline == true)
             Button("Fassungen vergleichen …") { session?.versionsSheet = .compare }
-                .disabled(session?.outline == nil)
+                .disabled(session?.outline == nil || session?.showsTimeline == true)
         }
         CommandGroup(after: .undoRedo) {
             Button("Umordnen rückgängig") {

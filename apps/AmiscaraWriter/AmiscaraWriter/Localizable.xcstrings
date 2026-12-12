@@ -54,7 +54,8 @@
     "erzählt in %@": {},
     "Keine Quelle mit Kapitel, kein Sprung möglich.": {},
     "Nicht auf dieser Achse: %lld ohne lesbares Datum.": {},
-    "Nicht auf dieser Achse: %lld ohne Quelle in einem Band.": {}
+    "Nicht auf dieser Achse: %lld ohne Quelle, die zu einem Kapitel führt.": {},
+    "Das offene Kapitel ist nicht gesichert. Der Zeitstrahl zeigt es, wie es in der Datei steht.": {}
   },
   "version": "1.0"
 }

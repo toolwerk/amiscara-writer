@@ -495,7 +495,7 @@ Eine `quelle`, die nur einen Band nennt, legt kein Kapitel auf eine Spur. Ein me
 
 **Erzählte Zeit.** Ein Kapitel steht auf seiner `erzaehlzeit`, ohne eigene auf der seines Bandes. Ein Ereignis steht von `datum` bis `ende`. Über der Achse stehen die Jahre, bei vielen Jahren nur jedes n-te. Ein Eintrag ohne lesbares Datum steht nicht auf dieser Achse, ebenso jeder Eintrag einer Reihe ohne lesbaren Kalender; die App nennt ihre Zahl unter dem Zeitstrahl.
 
-**Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band führt. Ein Ereignis ohne solche Quelle steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel.
+**Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band führt. Ein Band ohne Kapitel hat keinen Platz. Ein Ereignis ohne Quelle mit Platz steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel.
 
 ### Konsistenz prüfen
 

@@ -10,12 +10,12 @@ struct TimelineProblem: Error, Equatable {
 extension SeriesSession {
     /// The timeline as the files hold it now. The open chapter is saved
     /// first, so that its front matter and links count as typed; if that
-    /// fails, the timeline shows the files as they are.
-    func loadTimeline() async -> Result<SeriesTimeline, TimelineProblem> {
-        _ = await flush()
+    /// fails, `saved` is false and the timeline shows the files as they are.
+    func loadTimeline() async -> (saved: Bool, result: Result<SeriesTimeline, TimelineProblem>) {
+        let saved = await flush()
         let path = path
         let result = await Task.detached { Result { try AmiscaraWriter.loadTimeline(path: path) } }.value
-        return result.mapError { TimelineProblem(text: seriesErrorText($0)) }
+        return (saved, result.mapError { TimelineProblem(text: seriesErrorText($0)) })
     }
 
     /// Whether a click on `entry` can open its chapter now: it names one the

@@ -8,6 +8,8 @@ struct TimelineSheet: View {
     let session: SeriesSession
     @State private var axis = TimelineAxis.storyTime
     @State private var state = LoadState.loading
+    /// Whether the open chapter could not be saved before the last load.
+    @State private var chapterUnsaved = false
 
     private enum LoadState {
         case loading
@@ -54,12 +56,21 @@ struct TimelineSheet: View {
                     TimelineChart(session: session, timeline: timeline, entries: entries, axis: axis)
                 }
             }
+            if chapterUnsaved {
+                Text("Das offene Kapitel ist nicht gesichert. Der Zeitstrahl zeigt es, wie es in der Datei steht.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(20)
         .frame(minWidth: 760, idealWidth: 1000, minHeight: 440, idealHeight: 560)
         // Loads again whenever the outline was loaded again.
         .task(id: session.outlineRevision) {
-            switch await session.loadTimeline() {
+            let (saved, result) = await session.loadTimeline()
+            // A newer load is under way; its result counts.
+            guard !Task.isCancelled else { return }
+            chapterUnsaved = !saved
+            switch result {
             case .success(let timeline):
                 state = .loaded(timeline, timeline.items.map(TimelineEntry.init))
             case .failure(let problem):
@@ -196,8 +207,8 @@ private struct TimelineChart: View {
         }
         .buttonStyle(.plain)
         .disabled(!canJump)
-        .help(help(item, canJump: canJump))
-        .accessibilityLabel(help(item, canJump: canJump))
+        .help(help(item))
+        .accessibilityLabel(help(item))
     }
 
     /// Labels above the axis with their place, 0...1.
@@ -220,17 +231,19 @@ private struct TimelineChart: View {
         }
     }
 
-    private func help(_ item: TimelineItem, canJump: Bool) -> String {
+    private func help(_ item: TimelineItem) -> String {
         let kind = item.kind == .event ? String(localized: "Ereignis") : String(localized: "Kapitel")
         let told = item.toldIn.isEmpty ? "" : String(localized: "erzählt in \(item.toldIn)")
         let text = TimelineText.help(name: "\(item.name) (\(kind))", date: item.dateText, toldIn: told)
-        return canJump ? text : text + "\n" + String(localized: "Keine Quelle mit Kapitel, kein Sprung möglich.")
+        // Only an item that names no chapter says so; one that cannot be opened right now does not.
+        guard TimelineLayout.target(of: TimelineEntry(item)) == nil else { return text }
+        return text + "\n" + String(localized: "Keine Quelle mit Kapitel, kein Sprung möglich.")
     }
 
     private func leftOutText(_ count: Int) -> String {
         switch axis {
         case .storyTime: String(localized: "Nicht auf dieser Achse: \(count) ohne lesbares Datum.")
-        case .publication: String(localized: "Nicht auf dieser Achse: \(count) ohne Quelle in einem Band.")
+        case .publication: String(localized: "Nicht auf dieser Achse: \(count) ohne Quelle, die zu einem Kapitel führt.")
         }
     }
 }

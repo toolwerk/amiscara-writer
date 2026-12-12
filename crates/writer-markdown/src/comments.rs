@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use comrak::Arena;
-use comrak::nodes::{AstNode, NodeValue};
+use comrak::nodes::{AstNode, ListType, NodeValue};
 
 use crate::parse::tree;
 use crate::position::{LineIndex, Pos};
@@ -50,10 +50,13 @@ pub struct CommentCut {
 /// were. Ordered by their start and not overlapping. Never fails.
 ///
 /// - A comment on lines of its own leaves a blank line, as it parts what stands before it
-///   from what follows. Its lines go altogether only where it ends a list item that the
-///   next item follows directly, so that a tight list stays tight.
+///   from what follows. Its lines go altogether only where a list item follows it
+///   directly (the next item behind the end of its own, or a list inside its item), so
+///   that a tight list stays tight.
 /// - Text behind the `-->` of such a comment on the same line becomes a block of its own,
-///   with a blank line before it (if a block precedes it) and behind it.
+///   with a blank line before it (if a block precedes it) and behind it (unless a list
+///   item follows directly, or a further comment there reaches behind the line).
+/// - Between two blocks of one list item the blank line stays, so such a list gets loose.
 /// - A comment inside a paragraph that fills its lines goes with these lines, as a blank
 ///   line would part the paragraph. At the end of a line the blanks before it go too, as
 ///   two blanks at the end of a line would break the line.
@@ -133,7 +136,7 @@ struct CommentBlock {
     end: usize,
     /// Whether a block precedes it in its list item, quote, footnote or the document.
     has_prev: bool,
-    /// Whether it ends a list item that the next item of the list follows.
+    /// Whether the line behind it starts a list item, see [`ends_item_before_item`].
     before_item: bool,
 }
 
@@ -156,11 +159,14 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
         match &ast.value {
             // Type 2 is the comment `<!--` up to the line with `-->`.
             NodeValue::HtmlBlock(h) if h.block_type == 2 => {
-                let whole = index.pos_of(
-                    (sp.start.line, sp.start.column),
-                    (sp.end.line, sp.end.column),
-                );
-                let end = (whole.bytes.end - index.byte_base()).max(start);
+                // comrak counts the columns behind a tab as on screen, so the block is
+                // read from its lines: from the first `<!--` of its first line to the
+                // end of its last line.
+                let first = index.byte_at(sp.start.line, 1);
+                let start = body[first..content_end(body, first)]
+                    .find(OPEN)
+                    .map_or(start, |o| first + o);
+                let end = content_end(body, index.byte_at(sp.end.line, 1)).max(start);
                 html.push(CommentBlock {
                     start,
                     end,
@@ -224,11 +230,25 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
     (out, html)
 }
 
-/// Whether `node` is the last block of a list item, also inside its last list or quote,
-/// and the next item of the list follows. The line behind it then starts that item.
+/// Whether the line behind the block `node` starts a list item for sure: the block is
+/// the last of a list item, also inside its last list or quote, and the next item of the
+/// list follows, or a list follows the block that also starts right below a paragraph.
 fn ends_item_before_item<'a>(node: &'a AstNode<'a>) -> bool {
     let is_item =
         |n: &'a AstNode<'a>| matches!(n.data().value, NodeValue::Item(_) | NodeValue::TaskItem(_));
+    if let Some(next) = node.next_sibling() {
+        // Only a list of bullets or one that counts from 1, with text in its first
+        // item, starts without a blank line before it.
+        return match &next.data().value {
+            NodeValue::List(list) => {
+                (list.list_type == ListType::Bullet || list.start == 1)
+                    && next
+                        .first_child()
+                        .is_some_and(|i| i.first_child().is_some())
+            }
+            _ => false,
+        };
+    }
     let mut cur = node;
     loop {
         if cur.next_sibling().is_some() {
@@ -529,6 +549,9 @@ mod tests {
             "- a\n  - b\n- c\n"
         );
         assert_eq!(cut("> - a\n>   <!-- x -->\n> - b\n"), "> - a\n> - b\n");
+        assert_eq!(cut("- a\n  <!-- x -->\n  - b\n- c\n"), "- a\n  - b\n- c\n");
+        // A list that counts from 2 does not start right below a paragraph.
+        assert_eq!(cut("- a\n  <!-- x -->\n  2. b\n"), "- a\n  \n  2. b\n");
         // The only block of an item keeps the line with the mark of the item.
         assert_eq!(cut("- <!-- x -->\n- b\n"), "- \n- b\n");
         // After the last item a blank line stays.
@@ -647,5 +670,17 @@ mod tests {
                 assert!(!k.insert.contains("<!--"), "{text:?}");
             }
         }
+    }
+
+    #[test]
+    fn behind_a_tab_a_comment_block_ends_with_its_line() {
+        assert_eq!(found("- a\n\t<!-- x -->\nText danach\n"), ["<!-- x -->"]);
+        assert_eq!(
+            cut("- a\n\t<!-- x -->\nText danach\n"),
+            "- a\n\t\nText danach\n"
+        );
+        assert_eq!(cut("- a\n\t<!-- x -->\n- b\n"), "- a\n- b\n");
+        assert_eq!(cut("> a\n>\t<!-- x -->\n> b\n"), "> a\n>\t\n> b\n");
+        assert_eq!(cut("- a\n\t<!-- x --> y\n\tb\n"), "- a\n\t\n\ty\n\t\n\tb\n");
     }
 }

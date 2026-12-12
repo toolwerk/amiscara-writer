@@ -98,11 +98,12 @@ pub fn manuscript_text(markdown: &str) -> String {
     };
     for (from, to) in used_footnotes(markdown, &model, start) {
         separate(&mut out);
-        // The cuts inside the definition; they do not overlap and are sorted.
+        // The cuts that start inside the definition; they do not overlap and are sorted.
+        // One that reaches behind it ends with it.
         let first = comments.partition_point(|c| c.bytes.start < from);
         let inside = comments[first..]
             .iter()
-            .take_while(|c| c.bytes.end <= to)
+            .take_while(|c| c.bytes.start < to)
             .cloned()
             .collect();
         out.push_str(&without(markdown, from, to, inside));
@@ -298,6 +299,16 @@ mod tests {
         assert_eq!(
             manuscript_text(text),
             "Text[^1].\n\n[^1]: Eins.\n    \n    zwei\n    \n    drei.\n"
+        );
+    }
+
+    #[test]
+    fn a_comment_that_reaches_behind_a_kept_footnote_ends_with_it() {
+        let text =
+            "Text[^1].\n\n## Werkstatt\n\n[^1]: Eins.\n    <!-- a --> b <!-- c\n\nNotiz --> d\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text[^1].\n\n[^1]: Eins.\n    \n    b"
         );
     }
 

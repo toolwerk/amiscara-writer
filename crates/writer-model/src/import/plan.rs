@@ -17,6 +17,9 @@ use crate::entry_file::file_id;
 use crate::folder::{ALMANAC, MAX_MARKDOWN_BYTES, load_series};
 use crate::form::{FormField, ValueKind};
 
+/// Most notes one entry carries.
+const MAX_NOTES: usize = 20;
+
 /// Longest name of an entry in characters.
 const MAX_NAME_CHARS: usize = 200;
 
@@ -168,6 +171,27 @@ impl Draft {
         }
     }
 
+    /// Adds a note for the author; beyond [`MAX_NOTES`] only one that says so.
+    fn note(&mut self, note: String) {
+        match self.notes.len() {
+            n if n < MAX_NOTES => self.notes.push(note),
+            MAX_NOTES => self
+                .notes
+                .push("Weitere Hinweise zu diesem Eintrag sind nicht aufgeführt.".to_owned()),
+            _ => {}
+        }
+    }
+
+    /// Bytes of its texts, to notice an entry that grows beyond what a file may hold.
+    fn text_bytes(&self) -> usize {
+        self.prose.iter().map(|(text, _)| text.len()).sum::<usize>()
+            + self
+                .sections
+                .iter()
+                .map(|(_, text)| text.len())
+                .sum::<usize>()
+    }
+
     /// Sets `field` unless it has a value; says whether it was set.
     fn set(&mut self, field: &'static FormField, value: FieldValue, place: &str) -> bool {
         if self.fields.iter().any(|(f, ..)| f.key == field.key) {
@@ -252,6 +276,8 @@ struct Run<'a> {
     /// All that was left out and all conflicts, also those beyond [`MAX_LISTED`].
     skipped_total: usize,
     conflicts_total: usize,
+    /// Conflicts beyond the list, by entry.
+    unlisted: HashMap<(EntryKind, String), usize>,
 }
 
 impl Run<'_> {
@@ -271,6 +297,11 @@ impl Run<'_> {
         self.conflicts_total += 1;
         if self.conflicts.len() < MAX_LISTED {
             self.conflicts.push(conflict);
+        } else {
+            *self
+                .unlisted
+                .entry((conflict.kind, conflict.id))
+                .or_default() += 1;
         }
     }
 
@@ -376,19 +407,22 @@ impl Run<'_> {
             }
         }
         // The prose of the entry paragraph by paragraph, as a source gives it.
-        let said = Said::new(
-            entry
-                .prose
-                .split("\n\n")
-                .chain(std::iter::once(entry.prose.as_str()))
-                .chain(entry.sections.iter().map(|s| s.text.as_str())),
-        );
-        let texts = draft
+        let said =
+            Said::new(
+                entry
+                    .prose
+                    .split("\n\n")
+                    .chain(std::iter::once(entry.prose.as_str()))
+                    .chain(entry.sections.iter().flat_map(|s| {
+                        s.text.split("\n\n").chain(std::iter::once(s.text.as_str()))
+                    })),
+            );
+        // A paragraph an import wrote is there as written, with the head of its column.
+        let new_prose = draft
             .prose
             .iter()
-            .map(|(_, said)| said)
-            .chain(draft.sections.iter().map(|(_, t)| t));
-        if texts.into_iter().any(|t| !said.holds(t)) {
+            .any(|(written, source)| !said.holds(written) && !said.holds(source));
+        if new_prose || draft.sections.iter().any(|(_, text)| !said.holds(text)) {
             more.push("Text");
         }
         if more.is_empty() {
@@ -406,7 +440,14 @@ impl Run<'_> {
     /// that was anything.
     fn merge(&mut self, at: usize, draft: Draft) -> bool {
         let mut added = false;
-        let said = self.drafts[at].said();
+        // An entry already too large for a file is refused when it is written out;
+        // comparing every further text with all of it would only cost time.
+        let oversized = self.drafts[at].text_bytes() as u64 > MAX_MARKDOWN_BYTES;
+        let said = if oversized {
+            Said::new([])
+        } else {
+            self.drafts[at].said()
+        };
         let mut conflicts = Vec::new();
         let target = &mut self.drafts[at];
         target.places.extend(draft.places);
@@ -453,7 +494,9 @@ impl Run<'_> {
         if target.category.is_none() && draft.category.is_some() {
             target.category = draft.category;
         }
-        target.notes.extend(draft.notes);
+        for note in draft.notes {
+            target.note(note);
+        }
         for conflict in conflicts {
             self.conflict(conflict);
         }
@@ -568,7 +611,11 @@ fn markdown(
             Some((field, value_for(field, text?)?))
         };
         let dash = part(title.dash, targets.dash);
-        let brackets = part(title.brackets, targets.brackets);
+        // Two parts for one field: the first fills it, the second stays in the name.
+        let brackets = part(title.brackets, targets.brackets).filter(|(field, _)| {
+            dash.as_ref()
+                .is_none_or(|(taken, _)| taken.key != field.key)
+        });
         let name = crate::one_line(&title.name(dash.is_none(), brackets.is_none()));
         let mut draft = Draft::new(kind, name.trim().to_owned(), index, at.clone());
         for (field, value) in dash.into_iter().chain(brackets) {
@@ -590,7 +637,7 @@ fn markdown(
                                 draft.set(field, value, &place(&source.file, line.line))
                             });
                             if !set {
-                                draft.notes.push(stays(field, label, line.line));
+                                draft.note(stays(field, label, line.line));
                             }
                             set
                         }),
@@ -676,7 +723,7 @@ fn csv(
                     let set =
                         value_for(field, cell).is_some_and(|value| draft.set(field, value, &at));
                     if !set {
-                        draft.notes.push(stays(field, header, row.line));
+                        draft.note(stays(field, header, row.line));
                     }
                     set
                 }),
@@ -772,6 +819,7 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
         total: 0,
         skipped_total: 0,
         conflicts_total: 0,
+        unlisted: HashMap::new(),
     };
     let mut prints: Vec<String> = Vec::new();
     let mut paths: HashSet<&Path> = HashSet::new();
@@ -854,7 +902,11 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
                 let before = run.conflicts.len();
                 run.conflicts
                     .retain(|c| !(c.kind == draft.kind && c.id == draft.id));
-                run.conflicts_total -= before - run.conflicts.len();
+                let beyond = run
+                    .unlisted
+                    .remove(&(draft.kind, draft.id.clone()))
+                    .unwrap_or(0);
+                run.conflicts_total -= before - run.conflicts.len() + beyond;
             }
         }
     }

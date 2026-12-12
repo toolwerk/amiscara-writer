@@ -6,6 +6,9 @@ pub const MAX_CSV_ROWS: usize = 10_000;
 /// Most columns.
 pub const MAX_CSV_COLUMNS: usize = 200;
 
+/// Longest head of a column in characters; a longer one is cut.
+pub(crate) const MAX_HEADER_CHARS: usize = 80;
+
 /// A CSV file as read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Table {
@@ -166,10 +169,17 @@ pub(crate) fn read(text: &str) -> Result<Table, String> {
         .into_iter()
         .enumerate()
         .map(|(i, h)| {
-            if h.is_empty() {
+            // Shown in the mapping and written before every cell that goes to the
+            // prose, so it is short and on one line.
+            let head: String = crate::one_line(&h)
+                .trim()
+                .chars()
+                .take(MAX_HEADER_CHARS)
+                .collect();
+            if head.is_empty() {
                 format!("Spalte {}", i + 1)
             } else {
-                crate::one_line(&h)
+                head
             }
         })
         .collect();

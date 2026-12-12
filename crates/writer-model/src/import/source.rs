@@ -18,6 +18,8 @@ use crate::form::ValueKind;
 use crate::history::HISTORY_SECTION;
 use crate::yaml::{self, lines};
 
+/// Most lines of a Markdown file.
+pub(crate) const MAX_SOURCE_LINES: usize = 200_000;
 /// Longest name of a field line in characters.
 const MAX_LABEL_CHARS: usize = 80;
 /// Most different names of field lines one file is asked about; further ones stay prose.
@@ -101,6 +103,13 @@ pub(crate) fn read(path: &Path) -> Result<Source, ImportError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
     if text.contains('\0') {
         return Err(refuse(&file, "Die Datei ist kein Text."));
+    }
+    // Every line costs memory several times over while a file is taken apart.
+    if !csv && lines(&text).nth(MAX_SOURCE_LINES).is_some() {
+        return Err(refuse(
+            &file,
+            format!("Die Datei hat mehr als {MAX_SOURCE_LINES} Zeilen."),
+        ));
     }
     Ok(Source {
         file,
@@ -602,7 +611,7 @@ pub(crate) fn outline(
             entry_level: level,
             groups: parts.groups,
             labels,
-            text_blocks: parts.blocks.len(),
+            text_blocks: parts.blocks_total,
         })
     };
     Ok(SourceOutline {

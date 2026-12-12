@@ -849,6 +849,119 @@ fn a_mapped_value_that_stays_in_the_prose_is_noted() {
 }
 
 #[test]
+fn a_second_run_knows_short_texts_of_a_table_too() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/figuren.csv",
+        "Name,Geschichte,Eigenarten\nMerle,Kurz gesagt,stur\n",
+    );
+    let mut mapping = inspect(&source, None).expect("inspect").suggestion;
+    mapping.columns[1] = ColumnTarget::Prose;
+    let sources = [MappedSource {
+        path: source,
+        mapping,
+    }];
+    let found = plan(root.path(), &sources).expect("plan");
+    apply(root.path(), &sources, &found.fingerprint).expect("apply");
+    let again = plan(root.path(), &sources).expect("plan");
+    assert_eq!(again.entries[0].status, PlanStatus::Existing);
+    assert_eq!(again.entries[0].notes, Vec::<String>::new());
+    assert!(again.sources[0].adds_nothing);
+}
+
+#[test]
+fn two_parts_of_a_heading_for_one_field_lose_nothing() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/figuren.md",
+        "# Figuren\n\n## Merle Fanholt - Lotsin (MF)\n",
+    );
+    let mut mapping = inspect(&source, None).expect("inspect").suggestion;
+    mapping.labels = vec![
+        label(LabelPart::HeadingDash, "", Target::Field("rolle".into())),
+        label(
+            LabelPart::HeadingBrackets,
+            "",
+            Target::Field("rolle".into()),
+        ),
+    ];
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    assert!(
+        found.entries[0]
+            .text
+            .starts_with("---\nname: Merle Fanholt (MF)\nrolle: Lotsin\n"),
+        "{}",
+        found.entries[0].text
+    );
+}
+
+#[test]
+fn notes_heads_and_lines_have_limits() {
+    let root = series();
+    // Many lines for one field: the first fills it, the notes about the others end.
+    let mut text = String::from("# Figuren\n\n## Merle\n\n");
+    for i in 0..100 {
+        text.push_str(&format!("**Beruf:** Lotsin {i}\n"));
+    }
+    let source = write(root.path(), "quellen/figuren.md", &text);
+    let mapping = inspect(&source, None).expect("inspect").suggestion;
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    let entry = &found.entries[0];
+    assert!(entry.text.contains("beruf: Lotsin 0\n"));
+    assert!(entry.text.contains("**Beruf:** Lotsin 99\n"));
+    assert_eq!(entry.notes.len(), 21);
+    assert!(entry.notes[20].contains("Weitere Hinweise"));
+
+    // The head of a column is cut, however long the file makes it.
+    let table = write(
+        root.path(),
+        "quellen/orte.csv",
+        &format!("Name,{}\nMole,x\n", "k".repeat(5000)),
+    );
+    let OutlineContent::Csv(csv) = inspect(&table, None).expect("inspect").content else {
+        panic!("CSV erwartet");
+    };
+    assert_eq!(csv.columns[1].header.chars().count(), 80);
+    let hidden = write(
+        root.path(),
+        "quellen/leer.csv",
+        "Name,\u{200b}\u{200b}\nMole,x\n",
+    );
+    let OutlineContent::Csv(csv) = inspect(&hidden, None).expect("inspect").content else {
+        panic!("CSV erwartet");
+    };
+    assert_eq!(csv.columns[1].header, "Spalte 2");
+
+    let long = write(
+        root.path(),
+        "quellen/lang.md",
+        &format!("# Orte\n## Mole\n{}", "\n".repeat(200_000)),
+    );
+    match inspect(&long, None) {
+        Err(ImportError::Source { reason, .. }) => {
+            assert!(reason.contains("mehr als 200000 Zeilen"), "{reason}");
+        }
+        other => panic!("abgelehnt erwartet, gefunden {other:?}"),
+    }
+}
+
+#[test]
 fn two_files_of_one_name_are_refused() {
     let root = series();
     let first = write(root.path(), "a/Orte.md", "# Orte\n\n## Mole\n");
@@ -910,7 +1023,12 @@ fn large_files_cost_no_more_than_their_limits() {
     }
     text.push_str("## Mole\n");
     let source = write(root.path(), "quellen/bloecke.md", &text);
-    let mapping = inspect(&source, Some(2)).expect("inspect").suggestion;
+    let outline = inspect(&source, Some(2)).expect("inspect");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown erwartet");
+    };
+    assert_eq!(markdown.text_blocks, MAX_LISTED + 10);
+    let mapping = outline.suggestion;
     assert_eq!(mapping.groups, [Some(EntryKind::Place)]);
     let found = plan(
         root.path(),

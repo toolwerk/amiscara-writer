@@ -1,6 +1,7 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
 // Argument ist, und prüft Gliederung, Typografie und Fehler, dazu Sichern,
-// Änderung von außen und Konfliktkopie einer Kapiteldatei. Aufruf über scripts/ffi-smoke.sh.
+// Änderung von außen und Konfliktkopie einer Kapiteldatei und die Fundliste
+// mit "gewollt" und Annehmen. Aufruf über scripts/ffi-smoke.sh.
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -104,6 +105,43 @@ do {
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Kapiteldatei: unerwarteter Fehler \(error)")
+}
+
+// Fundliste: Lauf, "gewollt" merken und zurücknehmen, Vorschlag annehmen.
+do {
+    let review = try reviewSeries(path: seriesPath)
+    if let note = review.note { fail("Fundliste der Testreihe mit Hinweis: \(note)") }
+
+    let small = temp.appendingPathComponent("fundliste")
+    let figure = small.appendingPathComponent("almanach/figuren/merle.md")
+    try FileManager.default.createDirectory(
+        at: figure.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("titel: Probe\nsprache: de\n".utf8).write(to: small.appendingPathComponent("reihe.yml"))
+    try Data(
+        "---\nname: Merle\ngeburt: 1990-01-01\n---\n\n## Verlauf\n\n- am 2026-03-01 | Alter | 31\n".utf8
+    ).write(to: figure)
+    let found = try reviewSeries(path: small.path).findings
+    guard found.count == 1, let finding = found.first, finding.origin == "Konsistenz",
+        finding.line == 8, !finding.intended, let suggestion = finding.suggestion
+    else { fail("Fundliste weicht ab: \(found)") }
+    try setFindingIntended(path: small.path, mark: finding.mark, intended: true)
+    guard try reviewSeries(path: small.path).findings.first?.intended == true else {
+        fail("„gewollt“ wurde nicht gemerkt")
+    }
+    try setFindingIntended(path: small.path, mark: finding.mark, intended: false)
+    try applyFindingSuggestion(path: small.path, file: finding.path, suggestion: suggestion)
+    guard try String(contentsOf: figure, encoding: .utf8).hasSuffix("| Alter | 36\n"),
+        try reviewSeries(path: small.path).findings.isEmpty
+    else { fail("Annehmen hat das Alter nicht eingetragen") }
+    do {
+        try applyFindingSuggestion(path: small.path, file: finding.path, suggestion: suggestion)
+        fail("Annehmen ging zweimal durch")
+    } catch ReviewFailure.Changed(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei geänderter Stelle") }
+    }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Fundliste: unerwarteter Fehler \(error)")
 }
 try? FileManager.default.removeItem(at: temp)
 

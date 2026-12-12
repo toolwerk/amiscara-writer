@@ -3021,6 +3021,7 @@ dependencies = [
  "chrono",
  "tempfile",
  "uniffi",
+ "writer-check",
  "writer-core",
  "writer-model",
 ]

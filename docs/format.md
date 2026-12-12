@@ -273,6 +273,12 @@ Diese Passage kürzen?
 - Fehlt bei einem Kommentar auf eigenen Zeilen das `-->`, reicht er bis zum Ende seines Blocks: bis zum Dateiende oder, in einem Listenpunkt oder Zitat, bis zu dessen Ende. Alles darin, auch Überschriften, ist Kommentar. Mitten im Satz ohne `-->` ist `<!--` dagegen Text.
 - Der Editor zeigt die Werkstatt ab ihrer Überschrift zurückgenommen, mit einer Linie links der Spalte, Kommentare gedämpft. Beides bleibt bearbeitbar.
 - Export und Statistik nehmen nur den Manuskripttext: das Kapitel ohne Front Matter, Werkstatt und Kommentare. Alles andere bleibt Zeichen für Zeichen gleich.
+- Beim Herausschneiden eines Kommentars bleibt der Rest so stehen, dass Markdown ihn liest wie im Kapitel: Absätze, Überschriften, Trenner und Listen bleiben, was sie waren. Dafür gilt für die Zeile des Kommentars:
+  - Ein Kommentar auf eigenen Zeilen hinterlässt eine Leerzeile, denn er trennt den Absatz davor vom Text danach. Nur am Ende eines Listenpunkts, auf den direkt der nächste Listenpunkt folgt, fallen seine Zeilen ganz weg, damit die Liste eng bleibt.
+  - Text, der hinter dem `-->` eines solchen Kommentars auf derselben Zeile steht, wird ein eigener Block: Vor ihm steht eine Leerzeile, wenn im selben Zitat oder Listenpunkt schon etwas vor dem Kommentar steht, und hinter ihm ebenfalls, außer es folgt direkt der nächste Listenpunkt. Aus `Letzter Satz.`, `<!-- x --> y` und `---` auf drei Zeilen werden so zwei Absätze und ein Szenentrenner, keine Überschrift.
+  - Füllt ein Kommentar mitten in einem Absatz seine Zeilen allein, etwa eingerückt auf einer Folgezeile, fallen diese Zeilen samt Zeilenumbruch weg. Eine leere Zeile würde den Absatz teilen.
+  - Steht ein Kommentar mitten im Absatz am Zeilenende, fallen auch die Leerzeichen vor ihm weg. Zwei Leerzeichen am Zeilenende wären sonst ein harter Zeilenumbruch.
+  - Sonst fallen nur die Zeichen des Kommentars weg.
 - Fußnoten (`[^1]: …`) und Linkziele (`[name]: adresse`), die in der Werkstatt oder dahinter stehen, aber im Text davor benutzt werden, bleiben Teil des Manuskripttexts; ebenso, was eine so behaltene Fußnote benutzt. Sie folgen an seinem Ende: Fußnoten wie geschrieben, ohne Kommentare, Linkziele neu geschrieben als `[name]: <adresse> "Titel"`. Als Linkziel zählt nur, was Markdown als solches liest, nicht etwa eine Zeile `[name]: …` mitten in einem Absatz oder in Code. Steht ein Linkziel schon vor der Werkstatt, gilt dieses. Was nur die Werkstatt benutzt, fällt weg.
 
 ## Almanach-Einträge

@@ -1,18 +1,46 @@
 //! UniFFI wrapper of Amiscara Writer for the Mac app.
 //!
 //! Passes on the outline of a series folder: series, books and chapters with title,
-//! number and stage, the typography rules of the series, and every message about the
+//! number, stage, words and the time of the last change, the story time of a book, the typography rules and word goals of the series, and every message about the
 //! folder as German text, and the chapter file open in the editor (`chapter`). The outline
 //! logic stays in `writer-model`; `chapter` adds the steps of settling a conflict on top
-//! of `writer_core::Document` (conflict copies, keeping or taking a version). The almanac
-//! follows with M3.
+//! of `writer_core::Document` (conflict copies, keeping or taking a version). `versions`
+//! passes on snapshots and named versions of `writer_versions`, `reorder` the reordering
+//! of chapters and scenes of `writer_model::reorder`, `timeline` the timeline of
+//! `writer_model::timeline`. `almanac` passes on the forms of the entries, the entries
+//! with their relations and appearances, and the file of an entry open for the changes
+//! of its form.
 
 use std::path::Path;
+use std::time::SystemTime;
 
+mod almanac;
 mod chapter;
+mod goals;
+mod reorder;
+mod timeline;
+mod versions;
+
+pub use almanac::{
+    Almanac, AlmanacEntry, EntryAppearance, EntryContent, EntryDocument, EntryFailure,
+    EntryFieldValue, EntryForm, EntryFormField, EntryRef, EntryRelation, EntrySectionText,
+    EntryType, FieldNeed, FieldType, FormValue, RelationDirection, entry_forms, load_almanac,
+};
 
 pub use chapter::{
     ChapterDocument, DiskChangeKind, DiskListener, DocumentFailure, write_conflict_copy,
+};
+pub use versions::{
+    SnapshotInfo, SnapshotScope, VersionChangeKind, VersionComparison, VersionDiffLine,
+    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionSide,
+    compare_versions, create_snapshot, diff_version_file, list_snapshots,
+};
+
+pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
+pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
+pub use timeline::{
+    SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,
+    TimelineTrackKind, load_timeline,
 };
 
 uniffi::setup_scaffolding!();
@@ -67,6 +95,8 @@ pub struct SeriesOutline {
     pub title: Option<String>,
     /// `typografie` from `reihe.yml`; everything off if the file does not load.
     pub typography: SeriesTypography,
+    /// `tagesziel_woerter` from `reihe.yml`.
+    pub daily_word_goal: Option<u64>,
     /// The books under `baende/`, in the order of their folder names.
     pub books: Vec<BookOutline>,
     /// Every message about the folder, in the order of the core.
@@ -128,6 +158,14 @@ pub struct BookOutline {
     pub title: Option<String>,
     /// `status` from `band.yml`.
     pub status: Option<BookStatus>,
+    /// `ziel_woerter` from `band.yml`.
+    pub word_goal: Option<u64>,
+    /// `erzaehlzeit.beginn` from `band.yml`, as written in the calendar of the series.
+    pub story_start: Option<String>,
+    /// `erzaehlzeit.ende` from `band.yml`, as written in the calendar of the series.
+    pub story_end: Option<String>,
+    /// The words of the manuscript text of all its chapters.
+    pub words: u64,
     /// The chapters in `manuskript/`, in the order of their file names.
     pub chapters: Vec<ChapterOutline>,
 }
@@ -143,6 +181,12 @@ pub struct ChapterOutline {
     pub title: Option<String>,
     /// `stand` from the front matter.
     pub stage: Option<ChapterStage>,
+    /// The words of its manuscript text (without front matter, workshop and comments); 0
+    /// if the file was not read.
+    pub words: u64,
+    /// When the file was last changed, as the file system says; `None` if it does not
+    /// say. Filled by [`load_series`].
+    pub modified: Option<SystemTime>,
     /// The scenes of the text, in order; empty if the file was not read.
     pub scenes: Vec<SceneOutline>,
 }
@@ -248,6 +292,10 @@ impl From<writer_model::SeriesFolder> for SeriesOutline {
             .unwrap_or_default()
             .into();
         Self {
+            daily_word_goal: folder
+                .series
+                .as_ref()
+                .and_then(|series| series.daily_word_goal),
             title: folder.series.map(|series| series.title),
             typography,
             books: folder.books.into_iter().map(BookOutline::from).collect(),
@@ -258,15 +306,26 @@ impl From<writer_model::SeriesFolder> for SeriesOutline {
 
 impl From<writer_model::BookFolder> for BookOutline {
     fn from(folder: writer_model::BookFolder) -> Self {
-        let (number, title, status) = match folder.book {
-            Some(book) => (book.number, Some(book.title), book.status.map(Into::into)),
-            None => (None, None, None),
+        let words = folder.words();
+        let (number, title, status, word_goal, story_time) = match folder.book {
+            Some(book) => (
+                book.number,
+                Some(book.title),
+                book.status.map(Into::into),
+                book.word_goal,
+                book.story_time,
+            ),
+            None => (None, None, None, None, writer_model::StoryTime::default()),
         };
         Self {
             folder: folder.folder,
             number,
             title,
             status,
+            word_goal,
+            story_start: story_time.start,
+            story_end: story_time.end,
+            words,
             chapters: folder
                 .chapters
                 .into_iter()
@@ -283,6 +342,8 @@ impl From<writer_model::ChapterFile> for ChapterOutline {
             number: file.chapter.number,
             title: file.chapter.title,
             stage: file.chapter.stage.map(Into::into),
+            words: file.words,
+            modified: None,
             scenes: file
                 .scenes
                 .into_iter()
@@ -321,12 +382,25 @@ impl From<&writer_model::Message> for SeriesMessage {
     }
 }
 
-/// Loads the series folder at `path` and returns its outline. Writes nothing.
+/// Loads the series folder at `path` and returns its outline, every chapter with the time
+/// its file was last changed. Writes nothing.
 ///
 /// # Errors
 ///
 /// If `path` is not a folder, cannot be read or has no `reihe.yml`.
 #[uniffi::export]
 pub fn load_series(path: String) -> Result<SeriesOutline, SeriesError> {
-    Ok(writer_model::load_series(Path::new(&path))?.into())
+    let folder = writer_model::load_series(Path::new(&path))?;
+    let books = folder.root.join(writer_model::BOOKS);
+    let mut outline = SeriesOutline::from(folder);
+    for book in &mut outline.books {
+        let manuscript = books.join(&book.folder).join(writer_model::MANUSCRIPT);
+        for chapter in &mut book.chapters {
+            // A file gone since the folder was read simply has no time; a link is not followed.
+            chapter.modified = std::fs::symlink_metadata(manuscript.join(&chapter.file))
+                .and_then(|data| data.modified())
+                .ok();
+        }
+    }
+    Ok(outline)
 }

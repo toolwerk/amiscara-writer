@@ -12,9 +12,20 @@ enum ChapterState: Equatable {
     case failed(String)
 }
 
+/// What a series window shows.
+enum SeriesScreen: Hashable, Sendable {
+    /// Outline and editor.
+    case writing
+    /// List and form of the almanac.
+    case almanac
+}
+
 /// The state of one series window: the outline from the core, the message
 /// if the folder no longer loads, the chosen chapter, its file and how far
-/// its saving is (`ChapterSaving.swift`).
+/// its saving is (`ChapterSaving.swift`), and the statistics: the words of
+/// the open chapter and its book, and those written in this session (since
+/// the window opened) and today (`WritingStats.swift`), and what the series
+/// overview shows while no chapter is chosen (`SeriesOverview.swift`).
 ///
 /// The chapter saves itself after a pause in typing, before another chapter
 /// or "Neu laden", and when the window closes, the app quits or goes to the
@@ -24,6 +35,15 @@ enum ChapterState: Equatable {
 @Observable
 final class SeriesSession {
     let path: String
+    /// The almanac of the series, loaded once its screen is shown.
+    let almanac: AlmanacStore
+    /// The screen the window shows; changed with `show(_:)`.
+    private(set) var screen: SeriesScreen = .writing
+    /// Counts every change of the screen that was refused because the other
+    /// one could not be saved; the window reads it, so its switch goes back.
+    private(set) var screenRefusals = 0
+    /// `almanac.writes` at the last load of the outline.
+    @ObservationIgnored private var almanacWritesSeen = 0
     private(set) var outline: SeriesOutline?
     /// The text of the core if the last load failed.
     private(set) var loadError: String?
@@ -31,6 +51,11 @@ final class SeriesSession {
     var selection: OutlineSelection? {
         didSet {
             guard !applyingSelection else { return }
+            // The outline may still show file names from before the reordering.
+            guard !isReordering else {
+                setSelection(oldValue)
+                return
+            }
             switch OutlineSelection.change(from: oldValue, to: selection) {
             case .none: break
             case .load: switchChapter()
@@ -55,6 +80,10 @@ final class SeriesSession {
     @ObservationIgnored private let log = Logger(subsystem: "net.staude.amiscara.writer", category: "saving")
     /// What the author should know after a choice, e.g. where a copy lies.
     var info: String?
+    /// The sheet of the window for snapshots or the comparison, if one is open.
+    var versionsSheet: VersionsSheet?
+    /// Whether the sheet with the timeline is open (`SeriesSession+Timeline.swift`).
+    var showsTimeline = false
     /// The reason the last choice in a conflict or about a missing file failed.
     private(set) var choiceError: String?
     /// Whether a choice in a conflict or about a missing file runs.
@@ -83,8 +112,71 @@ final class SeriesSession {
     @ObservationIgnored private var runningFlush: Task<Bool, Never>?
     @ObservationIgnored private var firstUnsaved: Date?
 
-    init(path: String) {
+    /// The words of this window: session, open chapter and books (`WordBooking`).
+    private var booking = WordBooking()
+    /// The words written in this window since it opened; negative if more went than came.
+    var sessionWords: Int { booking.session }
+    /// The words written in this series per day, on this Mac.
+    private(set) var writingLog: WritingLog
+    /// The words of the open chapter as its file holds them.
+    var chapterWords: Int? { booking.chapterWords }
+    /// The reason the last change of a goal failed.
+    private(set) var goalError: String?
+    /// Whether a goal is being written.
+    private(set) var isSettingGoal = false
+    @ObservationIgnored private let logStore: WritingLogStore
+    /// When the app last saved a chapter in this window, as far as the
+    /// outline may not know it: a save during a load is newer than the time
+    /// the outline read and stays, older ones go (`RecentChapters.kept`).
+    private var savedAt: [ChapterRef: Date] = [:]
+
+    init(path: String, logStore: WritingLogStore = .shared) {
         self.path = path
+        self.logStore = logStore
+        writingLog = logStore.log(forSeriesAt: path)
+        almanac = AlmanacStore(path: path)
+    }
+
+    // MARK: Screen
+
+    /// Changes the screen, each only once the other one is saved: a chapter
+    /// with a conflict keeps the writing screen, where its choices are shown,
+    /// and a form that cannot be saved keeps the almanac. The open chapter
+    /// stays loaded behind the almanac.
+    func show(_ new: SeriesScreen) async {
+        guard new != screen else { return }
+        switch new {
+        case .almanac:
+            guard await flush() else {
+                screenRefusals += 1
+                return
+            }
+            screen = .almanac
+            await almanac.shown()
+        case .writing:
+            guard await almanac.flush() else {
+                screenRefusals += 1
+                return
+            }
+            screen = .writing
+            // Entries changed in the form: messages and outline are older.
+            if almanac.writes != almanacWritesSeen { await reload() }
+        }
+    }
+
+    /// Opens `chapter` in the writing screen, e.g. from an appearance of an entry.
+    func showChapter(_ chapter: ChapterRef) async {
+        await show(.writing)
+        guard screen == .writing, self.chapter(chapter) != nil else { return }
+        if selection?.chapter != chapter {
+            selection = OutlineSelection(chapter: chapter, scene: nil)
+        }
+    }
+
+    /// Saves the form of the almanac and the open chapter, for "Sichern".
+    func saveAll() async {
+        await almanac.flush()
+        await flush()
     }
 
     /// Name of the series folder, the title until the outline is there.
@@ -104,7 +196,9 @@ final class SeriesSession {
 
     /// Whether the author may type in the editor now.
     var isWritable: Bool {
-        document != nil && !isSwitching && !isChoosing && saving.isWritable
+        // Behind the almanac the editor takes no input.
+        document != nil && !isSwitching && !isChoosing && !isReordering && saving.isWritable
+            && screen == .writing
     }
 
     /// Whether a chapter is open; closing and quitting then always ask the
@@ -153,6 +247,12 @@ final class SeriesSession {
     private func editorText(_ text: EditorText) {
         guard document != nil, case .text = chapterState else { return }
         log.debug("Text der Fläche, Version \(text.version)")
+        // The editor took the version from outside: its words are the new
+        // state, written by nobody here. Not before, or input that turns the
+        // replacement into a conflict would count the difference as written.
+        // Whatever the phase is by now: a second change from outside may
+        // have come before this answer.
+        if booking.tookOutside(text.text) { countLoaded(text.text) }
         perform(saving.text(text))
     }
 
@@ -250,6 +350,7 @@ final class SeriesSession {
         guard saved === document else { return false }
         switch result {
         case .success:
+            countSaved(text.text)
             perform(saving.saved(version: text.version, generation: generation))
             if !saving.hasUnsavedInput { firstUnsaved = nil }
             return !saving.hasUnsavedInput
@@ -310,8 +411,10 @@ final class SeriesSession {
         }
         let theirs = document.text()
         guard saving.startReplace(with: theirs) else { return }
+        booking.replacing(with: theirs)
         if theirs == before.text {
             saving.replaceNotNeeded()
+            countLoaded(theirs)
             return
         }
         log.debug("Ersetzen ab Version \(before.version)")
@@ -326,6 +429,7 @@ final class SeriesSession {
         await choose { document, text in
             let copy = try document.keepMine(text: text.text)
             return { session in
+                session.countSaved(text.text)
                 session.perform(session.saving.resolved(version: text.version))
                 session.info = copyInfo(copy, of: String(localized: "Die Fassung von außen"))
             }
@@ -351,7 +455,10 @@ final class SeriesSession {
         let listener = listener(for: document)
         await choose { document, text in
             try document.recreate(text: text.text, listener: listener)
-            return { session in session.perform(session.saving.resolved(version: text.version)) }
+            return { session in
+                session.countSaved(text.text)
+                session.perform(session.saving.resolved(version: text.version))
+            }
         }
     }
 
@@ -435,16 +542,23 @@ final class SeriesSession {
     /// Loads the folder again in the background, after saving the open
     /// chapter. The chosen chapter stays only if it still exists; its file
     /// is then compared with what the editor knows.
-    func reload() async {
-        guard !isLoading else { return }
+    func reload(whileReordering: Bool = false) async {
+        // A reordering loads the folder itself once the files are in place.
+        guard !isLoading, whileReordering || !isReordering else { return }
         isLoading = true
         defer { isLoading = false }
         let saved = await flush()
+        await almanac.flush()
+        almanacWritesSeen = almanac.writes
         let path = path
+        let loadStart = Date()
         let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
+        await almanac.refresh()
         switch result {
         case .success(let outline):
             self.outline = outline
+            booking.outlineLoaded()
+            savedAt = RecentChapters.kept(savedAt, afterLoadFrom: loadStart)
             loadError = nil
             outlineRevision += 1
             guard let selection else { return }
@@ -525,6 +639,8 @@ final class SeriesSession {
         let request = chapterRequest
         closeDocument()
         guard let selection else {
+            // No chapter is open any more: the bar below shows no book.
+            openSelection = nil
             chapterState = .none
             return
         }
@@ -555,6 +671,7 @@ final class SeriesSession {
     private func show(_ text: String) {
         saving = ChapterSaveState()
         firstUnsaved = nil
+        countLoaded(text)
         chapterState = .text(text)
         chapterRevision += 1
     }
@@ -574,6 +691,7 @@ final class SeriesSession {
         saving = ChapterSaveState()
         choiceError = nil
         firstUnsaved = nil
+        booking.closed()
     }
 
     /// Ends watching when the window closes.
@@ -588,6 +706,196 @@ final class SeriesSession {
                 self.diskChanged(change, in: document)
             }
         }
+    }
+
+    // MARK: Statistics
+
+    /// The file holds `text` now, read or taken from outside: nothing was written.
+    private func countLoaded(_ text: String) {
+        let key = openSelection.map { WordBooking.key(bookFolder: $0.chapter.bookFolder, file: $0.chapter.file) }
+        booking.loaded(chapter: key, words: Int(clamping: manuscriptWordCount(text: text)))
+    }
+
+    /// The app wrote `text` to the file: what came or went since the state
+    /// before counts for the session and the day.
+    private func countSaved(_ text: String) {
+        let delta = booking.saved(words: Int(clamping: manuscriptWordCount(text: text)))
+        if let chapter = openSelection?.chapter { savedAt[chapter] = Date() }
+        guard delta != 0 else { return }
+        writingLog = logStore.add(delta, on: WritingDay.key(for: Date()), forSeriesAt: path)
+    }
+
+    /// The words written today.
+    var todayWords: Int {
+        writingLog.words(on: WritingDay.key(for: Date()))
+    }
+
+    /// `tagesziel_woerter` of the series.
+    var dailyGoal: UInt64? {
+        outline?.dailyWordGoal
+    }
+
+    /// The book of the open chapter.
+    var openBook: BookOutline? {
+        guard let ref = openSelection?.chapter else { return nil }
+        return book(folder: ref.bookFolder)
+    }
+
+    /// The words of `book`, with every chapter read or saved since the
+    /// outline was loaded as its file holds it now.
+    func words(of book: BookOutline) -> Int {
+        booking.bookWords(folder: book.folder, chapters: book.chapters.map { ($0.file, $0.words) })
+    }
+
+    // MARK: Overview
+
+    /// One row of "Zuletzt bearbeitet".
+    struct RecentChapter: Identifiable, Equatable {
+        let chapter: ChapterRef
+        let bookLabel: String
+        let chapterLabel: String
+        let modified: Date
+        let words: Int
+        var id: ChapterRef { chapter }
+    }
+
+    /// The chapters of the series last worked on, newest first.
+    var recentChapters: [RecentChapter] {
+        guard let outline else { return [] }
+        let candidates = outline.books.flatMap { candidates(of: $0) }
+        return RecentChapters.newest(candidates).compactMap { candidate in
+            guard let book = book(folder: candidate.chapter.bookFolder),
+                let chapter = chapter(candidate.chapter), let modified = candidate.modified
+            else { return nil }
+            return RecentChapter(
+                chapter: candidate.chapter, bookLabel: book.label, chapterLabel: chapter.label,
+                modified: modified,
+                words: booking.chapterWords(folder: book.folder, file: chapter.file, outline: chapter.words))
+        }
+    }
+
+    /// The chapter the card of `book` opens: the one last worked on, else the first.
+    func entryChapter(of book: BookOutline) -> ChapterRef? {
+        RecentChapters.entry(of: candidates(of: book))
+    }
+
+    private func candidates(of book: BookOutline) -> [RecentChapters.Candidate] {
+        book.chapters.map { chapter in
+            let ref = ChapterRef(bookFolder: book.folder, file: chapter.file)
+            return RecentChapters.Candidate(
+                chapter: ref,
+                modified: RecentChapters.time(of: ref, outline: chapter.modified, saved: savedAt))
+        }
+    }
+
+    /// Opens `chapter` at its start, like a click in the outline.
+    func open(_ chapter: ChapterRef) {
+        selection = OutlineSelection(chapter: chapter, scene: nil)
+    }
+
+    /// Back to the series overview: no chapter chosen. The open chapter is
+    /// saved first, as before any other chapter; if that fails, it stays.
+    func showOverview() {
+        selection = nil
+    }
+
+    /// Writes the daily goal to `reihe.yml`; `nil` removes it.
+    func setDailyGoal(_ goal: UInt64?) async {
+        let path = path
+        await setGoal { try setDailyWordGoal(seriesPath: path, goal: goal) }
+    }
+
+    /// Writes the word goal of the book in `folder` to its `band.yml`; `nil` removes it.
+    func setBookGoal(_ goal: UInt64?, folder: String) async {
+        let path = path
+        await setGoal { try setBookWordGoal(seriesPath: path, bookFolder: folder, goal: goal) }
+    }
+
+    private func setGoal(_ write: @escaping @Sendable () throws -> Void) async {
+        guard !isSettingGoal else { return }
+        isSettingGoal = true
+        defer { isSettingGoal = false }
+        goalError = nil
+        let result = await Task.detached { Result { try write() } }.value
+        switch result {
+        case .success:
+            // A load under way may have read the file before the goal was written.
+            while isLoading || isReordering {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            await reload()
+        case .failure(let error):
+            goalError = goalFailureText(error)
+        }
+    }
+
+    // MARK: Reordering
+
+    /// Whether chapters or scenes are being reordered (`SeriesSession+Reorder.swift`).
+    private(set) var isReordering = false
+    /// The steps of reordering that can be taken back.
+    private(set) var reorderHistory = ReorderHistory()
+    /// The latest renaming of chapter files, for the outline.
+    private(set) var chapterRenames: ChapterRenames?
+    /// Counts every renaming of chapter files.
+    private(set) var renameRevision = 0
+
+    /// Marks a reordering as running; `false` if something else runs that
+    /// reads or writes the files of the series.
+    func beginReorder() -> Bool {
+        guard !isReordering, !isLoading, !isSwitching, !isChoosing, !isSettingGoal,
+            chapterState != .loading
+        else { return false }
+        isReordering = true
+        // At once, not with the next update of the view: what is typed from
+        // here on would not be in the text saved before the files change.
+        editor?.setReadOnly(true)
+        return true
+    }
+
+    func endReorder() {
+        isReordering = false
+        editor?.setReadOnly(!isWritable)
+    }
+
+    /// Closes the file of the open chapter if it lies in the book
+    /// `bookFolder`, before its files are renamed. The chapter stays chosen
+    /// and shown; `reload` opens its file again. Only after a save.
+    func releaseOpenChapter(inBook bookFolder: String) {
+        guard document != nil, openSelection?.chapter.bookFolder == bookFolder else { return }
+        chapterRequest += 1
+        closeDocument()
+    }
+
+    /// Files of the book `bookFolder` got the new names `names`: the choice
+    /// and the steps kept follow. With `previousOrder` (the order before, in
+    /// the new names) the change is kept as a step to take back.
+    func chaptersRenamed(inBook bookFolder: String, _ names: [String: String], previousOrder: [String]?) {
+        reorderHistory.renamed(inBook: bookFolder, names)
+        if let previousOrder {
+            reorderHistory.push(.chapters(bookFolder: bookFolder, previousOrder: previousOrder))
+        }
+        guard !names.isEmpty else { return }
+        savedAt = RecentChapters.renamed(savedAt, inBook: bookFolder, names)
+        chapterRenames = ChapterRenames(bookFolder: bookFolder, names: names)
+        renameRevision += 1
+        openSelection = openSelection?.renamed(inBook: bookFolder, names)
+        if let selection { setSelection(selection.renamed(inBook: bookFolder, names)) }
+    }
+
+    /// Scene `from` of `chapter` went to place `to`: a chosen scene stays
+    /// the same scene. With `textAfter` the move is kept as a step to take back.
+    func sceneMoved(in chapter: ChapterRef, from: UInt32, to: UInt32, textAfter: String?) {
+        if let textAfter {
+            reorderHistory.push(.scene(chapter: chapter, from: from, to: to, textAfter: textAfter))
+        }
+        openSelection = openSelection?.afterSceneMove(in: chapter, from: from, to: to)
+        if let selection { setSelection(selection.afterSceneMove(in: chapter, from: from, to: to)) }
+    }
+
+    /// Forgets the newest step of reordering.
+    func dropLastReorderStep() {
+        reorderHistory.dropLast()
     }
 
     // MARK: Outline
@@ -644,6 +952,20 @@ func documentFailureText(_ error: Error) -> String {
          DocumentFailure.NotText(let message),
          DocumentFailure.Unencodable(let message),
          DocumentFailure.Watch(let message):
+        return message
+    default:
+        return String(localized: "Unerwarteter Fehler im Kern.")
+    }
+}
+
+/// The German text of the core for a `GoalFailure`.
+func goalFailureText(_ error: Error) -> String {
+    switch error {
+    case GoalFailure.NoBook(let message),
+         GoalFailure.Read(let message),
+         GoalFailure.Refused(let message),
+         GoalFailure.ChangedOnDisk(let message),
+         GoalFailure.Write(let message):
         return message
     default:
         return String(localized: "Unerwarteter Fehler im Kern.")

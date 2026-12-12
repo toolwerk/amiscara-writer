@@ -57,7 +57,10 @@ pub struct StoryTime {
     pub malformed: bool,
 }
 
-const KEYS: &[&str] = &["band", "titel", "status", "erzaehlzeit", "ziel_woerter"];
+/// `ziel_woerter`, the key of the word goal of a book.
+pub const BOOK_GOAL_KEY: &str = "ziel_woerter";
+
+const KEYS: &[&str] = &["band", "titel", "status", "erzaehlzeit", BOOK_GOAL_KEY];
 const STORY_TIME_KEYS: &[&str] = &["beginn", "ende"];
 
 /// Reads the text of a `band.yml`.
@@ -82,7 +85,7 @@ pub fn read_book(text: &str) -> Read<Book> {
         .choice("status", STATUS, "Der Wert bleibt so erhalten.", &mut d)
         .map(|s| s.unwrap_or_else(BookStatus::Other));
     let story_time = story_time(&f, true, &mut d);
-    let word_goal = f.count("ziel_woerter", &mut d);
+    let word_goal = f.count(BOOK_GOAL_KEY, &mut d);
     f.unknown(KEYS, &mut d);
     Read {
         value: title.map(|title| Book {

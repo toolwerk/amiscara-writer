@@ -10,12 +10,16 @@
 //! sources.
 //! [`scene`] reads the scenes of a chapter, [`workshop`] its workshop and comments and
 //! the manuscript text without them.
+//! [`stats`] counts the words of that text, [`goal`] sets the word goals in `reihe.yml`
+//! and `band.yml`.
 //! [`story`] says which period the story time of a book or chapter stands for.
 //! [`style`] reads the style rules of a series from `reihe.yml`.
+//! [`timeline`] puts the chapters and events of a series on tracks per figure and thread.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
-//! field by field, [`entry_file`] creates entry files and saves those changes; it is the
-//! only module that writes files. Layout and fields are described for authors in
+//! field by field, [`entry_file`] creates entry files and saves those changes. [`reorder`]
+//! puts the chapters of a book and the scenes of a chapter into another order. These two
+//! are the only modules that write files. Layout and fields are described for authors in
 //! `docs/format.md`.
 //!
 //! Identifiers are English, YAML keys and messages German.
@@ -30,12 +34,16 @@ pub mod entry_file;
 pub mod event;
 pub mod folder;
 pub mod form;
+pub mod goal;
 pub mod history;
+pub mod reorder;
 pub mod scene;
 pub mod series;
+pub mod stats;
 pub mod story;
 pub mod style;
 pub mod testdaten;
+pub mod timeline;
 pub mod wiki;
 pub mod workshop;
 mod yaml;
@@ -52,19 +60,26 @@ pub use entry_edit::{EditError, FieldValue, set_field, set_prose, set_section};
 pub use entry_file::{EntryFile, EntryFileError, file_id};
 pub use event::{Named, SeriesEvent, SourcePlace};
 pub use folder::{
-    ALMANAC, BOOKS, BookFolder, ChapterFile, LoadError, MANUSCRIPT, MAX_MARKDOWN_BYTES,
-    MAX_SERIES_BYTES, Message, SeriesFolder, load_series,
+    ALMANAC, BOOK_FILE, BOOKS, BookFolder, ChapterFile, LoadError, MANUSCRIPT, MAX_MARKDOWN_BYTES,
+    MAX_SERIES_BYTES, Message, SERIES_FILE, SeriesFolder, load_series,
 };
 pub use form::{Form, FormField, Need, ValueKind};
+pub use goal::{GoalError, set_book_word_goal, set_daily_word_goal};
 pub use history::{
     HISTORY_SECTION, HistoryKind, HistoryLine, MAX_HISTORY_LINES, StateLine, read_history, state_at,
 };
+pub use reorder::{ExpectedChapter, ReorderError, move_scene, reorder_chapters};
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
+pub use stats::{count_words, manuscript_words};
 pub use story::StorySpan;
 pub use style::{
     DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_FORBIDDEN_CHARS, MAX_FORBIDDEN_WORDS,
     MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules,
+};
+pub use timeline::{
+    ItemKind, MAX_TICKS, REST_TRACK, Timeline, TimelineBook, TimelineItem, TimelineTick,
+    TimelineTrack, TrackKind,
 };
 pub use wiki::{LinkSource, Resolution, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};

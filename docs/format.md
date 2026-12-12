@@ -484,6 +484,25 @@ Hinweise zu Ereignissen meldet Writer beim Laden mit Datei und Feld, ohne Zeile.
 | "Feld `ort`: `Name` passt zu mehreren Einträgen: ... Writer ordnet keinen zu." (ebenso `beteiligte`) | Ein Name passt zu mehr als einem Eintrag. Ein Pfad wie `figuren/konrad` macht ihn eindeutig. |
 | "Feld `quelle`: `Band 3` führt zu keinem Band oder Kapitel der Reihe." | Eine Quelle beginnt mit `Band`, aber den Band oder das Kapitel gibt es nicht, oder sie hat eine andere Form als oben. Diesen Hinweis gibt es nur bei Ereignissen. |
 
+### Zeitstrahl
+
+Der Zeitstrahl zeigt die Kapitel aller Bände und die Ereignisse des Almanachs auf Spuren, eine je Figur und eine je Strang. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Zeitstrahl" (⇧⌘T), ein Klick auf einen Eintrag öffnet das Kapitel, in dem er erzählt wird.
+
+Writer zeigt Kapitel, keine einzelnen Szenen: Eine Szene hat bisher keine eigenen Angaben.
+
+**Spuren.** Es zählt nur, was ausdrücklich geschrieben steht. Namen, die ohne Verweis im Text stehen, zählen noch nicht.
+
+| Eintrag | liegt auf der Spur einer Figur | liegt auf der Spur eines Strangs |
+|---|---|---|
+| Kapitel | `pov` nennt die Figur (wie ein Verweis gelesen), ein Verweis `[[Name]]` im Kapitel führt zu ihr, oder ihre `quelle` nennt das Kapitel (`Band 1, Kapitel 2`) | ein Verweis im Kapitel führt zum Strang, oder seine `quelle` nennt das Kapitel |
+| Ereignis | die Figur steht in `beteiligte` | der Text des Ereignisses verweist auf den Strang, oder der Text des Strangs auf das Ereignis |
+
+Eine `quelle`, die nur einen Band nennt, legt kein Kapitel auf eine Spur. Ein mehrdeutiger Name zählt für keine Spur. Was zu keiner Figur und keinem Strang gehört, liegt auf der letzten Spur "Ohne Spur". Die Spuren stehen in der Reihenfolge der Dateinamen, erst Figuren, dann Stränge; eine Spur ohne Eintrag fehlt.
+
+**Erzählte Zeit.** Ein Kapitel steht auf seiner `erzaehlzeit`, ohne eigene auf der seines Bandes. Ein Ereignis steht von `datum` bis `ende`. Über der Achse stehen die Jahre, bei vielen Jahren nur jedes n-te. Ein Eintrag ohne lesbares Datum steht nicht auf dieser Achse, ebenso jeder Eintrag einer Reihe ohne lesbaren Kalender; die App nennt ihre Zahl unter dem Zeitstrahl.
+
+**Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band mit Kapiteln führt. Ein Band ohne Kapitel hat keinen Platz. Ein Ereignis ohne Quelle mit Platz steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel.
+
 ### Konsistenz prüfen
 
 Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihrem Verlauf, mit den Kapiteln und mit den Ereignissen. Sie ändert nichts und liefert Funde mit Datei und, wo es eine gibt, Zeile. Ohne lesbaren Kalender liefert sie keine Funde.

@@ -88,6 +88,9 @@ struct SeriesWindow: View {
             case .compare: CompareSheet(session: session)
             }
         }
+        .sheet(isPresented: $session.showsTimeline) {
+            TimelineSheet(session: session)
+        }
         .focusedSceneValue(session)
         .task { await session.reload() }
         .onAppear {

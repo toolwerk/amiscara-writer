@@ -49,6 +49,7 @@ struct CompareSheet: View {
         .task { await loadList() }
         .task(id: pick) { await compare() }
         .task(id: DiffRequest(pick: pick, file: file)) { await loadDiff() }
+        .interactiveDismissDisabled(isBusy)
         .confirmationDialog(
             restoreQuestion,
             isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }),
@@ -127,8 +128,11 @@ struct CompareSheet: View {
             .help("Wiederherstellen geht, wenn eine Fassung mit dem aktuellen Stand verglichen wird.")
             if isBusy { ProgressView().controlSize(.small) }
             Spacer()
+            // Not while files are written back: with the sheet gone the
+            // author could type into a chapter that is about to be replaced.
             Button("Schließen") { dismiss() }
                 .keyboardShortcut(.cancelAction)
+                .disabled(isBusy)
         }
         .padding(12)
     }

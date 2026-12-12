@@ -101,6 +101,7 @@ extension SeriesSession {
     /// every file it holds. The core holds the current state in a snapshot of
     /// its own first. Refused while the open chapter has unsaved text or an
     /// open decision and would be written over. Returns what to tell the author.
+    /// The sheet stays open until this is done, so nobody types meanwhile.
     func restore(snapshot: SnapshotInfo, file: String?) async -> Result<String, VersionProblem> {
         guard await almanac.flush() else {
             return .failure(VersionProblem(text: almanac.problem ?? String(localized: "Das Formular ließ sich nicht sichern.")))
@@ -115,6 +116,10 @@ extension SeriesSession {
         let result = await Task.detached {
             Result { try restoreSnapshot(seriesPath: path, id: id, file: file) }
         }.value
+        // A load under way may have read files before they were written back.
+        while isLoading || isReordering {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         // Also after a failure: files before the failed one are restored.
         await reload()
         switch result {
@@ -123,7 +128,11 @@ extension SeriesSession {
             info = text
             return .success(text)
         case .failure(let error):
-            return .failure(VersionProblem(text: versionFailureText(error)))
+            // Stays in the bar above the editor: it may name the snapshot
+            // that holds the state before.
+            let text = versionFailureText(error)
+            info = text
+            return .failure(VersionProblem(text: text))
         }
     }
 

@@ -388,17 +388,17 @@ fn links_are_never_followed() {
 
 #[cfg(unix)]
 #[test]
-fn a_failure_while_renaming_takes_the_numbers_back() {
+fn a_folder_without_the_right_to_create_files_is_refused_before_any_write() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = four_chapters();
     let root = dir.path();
     let folder = manuscript(root);
+    fs::write(folder.join("04-szenen.md"), SCENES).expect("write");
     let before = files(&folder);
-    // In a folder without the right to write, the numbers are still written into the
-    // files, but no file can be renamed.
+    // The files themselves could still be written in place, which is not safe.
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("lock");
-    let result = reorder_chapters(
+    let chapters = reorder_chapters(
         root,
         BOOK,
         &names(&[
@@ -406,10 +406,16 @@ fn a_failure_while_renaming_takes_the_numbers_back() {
             "03-abschied.md",
             "01-ankunft.md",
             "02-flut.md",
+            "04-szenen.md",
         ]),
     );
+    let scene = move_scene(root, BOOK, "04-szenen.md", 1, 2, None);
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("unlock");
-    assert!(matches!(result, Err(ReorderError::Write(_))), "{result:?}");
+    assert!(
+        matches!(chapters, Err(ReorderError::Write(_))),
+        "{chapters:?}"
+    );
+    assert!(matches!(scene, Err(ReorderError::Write(_))), "{scene:?}");
     assert_eq!(files(&folder), before);
 }
 
@@ -466,10 +472,20 @@ fn a_scene_does_not_move_in_another_text_than_expected() {
             Err(ReorderError::NoBook)
         );
     }
-    assert!(matches!(
+    assert_eq!(
         move_scene(root, BOOK, "02-fehlt.md", 1, 2, None),
-        Err(ReorderError::Read(_))
-    ));
+        Err(ReorderError::Changed)
+    );
+    // Only chapters: another file of the folder is not rewritten.
+    fs::write(manuscript(root).join("notizen.txt"), SCENES).expect("write");
+    assert_eq!(
+        move_scene(root, BOOK, "notizen.txt", 1, 2, None),
+        Err(ReorderError::Changed)
+    );
+    assert_eq!(
+        fs::read_to_string(manuscript(root).join("notizen.txt")).expect("read"),
+        SCENES
+    );
     assert_eq!(text(root, "01-a.md"), SCENES);
 }
 

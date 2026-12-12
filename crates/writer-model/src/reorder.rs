@@ -11,8 +11,10 @@
 //!
 //! Nothing is written before the whole change is planned and checked. Writing goes
 //! through [`writer_core::Document`] and [`writer_core::rename_exclusive`]: a file changed
-//! from outside is never overwritten, no file is ever replaced by a rename and no link is
-//! followed. If a step fails, the steps before it are taken back. If the machine stops in
+//! from outside is never overwritten, no link is followed, and no file is replaced by a
+//! rename (where the file system cannot rename exclusively, e.g. SMB or exFAT, the name
+//! is checked right before, see `rename_exclusive`). A folder in which no files can be
+//! created is refused before anything is written, so every save replaces its file whole. If a step fails, the steps before it are taken back. If the machine stops in
 //! the middle, every file lies under its old name, its new name or, for names that swap,
 //! under a name ending in `.umordnen.md`, with its whole text. As with every save of a
 //! `Document`, a file that mixes line endings gets the most frequent one in every line.
@@ -401,6 +403,33 @@ fn save_chapter(
     })
 }
 
+/// Checks that files can be created in `manuscript`. Without that right a save would
+/// write into the file in place, where a failure midway cuts the text short, and no file
+/// could be renamed anyway. Nothing of the series is changed.
+fn check_folder_writable(manuscript: &Path) -> Result<(), ReorderError> {
+    let denied = |e: io::Error| {
+        ReorderError::Write(format!(
+            "Im Ordner „manuskript“ lassen sich keine Dateien anlegen ({e})."
+        ))
+    };
+    for n in 0..MAX_WAITING {
+        let probe = manuscript.join(format!(
+            ".{WAITING}-{}-{n}.amiscara-tmp",
+            std::process::id()
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+        {
+            Ok(_) => return fs::remove_file(&probe).map_err(denied),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(denied(e)),
+        }
+    }
+    Err(denied(io::ErrorKind::AlreadyExists.into()))
+}
+
 /// A chapter whose `kapitel` changes: the open file, its text before and after.
 struct Renumbered {
     name: String,
@@ -485,6 +514,7 @@ pub fn reorder_chapters(
         });
     }
 
+    check_folder_writable(&manuscript)?;
     let mut saved: Vec<&Renumbered> = Vec::new();
     for chapter in &renumbered {
         if let Err(e) = save_chapter(
@@ -629,6 +659,17 @@ pub fn move_scene(
     if !is_plain_name(file) {
         return Err(ReorderError::NoBook);
     }
+    // Only what the outline lists as a chapter, no other file of the folder.
+    if !chapter_names(&manuscript)?.iter().any(|name| name == file) {
+        return Err(
+            if fs::symlink_metadata(manuscript.join(file)).is_ok_and(|m| m.file_type().is_symlink())
+            {
+                ReorderError::Link(file.to_owned())
+            } else {
+                ReorderError::Changed
+            },
+        );
+    }
     let document = open_chapter(&manuscript, file)?;
     let text = document.text();
     if expected.is_some_and(|expected| expected != text) {
@@ -636,6 +677,7 @@ pub fn move_scene(
     }
     let moved = move_scene_in(&text, from, to)?;
     if moved != text {
+        check_folder_writable(&manuscript)?;
         save_chapter(&manuscript, file, &document, &moved)?;
     }
     Ok(moved)

@@ -28,6 +28,8 @@ open target/xcode/Build/Products/Debug/AmiscaraWriter.app
 
 Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffnen …" in einem eigenen Fenster und zeigt Reihe, Bände und Kapitel als Baum. Das gewählte Kapitel steht rechts in der Editor-Fläche, mit den Typografie-Regeln der Reihe und vorerst schreibgeschützt; Schreiben und Speichern folgen mit #22. "Neu laden" (⌘R) liest Gliederung, Regeln und Kapitel neu. Die Adresse `amiscara-writer://open?path=<Reihenordner>` öffnet eine Reihe von außen, etwa `open "amiscara-writer://open?path=$PWD/testdaten/reich"`. Einen bekannten Ordner (unter "Zuletzt geöffnet" oder offen) öffnet sie direkt, jeden anderen erst nach einer Rückfrage; solche Ordner merkt sich die App nicht für den nächsten Start, bis man sie selbst öffnet. Signiert wird bisher nur lokal.
 
+Unter dem Editor steht die Statistik: die Wörter des Kapitels und seines Bandes (ohne Front Matter, Werkstatt und Kommentare), dazu die in dieser Sitzung und heute geschriebenen. "Statistik" öffnet die Ziele und den Verlauf der letzten 14 Tage. Das Tagesziel steht als `tagesziel_woerter` in der `reihe.yml`, der Ziel-Umfang als `ziel_woerter` in der `band.yml`; den Verlauf merkt sich die App auf dem Mac unter `~/Library/Application Support/AmiscaraWriter/schreibverlauf.json`, nicht im Reihenordner. Regeln der Zählung: [`docs/format.md`](docs/format.md), Abschnitt "Wortzahl und Ziele".
+
 ## Editor-Fläche
 
 Die Schreibfläche für Kapitel ist eine Webkomponente in `editor/`. Welche Node-Versionen sie braucht, steht unter `engines` in `editor/package.json`:

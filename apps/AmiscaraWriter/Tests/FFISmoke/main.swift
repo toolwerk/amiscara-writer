@@ -146,6 +146,27 @@ do {
     } catch VersionFailure.Invalid(let message) {
         guard !message.isEmpty else { fail("leere Meldung beim Vergleich ohne Fassung") }
     }
+    // Wiederherstellen hält den Stand davor fest, Löschen nimmt nur die Fassung.
+    let restored = try restoreSnapshot(
+        seriesPath: temp.path, id: snapshot.id, file: "baende/01/manuskript/01-kapitel.md")
+    guard restored.restored == 1, restored.left == 0, let backup = restored.backup,
+        backup.name == "Vor Wiederherstellung",
+        try Data(contentsOf: chapterFile) == Data(contentsOf: copy)
+    else { fail("Wiederherstellen der Kapiteldatei weicht ab") }
+    let held = temp.appendingPathComponent("fassungen/\(backup.id)/baende/01/manuskript/01-kapitel.md")
+    guard try Data(contentsOf: held) == Data("Danach\n".utf8) else {
+        fail("Der Stand vor dem Wiederherstellen ist nicht festgehalten")
+    }
+    try deleteSnapshot(seriesPath: temp.path, id: backup.id)
+    guard try listSnapshots(seriesPath: temp.path) == [snapshot],
+        FileManager.default.fileExists(atPath: chapterFile.path)
+    else { fail("Löschen einer Fassung weicht ab") }
+    do {
+        try deleteSnapshot(seriesPath: temp.path, id: "..")
+        fail("Ein Ordner außerhalb von fassungen ließ sich als Fassung löschen")
+    } catch VersionFailure.Missing(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim Löschen ohne Fassung") }
+    }
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Fassungen: unerwarteter Fehler \(error)")

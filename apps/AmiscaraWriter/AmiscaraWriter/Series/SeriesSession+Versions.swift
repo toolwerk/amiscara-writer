@@ -96,6 +96,67 @@ extension SeriesSession {
         }.value
         return result.mapError { VersionProblem(text: versionFailureText($0)) }
     }
+
+    /// Writes `file` of `snapshot` back into the series, or without `file`
+    /// every file it holds. The core holds the current state in a snapshot of
+    /// its own first. Refused while the open chapter has unsaved text or an
+    /// open decision and would be written over. Returns what to tell the author.
+    func restore(snapshot: SnapshotInfo, file: String?) async -> Result<String, VersionProblem> {
+        guard await almanac.flush() else {
+            return .failure(VersionProblem(text: almanac.problem ?? String(localized: "Das Formular ließ sich nicht sichern.")))
+        }
+        await flush()
+        let target: RestoreTarget = file.map(RestoreTarget.file) ?? .scope(VersionScope(snapshot.scope))
+        if RestoreGate.refuses(open: selection?.chapter, needsAttention: needsAttention, target: target) {
+            return .failure(VersionProblem(text: String(localized: "Das offene Kapitel hat ungesicherten Text oder wartet auf eine Entscheidung und würde überschrieben. Sichere es oder wähle in der Leiste über dem Editor, dann geht es weiter.")))
+        }
+        let path = path
+        let id = snapshot.id
+        let result = await Task.detached {
+            Result { try restoreSnapshot(seriesPath: path, id: id, file: file) }
+        }.value
+        // Also after a failure: files before the failed one are restored.
+        await reload()
+        switch result {
+        case .success(let done):
+            let text = restoredText(done)
+            info = text
+            return .success(text)
+        case .failure(let error):
+            return .failure(VersionProblem(text: versionFailureText(error)))
+        }
+    }
+
+    private func restoredText(_ done: VersionRestored) -> String {
+        guard done.restored > 0 else {
+            return String(localized: "Die Dateien entsprechen schon der Fassung, es wurde nichts geändert.")
+        }
+        var text = done.restored == 1
+            ? String(localized: "1 Datei wiederhergestellt.")
+            : String(localized: "\(done.restored) Dateien wiederhergestellt.")
+        if let backup = done.backup {
+            text += " " + String(localized: "Der Stand davor liegt unter fassungen/\(backup.id).")
+        }
+        if done.left > 0 {
+            text += " " + (done.left == 1
+                ? String(localized: "1 Datei, die es in der Fassung nicht gibt, ist unverändert geblieben.")
+                : String(localized: "\(done.left) Dateien, die es in der Fassung nicht gibt, sind unverändert geblieben."))
+        }
+        return text
+    }
+
+    /// Removes the snapshot with everything in it, after the author said yes
+    /// in the sheet. Touches no file of the series outside `fassungen/`.
+    func deleteSnapshot(id: String) async -> VersionProblem? {
+        let path = path
+        let result = await Task.detached {
+            Result { try AmiscaraWriter.deleteSnapshot(seriesPath: path, id: id) }
+        }.value
+        if case .failure(let error) = result {
+            return VersionProblem(text: versionFailureText(error))
+        }
+        return nil
+    }
 }
 
 extension VersionScope {
@@ -132,7 +193,9 @@ func versionFailureText(_ error: Error) -> String {
     case VersionFailure.Invalid(let message),
          VersionFailure.Missing(let message),
          VersionFailure.Read(let message),
-         VersionFailure.Write(let message):
+         VersionFailure.Write(let message),
+         VersionFailure.Restore(let message),
+         VersionFailure.Delete(let message):
         return message
     default:
         return String(localized: "Unerwarteter Fehler im Kern.")

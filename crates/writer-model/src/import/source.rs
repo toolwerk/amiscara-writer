@@ -1,0 +1,710 @@
+//! Reads a source of an import and takes it apart: a Markdown file into sections,
+//! entries and field lines, a CSV file into columns. Nothing here decides what becomes
+//! of them, [`super::plan`] does.
+
+use std::fs;
+use std::io::Read as _;
+use std::path::Path;
+
+use super::csv::{self, Table};
+use super::{
+    ColumnOutline, ColumnTarget, CsvOutline, GroupOutline, ImportError, LabelMapping, LabelOutline,
+    LabelPart, MAX_SOURCE_MB, Mapping, MarkdownOutline, OutlineContent, SourceOutline, Target,
+    fingerprint,
+};
+use crate::entry::{EntryKind, Hidden};
+use crate::folder::MAX_MARKDOWN_BYTES;
+use crate::form::ValueKind;
+use crate::history::HISTORY_SECTION;
+use crate::yaml::{self, lines};
+
+/// Longest name of a field line in characters.
+const MAX_LABEL_CHARS: usize = 80;
+/// Most different names of field lines one file is asked about; further ones stay prose.
+pub(crate) const MAX_LABELS: usize = 300;
+
+/// A file as read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Source {
+    /// File name with extension.
+    pub file: String,
+    /// Without byte order mark.
+    pub text: String,
+    pub fingerprint: String,
+    pub csv: bool,
+}
+
+fn refuse(file: &str, reason: impl Into<String>) -> ImportError {
+    ImportError::Source {
+        file: file.to_owned(),
+        reason: reason.into(),
+    }
+}
+
+/// Reads the file at `path`. A link is not followed, and no more than
+/// [`MAX_MARKDOWN_BYTES`] are read whatever the file says about its size.
+pub(crate) fn read(path: &Path) -> Result<Source, ImportError> {
+    let file = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let plain = |file: &str| -> Result<(), ImportError> {
+        let meta = fs::symlink_metadata(path)
+            .map_err(|e| refuse(file, format!("Die Datei ist nicht lesbar: {e}.")))?;
+        if meta.file_type().is_symlink() {
+            return Err(refuse(
+                file,
+                "Die Datei ist eine Verknüpfung, Writer folgt ihr nicht.",
+            ));
+        }
+        if !meta.file_type().is_file() {
+            return Err(refuse(file, "Das ist keine Datei."));
+        }
+        Ok(())
+    };
+    plain(&file)?;
+    let opened = fs::File::open(path)
+        .map_err(|e| refuse(&file, format!("Die Datei ist nicht lesbar: {e}.")))?;
+    // What was opened is the file that was looked at, not something put there meanwhile.
+    plain(&file)?;
+    if !opened.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(refuse(&file, "Das ist keine Datei."));
+    }
+    let mut bytes = Vec::new();
+    opened
+        .take(MAX_MARKDOWN_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| refuse(&file, format!("Die Datei ist nicht lesbar: {e}.")))?;
+    if bytes.len() as u64 > MAX_MARKDOWN_BYTES {
+        return Err(refuse(
+            &file,
+            format!("Die Datei ist größer als {MAX_SOURCE_MB} MB."),
+        ));
+    }
+    let fingerprint = fingerprint([bytes.as_slice()]);
+    let text = String::from_utf8(bytes).map_err(|_| {
+        refuse(
+            &file,
+            "Die Datei ist kein Text in UTF-8. Bitte in UTF-8 sichern und erneut wählen.",
+        )
+    })?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
+    if text.contains('\0') {
+        return Err(refuse(&file, "Die Datei ist kein Text."));
+    }
+    let csv = Path::new(&file)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    Ok(Source {
+        file,
+        text,
+        fingerprint,
+        csv,
+    })
+}
+
+/// Level (1 to 6) and text of a heading written with `#`, without a closing run of `#`.
+fn heading(line: &str) -> Option<(u8, &str)> {
+    let text = line.trim_start_matches(' ');
+    if line.len() - text.len() > 3 {
+        return None;
+    }
+    let rest = text.trim_start_matches('#');
+    let level = text.len() - rest.len();
+    if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return None;
+    }
+    let title = rest.trim();
+    let open = title.trim_end_matches('#');
+    let title = if open.is_empty() || open.ends_with([' ', '\t']) {
+        open.trim_end()
+    } else {
+        title
+    };
+    u8::try_from(level).ok().map(|level| (level, title))
+}
+
+/// A Markdown file line by line.
+pub(crate) struct Document<'a> {
+    /// The lines under the front matter, without their line breaks.
+    rows: Vec<&'a str>,
+    /// Number of the first of them in the file.
+    first_line: usize,
+    /// The heading of every row that is one outside code blocks and comments.
+    headings: Vec<Option<(u8, &'a str)>>,
+    hidden: Hidden,
+}
+
+impl<'a> Document<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        let (body, first_line) = yaml::body(text);
+        let hidden = Hidden::new(body);
+        let rows: Vec<&str> = lines(body)
+            .map(|l| l.trim_end_matches(['\r', '\n']))
+            .collect();
+        let headings = rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| if hidden.holds(i) { None } else { heading(row) })
+            .collect();
+        Self {
+            rows,
+            first_line,
+            headings,
+            hidden,
+        }
+    }
+
+    /// Number of headings of the levels 1 to 6.
+    pub(crate) fn heading_counts(&self) -> [usize; 6] {
+        let mut counts = [0; 6];
+        for (level, _) in self.headings.iter().flatten() {
+            counts[usize::from(*level) - 1] += 1;
+        }
+        counts
+    }
+
+    /// The level with the most headings, the deeper one of two; `None` without headings.
+    pub(crate) fn suggested_level(&self) -> Option<u8> {
+        let counts = self.heading_counts();
+        (1..=6u8)
+            .filter(|level| counts[usize::from(*level) - 1] > 0)
+            .max_by_key(|level| (counts[usize::from(*level) - 1], *level))
+    }
+
+    /// The file with the headings of `level` as entries.
+    pub(crate) fn parts(&self, level: u8) -> Parts<'a> {
+        let mut parts = Parts::default();
+        // Row of the nearest heading above with a lower level, and its group once it has one.
+        let mut above: Option<usize> = None;
+        let mut group_of_above: Option<usize> = None;
+        let mut open: Option<RawEntry<'a>> = None;
+        // Whether the loose text since the last heading has a block already.
+        let mut in_block = false;
+        for (i, row) in self.rows.iter().enumerate() {
+            let line = self.first_line + i;
+            match self.headings[i] {
+                Some((found, title)) if found == level => {
+                    parts.entries.extend(open.take());
+                    let group = *group_of_above.get_or_insert_with(|| {
+                        parts.groups.push(GroupOutline {
+                            title: above
+                                .and_then(|row| self.headings[row])
+                                .map_or_else(String::new, |(_, t)| crate::one_line(t)),
+                            line: above.map(|row| self.first_line + row),
+                            entries: 0,
+                        });
+                        parts.groups.len() - 1
+                    });
+                    parts.groups[group].entries += 1;
+                    open = Some(RawEntry {
+                        group,
+                        title,
+                        line,
+                        body: Vec::new(),
+                    });
+                    in_block = false;
+                }
+                Some((found, _)) if found < level => {
+                    parts.entries.extend(open.take());
+                    above = Some(i);
+                    group_of_above = None;
+                    in_block = false;
+                }
+                _ => match open.as_mut() {
+                    Some(entry) => entry.body.push(BodyLine {
+                        text: row,
+                        line,
+                        field: None,
+                    }),
+                    None => {
+                        if !row.trim().is_empty() && !in_block {
+                            in_block = true;
+                            parts.blocks.push((line, crate::shown(row.trim())));
+                        }
+                    }
+                },
+            }
+        }
+        parts.entries.extend(open.take());
+        for entry in &mut parts.entries {
+            self.mark_fields(entry);
+        }
+        parts
+    }
+
+    /// Finds the field lines of `entry`: a line `**Name:** value` whose value ends with
+    /// the line, so that no sentence is cut in two.
+    fn mark_fields(&self, entry: &mut RawEntry<'a>) {
+        let first_row = entry.line + 1 - self.first_line;
+        let found: Vec<Option<(&str, &str)>> = entry
+            .body
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                if self.hidden.holds(first_row + i) {
+                    None
+                } else {
+                    field_line(line.text)
+                }
+            })
+            .collect();
+        for i in 0..entry.body.len() {
+            let Some(field) = found[i] else { continue };
+            let alone = entry.body.get(i + 1).is_none_or(|next| {
+                next.text.trim().is_empty()
+                    || found[i + 1].is_some()
+                    || self.headings[first_row + i + 1].is_some()
+            });
+            if alone {
+                entry.body[i].field = Some(field);
+            }
+        }
+    }
+}
+
+/// Name and value of a line `**Name:** value` or `**Name**: value`, also as a list item.
+fn field_line(line: &str) -> Option<(&str, &str)> {
+    let mut text = line.trim_start();
+    for marker in ["- ", "* ", "+ "] {
+        if let Some(rest) = text.strip_prefix(marker) {
+            text = rest.trim_start();
+            break;
+        }
+    }
+    let inner = text.strip_prefix("**")?;
+    let end = inner.find("**")?;
+    let (name, rest) = (&inner[..end], &inner[end + 2..]);
+    let (name, value) = match name.strip_suffix(':') {
+        Some(name) => (name, rest),
+        None => (name, rest.trim_start().strip_prefix(':')?),
+    };
+    let (name, value) = (name.trim(), value.trim());
+    let fits = !name.is_empty()
+        && !name.contains('*')
+        && name.chars().count() <= MAX_LABEL_CHARS
+        && !value.is_empty();
+    fits.then_some((name, value))
+}
+
+/// A Markdown file taken apart for one entry level.
+#[derive(Default)]
+pub(crate) struct Parts<'a> {
+    pub groups: Vec<GroupOutline>,
+    pub entries: Vec<RawEntry<'a>>,
+    /// Line and shortened first line of every block of text outside the entries.
+    pub blocks: Vec<(usize, String)>,
+}
+
+pub(crate) struct RawEntry<'a> {
+    /// Index in [`Parts::groups`].
+    pub group: usize,
+    /// Text of its heading.
+    pub title: &'a str,
+    /// Line of its heading.
+    pub line: usize,
+    pub body: Vec<BodyLine<'a>>,
+}
+
+pub(crate) struct BodyLine<'a> {
+    pub text: &'a str,
+    pub line: usize,
+    /// Name and value if it is a field line.
+    pub field: Option<(&'a str, &'a str)>,
+}
+
+/// A heading in its parts: `Name - addition (brackets)`.
+pub(crate) struct Title<'a> {
+    pub base: &'a str,
+    pub dash: Option<&'a str>,
+    pub brackets: Option<&'a str>,
+}
+
+impl<'a> Title<'a> {
+    pub(crate) fn of(title: &'a str) -> Self {
+        let mut rest = title.trim();
+        let mut brackets = None;
+        if rest.ends_with(')')
+            && let Some(at) = rest.rfind(" (")
+        {
+            let inner = rest[at + 2..rest.len() - 1].trim();
+            if !inner.is_empty() && !inner.contains(['(', ')']) && !rest[..at].trim().is_empty() {
+                brackets = Some(inner);
+                rest = rest[..at].trim_end();
+            }
+        }
+        let mut dash = None;
+        let cut = [" - ", " \u{2013} ", " \u{2014} "]
+            .iter()
+            .filter_map(|mark| rest.find(mark).map(|at| (at, mark.len())))
+            .min();
+        if let Some((at, len)) = cut {
+            let (before, after) = (rest[..at].trim(), rest[at + len..].trim());
+            if !before.is_empty() && !after.is_empty() {
+                dash = Some(after);
+                rest = before;
+            }
+        }
+        Self {
+            base: rest,
+            dash,
+            brackets,
+        }
+    }
+
+    /// The name of the entry: the heading without the parts that go elsewhere.
+    pub(crate) fn name(&self, keep_dash: bool, keep_brackets: bool) -> String {
+        let mut name = self.base.to_owned();
+        if let (true, Some(dash)) = (keep_dash, self.dash) {
+            name.push_str(" - ");
+            name.push_str(dash);
+        }
+        if let (true, Some(brackets)) = (keep_brackets, self.brackets) {
+            name.push_str(" (");
+            name.push_str(brackets);
+            name.push(')');
+        }
+        name
+    }
+}
+
+/// Whether a field of this kind of value can be filled from one line of a source.
+pub(crate) fn takes_text(value: ValueKind) -> bool {
+    matches!(
+        value,
+        ValueKind::Text
+            | ValueKind::Date
+            | ValueKind::Reference
+            | ValueKind::List
+            | ValueKind::References
+    )
+}
+
+/// Without regard to case, for comparing names of fields and columns.
+fn folded(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+/// The kind a title or file name speaks of, if it names one.
+fn kind_named(text: &str) -> Option<EntryKind> {
+    let text = folded(text);
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let part = |stems: &[&str]| words.iter().any(|w| stems.iter().any(|s| w.contains(s)));
+    let whole = |names: &[&str]| words.iter().any(|w| names.contains(w));
+    if part(&["figur", "person", "charakter"]) {
+        Some(EntryKind::Figure)
+    } else if whole(&["ort", "orte", "orten"]) || part(&["schaupl", "geografie"]) {
+        Some(EntryKind::Place)
+    } else if part(&["gegenst"]) {
+        Some(EntryKind::Item)
+    } else if part(&["gruppe", "behörde", "organisation"]) || whole(&["ämter"]) {
+        Some(EntryKind::Group)
+    } else if part(&["ereignis", "feiertag"]) {
+        Some(EntryKind::Event)
+    } else if part(&["regel", "gesetz"]) {
+        Some(EntryKind::Rule)
+    } else if part(&["strang", "sträng", "straeng"]) {
+        Some(EntryKind::Thread)
+    } else if part(&["begriff", "lexikon", "glossar"]) {
+        Some(EntryKind::Term)
+    } else {
+        None
+    }
+}
+
+/// Field or section of the forms of `kinds` that is called `name`.
+fn target_named(name: &str, kinds: &[EntryKind]) -> Option<Target> {
+    let name = folded(name);
+    for kind in kinds {
+        let form = kind.form();
+        if let Some(field) = form.fields.iter().find(|f| {
+            f.key != "name"
+                && takes_text(f.value)
+                && (folded(f.label) == name || f.key == name.as_str())
+        }) {
+            return Some(Target::Field(field.key.to_owned()));
+        }
+        if let Some(section) = form
+            .sections
+            .iter()
+            .find(|s| **s != HISTORY_SECTION && folded(s) == name)
+        {
+            return Some(Target::Section((*section).to_owned()));
+        }
+    }
+    None
+}
+
+/// The kinds to look for targets in: those the mapping names, else all.
+fn kinds_or_all(named: impl IntoIterator<Item = Option<EntryKind>>) -> Vec<EntryKind> {
+    let mut kinds: Vec<EntryKind> = Vec::new();
+    for kind in named.into_iter().flatten() {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    if kinds.is_empty() {
+        EntryKind::ALL.to_vec()
+    } else {
+        kinds
+    }
+}
+
+/// What `source` holds and a mapping that fits it.
+pub(crate) fn outline(
+    source: &Source,
+    entry_level: Option<u8>,
+) -> Result<SourceOutline, ImportError> {
+    let stem = Path::new(&source.file)
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let of_file = kind_named(&stem);
+    let mut suggestion = Mapping {
+        fingerprint: source.fingerprint.clone(),
+        entry_level: 0,
+        groups: Vec::new(),
+        labels: Vec::new(),
+        csv_kind: None,
+        columns: Vec::new(),
+    };
+    let content = if source.csv {
+        let table = table(source)?;
+        let kinds = kinds_or_all([of_file]);
+        suggestion.csv_kind = of_file;
+        let mut named = false;
+        suggestion.columns = table
+            .headers
+            .iter()
+            .map(|header| {
+                if !named && ["name", "namen"].contains(&folded(header).as_str()) {
+                    named = true;
+                    return ColumnTarget::Name;
+                }
+                match target_named(header, &kinds) {
+                    Some(Target::Field(key)) => ColumnTarget::Field(key),
+                    Some(Target::Section(title)) => ColumnTarget::Section(title),
+                    _ => ColumnTarget::Skip,
+                }
+            })
+            .collect();
+        OutlineContent::Csv(CsvOutline {
+            delimiter: table.delimiter,
+            columns: table
+                .headers
+                .iter()
+                .enumerate()
+                .map(|(i, header)| ColumnOutline {
+                    header: header.clone(),
+                    filled: table.rows.iter().filter(|r| !r.cells[i].is_empty()).count(),
+                })
+                .collect(),
+            rows: table.rows.len(),
+        })
+    } else {
+        let document = Document::new(&source.text);
+        let level = match entry_level {
+            Some(level) if (1..=6).contains(&level) => level,
+            Some(_) => {
+                return Err(refuse(
+                    &source.file,
+                    "Überschriften haben die Ebenen 1 bis 6.",
+                ));
+            }
+            None => document.suggested_level().ok_or_else(|| {
+                refuse(
+                    &source.file,
+                    "Die Datei hat keine Überschriften, Writer findet darin keine Einträge.",
+                )
+            })?,
+        };
+        let parts = document.parts(level);
+        let labels = labels(&parts);
+        suggestion.entry_level = level;
+        suggestion.groups = parts
+            .groups
+            .iter()
+            .map(|group| kind_named(&group.title).or(of_file))
+            .collect();
+        let kinds = kinds_or_all(suggestion.groups.iter().copied());
+        suggestion.labels = labels
+            .iter()
+            .filter(|l| l.part == LabelPart::Line)
+            .filter_map(|l| {
+                target_named(&l.label, &kinds).map(|target| LabelMapping {
+                    part: LabelPart::Line,
+                    label: l.label.clone(),
+                    target,
+                })
+            })
+            .collect();
+        // What follows the name of a figure in its heading is most often its role; other
+        // kinds have no such field and keep their heading whole.
+        if kinds.contains(&EntryKind::Figure)
+            && labels.iter().any(|l| l.part == LabelPart::HeadingDash)
+        {
+            suggestion.labels.push(LabelMapping {
+                part: LabelPart::HeadingDash,
+                label: String::new(),
+                target: Target::Field("rolle".into()),
+            });
+        }
+        OutlineContent::Markdown(MarkdownOutline {
+            heading_counts: document.heading_counts(),
+            entry_level: level,
+            groups: parts.groups,
+            labels,
+            text_blocks: parts.blocks.len(),
+        })
+    };
+    Ok(SourceOutline {
+        file: source.file.clone(),
+        fingerprint: source.fingerprint.clone(),
+        content,
+        suggestion,
+    })
+}
+
+/// The CSV table of `source`.
+pub(crate) fn table(source: &Source) -> Result<Table, ImportError> {
+    csv::read(&source.text).map_err(|reason| refuse(&source.file, reason))
+}
+
+/// The names of the field lines of `parts` in the order they first come, then the parts
+/// of headings that occur, each with the number of entries that have it.
+fn labels(parts: &Parts<'_>) -> Vec<LabelOutline> {
+    let mut found: Vec<LabelOutline> = Vec::new();
+    let mut index: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let (mut dashes, mut brackets) = (0, 0);
+    for entry in &parts.entries {
+        let mut seen: Vec<usize> = Vec::new();
+        for (name, _) in entry.body.iter().filter_map(|l| l.field) {
+            let at = match index.get(name) {
+                Some(at) => *at,
+                None if found.len() < MAX_LABELS => {
+                    found.push(LabelOutline {
+                        part: LabelPart::Line,
+                        label: name.to_owned(),
+                        count: 0,
+                    });
+                    index.insert(name, found.len() - 1);
+                    found.len() - 1
+                }
+                None => continue,
+            };
+            if !seen.contains(&at) {
+                seen.push(at);
+                found[at].count += 1;
+            }
+        }
+        let title = Title::of(entry.title);
+        dashes += usize::from(title.dash.is_some());
+        brackets += usize::from(title.brackets.is_some());
+    }
+    for (part, count) in [
+        (LabelPart::HeadingDash, dashes),
+        (LabelPart::HeadingBrackets, brackets),
+    ] {
+        if count > 0 {
+            found.push(LabelOutline {
+                part,
+                label: String::new(),
+                count,
+            });
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Document, Title, field_line, heading, kind_named};
+    use crate::entry::EntryKind;
+
+    #[test]
+    fn headings_of_six_levels() {
+        assert_eq!(heading("### Merle ###"), Some((3, "Merle")));
+        assert_eq!(heading("###### Tief"), Some((6, "Tief")));
+        assert_eq!(heading("   # C#"), Some((1, "C#")));
+        assert_eq!(heading("####### Sieben"), None);
+        assert_eq!(heading("    # Code"), None);
+        assert_eq!(heading("#ohne"), None);
+    }
+
+    #[test]
+    fn field_lines() {
+        assert_eq!(field_line("**Beruf:** Lotsin"), Some(("Beruf", "Lotsin")));
+        assert_eq!(field_line("**Beruf**: Lotsin"), Some(("Beruf", "Lotsin")));
+        assert_eq!(field_line("- **Art :**  Robbe "), Some(("Art", "Robbe")));
+        assert_eq!(field_line("**Beruf:**"), None);
+        assert_eq!(field_line("**Merle** geht."), None);
+        assert_eq!(field_line("Text **Beruf:** x"), None);
+        assert_eq!(field_line(&format!("**{}:** x", "a".repeat(81))), None);
+    }
+
+    #[test]
+    fn titles_in_parts() {
+        let title = Title::of("Merle Fanholt - Lotsin (MF)");
+        assert_eq!(
+            (title.base, title.dash, title.brackets),
+            ("Merle Fanholt", Some("Lotsin"), Some("MF"))
+        );
+        assert_eq!(title.name(true, true), "Merle Fanholt - Lotsin (MF)");
+        assert_eq!(title.name(false, true), "Merle Fanholt (MF)");
+        assert_eq!(title.name(false, false), "Merle Fanholt");
+        let plain = Title::of("Nord-Süd-Mole");
+        assert_eq!(
+            (plain.base, plain.dash, plain.brackets),
+            ("Nord-Süd-Mole", None, None)
+        );
+        let only = Title::of("(ohne)");
+        assert_eq!((only.base, only.brackets), ("(ohne)", None));
+    }
+
+    #[test]
+    fn kinds_from_names() {
+        assert_eq!(kind_named("Hauptfiguren"), Some(EntryKind::Figure));
+        assert_eq!(kind_named("4. Orte und Geografie"), Some(EntryKind::Place));
+        assert_eq!(kind_named("Wortliste"), None);
+        assert_eq!(kind_named("Ämter und Behörden"), Some(EntryKind::Group));
+        assert_eq!(kind_named("Lexikon"), Some(EntryKind::Term));
+        assert_eq!(kind_named("Gesetze"), Some(EntryKind::Rule));
+        assert_eq!(kind_named("Handlungsstränge"), Some(EntryKind::Thread));
+    }
+
+    #[test]
+    fn entries_groups_and_loose_text() {
+        let text = "---\ntitel: x\n---\n# Welt\n\nVorwort.\nNoch eins.\n\n## Figuren\n\nZur Gruppe.\n\n### Merle\n**Beruf:** Lotsin\n**Art:** Robbe\nund mehr\n\n#### Detail\nText\n\n```\n### kein Eintrag\n```\n### Kai\n\n## Orte\n### Mole\n";
+        let document = Document::new(text);
+        assert_eq!(document.heading_counts(), [1, 2, 3, 1, 0, 0]);
+        assert_eq!(document.suggested_level(), Some(3));
+        let parts = document.parts(3);
+        let groups: Vec<_> = parts
+            .groups
+            .iter()
+            .map(|g| (g.title.as_str(), g.line, g.entries))
+            .collect();
+        assert_eq!(groups, [("Figuren", Some(9), 2), ("Orte", Some(26), 1)]);
+        let entries: Vec<_> = parts
+            .entries
+            .iter()
+            .map(|e| (e.title, e.line, e.group, e.body.len()))
+            .collect();
+        assert_eq!(
+            entries,
+            [("Merle", 13, 0, 10), ("Kai", 24, 0, 1), ("Mole", 27, 1, 0)]
+        );
+        // `Beruf` is followed by a field line, `Art` by text: only the first stands alone.
+        let fields: Vec<_> = parts.entries[0]
+            .body
+            .iter()
+            .filter_map(|l| l.field)
+            .collect();
+        assert_eq!(fields, [("Beruf", "Lotsin")]);
+        assert_eq!(
+            parts.blocks,
+            [(6, "Vorwort.".to_owned()), (11, "Zur Gruppe.".to_owned())]
+        );
+    }
+}

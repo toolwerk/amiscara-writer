@@ -18,7 +18,8 @@
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes. [`reorder`]
 //! puts the chapters of a book and the scenes of a chapter into another order. These two
-//! are the only modules that write files. Layout and fields are described for authors in
+//! and [`import`], which creates entries from Markdown and CSV files an author already
+//! has, are the only modules that write files. Layout and fields are described for authors in
 //! `docs/format.md`.
 //!
 //! Identifiers are English, YAML keys and messages German.
@@ -35,6 +36,7 @@ pub mod folder;
 pub mod form;
 pub mod goal;
 pub mod history;
+pub mod import;
 pub mod reorder;
 pub mod scene;
 pub mod series;

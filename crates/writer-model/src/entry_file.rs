@@ -121,7 +121,7 @@ impl From<DocumentError> for EntryFileError {
 
 /// The folder `name` in `parent`, created if missing. A folder of the name in another
 /// case or a link is refused, the series loader would not read it.
-fn folder_in(parent: &Path, name: &str) -> Result<PathBuf, EntryFileError> {
+pub(crate) fn folder_in(parent: &Path, name: &str) -> Result<PathBuf, EntryFileError> {
     let path = parent.join(name);
     if let Ok(children) = fs::read_dir(parent) {
         for child in children.flatten() {

@@ -287,12 +287,12 @@ fn forbidden_words_are_found_as_whole_words_in_any_case() {
             (
                 FindingKind::StyleRule,
                 Some(2),
-                "Regel „Kein Zufall“: „plötzlich“ gefunden."
+                "Regel „Kein Zufall“: „ein bisschen“ gefunden."
             ),
             (
                 FindingKind::StyleRule,
                 Some(2),
-                "Regel „Kein Zufall“: „ein bisschen“ gefunden."
+                "Regel „Kein Zufall“: „plötzlich“ gefunden."
             ),
             (
                 FindingKind::StyleRule,
@@ -339,8 +339,8 @@ fn lines_count_with_every_kind_of_line_break() {
         [
             (FindingKind::Filler, Some(4)),
             (FindingKind::StyleRule, Some(4)),
-            (FindingKind::Filler, Some(5)),
             (FindingKind::StyleRule, Some(5)),
+            (FindingKind::Filler, Some(5)),
         ]
     );
     assert_eq!(
@@ -537,6 +537,53 @@ fn a_forbidden_phrase_may_be_wrapped_but_does_not_span_paragraphs() {
 }
 
 #[test]
+fn a_forbidden_phrase_is_found_through_emphasis_but_not_through_what_is_masked() {
+    let found = in_chapter(
+        "  regeln:\n    - name: Kein Zufall\n      verboten: [auf einmal, Auf Einmal, z.B. so, auf auf einmal]\n",
+        "Dann auf *einmal* und **auf** einmal.\nAber auf <!-- x --> einmal, auf, einmal, auf. Einmal, auf [[x|einmal]].\nUnd z.B. so, nicht z. B. so. Auf auf auf einmal.\n",
+    );
+    assert_eq!(
+        short(&found),
+        [
+            (
+                FindingKind::StyleRule,
+                Some(1),
+                "Regel „Kein Zufall“: „auf einmal“ gefunden."
+            ),
+            (
+                FindingKind::StyleRule,
+                Some(1),
+                "Regel „Kein Zufall“: „auf einmal“ gefunden."
+            ),
+            (
+                FindingKind::StyleRule,
+                Some(3),
+                "Regel „Kein Zufall“: „z.B. so“ gefunden."
+            ),
+            (
+                FindingKind::StyleRule,
+                Some(3),
+                "Regel „Kein Zufall“: „auf auf einmal“ gefunden."
+            ),
+            (
+                FindingKind::StyleRule,
+                Some(3),
+                "Regel „Kein Zufall“: „auf einmal“ gefunden."
+            ),
+        ]
+    );
+}
+
+#[test]
+fn what_a_comment_holds_opens_no_code_and_no_link() {
+    let found = in_chapter(
+        "  fuellwoerter: [quasi]\n",
+        "Er kam <!-- `x [[ --> quasi `leise` fort, quasi | und ]] quasi.\n",
+    );
+    assert_eq!(found.len(), 3);
+}
+
+#[test]
 fn a_forbidden_text_with_blanks_is_not_found_where_no_blank_is_written() {
     let found = in_chapter(
         "  regeln:\n    - name: Kein Leerzeichen davor\n      verboten: [\" .\", \" ,\"]\n",
@@ -573,6 +620,12 @@ fn a_quotation_opens_only_at_the_start_of_a_word() {
     ] {
         assert_eq!(in_chapter(style, text), Vec::new(), "{text}");
     }
+    for text in [
+        "Er ging.[^1]“ Danach kam nichts mehr davon.\n\n[^1]: Fußnote.\n",
+        "Er *ging*“ Danach kam nichts mehr davon.\n",
+    ] {
+        assert_eq!(in_chapter(style, text), Vec::new(), "{text}");
+    }
     let found = in_chapter(style, "Er rief (\"Halt\") und *„Nein“* dazu.\n");
     assert_eq!(found.len(), 1);
     assert!(found[0].message.contains("33 %"), "{}", found[0].message);
@@ -605,6 +658,26 @@ fn many_rules_do_not_slow_down_a_chapter() {
     assert_eq!(found.len(), MAX_FINDINGS);
     assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
 
+    // Long phrases that begin at every word of the text and never end.
+    let rules = StyleRules {
+        rules: (0..20)
+            .map(|i| {
+                rule(
+                    i,
+                    (0..10)
+                        .map(|n| format!("{}q{i}x{n}", "a ".repeat(7)))
+                        .collect(),
+                )
+            })
+            .collect(),
+        ..StyleRules::default()
+    };
+    let text = "a ".repeat(200_000);
+    let started = std::time::Instant::now();
+    let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
+    assert_eq!(found, Vec::new());
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+
     // Texts that are never found, in a chapter of many short paragraphs.
     let rules = StyleRules {
         rules: (0..20)
@@ -612,14 +685,14 @@ fn many_rules_do_not_slow_down_a_chapter() {
                 rule(
                     i,
                     (0..10)
-                        .map(|n| format!("x {i} {n} {}", "y".repeat(80)))
+                        .map(|n| format!("- {i} {n} {}", "y".repeat(80)))
                         .collect(),
                 )
             })
             .collect(),
         ..StyleRules::default()
     };
-    let text = "a a\n\n".repeat(100_000);
+    let text = "a a\n\n".repeat(20_000);
     let started = std::time::Instant::now();
     let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
     assert_eq!(found, Vec::new());

@@ -33,7 +33,7 @@ mod section;
 pub mod toc;
 
 pub use blocks::{Block, BlockKind, blocks};
-pub use comments::comments;
+pub use comments::{CommentCut, comment_cuts, comments};
 pub use format::{Bullet, FormatOutcome, FormatRule, FormatRules, HeadingStyle, format};
 pub use hidden::{HiddenBlock, hidden_blocks};
 pub use lint::{LintHint, LintRule, LintRules, lint};

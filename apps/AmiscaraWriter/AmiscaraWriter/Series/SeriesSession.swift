@@ -101,8 +101,9 @@ final class SeriesSession {
     /// Whether a goal is being written.
     private(set) var isSettingGoal = false
     @ObservationIgnored private let logStore: WritingLogStore
-    /// When the app last saved a chapter in this window, since the outline
-    /// was loaded; newer than the times the outline read.
+    /// When the app last saved a chapter in this window. Kept when the
+    /// outline loads again: a save during the load is newer than the time
+    /// the outline read, and the newer of both counts (`RecentChapters.time`).
     private var savedAt: [ChapterRef: Date] = [:]
 
     init(path: String, logStore: WritingLogStore = .shared) {
@@ -483,8 +484,6 @@ final class SeriesSession {
         case .success(let outline):
             self.outline = outline
             booking.outlineLoaded()
-            // The outline read the files after every save counted here.
-            savedAt = [:]
             loadError = nil
             outlineRevision += 1
             guard let selection else { return }
@@ -565,6 +564,8 @@ final class SeriesSession {
         let request = chapterRequest
         closeDocument()
         guard let selection else {
+            // No chapter is open any more: the bar below shows no book.
+            openSelection = nil
             chapterState = .none
             return
         }

@@ -503,6 +503,18 @@ Eine `quelle`, die nur einen Band nennt, legt kein Kapitel auf eine Spur. Ein me
 
 **Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band mit Kapiteln führt. Ein Band ohne Kapitel hat keinen Platz. Ein Ereignis ohne Quelle mit Platz steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel.
 
+### Figurenverlauf
+
+Der Figurenverlauf zeigt für eine Figur eine Linie durch alle Bände der Reihe: in welchen Kapiteln sie auftritt und was in jedem Band für sie gilt. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Figurenverlauf" (⇧⌘L); links stehen alle Figuren des Almanachs, auch solche ohne Auftritt. Ein Klick auf einen Auftritt öffnet das Kapitel.
+
+**Auftritte.** Ein Auftritt ist, was im Zeitstrahl auf der Spur der Figur liegt (siehe "Zeitstrahl"): ein Kapitel über `pov`, einen Verweis `[[Name]]` oder die `quelle` der Figur, ein Ereignis über `beteiligte`. Namen, die ohne Verweis im Text stehen, zählen noch nicht. Die Bände stehen in der Reihenfolge der Gliederung, die Auftritte eines Bandes in der Reihenfolge seiner Kapitel. Ein Ereignis steht in dem Band, den seine Quelle nennt, hinter dem Kapitel, das es erzählt; nennt die Quelle nur den Band, hinter dem ersten Kapitel. Ein Ereignis, dessen Quellen keinen Band der Reihe nennen, steht unter "Ohne Band".
+
+**Stand je Band.** Unter jedem Band steht, was zu seinem Beginn für die Figur gilt: der Stand zum Datum `Band <n>` nach den Zeilen `ab` im Verlauf der Figur (siehe "Verlauf"). Ein Band ohne `band` rechnet mit seiner ganzen `erzaehlzeit`. Ein Stand, der nicht sicher gilt, ist gekennzeichnet, etwa wenn eine Zeile im selben Monat beginnt wie der Band. "Wechsel" steht an einem Stand, den der Band davor so nicht hatte, weil die Aussage dort fehlte oder einen anderen Wert trug; verglichen wird mit dem letzten Band davor, für den Writer einen Stand kennt.
+
+Unter "Im Band" stehen die Zeilen `ab` und `am`, deren Datum ganz in der `erzaehlzeit` des Bandes liegt und die nicht schon zum Stand zu Beginn gehören. Ein Datum `Band <n>` oder `Ende Band <n>` gehört nur zu diesem Band, auch wenn ein anderer Band zur selben Zeit spielt. Überschneiden sich die Erzählzeiten zweier Bände, steht eine Zeile mit einem Datum im Kalender bei beiden. Zeilen, deren Datum in keinen Band fällt, zeigt der Figurenverlauf nur über den Stand, den sie bewirken.
+
+Ohne lesbaren Kalender und für einen Band ohne lesbare `erzaehlzeit` kennt Writer keinen Stand; die Auftritte bleiben.
+
 ### Konsistenz prüfen
 
 Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihrem Verlauf, mit den Kapiteln und mit den Ereignissen. Sie ändert nichts und liefert Funde mit Datei und, wo es eine gibt, Zeile. Ohne lesbaren Kalender liefert sie keine Funde.

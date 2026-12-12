@@ -24,6 +24,9 @@ pub const MAX_FORBIDDEN: usize = 10;
 /// Most characters a forbidden text has.
 pub const MAX_FORBIDDEN_CHARS: usize = 100;
 
+/// Most words (runs of letters and digits) a forbidden text has.
+pub const MAX_FORBIDDEN_WORDS: usize = 8;
+
 /// The filler words that the entry `standard` in `fuellwoerter` stands for.
 pub const STANDARD_FILLERS: &[&str] = &[
     "eigentlich",
@@ -290,7 +293,14 @@ fn rules(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<StyleRule> {
             {
                 continue;
             }
-            if text.chars().nth(MAX_FORBIDDEN_CHARS).is_some() {
+            let words = text
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .count();
+            if text.chars().nth(MAX_FORBIDDEN_CHARS).is_some()
+                || words > MAX_FORBIDDEN_WORDS
+                || text.chars().any(char::is_control)
+            {
                 too_long.get_or_insert(text);
             } else if forbidden.len() == MAX_FORBIDDEN {
                 too_many = true;
@@ -305,7 +315,9 @@ fn rules(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<StyleRule> {
                 "verboten",
                 false,
                 format!(
-                    "Ein Eintrag hat höchstens {MAX_FORBIDDEN_CHARS} Zeichen; `{}` zählt nicht.",
+                    "Ein Eintrag hat höchstens {MAX_FORBIDDEN_CHARS} Zeichen und \
+                     {MAX_FORBIDDEN_WORDS} Wörter und keine Steuerzeichen wie Tabulator oder \
+                     Zeilenumbruch; `{}` zählt nicht.",
                     shown(&text)
                 ),
                 d,
@@ -575,6 +587,20 @@ mod tests {
             vec![(Severity::Hint, 5, "stil.regeln[0].verboten")]
         );
         assert!(d[0].message.contains("höchstens 100 Zeichen"));
+
+        let (style, d) = read(
+            "  regeln:\n    - name: Lang\n      verboten: [a b c d e f g h i, \"a\\tb\", \"\\x1F-\", a b c d e f g h]\n",
+        );
+        assert_eq!(style.rules[0].forbidden, vec!["a b c d e f g h"]);
+        assert_eq!(
+            places(&d),
+            vec![(Severity::Hint, 5, "stil.regeln[0].verboten")]
+        );
+        assert!(
+            d[0].message.contains("`a b c d e f g h i`"),
+            "{}",
+            d[0].message
+        );
     }
 
     #[test]

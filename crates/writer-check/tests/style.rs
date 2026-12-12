@@ -540,7 +540,7 @@ fn a_forbidden_phrase_may_be_wrapped_but_does_not_span_paragraphs() {
 fn a_forbidden_phrase_is_found_through_emphasis_but_not_through_what_is_masked() {
     let found = in_chapter(
         "  regeln:\n    - name: Kein Zufall\n      verboten: [auf einmal, Auf Einmal, z.B. so, auf auf einmal]\n",
-        "Dann auf *einmal* und **auf** einmal.\nAber auf <!-- x --> einmal, auf, einmal, auf. Einmal, auf [[x|einmal]].\nUnd z.B. so, nicht z. B. so. Auf auf auf einmal.\n",
+        "Dann auf *einmal* und **auf** [[einmal]].\nAber auf <!-- x --> einmal, auf, einmal, auf. Einmal, auf [[x|einmal]].\nUnd z.B. so, nicht z. B. so. Auf auf auf einmal.\n",
     );
     assert_eq!(
         short(&found),

@@ -165,14 +165,14 @@ fn step(key: &mut String, gap: &str, word: &str) {
 }
 
 /// Adds `c`, a character between two words, to `gap` in the form in which gaps are
-/// compared: white space of any length is one blank, and the marks of emphasis and of a
-/// hard line break do not count.
+/// compared: white space of any length is one blank, and the marks of emphasis, of a
+/// hard line break and the brackets of a link do not count.
 fn push_gap(gap: &mut String, c: char) {
     if c.is_whitespace() {
         if !gap.ends_with(' ') {
             gap.push(' ');
         }
-    } else if !matches!(c, '*' | '_' | '\\') {
+    } else if !matches!(c, '*' | '_' | '\\' | '[' | ']') {
         gap.push(c);
     }
 }
@@ -633,7 +633,7 @@ impl Chapter<'_> {
         }
         if !rules.phrases.first.is_empty() {
             let mut rest = lower.as_str();
-            while !rest.is_empty() {
+            while !rest.is_empty() && !self.full() {
                 let end = rest
                     .find(|c: char| !c.is_alphanumeric())
                     .unwrap_or(rest.len());

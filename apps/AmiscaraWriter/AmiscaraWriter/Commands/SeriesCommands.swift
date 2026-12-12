@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
-/// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R) for the
+/// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R),
+/// "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
 /// series in front.
 struct SeriesCommands: Commands {
     let library: SeriesLibrary
@@ -48,6 +49,12 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("r")
             .disabled(session == nil)
+            Divider()
+            Button("Schnappschuss anlegen …") { session?.versionsSheet = .snapshot }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(session?.outline == nil)
+            Button("Fassungen vergleichen …") { session?.versionsSheet = .compare }
+                .disabled(session?.outline == nil)
         }
     }
 }

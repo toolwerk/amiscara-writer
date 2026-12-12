@@ -99,6 +99,11 @@ describe("satzUm", () => {
     expect(satz(text, 25)).toBe("Und dann…");
   });
 
+  test("bleibt bei einer langen Folge von Satzzeichen ohne Leerraum danach schnell", () => {
+    const text = `${".".repeat(200_000)}x Ende.`;
+    expect(satz(text, 5)).toBe(text);
+  });
+
   test("geht über einen Zeilenwechsel im Absatz", () => {
     const text = "Der Satz geht\nweiter. Der nächste.";
     expect(satz(text, 15)).toBe("Der Satz geht\nweiter.");

@@ -48,9 +48,10 @@ export function absatzUm(doc: Text, pos: number): Bereich {
  * Satzende: Punkt, Ausrufezeichen, Fragezeichen oder Auslassungspunkte, danach
  * schließende Anführungszeichen, Klammern, Auszeichnung und Fußnotenverweise
  * `[^1]`, wenn Leerraum oder das Textende folgt. Abkürzungen kennt die Regel
- * nicht.
+ * nicht. Die Suche setzt nur am Anfang einer Folge von Satzzeichen an, sonst
+ * kostete eine lange Folge ohne Leerraum danach quadratisch viel Zeit.
  */
-const SATZENDE = /[.!?…]+["'“”‘’»«›‹)\]*_]*(?:\[\^[^\]\s]+\])*(?=\s|$)/g;
+const SATZENDE = /(?<![.!?…])[.!?…]+["'“”‘’»«›‹)\]*_]*(?:\[\^[^\]\s]+\])*(?=\s|$)/g;
 
 /**
  * Der Satz um `offset` im Text eines Absatzes, ohne Leerraum am Rand. Im

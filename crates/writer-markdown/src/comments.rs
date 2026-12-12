@@ -160,11 +160,16 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
             // Type 2 is the comment `<!--` up to the line with `-->`.
             NodeValue::HtmlBlock(h) if h.block_type == 2 => {
                 // comrak counts the columns behind a tab as on screen, so the block is
-                // read from its lines: from the first `<!--` of its first line to the
-                // end of its last line.
+                // read from its lines: from the last `<!--` of its first line that starts
+                // at or before the column to the end of its last line.
                 let first = index.byte_at(sp.start.line, 1);
-                let start = body[first..content_end(body, first)]
-                    .find(OPEN)
+                let line = &body[first..content_end(body, first)];
+                let column = (start - first).min(line.len());
+                let start = line
+                    .match_indices(OPEN)
+                    .map(|(o, _)| o)
+                    .take_while(|o| *o <= column)
+                    .last()
                     .map_or(start, |o| first + o);
                 let end = content_end(body, index.byte_at(sp.end.line, 1)).max(start);
                 html.push(CommentBlock {
@@ -237,17 +242,25 @@ fn ends_item_before_item<'a>(node: &'a AstNode<'a>) -> bool {
     let is_item =
         |n: &'a AstNode<'a>| matches!(n.data().value, NodeValue::Item(_) | NodeValue::TaskItem(_));
     if let Some(next) = node.next_sibling() {
-        // Only a list of bullets or one that counts from 1, with text in its first
-        // item, starts without a blank line before it.
-        return match &next.data().value {
-            NodeValue::List(list) => {
-                (list.list_type == ListType::Bullet || list.start == 1)
-                    && next
-                        .first_child()
-                        .is_some_and(|i| i.first_child().is_some())
-            }
-            _ => false,
+        // Only below a paragraph the blank line is not needed, and only a list of
+        // bullets or one that counts from 1 starts there, if text stands on the line of
+        // its first mark: a mark alone would underline the paragraph as a heading.
+        let NodeValue::List(list) = &next.data().value else {
+            return false;
         };
+        let below_paragraph = node
+            .previous_sibling()
+            .is_some_and(|p| matches!(p.data().value, NodeValue::Paragraph));
+        let text_on_first_line = next.first_child().is_some_and(|item| {
+            item.first_child().is_some_and(|b| {
+                let block = b.data();
+                block.sourcepos.start.line == item.data().sourcepos.start.line
+                    && !matches!(block.value, NodeValue::HtmlBlock(_))
+            })
+        });
+        return below_paragraph
+            && text_on_first_line
+            && (list.list_type == ListType::Bullet || list.start == 1);
     }
     let mut cur = node;
     loop {
@@ -550,6 +563,18 @@ mod tests {
         );
         assert_eq!(cut("> - a\n>   <!-- x -->\n> - b\n"), "> - a\n> - b\n");
         assert_eq!(cut("- a\n  <!-- x -->\n  - b\n- c\n"), "- a\n  - b\n- c\n");
+        // A mark alone on its line would underline the paragraph as a heading.
+        assert_eq!(
+            cut("- a\n  <!-- x -->\n  -\n    b\n"),
+            "- a\n  \n  -\n    b\n"
+        );
+        assert_eq!(
+            cut("- a\n  <!-- x -->\n  - <!-- y -->\n"),
+            "- a\n  \n  - \n"
+        );
+        assert_eq!(cut("Text\n<!-- x --> y\n-\n  b\n"), "Text\n\ny\n\n-\n  b\n");
+        // Behind a list the blank line keeps the two lists apart.
+        assert_eq!(cut("-\n<!-- x -->\n  - b\n"), "-\n\n  - b\n");
         // A list that counts from 2 does not start right below a paragraph.
         assert_eq!(cut("- a\n  <!-- x -->\n  2. b\n"), "- a\n  \n  2. b\n");
         // The only block of an item keeps the line with the mark of the item.
@@ -682,5 +707,10 @@ mod tests {
         assert_eq!(cut("- a\n\t<!-- x -->\n- b\n"), "- a\n- b\n");
         assert_eq!(cut("> a\n>\t<!-- x -->\n> b\n"), "> a\n>\t\n> b\n");
         assert_eq!(cut("- a\n\t<!-- x --> y\n\tb\n"), "- a\n\t\n\ty\n\t\n\tb\n");
+        // A mark in the label of a footnote is not the start of the block.
+        assert_eq!(
+            found("T[^a<!--b].\n\n[^a<!--b]: <!-- x -->\n    y\n"),
+            ["<!-- x -->"]
+        );
     }
 }

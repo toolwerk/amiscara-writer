@@ -6,8 +6,8 @@ use std::path::Path;
 use chrono::{NaiveDate, NaiveDateTime};
 use tempfile::TempDir;
 use writer_versions::{
-    ChangeKind, DiffLine, LineKind, Scope, Side, VERSIONS, VersionError, compare, create, diff,
-    diff_text, list,
+    BACKUP_NAME, ChangeKind, DiffLine, LineKind, Scope, Side, VERSIONS, VersionError, compare,
+    create, delete, diff, diff_text, list, restore,
 };
 
 fn at(hour: u32, minute: u32) -> NaiveDateTime {
@@ -739,4 +739,444 @@ fn copy_folder(from: &Path, to: &Path) {
             fs::copy(item.path(), target).expect("copy");
         }
     }
+}
+
+const FIRST: &str = "baende/01-eins/manuskript/01-anfang.md";
+const SECOND: &str = "baende/01-eins/manuskript/02-mitte.md";
+
+/// Every file of the series outside `fassungen/`, with its content.
+fn state(root: &Path) -> Vec<(String, String)> {
+    files(root)
+        .into_iter()
+        .filter(|f| !f.starts_with(VERSIONS))
+        .map(|f| {
+            let text =
+                String::from_utf8_lossy(&fs::read(root.join(&f)).expect("read")).into_owned();
+            (f, text)
+        })
+        .collect()
+}
+
+#[test]
+fn restoring_a_file_writes_it_back_and_holds_the_state_before() {
+    let dir = series();
+    let root = dir.path();
+    let original = read(root, FIRST);
+    let snapshot = create(root, &book("01-eins"), Some("Rohfassung"), at(14, 30)).expect("create");
+    write(root, FIRST, "Neuer Text.\n");
+    write(root, SECOND, "Neue Mitte.\n");
+
+    let done = restore(root, &snapshot.id, Some(FIRST), at(15, 0)).expect("restore");
+    assert_eq!((done.restored, done.left), (1, 0));
+    assert_eq!(read(root, FIRST), original);
+    // Only the one file: the other keeps what the author wrote since.
+    assert_eq!(read(root, SECOND), "Neue Mitte.\n");
+
+    // The state before is a snapshot of the chapter alone, and it is in the list.
+    let backup = done.backup.expect("backup");
+    assert_eq!(backup.name.as_deref(), Some(BACKUP_NAME));
+    assert_eq!(backup.scope, chapter("01-eins", "01-anfang.md"));
+    let backup_folder = root.join(VERSIONS).join(&backup.id);
+    assert_eq!(read(&backup_folder, FIRST), "Neuer Text.\n");
+    assert_eq!(files(&backup_folder), [FIRST, "fassung.yml"]);
+    assert_eq!(list(root).expect("list").len(), 2);
+    // Nothing of the writing is left beside the file.
+    assert!(
+        files(root).iter().all(|f| !f.contains("wiederherstellen")),
+        "{:?}",
+        files(root)
+    );
+    // The snapshot itself is unchanged and can be restored again.
+    assert_eq!(
+        read(&root.join(VERSIONS).join(&snapshot.id), FIRST),
+        original
+    );
+}
+
+#[test]
+fn restoring_a_whole_scope_writes_every_file_back_and_removes_none() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &book("01-eins"), None, at(14, 30)).expect("create");
+    let before = state(root);
+    write(root, FIRST, "Neuer Text.\n");
+    fs::remove_file(root.join(SECOND)).expect("remove");
+    write(root, "baende/01-eins/band.yml", "band: 1\ntitel: Anders\n");
+    write(
+        root,
+        "baende/01-eins/manuskript/03-neu.md",
+        "Seitdem neu.\n",
+    );
+    write(
+        root,
+        "baende/02-zwei/manuskript/01-start.md",
+        "Anderer Band.\n",
+    );
+
+    let done = restore(root, &snapshot.id, None, at(15, 0)).expect("restore");
+    assert_eq!((done.restored, done.left), (3, 1));
+    let backup = done.backup.expect("backup");
+    assert_eq!(backup.scope, book("01-eins"));
+    let backup_folder = root.join(VERSIONS).join(&backup.id);
+    assert_eq!(read(&backup_folder, FIRST), "Neuer Text.\n");
+    assert_eq!(
+        read(&backup_folder, "baende/01-eins/band.yml"),
+        "band: 1\ntitel: Anders\n"
+    );
+    assert_eq!(
+        read(&backup_folder, "baende/01-eins/manuskript/03-neu.md"),
+        "Seitdem neu.\n"
+    );
+
+    // As before, plus what is new since (never removed) and the other book untouched.
+    let mut expected = before;
+    expected.push((
+        "baende/01-eins/manuskript/03-neu.md".into(),
+        "Seitdem neu.\n".into(),
+    ));
+    for (path, text) in &mut expected {
+        if path == "baende/02-zwei/manuskript/01-start.md" {
+            *text = "Anderer Band.\n".into();
+        }
+    }
+    expected.sort();
+    assert_eq!(state(root), expected);
+}
+
+#[test]
+fn restoring_what_is_already_there_writes_nothing_and_makes_no_snapshot() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &Scope::Series, None, at(14, 30)).expect("create");
+    let done = restore(root, &snapshot.id, None, at(15, 0)).expect("restore");
+    assert_eq!((done.backup, done.restored, done.left), (None, 0, 0));
+    let done = restore(root, &snapshot.id, Some(FIRST), at(15, 1)).expect("restore");
+    assert_eq!((done.backup, done.restored), (None, 0));
+    assert_eq!(list(root).expect("list").len(), 1);
+}
+
+#[test]
+fn restoring_a_removed_chapter_or_book_brings_it_back() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &Scope::Series, None, at(14, 30)).expect("create");
+    let before = state(root);
+    // The chapter is gone: nothing to hold, so no snapshot before.
+    fs::remove_file(root.join(SECOND)).expect("remove");
+    let done = restore(root, &snapshot.id, Some(SECOND), at(15, 0)).expect("restore");
+    assert_eq!((done.backup, done.restored), (None, 1));
+    assert_eq!(read(root, SECOND), "Mitte.\n");
+
+    // A whole book is gone: its folders are made again; what a snapshot never held
+    // (pictures, the workshop) stays gone.
+    fs::remove_dir_all(root.join("baende/01-eins")).expect("remove");
+    let done = restore(root, &snapshot.id, None, at(15, 1)).expect("restore");
+    assert_eq!(done.restored, 3);
+    assert!(done.backup.is_some());
+    let expected: Vec<_> = before
+        .into_iter()
+        .filter(|(path, _)| {
+            !path.ends_with("bild.png")
+                && !path.ends_with(".verborgen.md")
+                && !path.contains("werkstatt")
+        })
+        .collect();
+    assert_eq!(state(root), expected);
+}
+
+#[test]
+fn what_cannot_be_restored_is_refused_before_anything_is_written() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &book("01-eins"), None, at(14, 30)).expect("create");
+    write(root, FIRST, "Neuer Text.\n");
+    let before = files(root);
+    let text = state(root);
+
+    assert!(matches!(
+        restore(root, "2000-01-01-000000", None, at(15, 0)),
+        Err(VersionError::Missing(_))
+    ));
+    for id in ["..", ".", "", "../fassungen", ".neu-x", "a/b"] {
+        assert!(
+            matches!(
+                restore(root, id, None, at(15, 0)),
+                Err(VersionError::Missing(_))
+            ),
+            "{id}"
+        );
+    }
+    for file in [
+        "",
+        "fassung.yml",
+        "../reihe.yml",
+        "baende/02-zwei/manuskript/01-start.md",
+        "baende/01-eins/manuskript/bild.png",
+        "/etc/hosts",
+        "baende//01-eins",
+    ] {
+        assert!(
+            matches!(
+                restore(root, &snapshot.id, Some(file), at(15, 0)),
+                Err(VersionError::Invalid(_))
+            ),
+            "{file}"
+        );
+    }
+    assert_eq!(files(root), before);
+    assert_eq!(state(root), text);
+}
+
+#[cfg(unix)]
+#[test]
+fn restoring_never_writes_through_a_link() {
+    use std::os::unix::fs::symlink;
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &book("01-eins"), None, at(14, 30)).expect("create");
+    let outside = TempDir::new().expect("outside");
+    write(outside.path(), "ziel.md", "außerhalb");
+
+    // The chapter file is a link now.
+    fs::remove_file(root.join(FIRST)).expect("remove");
+    symlink(outside.path().join("ziel.md"), root.join(FIRST)).expect("link");
+    write(root, SECOND, "Neue Mitte.\n");
+    for file in [Some(FIRST), None] {
+        assert!(matches!(
+            restore(root, &snapshot.id, file, at(15, 0)),
+            Err(VersionError::Invalid(_))
+        ));
+    }
+    // Refused as a whole: the other file was not written either.
+    assert_eq!(read(root, SECOND), "Neue Mitte.\n");
+    assert_eq!(read(outside.path(), "ziel.md"), "außerhalb");
+    assert!(
+        fs::symlink_metadata(root.join(FIRST))
+            .expect("meta")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(list(root).expect("list").len(), 1);
+
+    // The folder of the manuscript is a link now.
+    fs::remove_file(root.join(FIRST)).expect("remove");
+    fs::rename(
+        root.join("baende/01-eins/manuskript"),
+        root.join("baende/01-eins/beiseite"),
+    )
+    .expect("rename");
+    symlink(outside.path(), root.join("baende/01-eins/manuskript")).expect("link");
+    assert!(matches!(
+        restore(root, &snapshot.id, None, at(15, 1)),
+        Err(VersionError::Invalid(_))
+    ));
+    assert_eq!(files(outside.path()), ["ziel.md"]);
+
+    // A link inside the snapshot is never taken for a file of it.
+    let other = series();
+    let root = other.path();
+    let snapshot = create(root, &book("01-eins"), None, at(14, 30)).expect("create");
+    let held = root.join(VERSIONS).join(&snapshot.id).join(FIRST);
+    fs::remove_file(&held).expect("remove");
+    symlink(outside.path().join("ziel.md"), &held).expect("link");
+    write(root, FIRST, "Neuer Text.\n");
+    assert!(matches!(
+        restore(root, &snapshot.id, Some(FIRST), at(15, 0)),
+        Err(VersionError::Invalid(_))
+    ));
+    let done = restore(root, &snapshot.id, None, at(15, 1)).expect("restore");
+    assert_eq!(done.restored, 0);
+    assert_eq!(read(root, FIRST), "Neuer Text.\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_restore_that_fails_on_the_way_says_where_the_state_before_lies() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &Scope::Series, None, at(14, 30)).expect("create");
+    write(root, FIRST, "Neuer Text.\n");
+    write(
+        root,
+        "baende/02-zwei/manuskript/01-start.md",
+        "Neuer Start.\n",
+    );
+    // The second book cannot be written to.
+    let locked = root.join("baende/02-zwei/manuskript");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).expect("lock");
+    let result = restore(root, &snapshot.id, None, at(15, 0));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock");
+
+    let Err(VersionError::Restore(reason)) = result else {
+        panic!("{result:?}");
+    };
+    let backup = list(root)
+        .expect("list")
+        .into_iter()
+        .find(|s| s.name.as_deref() == Some(BACKUP_NAME))
+        .expect("backup");
+    assert!(reason.contains(&backup.id), "{reason}");
+    assert!(reason.contains("1 von 2"), "{reason}");
+    // The file before it is restored, the failed one untouched, both held in the backup.
+    assert_eq!(
+        read(root, FIRST),
+        "Erster Absatz.\r\n\r\nZweiter Absatz.\r\n"
+    );
+    assert_eq!(
+        read(root, "baende/02-zwei/manuskript/01-start.md"),
+        "Neuer Start.\n"
+    );
+    let backup_folder = root.join(VERSIONS).join(&backup.id);
+    assert_eq!(read(&backup_folder, FIRST), "Neuer Text.\n");
+    assert_eq!(
+        read(&backup_folder, "baende/02-zwei/manuskript/01-start.md"),
+        "Neuer Start.\n"
+    );
+}
+
+#[test]
+fn a_file_left_from_a_broken_restore_is_replaced_and_never_read_as_a_chapter() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &book("01-eins"), None, at(14, 30)).expect("create");
+    write(root, FIRST, "Neuer Text.\n");
+    write(
+        root,
+        "baende/01-eins/manuskript/.01-anfang.md.wiederherstellen",
+        "halb",
+    );
+    // Neither a snapshot nor a comparison takes the leftover for a file of the book.
+    let later = create(root, &book("01-eins"), None, at(14, 40)).expect("create");
+    assert!(
+        files(&root.join(VERSIONS).join(&later.id))
+            .iter()
+            .all(|f| !f.contains("wiederherstellen"))
+    );
+    let done = restore(root, &snapshot.id, Some(FIRST), at(15, 0)).expect("restore");
+    assert_eq!(done.restored, 1);
+    assert!(files(root).iter().all(|f| !f.contains("wiederherstellen")));
+}
+
+#[test]
+fn deleting_removes_the_snapshot_and_nothing_else() {
+    let dir = series();
+    let root = dir.path();
+    let first = create(root, &Scope::Series, Some("Rohfassung"), at(14, 30)).expect("create");
+    let second = create(root, &book("01-eins"), None, at(14, 31)).expect("create");
+    let before = state(root);
+
+    delete(root, &first.id).expect("delete");
+    assert_eq!(list(root).expect("list"), std::slice::from_ref(&second));
+    assert_eq!(state(root), before);
+    assert_eq!(
+        fs::read_dir(root.join(VERSIONS)).expect("list").count(),
+        1,
+        "nothing is left beside the other snapshot"
+    );
+    assert!(matches!(
+        delete(root, &first.id),
+        Err(VersionError::Missing(_))
+    ));
+    assert!(matches!(
+        compare(root, &Side::Snapshot(first.id), &Side::Current),
+        Err(VersionError::Missing(_))
+    ));
+}
+
+#[test]
+fn only_a_snapshot_under_fassungen_can_be_deleted() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &Scope::Series, None, at(14, 30)).expect("create");
+    // Folders under `fassungen/` that are no snapshots, and names that lead elsewhere.
+    write(root, "fassungen/notizen/eigenes.md", "vom Autor");
+    write(root, "fassungen/.neu-2026-12-12-150000/reihe.yml", "halb");
+    let before = files(root);
+    for id in [
+        "",
+        ".",
+        "..",
+        "../baende",
+        "../../",
+        "notizen",
+        ".neu-2026-12-12-150000",
+        "/",
+        "baende",
+        &format!("{}/baende", snapshot.id),
+        &format!("../{VERSIONS}/{}", snapshot.id),
+    ] {
+        assert!(
+            matches!(delete(root, id), Err(VersionError::Missing(_))),
+            "{id}"
+        );
+    }
+    assert_eq!(files(root), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn deleting_follows_no_link() {
+    use std::os::unix::fs::symlink;
+    let dir = series();
+    let root = dir.path();
+    let outside = TempDir::new().expect("outside");
+    write(outside.path(), "geheim.md", "geheim");
+    write(outside.path(), "ordner/tief.md", "tief");
+    let snapshot = create(root, &Scope::Series, None, at(14, 30)).expect("create");
+    let folder = root.join(VERSIONS).join(&snapshot.id);
+
+    // Links inside the snapshot go, what they point to stays.
+    symlink(outside.path().join("ordner"), folder.join("hinaus")).expect("link");
+    symlink(outside.path().join("geheim.md"), folder.join("datei.md")).expect("link");
+    symlink(root.join("baende"), folder.join("zurueck")).expect("link");
+    let before = state(root);
+    delete(root, &snapshot.id).expect("delete");
+    assert!(!folder.exists());
+    assert_eq!(files(outside.path()), ["geheim.md", "ordner/tief.md"]);
+    assert_eq!(state(root), before);
+
+    // A link in the place of a snapshot is no snapshot.
+    let real = create(root, &Scope::Series, None, at(14, 40)).expect("create");
+    let moved = outside.path().join("fassung");
+    fs::rename(root.join(VERSIONS).join(&real.id), &moved).expect("move");
+    symlink(&moved, root.join(VERSIONS).join(&real.id)).expect("link");
+    assert!(matches!(
+        delete(root, &real.id),
+        Err(VersionError::Missing(_))
+    ));
+    assert!(moved.join("fassung.yml").exists());
+
+    // `fassungen` itself as a link: nothing is deleted through it.
+    let other = series();
+    let held = create(other.path(), &Scope::Series, None, at(14, 30)).expect("create");
+    fs::rename(other.path().join(VERSIONS), outside.path().join("alle")).expect("move");
+    symlink(outside.path().join("alle"), other.path().join(VERSIONS)).expect("link");
+    assert!(matches!(
+        delete(other.path(), &held.id),
+        Err(VersionError::Invalid(_))
+    ));
+    assert!(
+        outside
+            .path()
+            .join("alle")
+            .join(&held.id)
+            .join("fassung.yml")
+            .exists()
+    );
+}
+
+#[test]
+fn a_folder_left_from_a_broken_deletion_does_not_stand_in_the_way() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &Scope::Series, None, at(14, 30)).expect("create");
+    write(
+        root,
+        &format!("fassungen/.weg-{}/reihe.yml", snapshot.id),
+        "Rest",
+    );
+    assert_eq!(list(root).expect("list").len(), 1);
+    delete(root, &snapshot.id).expect("delete");
+    assert_eq!(fs::read_dir(root.join(VERSIONS)).expect("list").count(), 0);
 }

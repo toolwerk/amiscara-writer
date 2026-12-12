@@ -187,11 +187,22 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The inlines below `parent`, neighbouring texts joined.
+    /// The inlines below `parent`, neighbouring texts joined; none if they show nothing,
+    /// as the blank that is left between two images.
     fn inlines(&self, parent: &'a AstNode<'a>, depth: usize, in_note: bool) -> Vec<Inline> {
         let mut out = Vec::new();
         for node in parent.children() {
             self.inline(node, depth, in_note, &mut out);
+        }
+        let shows = out.iter().any(|inline| match inline {
+            Inline::Text(text) | Inline::Code(text) => !text.trim().is_empty(),
+            Inline::LineBreak => false,
+            Inline::Emphasis(_) | Inline::Strong(_) | Inline::Strike(_) | Inline::Footnote(_) => {
+                true
+            }
+        });
+        if !shows {
+            out.clear();
         }
         out
     }
@@ -225,7 +236,11 @@ impl<'a> Reader<'a> {
                 match self.footnotes.get(&label) {
                     Some(definition) => {
                         if self.used.borrow_mut().insert(label) {
-                            out.push(Inline::Footnote(self.blocks(definition, 0, true)));
+                            let note = self.blocks(definition, 0, true);
+                            // A footnote that shows nothing gets no mark.
+                            if !note.is_empty() {
+                                out.push(Inline::Footnote(note));
+                            }
                         }
                     }
                     None => push_text(out, &format!("[^{}]", reference.name)),
@@ -443,9 +458,17 @@ mod tests {
             "- ![Bild](x.png)\n",
             "| |\n|---|\n| |\n",
             "![[karte.png]]\n",
+            "![a](a.png)\n![b](b.png)\n",
+            "# ![a](a.png) ![b](b.png)\n",
+            "*![a](a.png) ![b](b.png)*  \n<br>\n",
         ] {
             assert_eq!(read_prose(nothing).blocks, vec![], "{nothing:?}");
         }
+        // A footnote that shows nothing gets no mark.
+        assert_eq!(
+            read_prose("Text[^1].\n\n[^1]: ![Bild](x.png)\n").blocks,
+            vec![para("Text.")]
+        );
         // An empty item among others stays, so that the numbers stay.
         let prose = read_prose("1. Eins\n2.\n3. Drei\n");
         assert_eq!(

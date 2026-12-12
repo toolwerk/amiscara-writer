@@ -64,6 +64,8 @@ final class SeriesSession {
     var info: String?
     /// The sheet of the window for snapshots or the comparison, if one is open.
     var versionsSheet: VersionsSheet?
+    /// Whether the sheet with the timeline is open (`SeriesSession+Timeline.swift`).
+    var showsTimeline = false
     /// The reason the last choice in a conflict or about a missing file failed.
     private(set) var choiceError: String?
     /// Whether a choice in a conflict or about a missing file runs.

@@ -29,6 +29,7 @@ struct AmiscaraWriterApp: App {
         .commands {
             SeriesCommands(library: appDelegate.library)
             WritingModeCommands()
+            TimelineCommands()
         }
         // "Einstellungen …" (⌘,) in the app menu.
         Settings {

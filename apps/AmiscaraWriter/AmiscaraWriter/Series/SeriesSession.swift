@@ -14,7 +14,9 @@ enum ChapterState: Equatable {
 
 /// The state of one series window: the outline from the core, the message
 /// if the folder no longer loads, the chosen chapter, its file and how far
-/// its saving is (`ChapterSaving.swift`).
+/// its saving is (`ChapterSaving.swift`), and the statistics: the words of
+/// the open chapter and its book, and those written in this session (since
+/// the window opened) and today (`WritingStats.swift`).
 ///
 /// The chapter saves itself after a pause in typing, before another chapter
 /// or "Neu laden", and when the window closes, the app quits or goes to the
@@ -83,8 +85,23 @@ final class SeriesSession {
     @ObservationIgnored private var runningFlush: Task<Bool, Never>?
     @ObservationIgnored private var firstUnsaved: Date?
 
-    init(path: String) {
+    /// The words written in this window since it opened; negative if more went than came.
+    private(set) var sessionWords = 0
+    /// The words written in this series per day, on this Mac.
+    private(set) var writingLog: WritingLog
+    /// The words of the open chapter as its file holds them.
+    private(set) var chapterWords: Int?
+    /// The reason the last change of a goal failed.
+    private(set) var goalError: String?
+    /// Whether a goal is being written.
+    private(set) var isSettingGoal = false
+    @ObservationIgnored private var tracker = ChapterWordTracker()
+    @ObservationIgnored private let logStore: WritingLogStore
+
+    init(path: String, logStore: WritingLogStore = .shared) {
         self.path = path
+        self.logStore = logStore
+        writingLog = logStore.log(forSeriesAt: path)
     }
 
     /// Name of the series folder, the title until the outline is there.
@@ -250,6 +267,7 @@ final class SeriesSession {
         guard saved === document else { return false }
         switch result {
         case .success:
+            countSaved(text.text)
             perform(saving.saved(version: text.version, generation: generation))
             if !saving.hasUnsavedInput { firstUnsaved = nil }
             return !saving.hasUnsavedInput
@@ -310,6 +328,8 @@ final class SeriesSession {
         }
         let theirs = document.text()
         guard saving.startReplace(with: theirs) else { return }
+        // The editor held what the file held: nothing of the version from outside is written here.
+        countLoaded(theirs)
         if theirs == before.text {
             saving.replaceNotNeeded()
             return
@@ -326,6 +346,7 @@ final class SeriesSession {
         await choose { document, text in
             let copy = try document.keepMine(text: text.text)
             return { session in
+                session.countSaved(text.text)
                 session.perform(session.saving.resolved(version: text.version))
                 session.info = copyInfo(copy, of: String(localized: "Die Fassung von außen"))
             }
@@ -351,7 +372,10 @@ final class SeriesSession {
         let listener = listener(for: document)
         await choose { document, text in
             try document.recreate(text: text.text, listener: listener)
-            return { session in session.perform(session.saving.resolved(version: text.version)) }
+            return { session in
+                session.countSaved(text.text)
+                session.perform(session.saving.resolved(version: text.version))
+            }
         }
     }
 
@@ -555,6 +579,7 @@ final class SeriesSession {
     private func show(_ text: String) {
         saving = ChapterSaveState()
         firstUnsaved = nil
+        countLoaded(text)
         chapterState = .text(text)
         chapterRevision += 1
     }
@@ -574,6 +599,8 @@ final class SeriesSession {
         saving = ChapterSaveState()
         choiceError = nil
         firstUnsaved = nil
+        tracker.closed()
+        chapterWords = nil
     }
 
     /// Ends watching when the window closes.
@@ -587,6 +614,75 @@ final class SeriesSession {
                 guard let self, let document else { return }
                 self.diskChanged(change, in: document)
             }
+        }
+    }
+
+    // MARK: Statistics
+
+    /// The file holds `text` now, read or taken from outside: nothing was written.
+    private func countLoaded(_ text: String) {
+        tracker.loaded(words: Int(clamping: manuscriptWordCount(text: text)))
+        chapterWords = tracker.words
+    }
+
+    /// The app wrote `text` to the file: what came or went since the state
+    /// before counts for the session and the day.
+    private func countSaved(_ text: String) {
+        let delta = tracker.saved(words: Int(clamping: manuscriptWordCount(text: text)))
+        chapterWords = tracker.words
+        guard delta != 0 else { return }
+        sessionWords += delta
+        writingLog = logStore.add(delta, on: WritingDay.key(for: Date()), forSeriesAt: path)
+    }
+
+    /// The words written today.
+    var todayWords: Int {
+        writingLog.words(on: WritingDay.key(for: Date()))
+    }
+
+    /// `tagesziel_woerter` of the series.
+    var dailyGoal: UInt64? {
+        outline?.dailyWordGoal
+    }
+
+    /// The book of the open chapter.
+    var openBook: BookOutline? {
+        guard let ref = openSelection?.chapter else { return nil }
+        return book(folder: ref.bookFolder)
+    }
+
+    /// The words of `book`, with the open chapter as its file holds it now.
+    func words(of book: BookOutline) -> Int {
+        var open: (file: String, words: Int)?
+        if let ref = openSelection?.chapter, ref.bookFolder == book.folder, let chapterWords {
+            open = (ref.file, chapterWords)
+        }
+        return WritingGoal.bookWords(chapters: book.chapters.map { ($0.file, $0.words) }, open: open)
+    }
+
+    /// Writes the daily goal to `reihe.yml`; `nil` removes it.
+    func setDailyGoal(_ goal: UInt64?) async {
+        let path = path
+        await setGoal { try setDailyWordGoal(seriesPath: path, goal: goal) }
+    }
+
+    /// Writes the word goal of the book in `folder` to its `band.yml`; `nil` removes it.
+    func setBookGoal(_ goal: UInt64?, folder: String) async {
+        let path = path
+        await setGoal { try setBookWordGoal(seriesPath: path, bookFolder: folder, goal: goal) }
+    }
+
+    private func setGoal(_ write: @escaping @Sendable () throws -> Void) async {
+        guard !isSettingGoal else { return }
+        isSettingGoal = true
+        defer { isSettingGoal = false }
+        goalError = nil
+        let result = await Task.detached { Result { try write() } }.value
+        switch result {
+        case .success:
+            await reload()
+        case .failure(let error):
+            goalError = goalFailureText(error)
         }
     }
 
@@ -644,6 +740,20 @@ func documentFailureText(_ error: Error) -> String {
          DocumentFailure.NotText(let message),
          DocumentFailure.Unencodable(let message),
          DocumentFailure.Watch(let message):
+        return message
+    default:
+        return String(localized: "Unerwarteter Fehler im Kern.")
+    }
+}
+
+/// The German text of the core for a `GoalFailure`.
+func goalFailureText(_ error: Error) -> String {
+    switch error {
+    case GoalFailure.NoBook(let message),
+         GoalFailure.Read(let message),
+         GoalFailure.Refused(let message),
+         GoalFailure.ChangedOnDisk(let message),
+         GoalFailure.Write(let message):
         return message
     default:
         return String(localized: "Unerwarteter Fehler im Kern.")

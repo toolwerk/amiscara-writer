@@ -1,6 +1,6 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
 // Argument ist, und prüft Gliederung, Typografie und Fehler, dazu Sichern,
-// Änderung von außen und Konfliktkopie einer Kapiteldatei. Aufruf über scripts/ffi-smoke.sh.
+// Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele. Aufruf über scripts/ffi-smoke.sh.
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -104,6 +104,40 @@ do {
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Kapiteldatei: unerwarteter Fehler \(error)")
+}
+
+// Wortzahlen der Gliederung und Ziele in reihe.yml und band.yml.
+for book in outline.books {
+    guard book.words > 0, book.words == book.chapters.reduce(0, { $0 + $1.words }) else {
+        fail("Band \(book.folder): Wortzahl \(book.words) passt nicht zu den Kapiteln")
+    }
+}
+guard manuscriptWordCount(text: "---\ntitel: T\n---\nEins zwei. <!-- drei -->\n\n## Werkstatt\n\nvier\n") == 2 else {
+    fail("Wortzahl zählt nicht nur den Manuskripttext")
+}
+do {
+    let bookFolder = temp.appendingPathComponent("baende/01")
+    try Data("titel: Reihe\n".utf8).write(to: temp.appendingPathComponent("reihe.yml"))
+    try Data("titel: Band\n".utf8).write(to: bookFolder.appendingPathComponent("band.yml"))
+    try setDailyWordGoal(seriesPath: temp.path, goal: 1000)
+    try setBookWordGoal(seriesPath: temp.path, bookFolder: "01", goal: 90000)
+    let small = try loadSeries(path: temp.path)
+    guard small.dailyWordGoal == 1000, small.books.first?.wordGoal == 90000 else {
+        fail("Ziele nach dem Setzen nicht gelesen")
+    }
+    try setDailyWordGoal(seriesPath: temp.path, goal: nil)
+    guard try String(contentsOf: temp.appendingPathComponent("reihe.yml"), encoding: .utf8) == "titel: Reihe\n" else {
+        fail("geleertes Tagesziel hinterlässt etwas in der reihe.yml")
+    }
+    do {
+        try setBookWordGoal(seriesPath: temp.path, bookFolder: "../01", goal: 5)
+        fail("Ziel für einen Ordner außerhalb von baende gesetzt")
+    } catch GoalFailure.NoBook(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei fremdem Bandordner") }
+    }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Ziele: unerwarteter Fehler \(error)")
 }
 try? FileManager.default.removeItem(at: temp)
 

@@ -821,6 +821,15 @@ mod tests {
         assert_eq!(cut("Eins\n``` <!-- ` -->\nzwei\n"), "Eins\n\\```\nzwei\n");
         assert_eq!(cut("```<!-- x -->`\nzwei\n"), "\\````\nzwei\n");
         assert_eq!(cut("~~<!-- x -->~\nzwei\n"), "\\~~~\nzwei\n");
+        // The other marks of a list item and of a break, and an underline.
+        assert_eq!(cut("+<!-- x --> a\n"), "\\+ a\n");
+        assert_eq!(cut("__<!-- x -->_\n"), "\\___\n");
+        assert_eq!(cut("Eins\n-<!-- x -->-\n"), "Eins\n\\--\n");
+        assert_eq!(cut("Eins\n--<!-- x --> -\n"), "Eins\n\\-- -\n");
+        assert_eq!(cut("Eins\n=<!-- x -->=\n"), "Eins\n\\==\n");
+        // Six marks start a heading, seven do not.
+        assert_eq!(cut("#####<!-- x --># T\n"), "\\###### T\n");
+        assert_eq!(cut("######<!-- x --># T\n"), "####### T\n");
         // The lines of a heading above its underline.
         assert_eq!(
             cut("Eins\n-<!-- x --> zwei\n===\n"),
@@ -855,6 +864,9 @@ mod tests {
         assert_eq!(cut("Eins - <!-- x --> zwei\n"), "Eins -  zwei\n");
         assert_eq!(cut("a <!-- x --> # b\n"), "a  # b\n");
         assert_eq!(cut("1986 <!-- x -->. Jahr\n"), "1986 . Jahr\n");
+        // A comment that goes with its line changes no other line.
+        assert_eq!(cut("Eins\n     <!-- x -->\n- zwei\n"), "Eins\n- zwei\n");
+        assert_eq!(cut("- a\n  <!-- x -->\n- b\n"), "- a\n- b\n");
     }
 
     #[test]

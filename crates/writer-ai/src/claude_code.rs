@@ -13,7 +13,7 @@ mod stream;
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -246,7 +246,7 @@ impl ClaudeCode {
     /// touches its files ([`mcp_add_args`]). An entry of the same name is
     /// replaced. Runs in the temporary folder, so no project of the user
     /// is involved. The token goes to Claude Code over stdin and is never
-    /// an argument, so the process list does not show it.
+    /// an argument, so the process list does not show it ([`capture_with`]).
     ///
     /// # Errors
     ///
@@ -262,8 +262,7 @@ impl ClaudeCode {
         let run = |args: &[String], input: Option<&str>| {
             let mut command = self.base_command(&program);
             command.current_dir(&workdir).args(args);
-            let input = input.map(|text| text.as_bytes().to_vec());
-            capture_with(command, input, MCP_SETUP_LIMIT).map_err(|e| {
+            capture_with(command, input.map(str::as_bytes), MCP_SETUP_LIMIT).map_err(|e| {
                 match e.into_provider(&program) {
                     ProviderError::Failed(message) => {
                         ProviderError::Failed(redact(&message, token))
@@ -732,29 +731,32 @@ fn capture(command: Command, limit: Duration) -> Result<Finished, RunError> {
 }
 
 /// Runs `command` and collects stdout and stderr on threads of their own.
-/// With `input` the program gets it over stdin, written on a thread of its
-/// own, then stdin ends; without it stdin is empty. A program that ends
-/// without reading its input is no error: its own message counts. Ends
-/// the program after `limit`.
+/// With `input` the program gets it over stdin, without it stdin is empty.
+/// Ends the program after `limit`.
+///
+/// The input is a file without a name, not a pipe: a pipe the program
+/// closes early would end the whole app with SIGPIPE. The file is gone
+/// from the folder before the input is written, so no other program finds
+/// it by name, and it ends with the call.
 fn capture_with(
     mut command: Command,
-    input: Option<Vec<u8>>,
+    input: Option<&[u8]>,
     limit: Duration,
 ) -> Result<Finished, RunError> {
+    let stdin = match input {
+        Some(input) => {
+            let mut file = tempfile::tempfile().map_err(RunError::Io)?;
+            file.write_all(input).map_err(RunError::Io)?;
+            file.rewind().map_err(RunError::Io)?;
+            Stdio::from(file)
+        }
+        None => Stdio::null(),
+    };
     command
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(RunError::Spawn)?;
-    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
-        thread::spawn(move || {
-            let _ = stdin.write_all(&input);
-        });
-    }
     let stdout = collect(child.stdout.take());
     let stderr = collect(child.stderr.take());
     let deadline = Instant::now() + limit;
@@ -1673,7 +1675,7 @@ mod fake_tests {
 
     #[test]
     fn a_failed_mcp_add_that_reads_no_input_brings_its_message() {
-        // Ends before it reads stdin: the write fails, the message counts.
+        // Ends before it reads stdin: its message counts all the same.
         let root = tempfile::tempdir().expect("tempdir");
         let path = root.path().join("claude");
         fs::write(
@@ -1717,8 +1719,9 @@ mod fake_tests {
     }
 }
 
-/// Against the real `claude`, only by hand:
-/// `cargo test -p writer-ai -- --ignored real_claude --nocapture`.
+/// Against the real `claude`, only by hand, each test with its own call:
+/// `cargo test -p writer-ai -- --ignored real_claude --nocapture` and the
+/// call at [`real_tests::mcp_entry_over_stdin`].
 #[cfg(test)]
 mod real_tests {
     use super::ClaudeCode;
@@ -1728,10 +1731,10 @@ mod real_tests {
     /// Only outside a session of Claude Code, which refuses to read an
     /// entry from stdin, and with `CLAUDE_CONFIG_DIR` set to an empty
     /// folder, so the entry does not land in the configuration of the user:
-    /// `CLAUDE_CONFIG_DIR="$(mktemp -d)" cargo test -p writer-ai -- --ignored real_claude_takes_the_mcp_entry_from_stdin --nocapture`.
+    /// `CLAUDE_CONFIG_DIR="$(mktemp -d)" cargo test -p writer-ai -- --ignored mcp_entry_over_stdin --nocapture`.
     #[test]
     #[ignore = "braucht Claude Code außerhalb einer Sitzung und CLAUDE_CONFIG_DIR auf einem leeren Ordner"]
-    fn real_claude_takes_the_mcp_entry_from_stdin() {
+    fn mcp_entry_over_stdin() {
         let config = PathBuf::from(
             std::env::var_os("CLAUDE_CONFIG_DIR").expect("CLAUDE_CONFIG_DIR ist nicht gesetzt"),
         );

@@ -134,6 +134,24 @@ body {
   color: var(--werkstatt-text);
 }
 
+/*
+ * Fokusmodus: Alles außer dem Absatz mit dem Cursor ist zurückgenommen, bei
+ * der Stufe Satz auch der Rest dieses Absatzes. Der Text bleibt lesbar und
+ * bearbeitbar.
+ */
+#editor .cm-fokusmodus .cm-line:not(.cm-fokus-zeile),
+#editor .cm-fokus-blass {
+  opacity: 0.35;
+}
+
+/*
+ * Schreibmaschine: Der Text beginnt und endet in der Mitte des Fensters, damit
+ * auch die erste und die letzte Zeile dort stehen können.
+ */
+#editor .cm-schreibmaschine .cm-content {
+  padding: calc(50vh - 1em) 0;
+}
+
 /* Cursor und Auswahl zeichnet der Editor selbst, auch ihre Farben folgen dem System. */
 #editor .cm-cursor,
 #editor .cm-dropCursor {

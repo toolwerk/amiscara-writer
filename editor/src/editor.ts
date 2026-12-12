@@ -8,7 +8,8 @@ import { absatzsatz } from "./absatz";
 import { auszeichnungEingabe, fett, kursiv } from "./auszeichnung";
 import type { BridgeEditor } from "./bridge";
 import { fuegeFussnoteEin, fussnotenMarkdown, fussnoteTag, springeZuFussnote } from "./fussnoten";
-import { type Typografie, TYPOGRAFIE_AUS } from "./protocol";
+import { type Schreibmodus, SCHREIBMODUS_AUS, type Typografie, TYPOGRAFIE_AUS } from "./protocol";
+import { ohneZentrieren, schreibmodus, schreibmodusConfig, zentriere } from "./schreibmodus";
 import { typografie, typografieConfig } from "./typografie";
 import { werkstatt } from "./werkstatt";
 
@@ -59,6 +60,9 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
   // Wie die Typografie: Der Schreibschutz übersteht `setText`.
   let schreibschutz = false;
   const schreibschutzFach = new Compartment();
+  // Auch die Schreibmodi überstehen `setText`.
+  let schreibmodusStand: Schreibmodus = SCHREIBMODUS_AUS;
+  const schreibmodusFach = new Compartment();
 
   const extensions: Extension[] = [
     history(),
@@ -78,6 +82,7 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     typografie(),
     auszeichnungEingabe,
     absatzsatz(),
+    schreibmodus(),
     schreibschutzFilter,
     EditorView.lineWrapping,
     syntaxHighlighting(markdownHighlight),
@@ -93,6 +98,7 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
         extensions,
         typografieFach.of(typografieConfig.of(typografieStand)),
         schreibschutzFach.of(EditorState.readOnly.of(schreibschutz)),
+        schreibmodusFach.of(schreibmodusConfig.of(schreibmodusStand)),
       ],
     });
   const view = new EditorView({ state: createState(""), parent });
@@ -110,7 +116,12 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
       const change = minimalChange(view.state.doc.toString(), text.replace(/\r\n?/g, "\n"));
       if (!change) return;
       // Eigener Schritt im Verlauf: Tippen davor und danach hängt sich nicht an.
-      view.dispatch({ changes: change, userEvent: "input.format", annotations: [isolateHistory.of("full"), vonHuelle.of(true)] });
+      view.dispatch({
+        changes: change,
+        userEvent: "input.format",
+        // Text von außen rollt nicht, auch nicht im Schreibmaschinenmodus.
+        annotations: [isolateHistory.of("full"), vonHuelle.of(true), ohneZentrieren.of(true)],
+      });
     },
     getSelection() {
       const { head, anchor } = view.state.selection.main;
@@ -120,7 +131,9 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
       view.dispatch({ selection: { anchor: position }, scrollIntoView: true });
     },
     springeZu(position) {
-      view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: "start" }) });
+      // Die Schreibmaschine hält auch die angesprungene Zeile in der Mitte.
+      const rollen = schreibmodusStand.schreibmaschine ? zentriere(position) : EditorView.scrollIntoView(position, { y: "start" });
+      view.dispatch({ selection: { anchor: position }, effects: rollen, annotations: ohneZentrieren.of(true) });
     },
     setTypografie(regeln) {
       typografieStand = regeln;
@@ -129,6 +142,14 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     setSchreibschutz(an) {
       schreibschutz = an;
       view.dispatch({ effects: schreibschutzFach.reconfigure(EditorState.readOnly.of(an)) });
+    },
+    setSchreibmodus(modus) {
+      const eingeschaltet = modus.schreibmaschine && !schreibmodusStand.schreibmaschine;
+      schreibmodusStand = modus;
+      const effects = [schreibmodusFach.reconfigure(schreibmodusConfig.of(modus))];
+      // Beim Einschalten steht die Zeile mit dem Cursor sofort in der Mitte.
+      if (eingeschaltet) effects.push(zentriere(view.state.selection.main.head));
+      view.dispatch({ effects });
     },
     focus: () => view.focus(),
     onChange(listener) {

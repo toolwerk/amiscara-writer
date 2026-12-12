@@ -24,6 +24,7 @@ use crate::event::{BookIndex, Named, SeriesEvent, SourcePlace, event_dates, name
 use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, state_at};
 use crate::scene::{Scene, read_scenes};
 use crate::series::{Series, read_series};
+use crate::stats::manuscript_words;
 use crate::story::story_date;
 use crate::wiki::{LinkSource, Resolution, WikiLink, links_in, resolve};
 use crate::yaml::{self, MAX_YAML_BYTES, shown};
@@ -90,6 +91,14 @@ pub struct BookFolder {
     pub chapters: Vec<ChapterFile>,
 }
 
+impl BookFolder {
+    /// The words of the manuscript text of all its chapters.
+    #[must_use]
+    pub fn words(&self) -> u64 {
+        self.chapters.iter().map(|chapter| chapter.words).sum()
+    }
+}
+
 /// A Markdown file in `manuskript/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChapterFile {
@@ -102,6 +111,8 @@ pub struct ChapterFile {
     pub scenes: Vec<Scene>,
     /// Whether the file begins with a byte order mark; `false` if it was not read.
     pub byte_order_mark: bool,
+    /// The words of its manuscript text ([`manuscript_words`]); 0 if the file was not read.
+    pub words: u64,
 }
 
 /// A message about a file or folder of the series, in German for the author.
@@ -907,7 +918,7 @@ impl Loader<'_> {
                 );
             }
             // A chapter stays in the list even if its file is not read.
-            let (chapter, scenes, byte_order_mark) =
+            let (chapter, scenes, byte_order_mark, words) =
                 match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
                     Some(text) => {
                         let read = read_chapter(&text);
@@ -920,15 +931,21 @@ impl Loader<'_> {
                             notes: Vec::new(),
                         });
                         let mark = text.starts_with('\u{feff}');
-                        (read.value.unwrap_or_default(), read_scenes(&text), mark)
+                        (
+                            read.value.unwrap_or_default(),
+                            read_scenes(&text),
+                            mark,
+                            manuscript_words(&text),
+                        )
                     }
-                    None => (Chapter::default(), Vec::new(), false),
+                    None => (Chapter::default(), Vec::new(), false, 0),
                 };
             chapters.push(ChapterFile {
                 file: child.name,
                 chapter,
                 scenes,
                 byte_order_mark,
+                words,
             });
         }
         chapters

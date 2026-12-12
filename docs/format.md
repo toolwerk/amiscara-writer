@@ -829,7 +829,7 @@ Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder 
 
 - Ein Abschnitt ist die nächste Überschrift einer höheren Ebene über einem Eintrag. Je Abschnitt wählt man den Typ seiner Einträge oder "nicht übernehmen".
 - Eine Feldzeile zählt nur, wenn ihr Wert mit der Zeile endet. Folgt direkt darunter weiterer Text, bleibt sie Freitext.
-- Aus der Überschrift eines Eintrags lassen sich zwei Teile in ein Feld legen: der Zusatz nach ` - ` und die Klammer am Ende. Ohne Zuordnung bleiben sie im Namen.
+- Aus der Überschrift eines Eintrags lassen sich zwei Teile in ein Feld legen: der Zusatz nach ` - ` und die Klammer am Ende. Ohne Zuordnung bleiben sie im Namen; sind beide demselben Feld zugeordnet, füllt der Zusatz das Feld und die Klammer bleibt im Namen.
 - Front Matter am Anfang einer Markdown-Datei überspringt Writer. Überschriften in Code-Blöcken und Kommentaren zählen nicht.
 - CSV: Trennzeichen ist Komma, Semikolon oder Tabulator, je nachdem, was in der Kopfzeile am häufigsten steht. Zellen in Anführungszeichen dürfen das Trennzeichen und Zeilenumbrüche enthalten, `""` steht für ein Anführungszeichen. Genau eine Spalte ist der Name, alle Zeilen einer Datei haben denselben Typ.
 
@@ -842,7 +842,7 @@ Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder 
 | Freitext | Die Zeile bleibt wortgleich im Text des Eintrags; eine CSV-Zelle wird zum Absatz, der mit dem Spaltennamen beginnt. |
 | nicht übernehmen | Der Abschnitt oder die Spalte entfällt. |
 
-Hat der Typ eines Eintrags das gewählte Feld nicht, ist das Feld schon belegt, ist der Wert länger als 1000 Zeichen oder lehnt das Feld ihn ab, bleibt er im Freitext. Bleibt ein zugeordneter Wert im Freitext, obwohl der Typ das Feld hat, steht das in der Vorschau als Hinweis am Eintrag. Jeder neue Eintrag bekommt `stand: importiert` und als `kategorie` die Überschrift seines Abschnitts.
+Hat der Typ eines Eintrags das gewählte Feld nicht, ist das Feld schon belegt, ist der Wert länger als 1000 Zeichen oder lehnt das Feld ihn ab, bleibt er im Freitext. Bleibt ein zugeordneter Wert im Freitext, obwohl der Typ das Feld hat, steht das in der Vorschau als Hinweis am Eintrag (höchstens 20 Hinweise je Eintrag). Jeder neue Eintrag bekommt `stand: importiert` und als `kategorie` die Überschrift seines Abschnitts.
 
 ### Vorschau
 
@@ -859,7 +859,7 @@ Nennen mehrere Dateien denselben Eintrag (gleicher Typ, gleicher Dateiname), fü
 
 ### Grenzen und Sicherheit
 
-- Je Datei höchstens 4 MB, nur UTF-8. Je Import höchstens 20 Dateien und 5000 Einträge (Überschriften der Eintragsebene zählen auch in Abschnitten ohne Typ), je Markdown-Datei höchstens 500 Abschnitte, je CSV-Datei höchstens 10 000 Zeilen und 200 Spalten. Die Listen der Widersprüche und des nicht Übernommenen zeigen je höchstens 2000 Zeilen und nennen die Gesamtzahl.
+- Je Datei höchstens 4 MB, nur UTF-8. Je Import höchstens 20 Dateien und 5000 Einträge (Überschriften der Eintragsebene zählen auch in Abschnitten ohne Typ), je Markdown-Datei höchstens 200 000 Zeilen und 500 Abschnitte, je CSV-Datei höchstens 10 000 Zeilen und 200 Spalten; ein Spaltenkopf wird nach 80 Zeichen abgeschnitten. Die Listen der Widersprüche und des nicht Übernommenen zeigen je höchstens 2000 Zeilen und nennen die Gesamtzahl.
 - Zwei Dateien mit demselben Namen nimmt ein Import nicht zusammen an, weil die Vorschau Fundstellen mit dem Dateinamen nennt.
 - Ein Feldname mit Steuerzeichen oder Zeichen, die die Schreibrichtung ändern, gilt nicht als Feldzeile.
 - Verknüpfungen folgt Writer nicht: Eine gewählte Datei, die eine Verknüpfung ist, lehnt er ab, und in einen Ordner `almanach` oder einen Typ-Ordner, der eine Verknüpfung ist, schreibt er nicht. Gegen ein Programm, das im selben Augenblick Ordner gegen Verknüpfungen tauscht, ist das kein Schutz.

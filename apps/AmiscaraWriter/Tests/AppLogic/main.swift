@@ -1132,6 +1132,11 @@ do {
     check(report.contains("\nNicht übernommen (5)\n") && report.contains("Gezeigt sind die ersten 2 von 5."),
           "der Bericht sagt, wenn eine Liste gekürzt ist")
     check(ImportRules.more(listed: 3, of: 3) == nil, "eine vollständige Liste braucht keinen Hinweis")
+    check(ImportRules.fileName("/a/or\u{202e}te\n.md") == "or te .md", "ein Dateiname steht in Meldungen auf einer Zeile und ohne Richtungszeichen")
+    let long = String(repeating: "ä", count: ImportRules.maxShownCharacters + 5)
+    check(ImportRules.shown(long).cut && ImportRules.shown(long).text.count == ImportRules.maxShownCharacters,
+          "ein sehr langer Eintrag wird in der Vorschau gekürzt gezeigt")
+    check(ImportRules.shown("kurz") == ("kurz", false), "ein kurzer Eintrag steht ganz da")
     check(report.contains("\nNeu (1)\n- Figur Kai\n"), "der Bericht nennt die neuen Einträge")
     check(!report.contains("Schon vorhanden"), "leere Listen fehlen im Bericht")
     check(report.contains("- Figur Merle, Altersangabe: bleibt „41 Jahre“ (figuren.md, Zeile 15), nicht übernommen „43 Jahre“ (figuren.csv, Zeile 2)"),

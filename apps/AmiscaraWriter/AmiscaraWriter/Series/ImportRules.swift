@@ -141,9 +141,12 @@ enum ImportRules {
 
     // MARK: Files
 
-    /// File name of `path`.
-    private static func fileName(_ path: String) -> String {
-        path.split(separator: "/").last.map(String.init) ?? path
+    /// File name of `path` as a message shows it: on one line, without
+    /// characters that are not seen or change the direction of the text.
+    static func fileName(_ path: String) -> String {
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        let hidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
+        return String(String.UnicodeScalarView(name.unicodeScalars.map { hidden.contains($0.properties.generalCategory) ? " " : $0 }))
     }
 
     /// The paths of `added` the sheet takes: none twice, none it has, and no
@@ -354,6 +357,16 @@ enum ImportRules {
     static func place(of row: ImportSkippedRow) -> String {
         guard let line = row.line else { return row.file }
         return String(localized: "\(row.file), Zeile \(line)")
+    }
+
+    /// Most characters of an entry the preview shows.
+    static let maxShownCharacters = 20_000
+
+    /// The text of an entry as the preview shows it, and whether it was cut:
+    /// a very long one would keep the sheet busy drawing it.
+    static func shown(_ text: String) -> (text: String, cut: Bool) {
+        guard text.count > maxShownCharacters else { return (text, false) }
+        return (String(text.prefix(maxShownCharacters)), true)
     }
 
     /// The label of the button that starts the import.

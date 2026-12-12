@@ -320,8 +320,13 @@ struct ImportSheet: View {
                         if entry.exists {
                             Text("Der Eintrag steht schon im Almanach und bleibt unverändert.")
                         } else {
-                            Text(verbatim: entry.text)
+                            let shown = ImportRules.shown(entry.text)
+                            Text(verbatim: shown.text)
                                 .font(.system(.body, design: .monospaced))
+                            if shown.cut {
+                                Text("Der Eintrag ist länger; gezeigt sind die ersten \(ImportRules.maxShownCharacters) Zeichen. Angelegt wird der ganze Text.")
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .textSelection(.enabled)

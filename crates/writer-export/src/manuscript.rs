@@ -120,13 +120,13 @@ impl fmt::Display for ExportError {
             ),
             Self::TooLarge { book } => write!(
                 f,
-                "Die Kapitel im Band `{}` sind zusammen zu groß, Writer liest sie nicht. Das \
-                 Manuskript wurde nicht erzeugt.",
+                "Die Kapitel im Band `{}` sind zusammen zu groß, Writer liest sie nicht. Es \
+                 wurde nichts exportiert.",
                 one_line(book)
             ),
             Self::Read { path, reason } => write!(
                 f,
-                "{}: {} Das Manuskript wurde nicht erzeugt.",
+                "{}: {} Es wurde nichts exportiert.",
                 one_line(&path.to_string_lossy()),
                 reason
             ),
@@ -411,8 +411,8 @@ mod tests {
         );
         assert_eq!(
             e.to_string(),
-            "Die Kapitel im Band `b` sind zusammen zu groß, Writer liest sie nicht. Das \
-             Manuskript wurde nicht erzeugt."
+            "Die Kapitel im Band `b` sind zusammen zu groß, Writer liest sie nicht. Es \
+             wurde nichts exportiert."
         );
     }
 }

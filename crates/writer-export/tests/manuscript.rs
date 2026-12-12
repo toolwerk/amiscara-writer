@@ -272,7 +272,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
     assert_eq!(
         e.to_string(),
         "baende/b/manuskript/02.md: Die Datei ist kein gültiges UTF-8, Writer liest sie nicht. \
-         Das Manuskript wurde nicht erzeugt."
+         Es wurde nichts exportiert."
     );
 
     // Larger than Writer reads since the series was loaded.
@@ -282,7 +282,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
     assert_eq!(
         e.to_string(),
         "baende/b/manuskript/02.md: Die Datei ist zu groß, Writer liest sie nicht. \
-         Das Manuskript wurde nicht erzeugt."
+         Es wurde nichts exportiert."
     );
     write(dir.path(), "baende/b/manuskript/02.md", &large[1..]);
     assert!(export_book(&series, "b", &o).is_ok());
@@ -303,7 +303,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
         assert_eq!(
             e.to_string(),
             "baende/b/manuskript/02.md: Verknüpfung, Writer folgt ihr nicht. \
-             Das Manuskript wurde nicht erzeugt."
+             Es wurde nichts exportiert."
         );
         // A link at a folder above the chapter: Writer does not follow it either.
         let other = tempfile::tempdir().expect("tempdir");
@@ -322,7 +322,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
         assert_eq!(
             e.to_string(),
             "baende/b/manuskript/01.md: Verknüpfung, Writer folgt ihr nicht. \
-             Das Manuskript wurde nicht erzeugt."
+             Es wurde nichts exportiert."
         );
         fs::remove_file(dir.path().join("baende/b/manuskript")).expect("remove link");
         fs::rename(
@@ -337,7 +337,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
         assert_eq!(
             e.to_string(),
             "baende/b/manuskript/02.md: Keine gewöhnliche Datei, Writer liest sie nicht. \
-             Das Manuskript wurde nicht erzeugt."
+             Es wurde nichts exportiert."
         );
     }
 }

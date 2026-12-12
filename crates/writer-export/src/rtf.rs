@@ -548,6 +548,18 @@ mod tests {
     }
 
     #[test]
+    fn code_in_a_sentence_strike_and_hard_breaks() {
+        let rtf = body(
+            "Der Befehl `a\\b {c}` ist ~~alt~~ neu.  \nZweite Zeile.\n",
+            Layout::NormPage,
+        );
+        assert!(
+            rtf.ends_with(" Der Befehl a\\\\b \\{c\\} ist {\\strike alt} neu.\\line Zweite Zeile."),
+            "{rtf}"
+        );
+    }
+
+    #[test]
     fn quotes_lists_code_and_tables() {
         let rtf = body(
             "> Zitat\n\n2. Zwei\n\n   Weiter\n3. Drei\n\n- Punkt\n\n```\na {\n  b\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n",

@@ -305,6 +305,31 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
             "baende/b/manuskript/02.md: Verknüpfung, Writer folgt ihr nicht. \
              Das Manuskript wurde nicht erzeugt."
         );
+        // A link at a folder above the chapter: Writer does not follow it either.
+        let other = tempfile::tempdir().expect("tempdir");
+        write(other.path(), "manuskript/01.md", "Fremd.\n");
+        fs::rename(
+            dir.path().join("baende/b/manuskript"),
+            dir.path().join("baende/b/alt"),
+        )
+        .expect("rename");
+        std::os::unix::fs::symlink(
+            other.path().join("manuskript"),
+            dir.path().join("baende/b/manuskript"),
+        )
+        .expect("link");
+        let e = export_chapter(&series, "b", "01.md", &o).expect_err("link above");
+        assert_eq!(
+            e.to_string(),
+            "baende/b/manuskript/01.md: Verknüpfung, Writer folgt ihr nicht. \
+             Das Manuskript wurde nicht erzeugt."
+        );
+        fs::remove_file(dir.path().join("baende/b/manuskript")).expect("remove link");
+        fs::rename(
+            dir.path().join("baende/b/alt"),
+            dir.path().join("baende/b/manuskript"),
+        )
+        .expect("rename back");
         // A folder in place of the file: no regular file.
         fs::remove_file(dir.path().join("baende/b/manuskript/02.md")).expect("remove");
         fs::create_dir(dir.path().join("baende/b/manuskript/02.md")).expect("folder");
@@ -378,4 +403,32 @@ fn chapters_without_manuscript_text() {
         e.to_string(),
         "Die Kapitel im Band `leer` haben keinen Manuskripttext, es gibt nichts zu exportieren."
     );
+}
+
+#[test]
+fn titles_fall_back_to_what_is_there() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "reihe.yml", "titel: Die Reihe\n");
+    // No band.yml: the folder name is the title, the series alone the line below.
+    write(dir.path(), "baende/ohne/manuskript/01-anfang.md", "Text.\n");
+    write(
+        dir.path(),
+        "baende/mit/band.yml",
+        "titel: Der Band\nband: 3\n",
+    );
+    write(dir.path(), "baende/mit/manuskript/01.md", "Text.\n");
+    let series = load_series(dir.path()).expect("series");
+    let o = options(Layout::NormPage, None);
+
+    let rtf = export_book(&series, "ohne", &o).expect("manuscript").rtf;
+    assert!(at(&rtf, "\\b ohne\\par") < at(&rtf, " Die Reihe\\page\\par"));
+    at(&rtf, "\\qr ohne / {\\field");
+
+    let rtf = export_book(&series, "mit", &o).expect("manuscript").rtf;
+    assert!(at(&rtf, "\\b Der Band\\par") < at(&rtf, " Die Reihe, Band 3\\page\\par"));
+
+    // A chapter without a title: the header names its file without the extension.
+    let m = export_chapter(&series, "ohne", "01-anfang.md", &o).expect("manuscript");
+    assert_eq!(m.file_name, "ohne-01-anfang.rtf");
+    at(&m.rtf, "\\qr 01-anfang / {\\field");
 }

@@ -2998,6 +2998,7 @@ dependencies = [
  "notify-debouncer-full",
  "nucleo-matcher",
  "percent-encoding",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -3024,6 +3025,7 @@ dependencies = [
  "writer-check",
  "writer-core",
  "writer-model",
+ "writer-versions",
 ]
 
 [[package]]
@@ -3086,6 +3088,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "writer-versions"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "similar",
+ "tempfile",
+ "writer-model",
+]
+
+[[package]]
 name = "writer-workspace"
 version = "0.1.0"
 dependencies = [
@@ -3093,7 +3105,6 @@ dependencies = [
  "notify-debouncer-full",
  "nucleo-matcher",
  "regex",
- "rustix",
  "trash",
  "unicode-normalization",
  "writer-core",

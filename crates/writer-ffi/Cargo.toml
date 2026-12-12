@@ -20,6 +20,7 @@ uniffi = "0.32.2"
 writer-check = { path = "../writer-check" }
 writer-core = { path = "../writer-core" }
 writer-model = { path = "../writer-model" }
+writer-versions = { path = "../writer-versions" }
 
 [dev-dependencies]
 tempfile = "3"

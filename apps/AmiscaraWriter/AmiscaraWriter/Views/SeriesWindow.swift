@@ -59,6 +59,15 @@ struct SeriesWindow: View {
             }
         }
         .navigationTitle(session.title)
+        .sheet(item: $session.versionsSheet) { sheet in
+            switch sheet {
+            case .snapshot: SnapshotSheet(session: session)
+            case .compare: CompareSheet(session: session)
+            }
+        }
+        .sheet(isPresented: $session.showsTimeline) {
+            TimelineSheet(session: session)
+        }
         .focusedSceneValue(session)
         .task { await session.reload() }
         .onAppear {

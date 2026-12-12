@@ -4,24 +4,39 @@
 //! number, stage and words, the typography rules and word goals of the series, and every message about the
 //! folder as German text, and the chapter file open in the editor (`chapter`). The outline
 //! logic stays in `writer-model`; `chapter` adds the steps of settling a conflict on top
-//! of `writer_core::Document` (conflict copies, keeping or taking a version). `review`
-//! passes on the list of findings of `writer-check` and what the author decides about a
-//! finding. The almanac follows with M3.
+//! of `writer_core::Document` (conflict copies, keeping or taking a version). `versions`
+//! passes on snapshots and named versions of `writer_versions`, `reorder` the reordering
+//! of chapters and scenes of `writer_model::reorder`, `timeline` the timeline of
+//! `writer_model::timeline`, `review` the list of findings of `writer-check` and what the
+//! author decides about a finding. The almanac follows with M3.
 
 use std::path::Path;
 
 mod chapter;
 mod goals;
+mod reorder;
 mod review;
+mod timeline;
+mod versions;
 
 pub use chapter::{
     ChapterDocument, DiskChangeKind, DiskListener, DocumentFailure, write_conflict_copy,
 };
+pub use versions::{
+    SnapshotInfo, SnapshotScope, VersionChangeKind, VersionComparison, VersionDiffLine,
+    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionSide,
+    compare_versions, create_snapshot, diff_version_file, list_snapshots,
+};
 
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
+pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
 pub use review::{
     FindingChapter, FindingMark, FindingSuggestion, ReviewFailure, ReviewFinding, SeriesReview,
     apply_finding_suggestion, review_series, set_finding_intended,
+};
+pub use timeline::{
+    SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,
+    TimelineTrackKind, load_timeline,
 };
 
 uniffi::setup_scaffolding!();

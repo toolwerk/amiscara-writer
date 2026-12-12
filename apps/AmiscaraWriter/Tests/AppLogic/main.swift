@@ -2,8 +2,11 @@
 // von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
-// (WritingStats, WritingLogStore), die Schreibmodi (WritingMode) und die
-// Fundliste (FindingList). Aufruf über scripts/app-logic-test.sh.
+// (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions), das Umordnen
+// in der Gliederung (OutlineReorder), die Lage der Einträge auf dem
+// Zeitstrahl (Timeline) und die Fundliste (FindingList). Aufruf über
+// scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -523,6 +526,251 @@ do {
     } else {
         check(false, "eigene Ablage für den Test nicht angelegt")
     }
+}
+
+// Fassungen: Umfang eines Schnappschusses folgt der Auswahl in der Gliederung
+do {
+    let chapter = ChapterRef(bookFolder: "01-eins", file: "01-anfang.md")
+    check(SnapshotDraft.scopes(for: nil) == [.series], "ohne Kapitel soll nur die ganze Reihe wählbar sein")
+    check(SnapshotDraft.scopes(for: OutlineSelection(chapter: chapter, scene: nil)) == [.chapter(chapter), .book("01-eins"), .series],
+          "mit Kapitel sollen Kapitel, sein Band und die Reihe wählbar sein, das Kapitel zuerst")
+    check(SnapshotDraft.scopes(for: OutlineSelection(chapter: chapter, scene: 2)).first == .chapter(chapter),
+          "eine gewählte Szene soll für ihr Kapitel stehen")
+
+    check(SnapshotDraft.name("  Rohfassung \n") == "Rohfassung", "der Name soll ohne Leerraum außen gelten")
+    check(SnapshotDraft.name("   ") == nil && SnapshotDraft.name("") == nil, "ein leerer Name ist ein Schnappschuss ohne Namen")
+    check(SnapshotDraft.isValid(name: "") && SnapshotDraft.isValid(name: "Für Lektorat (2. Runde)"), "leere und gewöhnliche Namen gelten")
+    check(!SnapshotDraft.isValid(name: "zwei\nZeilen"), "ein Name mit Zeilenumbruch soll nicht gelten")
+    check(!SnapshotDraft.isValid(name: "a\tb"), "ein Name mit Steuerzeichen soll nicht gelten")
+    check(SnapshotDraft.isValid(name: String(repeating: "ä", count: 80)), "80 Zeichen sollen gelten")
+    check(!SnapshotDraft.isValid(name: String(repeating: "x", count: 81)), "81 Zeichen sollen nicht gelten")
+    check(SnapshotDraft.isValid(name: "Fa\u{00AD}ssung \u{1F469}\u{200D}\u{1F4BB}"), "Formatzeichen wie der weiche Trennstrich sollen gelten, wie im Kern")
+    check(!SnapshotDraft.isValid(name: String(repeating: "e\u{0301}", count: 41)), "gezählt werden Zeichen wie im Kern, nicht sichtbare Buchstaben")
+    check(SnapshotDraft.suggestedNames == ["Rohfassung", "Probelese", "Lektorat"], "Vorschläge für Namen")
+}
+
+// Fassungen: Vorgabe und Erhalt der beiden Seiten im Vergleich
+do {
+    check(VersionPick.initial(snapshotIDs: []) == nil, "ohne Fassungen gibt es nichts zu vergleichen")
+    let start = VersionPick.initial(snapshotIDs: ["neu", "alt"])
+    check(start == VersionPick(older: .snapshot("neu"), newer: .current),
+          "Vorgabe soll die neueste Fassung gegen den aktuellen Stand sein")
+    check(start?.isComparable == true, "die Vorgabe soll vergleichbar sein")
+    check(!VersionPick(older: .current, newer: .current).isComparable, "der aktuelle Stand zweimal ist nicht vergleichbar")
+    check(!VersionPick(older: .snapshot("a"), newer: .snapshot("a")).isComparable, "dieselbe Fassung zweimal ist nicht vergleichbar")
+    check(VersionPick(older: .snapshot("a"), newer: .snapshot("b")).isComparable, "zwei Fassungen sind vergleichbar")
+
+    let pick = VersionPick(older: .snapshot("alt"), newer: .snapshot("neu"))
+    check(pick.kept(snapshotIDs: ["neu", "alt"]) == pick, "vorhandene Seiten sollen bleiben")
+    check(pick.kept(snapshotIDs: ["neu"]) == VersionPick(older: .snapshot("neu"), newer: .snapshot("neu")),
+          "eine verschwundene ältere Seite soll auf die neueste Fassung fallen")
+    check(pick.kept(snapshotIDs: ["alt"]) == VersionPick(older: .snapshot("alt"), newer: .current),
+          "eine verschwundene neuere Seite soll auf den aktuellen Stand fallen")
+    check(pick.kept(snapshotIDs: []) == nil, "ohne Fassungen bleibt keine Wahl")
+}
+
+// Fassungen: Texte der Liste
+check(VersionText.title(name: "Rohfassung", plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Band 1")
+      == "Rohfassung · 12.12.2026 14:30 · Band 1", "Titel einer Fassung mit Namen")
+check(VersionText.title(name: nil, plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Reihe")
+      == "Schnappschuss · 12.12.2026 14:30 · Reihe", "Titel eines Schnappschusses ohne Namen")
+check(VersionText.fileName(ofPath: "baende/01/manuskript/01-kapitel.md") == "01-kapitel.md", "Dateiname aus dem Pfad")
+check(VersionText.folder(ofPath: "baende/01/manuskript/01-kapitel.md") == "baende/01/manuskript", "Ordner aus dem Pfad")
+check(VersionText.fileName(ofPath: "reihe.yml") == "reihe.yml" && VersionText.folder(ofPath: "reihe.yml") == "",
+      "Datei direkt im Reihenordner")
+
+// Umordnen: Zeilen verschieben, wie die Liste es meldet
+do {
+    let rows = ["a", "b", "c", "d"]
+    check(OutlineReorder.moved(rows, from: [3], to: 1) == ["a", "d", "b", "c"], "letzte Zeile nach oben")
+    check(OutlineReorder.moved(rows, from: [0], to: 3) == ["b", "c", "a", "d"], "erste Zeile nach unten")
+    check(OutlineReorder.moved(rows, from: [0], to: 4) == ["b", "c", "d", "a"], "erste Zeile ans Ende")
+    check(OutlineReorder.moved(rows, from: [1], to: 1) == rows, "Ablegen vor sich selbst ändert nichts")
+    check(OutlineReorder.moved(rows, from: [1], to: 2) == rows, "Ablegen hinter sich selbst ändert nichts")
+    check(OutlineReorder.moved(rows, from: [3, 0], to: 2) == ["b", "a", "d", "c"], "mehrere Zeilen bleiben in ihrer Folge")
+    check(OutlineReorder.moved(rows, from: [9], to: 0) == rows, "eine Zeile außerhalb ändert nichts")
+    check(OutlineReorder.moved(rows, from: [], to: 0) == rows, "ohne Zeile ändert sich nichts")
+    check(OutlineReorder.moved(rows, from: [1], to: 99) == ["a", "c", "d", "b"], "ein Ziel hinter dem Ende gilt als Ende")
+    check(OutlineReorder.moved([String](), from: [0], to: 0).isEmpty, "leere Liste bleibt leer")
+}
+
+// Umordnen: eine Szene, wie der Kern sie verschiebt
+do {
+    func move(_ source: Int, _ destination: Int, _ count: Int) -> [UInt32]? {
+        OutlineReorder.sceneMove(from: [source], to: destination, count: count).map { [$0.from, $0.to] }
+    }
+    check(move(2, 0, 3) == [3, 1], "dritte Szene an den Anfang")
+    check(move(0, 3, 3) == [1, 3], "erste Szene ans Ende")
+    check(move(0, 2, 3) == [1, 2], "erste Szene hinter die zweite")
+    check(move(1, 1, 3) == nil && move(1, 2, 3) == nil, "Ablegen an derselben Stelle ist kein Zug")
+    check(move(3, 0, 3) == nil && move(0, 4, 3) == nil, "Szene oder Ziel außerhalb ist kein Zug")
+    check(OutlineReorder.sceneMove(from: [0, 1], to: 3, count: 3) == nil, "nur eine Szene je Zug")
+
+    // Der Zug aus der Liste und der Zug des Kerns ergeben dieselbe Reihenfolge.
+    for source in 0..<4 {
+        for destination in 0...4 {
+            let rows: [UInt32] = [1, 2, 3, 4]
+            let listed = OutlineReorder.moved(rows, from: [source], to: destination)
+            guard let move = OutlineReorder.sceneMove(from: [source], to: destination, count: 4) else {
+                check(listed == rows, "kein Zug, aber die Liste ändert sich (\(source) nach \(destination))")
+                continue
+            }
+            var core = rows
+            let scene = core.remove(at: Int(move.from) - 1)
+            core.insert(scene, at: Int(move.to) - 1)
+            check(core == listed, "Zug des Kerns weicht von der Liste ab (\(source) nach \(destination))")
+            // Jede Szene kennt danach ihre neue Nummer.
+            for number in rows {
+                let now = OutlineReorder.sceneNumber(number, afterMoveFrom: move.from, to: move.to)
+                check(listed[Int(now) - 1] == number, "neue Nummer der Szene \(number) falsch (\(source) nach \(destination))")
+            }
+        }
+    }
+}
+
+// Umordnen: eine Zeile nach oben oder unten
+check(OutlineReorder.destination(movingRowAt: 0, up: true, count: 3) == nil, "die erste Zeile geht nicht nach oben")
+check(OutlineReorder.destination(movingRowAt: 2, up: false, count: 3) == nil, "die letzte Zeile geht nicht nach unten")
+check(OutlineReorder.destination(movingRowAt: 5, up: true, count: 3) == nil, "eine Zeile außerhalb bewegt sich nicht")
+do {
+    let rows = ["a", "b", "c"]
+    let up = OutlineReorder.destination(movingRowAt: 2, up: true, count: 3)
+    let down = OutlineReorder.destination(movingRowAt: 0, up: false, count: 3)
+    check(up.map { OutlineReorder.moved(rows, from: [2], to: $0) } == ["a", "c", "b"], "eine Zeile nach oben")
+    check(down.map { OutlineReorder.moved(rows, from: [0], to: $0) } == ["b", "a", "c"], "eine Zeile nach unten")
+}
+
+// Umordnen: Auswahl und Schritte folgen neuen Dateinamen
+do {
+    let names = ["01-a.md": "02-a.md", "02-b.md": "01-b.md"]
+    let chosen = OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), scene: 2)
+    check(chosen.renamed(inBook: "01", names) == OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), scene: 2),
+          "die Auswahl soll dem neuen Dateinamen folgen")
+    check(chosen.renamed(inBook: "02", names) == chosen, "ein anderer Band ändert die Auswahl nicht")
+    check(chosen.renamed(inBook: "01", ["03-c.md": "04-c.md"]) == chosen, "eine andere Datei ändert die Auswahl nicht")
+    check(chosen.afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == 1, "die gewählte Szene bleibt dieselbe Szene")
+    check(chosen.afterSceneMove(in: chosen.chapter, from: 1, to: 3).scene == 1, "eine Szene davor rückt die gewählte nach vorn")
+    check(chosen.afterSceneMove(in: ChapterRef(bookFolder: "01", file: "09-x.md"), from: 2, to: 1) == chosen,
+          "ein Zug in einem anderen Kapitel ändert die Auswahl nicht")
+    check(OutlineSelection(chapter: chosen.chapter, scene: nil).afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == nil,
+          "ohne gewählte Szene bleibt es dabei")
+
+    let open: Set<ChapterRef> = [ChapterRef(bookFolder: "01", file: "01-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")]
+    check(ChapterRenames(bookFolder: "01", names: names).applied(to: open)
+          == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")],
+          "aufgeklappte Kapitel sollen dem neuen Dateinamen folgen")
+
+    // Die Reihenfolge davor, in den Namen danach: Sie nimmt das Umordnen zurück.
+    check(OutlineReorder.orderBefore(["01-a.md", "02-b.md", "03-c.md"], renamed: names) == ["02-a.md", "01-b.md", "03-c.md"],
+          "die alte Reihenfolge soll die neuen Dateinamen nennen")
+    let swapped = ["01-kapitel.md": "02-kapitel.md", "02-kapitel.md": "01-kapitel.md"]
+    check(OutlineReorder.orderBefore(["01-kapitel.md", "02-kapitel.md"], renamed: swapped) == ["02-kapitel.md", "01-kapitel.md"],
+          "getauschte Namen: zurück führt die umgekehrte Reihenfolge")
+    check(OutlineReorder.orderBefore(["01-a.md"], renamed: [:]) == ["01-a.md"], "ohne Umbenennung bleibt die Reihenfolge")
+
+    var history = ReorderHistory()
+    check(history.isEmpty && history.last == nil, "am Anfang gibt es keinen Schritt")
+    history.push(.scene(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), from: 1, to: 2, textAfter: "t"))
+    history.push(.chapters(bookFolder: "01", previousOrder: ["01-a.md", "02-b.md"]))
+    history.push(.chapters(bookFolder: "02", previousOrder: ["01-a.md"]))
+    history.renamed(inBook: "01", names)
+    check(history.steps == [
+        .scene(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), from: 1, to: 2, textAfter: "t"),
+        .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]),
+        .chapters(bookFolder: "02", previousOrder: ["01-a.md"]),
+    ], "ältere Schritte sollen die neuen Dateinamen nennen")
+    history.dropLast()
+    check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]), "der neueste Schritt geht zuerst")
+    history.dropLast()
+    history.dropLast()
+    history.dropLast()
+    check(history.isEmpty, "mehr Schritte als vorhanden zurückzunehmen ändert nichts")
+    for n in 0..<(ReorderHistory.limit + 5) {
+        history.push(.chapters(bookFolder: "\(n)", previousOrder: []))
+    }
+    check(history.steps.count == ReorderHistory.limit, "der Stapel soll begrenzt bleiben")
+    check(history.steps.first == .chapters(bookFolder: "5", previousOrder: []), "die ältesten Schritte fallen weg")
+}
+
+// Zeitstrahl: Lage in beiden Sichten, Zeilen ohne Überdeckung, Sprungziel
+do {
+    func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+    let first = ChapterRef(bookFolder: "01", file: "01-a.md")
+    let entries = [
+        // Tage 0 bis 49 von 100, erster Platz
+        TimelineEntry(tracks: [0], days: 0...49, slot: 0, chapter: first),
+        // überdeckt den ersten in der erzählten Zeit, liegt auf zwei Spuren
+        TimelineEntry(tracks: [0, 1], days: 25...74, slot: 1, chapter: ChapterRef(bookFolder: "01", file: "02-b.md")),
+        // beginnt, wo der erste endet
+        TimelineEntry(tracks: [0], days: 50...99, slot: 1, chapter: nil),
+        // ohne Datum und ohne Platz
+        TimelineEntry(tracks: [1], days: nil, slot: nil, chapter: nil),
+    ]
+    check(TimelineLayout.extent(of: entries) == 0...99, "die Spanne reicht vom ersten bis zum letzten Tag")
+    check(TimelineLayout.extent(of: [entries[3]]) == nil, "ohne Datum gibt es keine Spanne")
+
+    let story = TimelineLayout.make(entries: entries, axis: .storyTime, trackCount: 2, slots: 2)
+    check(story.leftOut == 1, "ein Eintrag ohne Datum steht nicht in der erzählten Zeit")
+    check(story.rows == [2, 1], "zwei Zeilen auf der ersten Spur, eine auf der zweiten")
+    check(story.bars.map(\.entry) == [0, 1, 2, 1] && story.bars.map(\.track) == [0, 0, 0, 1],
+          "Balken je Spur von links nach rechts: \(story.bars)")
+    check(story.bars.map(\.row) == [0, 1, 0, 0], "wer überdeckt, rutscht eine Zeile tiefer; wer anschließt, nicht: \(story.bars)")
+    check(near(story.bars[0].start, 0) && near(story.bars[0].width, 0.5), "50 von 100 Tagen sind die halbe Achse")
+    check(near(story.bars[1].start, 0.25) && near(story.bars[2].start, 0.5), "der Beginn folgt dem ersten Tag")
+    for bar in story.bars {
+        for other in story.bars where other.track == bar.track && other.row == bar.row && other.entry != bar.entry {
+            check(bar.start + bar.width <= other.start + 1e-9 || other.start + other.width <= bar.start + 1e-9,
+                  "Balken einer Zeile überdecken sich: \(bar) und \(other)")
+        }
+    }
+
+    let publication = TimelineLayout.make(entries: entries, axis: .publication, trackCount: 2, slots: 2)
+    check(publication.leftOut == 1, "ein Eintrag ohne Platz steht nicht in der Erscheinungsreihenfolge")
+    check(publication.bars.allSatisfy { near($0.width, 0.5) }, "jeder Platz ist gleich breit")
+    check(publication.bars.filter { $0.track == 0 }.map(\.start) == [0, 0.5, 0.5], "der Beginn folgt dem Platz")
+    check(publication.rows == [2, 1], "zwei Einträge am selben Platz stehen untereinander")
+
+    // Ein einzelner Tag unter vielen bleibt breit genug und in der Achse
+    let wide = [
+        TimelineEntry(tracks: [0], days: 0...0, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 365_000_000...365_000_000, slot: nil, chapter: nil),
+    ]
+    let far = TimelineLayout.make(entries: wide, axis: .storyTime, trackCount: 1, slots: 0)
+    check(far.bars.count == 2 && far.bars.allSatisfy { near($0.width, TimelineLayout.minWidth) }, "Mindestbreite fehlt")
+    check(near(far.bars[1].start + far.bars[1].width, 1), "der letzte Balken ragt über die Achse")
+    check(far.rows == [1], "zwei weit entfernte Tage stehen in einer Zeile")
+    check(far.leftOut == 0, "datierte Einträge fehlen")
+
+    // Nur ein Tag insgesamt: keine Division durch null, der Balken füllt die Achse
+    let single = TimelineLayout.make(entries: [wide[0]], axis: .storyTime, trackCount: 1, slots: 0)
+    check(single.bars.count == 1 && near(single.bars[0].start, 0) && near(single.bars[0].width, 1), "ein einziger Tag: \(single.bars)")
+
+    // Ohne Kapitel hat nichts einen Platz; Spuren außerhalb werden übergangen
+    let none = TimelineLayout.make(entries: entries, axis: .publication, trackCount: 2, slots: 0)
+    check(none.bars.isEmpty && none.leftOut == 4 && none.rows == [1, 1], "ohne Plätze steht nichts auf der Achse")
+    let outside = TimelineLayout.make(
+        entries: [TimelineEntry(tracks: [5, -1], days: 0...1, slot: 0, chapter: nil)], axis: .storyTime, trackCount: 1, slots: 1)
+    check(outside.bars.isEmpty && outside.rows == [1], "eine unbekannte Spur ergibt keinen Balken")
+    let beyond = TimelineLayout.make(
+        entries: [TimelineEntry(tracks: [0], days: nil, slot: 3, chapter: nil)], axis: .publication, trackCount: 1, slots: 2)
+    check(beyond.bars.isEmpty && beyond.leftOut == 1, "ein Platz hinter dem letzten Kapitel steht nicht auf der Achse")
+    check(TimelineLayout.make(entries: [], axis: .storyTime, trackCount: 0, slots: 0) == TimelineLayout(bars: [], rows: [], leftOut: 0),
+          "ein leerer Zeitstrahl hat keine Balken")
+
+    // Marken der Achse
+    check(near(TimelineLayout.position(ofDay: 50, in: 0...99), 0.5), "Tag 50 von 100 liegt in der Mitte")
+    check(TimelineLayout.position(ofDay: -5, in: 0...99) == 0 && TimelineLayout.position(ofDay: 500, in: 0...99) == 1,
+          "ein Tag außerhalb liegt am Rand")
+    check(near(TimelineLayout.position(ofSlot: 3, slots: 6), 0.5) && TimelineLayout.position(ofSlot: 1, slots: 0) == 0,
+          "Platz 3 von 6 liegt in der Mitte, ohne Plätze am Anfang")
+
+    // Sprungziel: das Kapitel ohne Szene, sonst keins
+    check(TimelineLayout.target(of: entries[0]) == OutlineSelection(chapter: first, scene: nil), "ein Eintrag mit Kapitel führt dorthin")
+    check(TimelineLayout.target(of: entries[2]) == nil, "ein Eintrag ohne Kapitel führt nirgends hin")
+
+    check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
+          "Name, Datum und Fundstelle je in einer Zeile")
+    check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
 }
 
 // Fundliste: offen, gewollt, verworfen, Filter und Markierungen im Kapitel

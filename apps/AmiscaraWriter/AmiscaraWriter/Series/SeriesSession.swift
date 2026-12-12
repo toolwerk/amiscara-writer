@@ -33,6 +33,11 @@ final class SeriesSession {
     var selection: OutlineSelection? {
         didSet {
             guard !applyingSelection else { return }
+            // The outline may still show file names from before the reordering.
+            guard !isReordering else {
+                setSelection(oldValue)
+                return
+            }
             switch OutlineSelection.change(from: oldValue, to: selection) {
             case .none: break
             case .load: switchChapter()
@@ -57,6 +62,10 @@ final class SeriesSession {
     @ObservationIgnored private let log = Logger(subsystem: "net.staude.amiscara.writer", category: "saving")
     /// What the author should know after a choice, e.g. where a copy lies.
     var info: String?
+    /// The sheet of the window for snapshots or the comparison, if one is open.
+    var versionsSheet: VersionsSheet?
+    /// Whether the sheet with the timeline is open (`SeriesSession+Timeline.swift`).
+    var showsTimeline = false
     /// The reason the last choice in a conflict or about a missing file failed.
     private(set) var choiceError: String?
     /// Whether a choice in a conflict or about a missing file runs.
@@ -131,7 +140,7 @@ final class SeriesSession {
 
     /// Whether the author may type in the editor now.
     var isWritable: Bool {
-        document != nil && !isSwitching && !isChoosing && saving.isWritable
+        document != nil && !isSwitching && !isChoosing && !isReordering && saving.isWritable
     }
 
     /// Whether a chapter is open; closing and quitting then always ask the
@@ -479,8 +488,9 @@ final class SeriesSession {
     /// Loads the folder again in the background, after saving the open
     /// chapter. The chosen chapter stays only if it still exists; its file
     /// is then compared with what the editor knows.
-    func reload() async {
-        guard !isLoading else { return }
+    func reload(whileReordering: Bool = false) async {
+        // A reordering loads the folder itself once the files are in place.
+        guard !isLoading, whileReordering || !isReordering else { return }
         isLoading = true
         defer { isLoading = false }
         let saved = await flush()
@@ -741,13 +751,81 @@ final class SeriesSession {
         switch result {
         case .success:
             // A load under way may have read the file before the goal was written.
-            while isLoading {
+            while isLoading || isReordering {
                 try? await Task.sleep(for: .milliseconds(20))
             }
             await reload()
         case .failure(let error):
             goalError = goalFailureText(error)
         }
+    }
+
+    // MARK: Reordering
+
+    /// Whether chapters or scenes are being reordered (`SeriesSession+Reorder.swift`).
+    private(set) var isReordering = false
+    /// The steps of reordering that can be taken back.
+    private(set) var reorderHistory = ReorderHistory()
+    /// The latest renaming of chapter files, for the outline.
+    private(set) var chapterRenames: ChapterRenames?
+    /// Counts every renaming of chapter files.
+    private(set) var renameRevision = 0
+
+    /// Marks a reordering as running; `false` if something else runs that
+    /// reads or writes the files of the series.
+    func beginReorder() -> Bool {
+        guard !isReordering, !isLoading, !isSwitching, !isChoosing, !isSettingGoal,
+            chapterState != .loading
+        else { return false }
+        isReordering = true
+        // At once, not with the next update of the view: what is typed from
+        // here on would not be in the text saved before the files change.
+        editor?.setReadOnly(true)
+        return true
+    }
+
+    func endReorder() {
+        isReordering = false
+        editor?.setReadOnly(!isWritable)
+    }
+
+    /// Closes the file of the open chapter if it lies in the book
+    /// `bookFolder`, before its files are renamed. The chapter stays chosen
+    /// and shown; `reload` opens its file again. Only after a save.
+    func releaseOpenChapter(inBook bookFolder: String) {
+        guard document != nil, openSelection?.chapter.bookFolder == bookFolder else { return }
+        chapterRequest += 1
+        closeDocument()
+    }
+
+    /// Files of the book `bookFolder` got the new names `names`: the choice
+    /// and the steps kept follow. With `previousOrder` (the order before, in
+    /// the new names) the change is kept as a step to take back.
+    func chaptersRenamed(inBook bookFolder: String, _ names: [String: String], previousOrder: [String]?) {
+        reorderHistory.renamed(inBook: bookFolder, names)
+        if let previousOrder {
+            reorderHistory.push(.chapters(bookFolder: bookFolder, previousOrder: previousOrder))
+        }
+        guard !names.isEmpty else { return }
+        chapterRenames = ChapterRenames(bookFolder: bookFolder, names: names)
+        renameRevision += 1
+        openSelection = openSelection?.renamed(inBook: bookFolder, names)
+        if let selection { setSelection(selection.renamed(inBook: bookFolder, names)) }
+    }
+
+    /// Scene `from` of `chapter` went to place `to`: a chosen scene stays
+    /// the same scene. With `textAfter` the move is kept as a step to take back.
+    func sceneMoved(in chapter: ChapterRef, from: UInt32, to: UInt32, textAfter: String?) {
+        if let textAfter {
+            reorderHistory.push(.scene(chapter: chapter, from: from, to: to, textAfter: textAfter))
+        }
+        openSelection = openSelection?.afterSceneMove(in: chapter, from: from, to: to)
+        if let selection { setSelection(selection.afterSceneMove(in: chapter, from: from, to: to)) }
+    }
+
+    /// Forgets the newest step of reordering.
+    func dropLastReorderStep() {
+        reorderHistory.dropLast()
     }
 
     // MARK: Outline

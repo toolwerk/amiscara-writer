@@ -1,12 +1,21 @@
 import SwiftUI
 
 /// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
-/// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R) for the
-/// series in front.
+/// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R),
+/// "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
+/// series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
+/// reordering of chapters or scenes in the outline back; ⌘Z stays with the
+/// text in the editor.
 struct SeriesCommands: Commands {
     let library: SeriesLibrary
     @FocusedValue(SeriesSession.self) private var session
     @Environment(\.openWindow) private var openWindow
+
+    /// One sheet at a time: not over the timeline.
+    private func openVersions(_ sheet: VersionsSheet) {
+        guard let session, !session.showsTimeline else { return }
+        session.versionsSheet = sheet
+    }
 
     var body: some Commands {
         // The menu exists before any window, so it opens the start window
@@ -48,6 +57,20 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("r")
             .disabled(session == nil)
+            Divider()
+            Button("Schnappschuss anlegen …") { openVersions(.snapshot) }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(session?.outline == nil || session?.showsTimeline == true)
+            Button("Fassungen vergleichen …") { openVersions(.compare) }
+                .disabled(session?.outline == nil || session?.showsTimeline == true)
+        }
+        CommandGroup(after: .undoRedo) {
+            Button("Umordnen rückgängig") {
+                guard let session else { return }
+                Task { await session.undoReorder() }
+            }
+            .keyboardShortcut("z", modifiers: [.command, .option])
+            .disabled(session?.canUndoReorder != true)
         }
     }
 }

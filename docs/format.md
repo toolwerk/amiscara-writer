@@ -25,6 +25,7 @@ meine-reihe/
       manuskript/
         00-prolog.md
         01-kapitel.md
+  fassungen/       Schnappschüsse und benannte Fassungen, legt Writer an
   pruefung/
     gewollt.yml    Funde, die als gewollt markiert sind; legt Writer bei Bedarf an
 ```
@@ -48,7 +49,7 @@ Ohne Meldung übergeht Writer:
 
 - Dateien und Ordner, deren Name mit einem Punkt beginnt, zum Beispiel `.obsidian`,
 - in den Typ-Ordnern und in `manuskript/` Dateien ohne die Endung `.md`, zum Beispiel Bilder,
-- alles Weitere direkt im Reihenordner, zum Beispiel `ausgabe/`,
+- alles Weitere direkt im Reihenordner, zum Beispiel `ausgabe/` und `fassungen/`,
 - im Ordner eines Bandes alles außer `band.yml` und `manuskript/`,
 - Dateien direkt in `baende/` und Dateien ohne die Endung `.md` direkt in `almanach/`,
 - `almanach/zeit/` beim Laden der Einträge: Er hält keine Einträge. Den Kalender liest Writer aus der Datei, die `kalender` nennt, wo immer sie im Reihenordner liegt.
@@ -234,7 +235,7 @@ Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und w
 
 ### Szenen
 
-Ein Kapitel besteht aus Szenen. Writer liest sie aus dem Text und schreibt dabei nichts in die Datei.
+Ein Kapitel besteht aus Szenen. Writer liest sie aus dem Text und schreibt dabei nichts in die Datei. Nur das Umordnen ändert die Datei, siehe "Umordnen".
 
 ```markdown
 # Die Flutmarke
@@ -255,6 +256,31 @@ Die zweite Szene beginnt hier.
 - Ein Teil ohne eigenen Absatz Fließtext ist keine Szene und zählt nicht mit. So wird der Kopf eines Kapitels aus Titel, Untertitel und Motto vor der ersten Trennlinie keine eigene Szene; doppelte Trennlinien und eine Trennlinie am Ende ergeben keine leere Szene.
 - Die Werkstatt (siehe "Werkstatt und Kommentare") beendet die Szenen des Kapitels. Was danach folgt, ist keine Szene.
 - Szenen werden ab 1 gezählt. Die Gliederung zeigt eine Szene mit Nummer und ihren ersten Worten (höchstens etwa 60 Zeichen) unter dem Kapitel, aber nur bei Kapiteln mit mehr als einer Szene. Ein Klick setzt den Cursor an den Anfang ihres ersten Absatzes.
+
+### Umordnen
+
+In der Gliederung lassen sich Kapitel innerhalb ihres Bandes und Szenen innerhalb ihres Kapitels an eine andere Stelle ziehen. Writer ändert dabei so wenig wie möglich.
+
+**Kapitel.** Die Nummern am Anfang der Dateinamen bleiben an ihrem Platz, der Rest der Namen wandert mit den Kapiteln:
+
+```
+vorher             "Abschied" vor "Ankunft" gezogen
+00-prolog.md       00-prolog.md
+01-ankunft.md      01-abschied.md
+02-flutmarke.md    02-ankunft.md
+03-abschied.md     03-flutmarke.md
+```
+
+- Eine Nummer ist die Ziffernfolge am Anfang des Dateinamens, so wie sie geschrieben ist (`01`, `1`, `010`). Ein Kapitel ohne Nummer am Anfang lässt sich nicht verschieben, und kein anderes über es hinweg; es bleibt aber an seinem Platz, wenn sich davor oder dahinter etwas ändert.
+- Im Front Matter ändert Writer nur das Feld `kapitel`, und nur dort, wo eine ganze Zahl steht: Diese Zahlen bleiben in ihrer Folge und gehen in der neuen Reihenfolge an die Kapitel, die eine solche Zahl hatten. Werte wie `Prolog` oder `9.5` und Kapitel ohne das Feld bleiben, wie sie sind. Writer ersetzt nur die Ziffern in der einen Zeile; Anführungszeichen, Leerzeichen und ein Kommentar dahinter bleiben stehen.
+- Steht `kapitel` doppelt oder reicht sein Wert über mehrere Zeilen, tragen zwei Kapitel dieselbe Nummer im Dateinamen oder liegt am neuen Namen schon etwas anderes, ordnet Writer nichts um und sagt warum.
+- Quellen wie `Band 1, Kapitel 3` (siehe "Ereignisse") finden ihr Kapitel über `kapitel`. Nach dem Umordnen führen sie zu dem Kapitel, das die Nummer jetzt trägt; Writer schreibt Quellen nicht um.
+
+**Szenen.** Die Texte der Szenen tauschen in der Kapiteldatei die Plätze. Zeigt die Gliederung nicht mehr die Szenen, die in der Datei stehen, etwa weil seit dem Laden eine dazukam, verschiebt Writer nichts und lädt die Gliederung neu. Was vor dem ersten Absatz des Kapitels steht (Titel, Untertitel, Motto), die Trennlinien, Teile ohne eigenen Absatz und die Werkstatt bleiben an ihrer Stelle. Fußnoten, die in einer Szene stehen, wandern mit ihr. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste des Kapitels werden: Ihr Anfang zählte dort zum Kopf des Kapitels.
+
+**Sicherheit.** Writer plant das Umordnen ganz, bevor er etwas schreibt, und folgt dabei keiner Verknüpfung. Eine Datei, die sich inzwischen von außen geändert hat, überschreibt er nicht, und beim Umbenennen ersetzt er keine vorhandene Datei. Auf Laufwerken, die das nicht in einem Schritt können (etwa Netzlaufwerke über SMB oder exFAT), prüft er den Namen unmittelbar davor; legt genau dazwischen ein anderes Programm dort eine Datei an, wird sie ersetzt. Lassen sich im Ordner `manuskript` keine Dateien anlegen, ordnet Writer nichts um. Scheitert ein Schritt, nimmt er die Schritte davor zurück. Bricht der Rechner mittendrin ab, liegt jede Datei mit ihrem ganzen Text unter ihrem alten oder ihrem neuen Namen. Tauschen zwei Kapitel ihre Namen (`01-kapitel.md` und `02-kapitel.md`), trägt eines dazwischen kurz einen Namen mit `.umordnen.md` am Ende; eine solche Datei bleibt ein Kapitel in der Gliederung und lässt sich von Hand zurückbenennen. Wie bei jedem Sichern bekommt eine Datei mit gemischten Zeilenenden dabei einheitliche; das betrifft nur Kapitel, deren `kapitel` sich ändert, und das Kapitel einer verschobenen Szene.
+
+**Rückgängig.** "Umordnen rückgängig" im Menü Bearbeiten (⌥⌘Z) nimmt die Schritte einzeln zurück, den neuesten zuerst, höchstens die letzten 50 und nur, bis das Fenster geschlossen wird. Dieselbe Reihenfolge wie vorher ergibt dieselben Dateinamen, dieselben Werte von `kapitel` und denselben Text, Zeichen für Zeichen; nur einheitlich gewordene Zeilenenden bleiben. Hat sich das Kapitel einer verschobenen Szene seitdem geändert oder ist seine Datei nicht mehr da, lässt sich dieser Schritt nicht mehr zurücknehmen; Writer sagt das, und der nächste Aufruf nimmt den Schritt davor.
 
 ### Werkstatt und Kommentare
 
@@ -277,6 +303,12 @@ Diese Passage kürzen?
 - Fehlt bei einem Kommentar auf eigenen Zeilen das `-->`, reicht er bis zum Ende seines Blocks: bis zum Dateiende oder, in einem Listenpunkt oder Zitat, bis zu dessen Ende. Alles darin, auch Überschriften, ist Kommentar. Mitten im Satz ohne `-->` ist `<!--` dagegen Text.
 - Der Editor zeigt die Werkstatt ab ihrer Überschrift zurückgenommen, mit einer Linie links der Spalte, Kommentare gedämpft. Beides bleibt bearbeitbar.
 - Export und Statistik nehmen nur den Manuskripttext: das Kapitel ohne Front Matter, Werkstatt und Kommentare. Alles andere bleibt Zeichen für Zeichen gleich.
+- Beim Herausschneiden eines Kommentars bleibt der Rest so stehen, dass Markdown ihn liest wie im Kapitel: Absätze, Überschriften, Trenner und Listen bleiben, was sie waren. Dafür gilt für die Zeile des Kommentars:
+  - Ein Kommentar auf eigenen Zeilen hinterlässt eine Leerzeile, denn er trennt den Absatz davor vom Text danach. Nur wenn direkt ein Listenpunkt folgt, fallen seine Zeilen ganz weg, damit die Liste eng bleibt: am Ende eines Listenpunkts vor dem nächsten oder vor einer Liste im selben Listenpunkt. Steht er in einem Listenpunkt zwischen zwei Absätzen, bleibt die Leerzeile, und die Liste bekommt Abstände.
+  - Text, der hinter dem `-->` eines solchen Kommentars auf derselben Zeile steht, wird ein eigener Block: Vor ihm steht eine Leerzeile, wenn im selben Zitat oder Listenpunkt schon etwas vor dem Kommentar steht, und hinter ihm ebenfalls, außer es folgt direkt ein Listenpunkt. Aus `Letzter Satz.`, `<!-- x --> y` und `---` auf drei Zeilen werden so zwei Absätze und ein Szenentrenner, keine Überschrift.
+  - Füllt ein Kommentar mitten in einem Absatz seine Zeilen allein, etwa eingerückt auf einer Folgezeile, fallen diese Zeilen samt Zeilenumbruch weg. Eine leere Zeile würde den Absatz teilen.
+  - Steht ein Kommentar mitten im Absatz am Zeilenende, fallen auch die Leerzeichen vor ihm weg. Zwei Leerzeichen am Zeilenende wären sonst ein harter Zeilenumbruch.
+  - Sonst fallen nur die Zeichen des Kommentars weg.
 - Fußnoten (`[^1]: …`) und Linkziele (`[name]: adresse`), die in der Werkstatt oder dahinter stehen, aber im Text davor benutzt werden, bleiben Teil des Manuskripttexts; ebenso, was eine so behaltene Fußnote benutzt. Sie folgen an seinem Ende: Fußnoten wie geschrieben, ohne Kommentare, Linkziele neu geschrieben als `[name]: <adresse> "Titel"`. Als Linkziel zählt nur, was Markdown als solches liest, nicht etwa eine Zeile `[name]: …` mitten in einem Absatz oder in Code. Steht ein Linkziel schon vor der Werkstatt, gilt dieses. Was nur die Werkstatt benutzt, fällt weg.
 
 ### Wortzahl und Ziele
@@ -453,6 +485,25 @@ Hinweise zu Ereignissen meldet Writer beim Laden mit Datei und Feld, ohne Zeile.
 | "Feld `ende`: Das Ende liegt vor dem Datum." | Das ganze `ende` liegt vor `datum`; das Ende zählt dann nicht. |
 | "Feld `ort`: `Name` passt zu mehreren Einträgen: ... Writer ordnet keinen zu." (ebenso `beteiligte`) | Ein Name passt zu mehr als einem Eintrag. Ein Pfad wie `figuren/konrad` macht ihn eindeutig. |
 | "Feld `quelle`: `Band 3` führt zu keinem Band oder Kapitel der Reihe." | Eine Quelle beginnt mit `Band`, aber den Band oder das Kapitel gibt es nicht, oder sie hat eine andere Form als oben. Diesen Hinweis gibt es nur bei Ereignissen. |
+
+### Zeitstrahl
+
+Der Zeitstrahl zeigt die Kapitel aller Bände und die Ereignisse des Almanachs auf Spuren, eine je Figur und eine je Strang. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Zeitstrahl" (⇧⌘T), ein Klick auf einen Eintrag öffnet das Kapitel, in dem er erzählt wird.
+
+Writer zeigt Kapitel, keine einzelnen Szenen: Eine Szene hat bisher keine eigenen Angaben.
+
+**Spuren.** Es zählt nur, was ausdrücklich geschrieben steht. Namen, die ohne Verweis im Text stehen, zählen noch nicht.
+
+| Eintrag | liegt auf der Spur einer Figur | liegt auf der Spur eines Strangs |
+|---|---|---|
+| Kapitel | `pov` nennt die Figur (wie ein Verweis gelesen), ein Verweis `[[Name]]` im Kapitel führt zu ihr, oder ihre `quelle` nennt das Kapitel (`Band 1, Kapitel 2`) | ein Verweis im Kapitel führt zum Strang, oder seine `quelle` nennt das Kapitel |
+| Ereignis | die Figur steht in `beteiligte` | der Text des Ereignisses verweist auf den Strang, oder der Text des Strangs auf das Ereignis |
+
+Eine `quelle`, die nur einen Band nennt, legt kein Kapitel auf eine Spur. Ein mehrdeutiger Name zählt für keine Spur. Was zu keiner Figur und keinem Strang gehört, liegt auf der letzten Spur "Ohne Spur". Die Spuren stehen in der Reihenfolge der Dateinamen, erst Figuren, dann Stränge; eine Spur ohne Eintrag fehlt.
+
+**Erzählte Zeit.** Ein Kapitel steht auf seiner `erzaehlzeit`, ohne eigene auf der seines Bandes. Ein Ereignis steht von `datum` bis `ende`. Über der Achse stehen die Jahre, bei vielen Jahren nur jedes n-te. Ein Eintrag ohne lesbares Datum steht nicht auf dieser Achse, ebenso jeder Eintrag einer Reihe ohne lesbaren Kalender; die App nennt ihre Zahl unter dem Zeitstrahl.
+
+**Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band mit Kapiteln führt. Ein Band ohne Kapitel hat keinen Platz. Ein Ereignis ohne Quelle mit Platz steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel.
 
 ### Konsistenz prüfen
 
@@ -652,3 +703,62 @@ Ein Datum, etwa in `erzaehlzeit`, `geburt`, `datum` oder im Verlauf, steht in ei
 Hinter dem Jahr darf das Kürzel der Zählung stehen, zum Beispiel `1991 n.A.`. Monatsnamen sind unabhängig von Groß- und Kleinschreibung. Ein ungenaues Datum ist für Writer ein Zeitraum: `1991` reicht vom ersten bis zum letzten Tag des Jahres. Daraus folgen Alter und Abstände als kleinster und größter Wert, zum Beispiel "34 bis 35 Jahre". Ein Geburtstag am Schalttag zählt in Jahren ohne Schalttag am Folgetag. `Band <n>` und `Ende Band <n>` gelten als fester Zeitpunkt: Zwischen `Band 2` und `Band 2` liegen null Tage, auch wenn die Erzählzeit nur auf den Monat genau bekannt ist.
 
 Ein Datum, das es nicht gibt (`2027-02-29`, `31. April 2027`, ein Jahr vor dem ersten Jahr der Zählung oder nach 1.000.000), ein unbekannter Monat und ein `Band <n>` ohne passenden Band oder ohne lesbare Erzählzeit ergeben eine Meldung mit Grund. In der `erzaehlzeit` eines Bandes darf kein `Band <n>` stehen, in der eines Kapitels schon. Ist die `erzaehlzeit` eines Bandes nicht lesbar, gelten `Band <n>` und `Ende Band <n>` auch nicht für die lesbare Angabe.
+
+## Fassungen
+
+Ein Schnappschuss hält fest, wie ein Kapitel, ein Band oder die ganze Reihe gerade aussieht. Writer legt ihn nur an, wenn der Autor es verlangt ("Ablage > Schnappschuss anlegen …"), und ändert dabei keine Datei des Autors. Eine benannte Fassung ist ein Schnappschuss mit Namen, zum Beispiel "Rohfassung", "Probelese" oder "Lektorat".
+
+Jede Fassung ist ein Ordner unter `fassungen/` im Reihenordner:
+
+```
+meine-reihe/
+  fassungen/
+    2026-12-12-143000-rohfassung/
+      fassung.yml
+      reihe.yml
+      almanach/
+        figuren/merle-fanholt.md
+      baende/
+        01-erster-band/
+          band.yml
+          manuskript/
+            00-prolog.md
+            01-kapitel.md
+```
+
+Der Ordnername ist Datum und Uhrzeit in Ortszeit (`JJJJ-MM-TT-HHMMSS`), bei einer benannten Fassung gefolgt vom Namen in Kleinbuchstaben ohne Umlaute und Sonderzeichen. Gibt es den Namen schon, hängt Writer `-2`, `-3` und so weiter an. Die Dateien liegen im Ordner der Fassung unter demselben Pfad wie im Reihenordner und sind unveränderte Kopien. Eine Fassung lässt sich deshalb ohne Writer lesen, kopieren und löschen.
+
+Was eine Fassung enthält, hängt vom Umfang ab:
+
+| Umfang | Inhalt |
+|---|---|
+| Kapitel | die eine Kapiteldatei |
+| Band | `band.yml` und die Markdown-Dateien direkt in `manuskript/` |
+| Reihe | `reihe.yml`, jeder Band wie oben, dazu unter `almanach/` alle Dateien mit der Endung `.md`, `.yml` oder `.yaml`, auch in Unterordnern |
+
+Nicht kopiert werden Bilder und andere Dateien, alles Übrige im Ordner eines Bandes (zum Beispiel `werkstatt/`), Dateien und Ordner, deren Name mit einem Punkt beginnt, und Verknüpfungen. Eine Kalenderdatei außerhalb von `almanach/` gehört nicht dazu.
+
+`fassung.yml` beschreibt die Fassung:
+
+```yaml
+name: "Rohfassung"
+umfang: band
+band: "01-erster-band"
+erstellt: "2026-12-12T14:30:00"
+dateien: 3
+```
+
+| Feld | Bedeutung |
+|---|---|
+| `name` | Name der Fassung, höchstens 80 Zeichen; fehlt bei einem Schnappschuss ohne Namen |
+| `umfang` | `reihe`, `band` oder `kapitel` |
+| `band` | Ordnername des Bandes unter `baende/`, bei `band` und `kapitel` |
+| `kapitel` | Dateiname des Kapitels in `manuskript/`, bei `kapitel` |
+| `erstellt` | Datum und Uhrzeit in Ortszeit |
+| `dateien` | Zahl der kopierten Dateien |
+
+Writer liest aus `fassung.yml` nur diese einfache Form: je Zeile `feld: wert`, der Wert ohne oder in Anführungszeichen. Leere Zeilen und Zeilen, die mit `#` beginnen, sind erlaubt, ebenso ein Kommentar mit Leerzeichen und `#` hinter einem Wert, unbekannte Felder übergeht Writer. Listen, verschachtelte Angaben und mehrzeilige Werte liest er nicht.
+
+Ein Ordner unter `fassungen/` ohne lesbare `fassung.yml` gilt nicht als Fassung, Writer übergeht ihn. Liegt auf dem Weg zu einer Datei eine Verknüpfung, im Reihenordner oder in einer Fassung, gilt die Datei als nicht vorhanden. Ist `fassungen` eine Verknüpfung, legt Writer dort nichts ab und liest dort nichts.
+
+Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder eine Fassung und den aktuellen Stand gegenüber. Verglichen wird der Umfang, den beide Seiten gemeinsam haben: ein Kapitel gegen seinen Band ergibt nur dieses Kapitel. Haben zwei Fassungen keinen gemeinsamen Umfang, zum Beispiel zwei verschiedene Bände, gibt es nichts zu vergleichen.

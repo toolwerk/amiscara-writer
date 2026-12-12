@@ -1,7 +1,8 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
 // Argument ist, und prüft Gliederung, Typografie und Fehler, dazu Sichern,
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele
-// und die Fundliste mit "gewollt" und Annehmen. Aufruf über scripts/ffi-smoke.sh.
+// das Umordnen von Kapiteln und Szenen, den Zeitstrahl und die Fundliste mit
+// "gewollt" und Annehmen. Aufruf über scripts/ffi-smoke.sh.
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -107,6 +108,37 @@ do {
     fail("Kapiteldatei: unerwarteter Fehler \(error)")
 }
 
+// Fassungen: Schnappschuss des Kapitels, Liste, Vergleich mit dem aktuellen Stand.
+do {
+    let scope = SnapshotScope.chapter(book: "01", file: "01-kapitel.md")
+    let snapshot = try createSnapshot(seriesPath: temp.path, scope: scope, name: " Rohfassung ")
+    guard snapshot.name == "Rohfassung", snapshot.scope == scope, snapshot.files == 1,
+        try listSnapshots(seriesPath: temp.path) == [snapshot]
+    else { fail("Schnappschuss oder Liste der Fassungen weichen ab") }
+    let copy = temp.appendingPathComponent("fassungen/\(snapshot.id)/baende/01/manuskript/01-kapitel.md")
+    guard try Data(contentsOf: copy) == Data(contentsOf: chapterFile) else {
+        fail("Die Fassung hält das Kapitel nicht unverändert")
+    }
+    try Data("Danach\n".utf8).write(to: chapterFile)
+    let older = VersionSide.snapshot(id: snapshot.id)
+    let comparison = try compareVersions(seriesPath: temp.path, older: older, newer: .current)
+    guard comparison.changes == [VersionFileChange(path: "baende/01/manuskript/01-kapitel.md", kind: .changed)],
+        comparison.unchanged == 0
+    else { fail("Vergleich mit dem aktuellen Stand weicht ab") }
+    let lines = try diffVersionFile(
+        seriesPath: temp.path, older: older, newer: .current, path: comparison.changes[0].path)
+    guard lines.count == 2 else { fail("Vergleich der Datei hat \(lines.count) Zeilen statt 2") }
+    do {
+        _ = try compareVersions(seriesPath: temp.path, older: .current, newer: .current)
+        fail("Der aktuelle Stand ließ sich mit sich selbst vergleichen")
+    } catch VersionFailure.Invalid(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim Vergleich ohne Fassung") }
+    }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Fassungen: unerwarteter Fehler \(error)")
+}
+
 // Wortzahlen der Gliederung und Ziele in reihe.yml und band.yml.
 for book in outline.books {
     guard book.words > 0, book.words == book.chapters.reduce(0, { $0 + $1.words }) else {
@@ -139,6 +171,57 @@ do {
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Ziele: unerwarteter Fehler \(error)")
+}
+
+// Umordnen: Kapitel tauschen, eine Szene verschieben und beides zurücknehmen.
+do {
+    let first = book.appendingPathComponent("01-kapitel.md")
+    let second = book.appendingPathComponent("02-kapitel.md")
+    let firstText = "---\nkapitel: 1\n---\nEins.\n\n---\n\nZwei.\n"
+    let secondText = "---\nkapitel: 2\n---\nDrei.\n"
+    try Data(firstText.utf8).write(to: first)
+    try Data(secondText.utf8).write(to: second)
+    let renamed = try reorderChapters(
+        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])
+    guard Set(renamed) == [
+        ChapterRename(from: "02-kapitel.md", to: "01-kapitel.md"),
+        ChapterRename(from: "01-kapitel.md", to: "02-kapitel.md"),
+    ],
+        try String(contentsOf: first, encoding: .utf8) == "---\nkapitel: 1\n---\nDrei.\n",
+        try String(contentsOf: second, encoding: .utf8) == "---\nkapitel: 2\n---\nEins.\n\n---\n\nZwei.\n"
+    else { fail("Kapitel nach dem Umordnen weichen ab: \(renamed)") }
+    let moved = try moveScene(
+        seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 2, to: 1,
+        openings: ["Eins.", "Zwei."])
+    guard moved == "---\nkapitel: 2\n---\nZwei.\n\n---\n\nEins.\n",
+        try String(contentsOf: second, encoding: .utf8) == moved
+    else { fail("Szene nach dem Verschieben weicht ab: \(moved)") }
+    do {
+        _ = try moveScene(
+            seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2,
+            openings: ["Eins.", "Zwei."])
+        fail("Szene nach einer veralteten Gliederung verschoben")
+    } catch ReorderFailure.ChangedOnDisk(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei veralteter Gliederung") }
+    }
+    do {
+        _ = try moveSceneBack(
+            seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2,
+            expectedText: "Anderer Text.\n")
+        fail("Szene in einem anderen Text als erwartet zurückgenommen")
+    } catch ReorderFailure.ChangedOnDisk(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei geändertem Kapitel") }
+    }
+    _ = try moveSceneBack(
+        seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2, expectedText: moved)
+    _ = try reorderChapters(
+        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])
+    guard try String(contentsOf: first, encoding: .utf8) == firstText,
+        try String(contentsOf: second, encoding: .utf8) == secondText
+    else { fail("Zurücknehmen stellt die Kapitel nicht wieder her") }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Umordnen: unerwarteter Fehler \(error)")
 }
 
 // Fundliste: Lauf, "gewollt" merken und zurücknehmen, Vorschlag annehmen.
@@ -178,6 +261,39 @@ do {
     fail("Fundliste: unerwarteter Fehler \(error)")
 }
 try? FileManager.default.removeItem(at: temp)
+
+// Zeitstrahl: Spuren je Figur und Strang, jedes Kapitel mit seinem Platz und seiner Datei.
+do {
+    let timeline = try loadTimeline(path: seriesPath)
+    guard timeline.slots == 6, timeline.books.map(\.label) == ["Band 1", "Band 2", "Band 7"] else {
+        fail("Zeitstrahl: Bände oder Plätze weichen ab: \(timeline.books), \(timeline.slots)")
+    }
+    guard timeline.tracks.contains(where: { $0.kind == .figure }),
+        timeline.tracks.contains(where: { $0.kind == .thread && $0.id == "fundsache-ring" }),
+        timeline.tracks.last?.kind == .rest
+    else { fail("Zeitstrahl: Spuren weichen ab: \(timeline.tracks)") }
+    let chapterItems = timeline.items.filter { $0.kind == .chapter }
+    guard chapterItems.count == 6, chapterItems.map(\.slot) == (0..<6).map({ UInt32($0) }),
+        chapterItems.allSatisfy({ $0.bookFolder != nil && $0.chapterFile != nil && $0.firstDay != nil && $0.lastDay != nil })
+    else { fail("Zeitstrahl: Kapitel weichen ab: \(chapterItems)") }
+    guard let event = timeline.items.first(where: { $0.kind == .event && $0.name == "Stempelfest" }),
+        event.firstDay == event.lastDay, event.slot == nil, !event.dateText.isEmpty,
+        event.tracks == [UInt32(timeline.tracks.count - 1)]
+    else { fail("Zeitstrahl: Ereignis weicht ab: \(timeline.items)") }
+    guard timeline.items.allSatisfy({ !$0.tracks.isEmpty && $0.tracks.allSatisfy { Int($0) < timeline.tracks.count } }),
+        timeline.ticks.count == 2
+    else { fail("Zeitstrahl: Spuren der Einträge oder Marken weichen ab") }
+} catch {
+    fail("Zeitstrahl nicht geladen: \(error)")
+}
+do {
+    _ = try loadTimeline(path: seriesPath + "/fehlt")
+    fail("Zeitstrahl eines fehlenden Ordners geladen")
+} catch SeriesError.NotAFolder(let message) {
+    guard !message.isEmpty else { fail("leere Meldung beim Zeitstrahl eines fehlenden Ordners") }
+} catch {
+    fail("Zeitstrahl: unerwarteter Fehler \(error)")
+}
 
 let chapters = outline.books.reduce(0) { $0 + $1.chapters.count }
 let scenes = outline.books.reduce(0) { $0 + $1.chapters.reduce(0) { $0 + $1.scenes.count } }

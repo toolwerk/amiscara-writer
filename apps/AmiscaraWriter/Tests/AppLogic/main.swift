@@ -466,14 +466,24 @@ do {
           "nach dem Beiseitelegen wird wieder gesichert")
 
     // Vorhanden, aber nicht zu lesen: dieser Lauf schreibt nichts darüber
-    let blocked = folder.appendingPathComponent("gesperrt")
-    try? FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
-    let unreadable = WritingLogStore(file: blocked)
-    unreadable.add(9, on: "2026-12-13", forSeriesAt: "/reihe/a")
-    var isFolder: ObjCBool = false
-    check(FileManager.default.fileExists(atPath: blocked.path, isDirectory: &isFolder) && isFolder.boolValue,
-          "was nicht zu lesen ist, wird nicht ersetzt")
-    check(unreadable.log(forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 9, "die Zahlen des Laufs bleiben im Speicher")
+    let blocked = folder.appendingPathComponent("gesperrt.json")
+    WritingLogStore(file: blocked).add(40, on: "2026-12-10", forSeriesAt: "/reihe/a")
+    let held = try? Data(contentsOf: blocked)
+    check(held != nil, "Datei für den gesperrten Fall nicht angelegt")
+    try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: blocked.path)
+    if (try? Data(contentsOf: blocked)) == nil {
+        let unreadable = WritingLogStore(file: blocked)
+        check(unreadable.log(forSeriesAt: "/reihe/a").days.isEmpty, "eine nicht lesbare Datei ergibt einen leeren Verlauf")
+        unreadable.add(9, on: "2026-12-13", forSeriesAt: "/reihe/a")
+        check(unreadable.log(forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 9, "die Zahlen des Laufs bleiben im Speicher")
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blocked.path)
+        check((try? Data(contentsOf: blocked)) == held, "was nicht zu lesen ist, wird nicht ersetzt")
+        check(WritingLogStore(file: blocked).log(forSeriesAt: "/reihe/a").words(on: "2026-12-10") == 40,
+              "die Tage der gesperrten Datei sind nach dem Lauf noch da")
+    } else {
+        // Als root ist jede Datei lesbar; der Fall lässt sich dann nicht stellen.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blocked.path)
+    }
 
     // Ohne Datei nur im Speicher
     let memory = WritingLogStore(file: nil)

@@ -113,13 +113,21 @@ fn style_findings_stand_in_the_list_and_are_told_apart_by_their_line() {
         "baende/01-erster/manuskript/02-markt.md",
         "# Markt\n\nDer Markt war eigentlich leer.\n\nSie wollte eigentlich nur Brot.\n",
     );
+    // A chapter that sorts before the one with the finding of consistency.
+    write(
+        root.path(),
+        "baende/01-erster/manuskript/00-prolog.md",
+        "# Prolog\n\nEs war eigentlich still.\n",
+    );
     let found = run(root.path());
     let style: Vec<_> = found
         .findings
         .iter()
         .filter(|f| f.origin == Origin::Style)
         .collect();
-    assert_eq!(style.len(), 2);
+    assert_eq!(style.len(), 3);
+    assert!(style[0].mark.path.ends_with("00-prolog.md"));
+    let style = &style[1..];
     assert!(style.iter().all(|f| f.finding.kind == FindingKind::Filler));
     assert!(style.iter().all(|f| f.finding.suggestion.is_none()));
     assert_eq!(style[0].finding.message, style[1].finding.message);
@@ -127,7 +135,9 @@ fn style_findings_stand_in_the_list_and_are_told_apart_by_their_line() {
     assert_eq!(style[1].finding.line, Some(5));
     assert_ne!(style[0].mark, style[1].mark);
     // Consistency and style stand together, sorted by path and line.
-    assert_eq!(found.findings.len(), 4);
+    assert_eq!(found.findings.len(), 5);
+    assert_eq!(found.findings[1].origin, Origin::Style);
+    assert_eq!(found.findings[2].origin, Origin::Consistency);
     let places: Vec<_> = found
         .findings
         .iter()
@@ -145,8 +155,9 @@ fn style_findings_stand_in_the_list_and_are_told_apart_by_their_line() {
         .iter()
         .filter(|f| f.origin == Origin::Style)
         .collect();
-    assert!(style[0].intended);
-    assert!(!style[1].intended);
+    assert!(!style[0].intended);
+    assert!(style[1].intended);
+    assert!(!style[2].intended);
 }
 
 #[test]

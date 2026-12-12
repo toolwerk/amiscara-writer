@@ -677,6 +677,8 @@ final class SeriesSession {
                 }
                 show(document.text())
             case .failure(let error):
+                // No text to put the cursor in; a later choice of the chapter is no jump.
+                pendingLine = nil
                 chapterState = .failed(documentFailureText(error))
             }
         }
@@ -745,8 +747,9 @@ final class SeriesSession {
         if shownChapter == chapter {
             lineJumpRevision += 1
         } else if selection?.chapter == chapter {
-            // Chosen already: its text is on the way, or it cannot be read.
-            if chapterState != .loading { pendingLine = nil }
+            // Chosen already: its text is on the way (the chapter before is
+            // still being saved, or the file is being read), or it cannot be read.
+            if !isSwitching, chapterState != .loading { pendingLine = nil }
         } else {
             selection = OutlineSelection(chapter: chapter, scene: nil)
             // The choice was refused, e.g. while chapters are reordered.

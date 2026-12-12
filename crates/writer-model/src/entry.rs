@@ -5,8 +5,10 @@
 //! says which fields and sections a kind has.
 
 use std::ops::{Range, RangeInclusive};
+use std::path::{Path, PathBuf};
 
 use crate::diagnostic::{Diagnostic, Read, push};
+use crate::folder::ALMANAC;
 use crate::form::Need;
 use crate::yaml::{self, Fields, lines};
 
@@ -79,6 +81,9 @@ pub struct Entry {
     pub kind: EntryKind,
     /// File name without extension, unique within the kind.
     pub id: String,
+    /// File name with extension as the folder spells it, such as `Merle.MD`. An entry
+    /// read from text alone has `<id>.md`; loading the series sets the real name.
+    pub file: String,
     /// `name`, mandatory.
     pub name: String,
     /// `aliase`.
@@ -99,6 +104,14 @@ pub struct Entry {
     pub prose: String,
     /// The sections the form of the kind knows, in the order of the file.
     pub sections: Vec<EntrySection>,
+}
+
+impl Entry {
+    /// The file of the entry relative to the series folder, `almanach/<kind>/<file>`.
+    #[must_use]
+    pub fn path(&self) -> PathBuf {
+        Path::new(ALMANAC).join(self.kind.folder()).join(&self.file)
+    }
 }
 
 /// A section `## Name` of the text that the form of the kind knows.
@@ -274,6 +287,7 @@ pub fn read_entry(kind: EntryKind, id: &str, markdown: &str) -> Read<Entry> {
         value: name.map(|name| Entry {
             kind,
             id: id.to_owned(),
+            file: format!("{id}.md"),
             name,
             aliases,
             stage,
@@ -556,6 +570,11 @@ mod tests {
         let e = read.value.expect("entry");
         assert_eq!(e.kind, EntryKind::Term);
         assert_eq!(e.id, "gezeitenglocke");
+        assert_eq!(e.file, "gezeitenglocke.md");
+        assert_eq!(
+            e.path(),
+            std::path::Path::new("almanach/lexikon/gezeitenglocke.md")
+        );
         assert_eq!(e.name, "Gezeitenglocke");
         assert_eq!(e.aliases, vec!["Tidenruf", "TG"]);
         assert_eq!(e.stage, Some(EntryStage::Imported));

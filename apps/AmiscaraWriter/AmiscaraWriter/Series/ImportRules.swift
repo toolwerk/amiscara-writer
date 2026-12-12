@@ -141,20 +141,32 @@ enum ImportRules {
 
     // MARK: Files
 
+    /// File name of `path`.
+    private static func fileName(_ path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? path
+    }
+
     /// The paths of `added` the sheet takes: none twice, none it has, and no
-    /// more than fit. `refused` are those beyond the limit.
-    static func accepted(_ added: [String], having: [String]) -> (taken: [String], refused: Int) {
+    /// more than fit. `refused` counts those beyond the limit. `sameName` are
+    /// the names of files left out because a file of the same name (in any
+    /// case) is chosen: the preview names a source by its file name.
+    static func accepted(_ added: [String], having: [String]) -> (taken: [String], refused: Int, sameName: [String]) {
         var seen = Set(having)
+        var names = Set(having.map { fileName($0).lowercased() })
         var taken: [String] = []
         var refused = 0
+        var sameName: [String] = []
         for path in added where seen.insert(path).inserted {
-            if having.count + taken.count < maxFiles {
+            if names.contains(fileName(path).lowercased()) {
+                sameName.append(fileName(path))
+            } else if having.count + taken.count < maxFiles {
+                names.insert(fileName(path).lowercased())
                 taken.append(path)
             } else {
                 refused += 1
             }
         }
-        return (taken, refused)
+        return (taken, refused, sameName)
     }
 
     /// What the list of files says about a file.
@@ -176,13 +188,15 @@ enum ImportRules {
     // MARK: Choices
 
     /// The kinds the entries of `file` get, each once, in the order of `kinds`.
+    /// Without any kind chosen yet, all of them: so what the core suggests
+    /// for field names and columns stays until the author chooses a kind.
     static func kinds(of file: ImportFile, among kinds: [ImportKind]) -> [ImportKind] {
         let chosen: Set<String>
         switch file.content {
         case .markdown(let markdown): chosen = Set(markdown.groups.compactMap(\.kind))
         case .csv(let table): chosen = Set([table.kind].compactMap { $0 })
         }
-        return kinds.filter { chosen.contains($0.id) }
+        return chosen.isEmpty ? kinds : kinds.filter { chosen.contains($0.id) }
     }
 
     /// The fields of `kinds`, each key once, in the order they come.
@@ -347,17 +361,23 @@ enum ImportRules {
         new == 1 ? String(localized: "1 Eintrag anlegen") : String(localized: "\(new) Einträge anlegen")
     }
 
+    /// Says that a list shows only its first rows, `nil` if it shows all.
+    static func more(listed: Int, of total: Int) -> String? {
+        total > listed ? String(localized: "Gezeigt sind die ersten \(listed) von \(total).") : nil
+    }
+
     /// What the preview says, as text for the clipboard.
     static func report(
         summaries: [ImportSummaryRow], new: [String], existing: [String], conflicts: [ImportConflictRow],
-        skipped: [ImportSkippedRow]
+        conflictsTotal: Int, skipped: [ImportSkippedRow], skippedTotal: Int
     ) -> String {
         var lines: [String] = [String(localized: "Import in den Almanach"), ""]
         lines += summaries.map(summary)
-        func block(_ title: String, _ items: [String]) {
+        func block(_ title: String, _ items: [String], total: Int? = nil) {
             guard !items.isEmpty else { return }
-            lines += ["", "\(title) (\(items.count))"]
+            lines += ["", "\(title) (\(total ?? items.count))"]
             lines += items.map { "- \($0)" }
+            if let more = more(listed: items.count, of: total ?? items.count) { lines.append(more) }
         }
         block(String(localized: "Neu"), new)
         block(String(localized: "Schon vorhanden, bleibt unverändert"), existing)
@@ -368,13 +388,13 @@ enum ImportRules {
                     localized:
                         "\($0.kind) \($0.name), \($0.field): bleibt „\($0.keptValue)“ (\($0.keptPlace)), nicht übernommen „\($0.otherValue)“ (\($0.otherPlace))"
                 )
-            })
+            }, total: conflictsTotal)
         block(
             String(localized: "Nicht übernommen"),
             skipped.map { row in
                 let what = row.what.isEmpty ? "" : "\(row.what): "
                 return "\(place(of: row)): \(what)\(row.reason)"
-            })
+            }, total: skippedTotal)
         return lines.joined(separator: "\n") + "\n"
     }
 }

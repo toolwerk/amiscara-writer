@@ -49,10 +49,16 @@ final class ImportStore {
 
     /// Reads the files at `paths` and adds them with the mapping the core suggests.
     func add(paths: [String]) async {
-        let (taken, refused) = ImportRules.accepted(paths, having: files.map(\.path))
+        guard !isBusy else { return }
+        let accepted = ImportRules.accepted(paths, having: files.map(\.path))
+        let taken = accepted.taken
         var problems: [String] = []
-        if refused > 0 {
+        if accepted.refused > 0 {
             problems.append(String(localized: "Ein Import nimmt höchstens \(ImportRules.maxFiles) Dateien auf einmal."))
+        }
+        for name in accepted.sameName {
+            problems.append(
+                String(localized: "Eine Datei namens „\(name)“ ist schon gewählt. Zwei Dateien gleichen Namens lassen sich in der Vorschau nicht unterscheiden."))
         }
         isBusy = true
         defer { isBusy = false }
@@ -66,12 +72,14 @@ final class ImportStore {
     }
 
     func remove(path: String) {
+        guard !isBusy else { return }
         files.removeAll { $0.path == path }
         problem = nil
     }
 
     /// Reads the Markdown file at `path` again with the headings of `level` as entries.
     func setLevel(_ level: Int, path: String) async {
+        guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
         switch await inspect(path: path, level: level) {
@@ -118,7 +126,8 @@ final class ImportStore {
     }
 
     private func change(_ path: String, _ body: (inout ImportFile) -> Void) {
-        guard let index = files.firstIndex(where: { $0.path == path }) else { return }
+        // The core may be planning with the mapping as it is.
+        guard !isBusy, let index = files.firstIndex(where: { $0.path == path }) else { return }
         var file = files[index]
         body(&file)
         files[index] = ImportRules.settled(file, kinds: kinds)
@@ -343,12 +352,16 @@ final class ImportStore {
         }
     }
 
+    var conflictsTotal: Int { Int(preview?.conflictsTotal ?? 0) }
+    var skippedTotal: Int { Int(preview?.skippedTotal ?? 0) }
+
     /// The preview as text for the clipboard.
     var report: String {
         let entries = preview?.entries ?? []
         let named: (ImportEntry) -> String = { "\($0.kind.label) \($0.name)" }
         return ImportRules.report(
             summaries: summaries, new: entries.filter { !$0.exists }.map(named),
-            existing: entries.filter(\.exists).map(named), conflicts: conflicts, skipped: skipped)
+            existing: entries.filter(\.exists).map(named), conflicts: conflicts, conflictsTotal: conflictsTotal,
+            skipped: skipped, skippedTotal: skippedTotal)
     }
 }

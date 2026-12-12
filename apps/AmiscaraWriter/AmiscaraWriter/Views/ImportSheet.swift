@@ -119,7 +119,7 @@ struct ImportSheet: View {
 
     private var mappingStep: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            LazyVStack(alignment: .leading, spacing: 20) {
                 ForEach(store.files, id: \.path) { file in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(verbatim: file.name)
@@ -138,6 +138,8 @@ struct ImportSheet: View {
             }
             .padding(.trailing, 12)
         }
+        // While the core reads or plans, the mapping it works with stays as it is.
+        .disabled(store.isBusy)
     }
 
     @ViewBuilder
@@ -257,15 +259,15 @@ struct ImportSheet: View {
             let new = preview.entries.filter { !$0.exists }
             let existing = preview.entries.filter(\.exists)
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(store.summaries, id: \.file) { row in
+                ForEach(Array(store.summaries.enumerated()), id: \.offset) { _, row in
                     Text(verbatim: ImportRules.summary(of: row))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Picker("Ansicht", selection: $tab) {
                     Text("Neu (\(new.count))").tag(PreviewTab.new)
                     Text("Schon vorhanden (\(existing.count))").tag(PreviewTab.existing)
-                    Text("Widersprüche (\(preview.conflicts.count))").tag(PreviewTab.conflicts)
-                    Text("Nicht übernommen (\(preview.skipped.count))").tag(PreviewTab.skipped)
+                    Text("Widersprüche (\(preview.conflictsTotal))").tag(PreviewTab.conflicts)
+                    Text("Nicht übernommen (\(preview.skippedTotal))").tag(PreviewTab.skipped)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -336,20 +338,26 @@ struct ImportSheet: View {
     }
 
     private var conflictList: some View {
-        List {
-            if store.conflicts.isEmpty {
+        let conflicts = store.conflicts
+        return List {
+            if let more = ImportRules.more(listed: conflicts.count, of: store.conflictsTotal) {
+                Text(verbatim: more)
+                    .foregroundStyle(.secondary)
+            }
+            if conflicts.isEmpty {
                 Text("Keine zwei Stellen sagen über ein Feld Verschiedenes.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(Array(store.conflicts.enumerated()), id: \.offset) { _, conflict in
+            ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: "\(conflict.kind) \(conflict.name), \(conflict.field)")
                         .font(.body.bold())
-                    Text("Bleibt: \(conflict.keptValue)")
+                    // Text of a source is shown as it is, never read as Markdown.
+                    Text(verbatim: String(localized: "Bleibt: ") + conflict.keptValue)
                     Text(verbatim: conflict.keptPlace)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("Wird nicht übernommen: \(conflict.otherValue)")
+                    Text(verbatim: String(localized: "Wird nicht übernommen: ") + conflict.otherValue)
                     Text(verbatim: conflict.otherPlace)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -361,12 +369,17 @@ struct ImportSheet: View {
     }
 
     private var skippedList: some View {
-        List {
-            if store.skipped.isEmpty {
+        let skipped = store.skipped
+        return List {
+            if let more = ImportRules.more(listed: skipped.count, of: store.skippedTotal) {
+                Text(verbatim: more)
+                    .foregroundStyle(.secondary)
+            }
+            if skipped.isEmpty {
                 Text("Alles aus den Dateien wird übernommen.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(Array(store.skipped.enumerated()), id: \.offset) { _, row in
+            ForEach(Array(skipped.enumerated()), id: \.offset) { _, row in
                 VStack(alignment: .leading, spacing: 2) {
                     if !row.what.isEmpty { Text(verbatim: row.what) }
                     Text(verbatim: row.reason)

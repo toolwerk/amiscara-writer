@@ -1031,6 +1031,8 @@ do {
     let many = (0..<25).map { "/f\($0).md" }
     let limited = ImportRules.accepted(many, having: ["/x.md"])
     check(limited.taken.count == ImportRules.maxFiles - 1 && limited.refused == 6, "nicht mehr Dateien als die Grenze")
+    let twins = ImportRules.accepted(["/b/Figuren.md", "/c/orte.md"], having: ["/a/figuren.md"])
+    check(twins.taken == ["/c/orte.md"] && twins.sameName == ["Figuren.md"], "zwei Dateien gleichen Namens nimmt das Blatt nicht")
 
     check(ImportRules.levels(headingCounts: [1, 3, 5, 0, 0, 0]) == [1, 2, 3], "nur Ebenen mit Überschriften stehen zur Wahl")
 
@@ -1072,6 +1074,10 @@ do {
     markdown.groups[0].kind = nil
     file.content = .markdown(markdown)
     check(ImportRules.problem(of: file) != nil && !ImportRules.canPreview([file]), "ohne Abschnitt mit Typ keine Vorschau")
+    markdown.labels[0].choice = .field("liegt_in")
+    file.content = .markdown(markdown)
+    guard case .markdown(let open) = ImportRules.settled(file, kinds: kinds).content else { fatalError() }
+    check(open.labels[0].choice == .field("liegt_in"), "ohne gewählten Typ bleibt ein Ziel stehen, das irgendein Typ hat")
     check(!ImportRules.canPreview([]), "ohne Datei keine Vorschau")
 
     var table = ImportFile.Table(
@@ -1086,7 +1092,8 @@ do {
     check(ImportRules.detail(of: csv) == "CSV, 3 Zeilen, 3 Spalten", "Angabe zur CSV-Datei")
     check(ImportRules.problem(of: csv) != nil, "eine Tabelle braucht einen Typ")
     guard case .csv(let untyped) = ImportRules.settled(csv, kinds: kinds).content else { fatalError() }
-    check(untyped.columns.map(\.choice) == [.name, .skip, .skip], "ohne Typ gibt es keine Felder als Ziel")
+    check(untyped.columns.map(\.choice) == [.name, .field("art"), .skip], "ohne gewählten Typ bleibt der Vorschlag des Kerns stehen")
+    check(ImportRules.kinds(of: csv, among: kinds) == kinds, "ohne gewählten Typ stehen die Ziele aller Typen zur Wahl")
     table.kind = "orte"
     ImportRules.setColumn(2, to: .name, in: &table)
     check(table.columns.map(\.choice) == [.skip, .field("art"), .name], "nur eine Spalte ist der Name")
@@ -1120,7 +1127,11 @@ do {
         ImportSkippedRow(file: "figuren.md", line: nil, what: "", reason: "Grund"),
     ]
     let report = ImportRules.report(
-        summaries: [first], new: ["Figur Kai"], existing: [], conflicts: [conflict], skipped: skipped)
+        summaries: [first], new: ["Figur Kai"], existing: [], conflicts: [conflict], conflictsTotal: 1,
+        skipped: skipped, skippedTotal: 5)
+    check(report.contains("\nNicht übernommen (5)\n") && report.contains("Gezeigt sind die ersten 2 von 5."),
+          "der Bericht sagt, wenn eine Liste gekürzt ist")
+    check(ImportRules.more(listed: 3, of: 3) == nil, "eine vollständige Liste braucht keinen Hinweis")
     check(report.contains("\nNeu (1)\n- Figur Kai\n"), "der Bericht nennt die neuen Einträge")
     check(!report.contains("Schon vorhanden"), "leere Listen fehlen im Bericht")
     check(report.contains("- Figur Merle, Altersangabe: bleibt „41 Jahre“ (figuren.md, Zeile 15), nicht übernommen „43 Jahre“ (figuren.csv, Zeile 2)"),

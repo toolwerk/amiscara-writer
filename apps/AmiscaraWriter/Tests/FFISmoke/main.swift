@@ -1,6 +1,7 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
 // Argument ist, und prüft Gliederung, Typografie und Fehler, dazu Sichern,
-// Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele. Aufruf über scripts/ffi-smoke.sh.
+// Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele
+// und das Umordnen von Kapiteln und Szenen. Aufruf über scripts/ffi-smoke.sh.
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -169,6 +170,48 @@ do {
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Ziele: unerwarteter Fehler \(error)")
+}
+
+// Umordnen: Kapitel tauschen, eine Szene verschieben und beides zurücknehmen.
+do {
+    let first = book.appendingPathComponent("01-kapitel.md")
+    let second = book.appendingPathComponent("02-kapitel.md")
+    let firstText = "---\nkapitel: 1\n---\nEins.\n\n---\n\nZwei.\n"
+    let secondText = "---\nkapitel: 2\n---\nDrei.\n"
+    try Data(firstText.utf8).write(to: first)
+    try Data(secondText.utf8).write(to: second)
+    let renamed = try reorderChapters(
+        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])
+    guard Set(renamed) == [
+        ChapterRename(from: "02-kapitel.md", to: "01-kapitel.md"),
+        ChapterRename(from: "01-kapitel.md", to: "02-kapitel.md"),
+    ],
+        try String(contentsOf: first, encoding: .utf8) == "---\nkapitel: 1\n---\nDrei.\n",
+        try String(contentsOf: second, encoding: .utf8) == "---\nkapitel: 2\n---\nEins.\n\n---\n\nZwei.\n"
+    else { fail("Kapitel nach dem Umordnen weichen ab: \(renamed)") }
+    let moved = try moveScene(
+        seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 2, to: 1, expectedText: nil)
+    guard moved == "---\nkapitel: 2\n---\nZwei.\n\n---\n\nEins.\n",
+        try String(contentsOf: second, encoding: .utf8) == moved
+    else { fail("Szene nach dem Verschieben weicht ab: \(moved)") }
+    do {
+        _ = try moveScene(
+            seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2,
+            expectedText: "Anderer Text.\n")
+        fail("Szene in einem anderen Text als erwartet verschoben")
+    } catch ReorderFailure.ChangedOnDisk(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei geändertem Kapitel") }
+    }
+    _ = try moveScene(
+        seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2, expectedText: moved)
+    _ = try reorderChapters(
+        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])
+    guard try String(contentsOf: first, encoding: .utf8) == firstText,
+        try String(contentsOf: second, encoding: .utf8) == secondText
+    else { fail("Zurücknehmen stellt die Kapitel nicht wieder her") }
+} catch {
+    try? FileManager.default.removeItem(at: temp)
+    fail("Umordnen: unerwarteter Fehler \(error)")
 }
 try? FileManager.default.removeItem(at: temp)
 

@@ -2,9 +2,9 @@
 // von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
-// (WritingStats, WritingLogStore), die Schreibmodi (WritingMode) und
-// Schnappschüsse samt Vergleich zweier Fassungen (Versions). Aufruf über
-// scripts/app-logic-test.sh.
+// (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions) und die
+// Reihenübersicht (SeriesOverview). Aufruf über scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -576,6 +576,94 @@ check(VersionText.fileName(ofPath: "baende/01/manuskript/01-kapitel.md") == "01-
 check(VersionText.folder(ofPath: "baende/01/manuskript/01-kapitel.md") == "baende/01/manuskript", "Ordner aus dem Pfad")
 check(VersionText.fileName(ofPath: "reihe.yml") == "reihe.yml" && VersionText.folder(ofPath: "reihe.yml") == "",
       "Datei direkt im Reihenordner")
+
+// Reihenübersicht: Erzählzeit eines Bandes als Text
+check(StoryTimeText.span(start: "2026-05", end: "2026-06") == "2026-05 bis 2026-06", "Beginn und Ende der Erzählzeit")
+check(StoryTimeText.span(start: "2027-04", end: "2027-04") == "2027-04", "gleicher Beginn und gleiches Ende stehen einmal da")
+check(StoryTimeText.span(start: "2026-05", end: nil) == "ab 2026-05", "nur der Beginn")
+check(StoryTimeText.span(start: nil, end: "2026-06") == "bis 2026-06", "nur das Ende")
+check(StoryTimeText.span(start: nil, end: nil) == nil, "ohne Erzählzeit kein Text")
+check(StoryTimeText.span(start: "  ", end: "") == nil, "leere Angaben zählen nicht")
+check(StoryTimeText.span(start: " 2026-05 ", end: "\n") == "ab 2026-05", "Leerraum um die Angabe fällt weg")
+
+// Reihenübersicht: zuletzt bearbeitete Kapitel
+do {
+    func ref(_ book: String, _ file: String) -> ChapterRef { ChapterRef(bookFolder: book, file: file) }
+    let base = Date(timeIntervalSince1970: 1_800_000_000)
+    func at(_ hours: Double) -> Date { base.addingTimeInterval(hours * 3600) }
+    let candidates = [
+        RecentChapters.Candidate(chapter: ref("01", "01.md"), modified: at(1)),
+        RecentChapters.Candidate(chapter: ref("01", "02.md"), modified: at(5)),
+        RecentChapters.Candidate(chapter: ref("01", "03.md"), modified: nil),
+        RecentChapters.Candidate(chapter: ref("02", "01.md"), modified: at(5)),
+        RecentChapters.Candidate(chapter: ref("02", "02.md"), modified: at(9)),
+        RecentChapters.Candidate(chapter: ref("02", "03.md"), modified: at(2)),
+        RecentChapters.Candidate(chapter: ref("07", "01.md"), modified: at(3)),
+    ]
+    let newest = RecentChapters.newest(candidates).map(\.chapter)
+    check(newest == [ref("02", "02.md"), ref("01", "02.md"), ref("02", "01.md"), ref("07", "01.md"), ref("02", "03.md")],
+          "die fünf jüngsten Kapitel, bei gleicher Zeit in der Reihenfolge der Gliederung: \(newest)")
+    check(RecentChapters.limit == 5, "die Liste zeigt fünf Kapitel")
+    check(RecentChapters.newest(candidates, limit: 2).map(\.chapter) == [ref("02", "02.md"), ref("01", "02.md")], "Grenze der Liste")
+    check(RecentChapters.newest(candidates, limit: 0).isEmpty && RecentChapters.newest(candidates, limit: -1).isEmpty,
+          "keine oder eine negative Grenze ergibt nichts")
+    check(RecentChapters.newest([]).isEmpty, "ohne Kapitel keine Liste")
+    check(RecentChapters.newest([RecentChapters.Candidate(chapter: ref("01", "01.md"), modified: nil)]).isEmpty,
+          "ein Kapitel ohne Zeit steht nicht in der Liste")
+
+    // Karte eines Bandes: das zuletzt bearbeitete Kapitel, ohne Zeit das erste
+    check(RecentChapters.entry(of: Array(candidates.prefix(3))) == ref("01", "02.md"), "die Karte öffnet das jüngste Kapitel")
+    check(RecentChapters.entry(of: [
+        RecentChapters.Candidate(chapter: ref("01", "01.md"), modified: nil),
+        RecentChapters.Candidate(chapter: ref("01", "02.md"), modified: nil),
+    ]) == ref("01", "01.md"), "ohne Zeiten öffnet die Karte das erste Kapitel")
+    check(RecentChapters.entry(of: []) == nil, "ein Band ohne Kapitel öffnet nichts")
+
+    // Sichern im Fenster ist neuer als die Gliederung
+    let saved = [ref("01", "01.md"): at(8)]
+    check(RecentChapters.time(of: ref("01", "01.md"), outline: at(1), saved: saved) == at(8), "das Sichern im Fenster gilt vor der Gliederung")
+    check(RecentChapters.time(of: ref("01", "01.md"), outline: at(10), saved: saved) == at(10), "eine neuere Zeit der Gliederung bleibt")
+    check(RecentChapters.time(of: ref("01", "01.md"), outline: nil, saved: saved) == at(8), "ohne Zeit der Gliederung gilt das Sichern")
+    check(RecentChapters.time(of: ref("01", "02.md"), outline: at(5), saved: saved) == at(5), "ein anderes Kapitel behält seine Zeit")
+    check(RecentChapters.time(of: ref("01", "02.md"), outline: nil, saved: saved) == nil, "ohne beides keine Zeit")
+}
+
+// Reihenübersicht: heute, gestern, früher
+do {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+    func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+    let now = date(12, 10)
+    check(RecentDay.kind(of: date(12, 9, 12), now: now, calendar: calendar) == .today, "heute früh ist heute")
+    check(RecentDay.kind(of: date(12, 0), now: now, calendar: calendar) == .today, "Mitternacht gehört zu heute")
+    check(RecentDay.kind(of: date(11, 23, 59), now: now, calendar: calendar) == .yesterday, "kurz vor Mitternacht ist gestern")
+    check(RecentDay.kind(of: date(11, 0), now: now, calendar: calendar) == .yesterday, "der Beginn von gestern ist gestern")
+    check(RecentDay.kind(of: date(10, 23, 59), now: now, calendar: calendar) == .earlier, "vorgestern ist früher")
+    check(RecentDay.kind(of: date(13, 8), now: now, calendar: calendar) == .today, "eine Zeit in der Zukunft zählt als heute")
+}
+
+// Reihenübersicht: Balken zum Ziel
+check(OverviewProgress.share(words: 500, goal: 1000) == 0.5, "halbes Ziel ist ein halber Balken")
+check(OverviewProgress.share(words: 1500, goal: 1000) == 1, "über dem Ziel ist der Balken voll")
+check(OverviewProgress.share(words: -20, goal: 1000) == 0, "ein Minus ergibt einen leeren Balken")
+check(OverviewProgress.share(words: 500, goal: nil) == nil, "ohne Ziel kein Balken")
+check(OverviewProgress.share(words: 500, goal: 0) == nil, "das Ziel 0 ergibt keinen Balken")
+
+// Reihenübersicht: Wörter eines Kapitels mit dem Stand seit der Gliederung
+do {
+    var booking = WordBooking()
+    check(booking.chapterWords(folder: "01-band", file: "01.md", outline: 100) == 100, "ohne neueren Stand gilt die Gliederung")
+    booking.loaded(chapter: WordBooking.key(bookFolder: "01-band", file: "01.md"), words: 120)
+    _ = booking.saved(words: 150)
+    check(booking.chapterWords(folder: "01-band", file: "01.md", outline: 100) == 150, "das gesicherte Kapitel zählt mit seinem Stand")
+    check(booking.chapterWords(folder: "01-band", file: "02.md", outline: 70) == 70, "ein anderes Kapitel bleibt beim Stand der Gliederung")
+    booking.closed()
+    check(booking.chapterWords(folder: "01-band", file: "01.md", outline: 100) == 150, "der Stand bleibt nach dem Schließen")
+    booking.outlineLoaded()
+    check(booking.chapterWords(folder: "01-band", file: "01.md", outline: 155) == 155, "nach dem Laden gilt die Gliederung wieder")
+}
 
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))

@@ -5,7 +5,8 @@ import SwiftUI
 /// "Reihenübersicht" (⌘0), "Schnappschuss anlegen …" (⇧⌘S) and "Fassungen vergleichen …" for the
 /// series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
 /// reordering of chapters or scenes in the outline back; ⌘Z stays with the
-/// text in the editor.
+/// text in the editor. Menu "Darstellung": "Schreiben" (⌘1) and
+/// "Almanach" (⌘2).
 struct SeriesCommands: Commands {
     let library: SeriesLibrary
     @FocusedValue(SeriesSession.self) private var session
@@ -47,7 +48,7 @@ struct SeriesCommands: Commands {
             Divider()
             Button("Sichern") {
                 guard let session else { return }
-                Task { await session.flush() }
+                Task { await session.saveAll() }
             }
             .keyboardShortcut("s")
             .disabled(session == nil)
@@ -74,6 +75,22 @@ struct SeriesCommands: Commands {
             }
             .keyboardShortcut("z", modifiers: [.command, .option])
             .disabled(session?.canUndoReorder != true)
+        }
+        // The screens of the series in front, in the menu "Darstellung".
+        CommandGroup(before: .sidebar) {
+            Button("Schreiben") {
+                guard let session else { return }
+                Task { await session.show(.writing) }
+            }
+            .keyboardShortcut("1")
+            .disabled(session == nil)
+            Button("Almanach") {
+                guard let session else { return }
+                Task { await session.show(.almanac) }
+            }
+            .keyboardShortcut("2")
+            .disabled(session == nil)
+            Divider()
         }
     }
 }

@@ -347,11 +347,208 @@ fn two_snapshots_are_compared_within_the_scope_they_share() {
     drop(whole);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_on_the_way_to_a_file_is_not_followed() {
+    use std::os::unix::fs::symlink;
+    // Another series the author keeps, with a book of the same name.
+    let outside = series();
+    write(
+        outside.path(),
+        "baende/01-eins/manuskript/01-anfang.md",
+        "Fremder Text.\n",
+    );
+
+    // The book folder of the series is a link: no scope reads through it.
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &book("01-eins"), None, at(9, 0)).expect("create");
+    fs::remove_dir_all(root.join("baende/01-eins")).expect("remove");
+    symlink(
+        outside.path().join("baende/01-eins"),
+        root.join("baende/01-eins"),
+    )
+    .expect("link");
+    for scope in [chapter("01-eins", "01-anfang.md"), book("01-eins")] {
+        let result = create(root, &scope, None, at(10, 0));
+        assert!(
+            matches!(result, Err(VersionError::Invalid(_))),
+            "{scope:?}: {result:?}"
+        );
+    }
+    let whole = create(root, &Scope::Series, None, at(11, 0)).expect("series");
+    assert!(
+        files(&root.join(VERSIONS).join(&whole.id))
+            .iter()
+            .all(|f| !f.contains("01-eins")),
+        "the linked book was copied"
+    );
+    let comparison =
+        compare(root, &Side::Snapshot(snapshot.id.clone()), &Side::Current).expect("compare");
+    assert!(
+        comparison
+            .changes
+            .iter()
+            .all(|c| c.kind == ChangeKind::Removed),
+        "{comparison:?}"
+    );
+
+    // A folder inside a snapshot is a link: comparing and diffing do not read through it.
+    let dir = series();
+    let root = dir.path();
+    let made = create(root, &chapter("01-eins", "01-anfang.md"), None, at(9, 0)).expect("create");
+    let inside = root.join(VERSIONS).join(&made.id).join("baende/01-eins");
+    fs::remove_dir_all(&inside).expect("remove");
+    symlink(outside.path().join("baende/01-eins"), &inside).expect("link");
+    let side = Side::Snapshot(made.id);
+    let comparison = compare(root, &side, &Side::Current).expect("compare");
+    assert_eq!(comparison.changes.len(), 1);
+    assert_eq!(comparison.changes[0].kind, ChangeKind::Added);
+    let lines = diff(
+        root,
+        &side,
+        &Side::Current,
+        "baende/01-eins/manuskript/01-anfang.md",
+    )
+    .expect("diff");
+    assert!(
+        kinds(&lines).iter().all(|l| l.starts_with('+')),
+        "{lines:?}"
+    );
+
+    // `baende` itself as a link, in the series and in a snapshot.
+    let dir = series();
+    let root = dir.path();
+    fs::remove_dir_all(root.join("baende")).expect("remove");
+    symlink(outside.path().join("baende"), root.join("baende")).expect("link");
+    assert!(matches!(
+        create(root, &chapter("01-eins", "01-anfang.md"), None, at(9, 0)),
+        Err(VersionError::Invalid(_))
+    ));
+    assert!(matches!(
+        create(root, &book("01-eins"), None, at(9, 0)),
+        Err(VersionError::Invalid(_))
+    ));
+}
+
+#[test]
+fn a_change_of_line_endings_only_is_said_so() {
+    let dir = series();
+    let root = dir.path();
+    let file = "baende/01-eins/manuskript/01-anfang.md";
+    let snapshot =
+        create(root, &chapter("01-eins", "01-anfang.md"), None, at(9, 0)).expect("create");
+    let side = Side::Snapshot(snapshot.id);
+    for text in [
+        "Erster Absatz.\n\nZweiter Absatz.\n",
+        "Erster Absatz.\r\n\r\nZweiter Absatz.",
+    ] {
+        write(root, file, text);
+        assert_eq!(
+            compare(root, &side, &Side::Current)
+                .expect("compare")
+                .changes
+                .len(),
+            1
+        );
+        assert_eq!(
+            kinds(&diff(root, &side, &Side::Current, file).expect("diff")),
+            ["nur Zeilenenden"]
+        );
+    }
+}
+
+#[test]
+fn a_chapter_with_a_backslash_in_its_name_is_a_chapter_like_any_other() {
+    if cfg!(windows) {
+        return;
+    }
+    let dir = series();
+    let root = dir.path();
+    let file = "baende/01-eins/manuskript/a\\b.md";
+    write(root, file, "Alt.\n");
+    let snapshot = create(root, &chapter("01-eins", "a\\b.md"), None, at(9, 0)).expect("create");
+    write(root, file, "Neu.\n");
+    let side = Side::Snapshot(snapshot.id);
+    let comparison = compare(root, &side, &Side::Current).expect("compare");
+    assert_eq!(comparison.changes[0].path, file);
+    assert_eq!(
+        kinds(&diff(root, &side, &Side::Current, file).expect("diff")).len(),
+        2
+    );
+}
+
+#[test]
+fn a_hostile_version_file_is_never_unfolded() {
+    let dir = series();
+    let root = dir.path();
+    let mut nested = String::from("umfang: reihe\nerstellt: \"2026-12-12T14:30:00\"\ntief: ");
+    nested.push_str(&"[".repeat(20_000));
+    write(root, "fassungen/tief/fassung.yml", &nested);
+    let mut aliases = String::from("a0: &a0 [x, x, x, x, x, x, x, x, x]\n");
+    for n in 1..40 {
+        let before = n - 1;
+        aliases.push_str(&format!(
+            "a{n}: &a{n} [*a{before}, *a{before}, *a{before}, *a{before}, *a{before}]\n"
+        ));
+    }
+    aliases.push_str("umfang: reihe\nerstellt: \"2026-12-12T14:30:00\"\n");
+    write(root, "fassungen/verweise/fassung.yml", &aliases);
+    write(root, "fassungen/gross/fassung.yml", &"# x\n".repeat(20_000));
+    // Nothing in them is followed or unfolded: they read as plain values at once, and
+    // the file above the size limit is not read at all.
+    let found: Vec<String> = list(root)
+        .expect("list")
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(found, ["verweise", "tief"]);
+    let comparison =
+        compare(root, &Side::Snapshot("verweise".into()), &Side::Current).expect("compare");
+    assert_eq!(comparison.unchanged, 0);
+    assert_eq!(
+        compare(root, &Side::Snapshot("gross".into()), &Side::Current),
+        Err(VersionError::Missing("gross".into()))
+    );
+}
+
+#[test]
+fn files_of_any_size_are_compared_and_a_long_diff_is_cut() {
+    let dir = series();
+    let root = dir.path();
+    let large = "Zeile\n".repeat(200_000);
+    write(root, "baende/01-eins/manuskript/02-mitte.md", &large);
+    let snapshot = create(root, &book("01-eins"), None, at(9, 0)).expect("create");
+    let side = Side::Snapshot(snapshot.id);
+    assert!(
+        compare(root, &side, &Side::Current)
+            .expect("same")
+            .changes
+            .is_empty()
+    );
+    // Same length, one byte differs near the end.
+    let mut changed = large.clone().into_bytes();
+    let last = changed.len() - 3;
+    changed[last] = b'X';
+    fs::write(root.join("baende/01-eins/manuskript/02-mitte.md"), &changed).expect("write");
+    let comparison = compare(root, &side, &Side::Current).expect("changed");
+    assert_eq!(comparison.changes.len(), 1);
+    assert_eq!(comparison.changes[0].kind, ChangeKind::Changed);
+
+    let old: String = (0..4000).map(|n| format!("alt {n}\n")).collect();
+    let new: String = (0..4000).map(|n| format!("neu {n}\n")).collect();
+    let lines = diff_text(&old, &new);
+    assert_eq!(lines.len(), writer_versions::MAX_DIFF_LINES + 1);
+    assert_eq!(lines.last(), Some(&DiffLine::Truncated));
+}
+
 fn kinds(lines: &[DiffLine]) -> Vec<String> {
     lines
         .iter()
         .map(|line| match line {
             DiffLine::Gap { lines } => format!("… {lines}"),
+            DiffLine::Truncated => "gekürzt".to_owned(),
+            DiffLine::LineEndingsOnly => "nur Zeilenenden".to_owned(),
             DiffLine::Line { kind, parts } => {
                 let sign = match kind {
                     LineKind::Same => ' ',

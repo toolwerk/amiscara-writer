@@ -16,12 +16,12 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use chrono::NaiveDateTime;
 use writer_model::{ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES};
-use yaml_rust2::{Yaml, YamlLoader};
 
 /// Folder of the snapshots in the series folder.
 pub const VERSIONS: &str = "fassungen";
@@ -39,6 +39,10 @@ const UNFINISHED: &str = ".neu-";
 /// Folders below `almanach/` deeper than this are not copied.
 const MAX_ALMANAC_DEPTH: usize = 16;
 const CREATED_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+/// A diff of two files takes no longer; after that it gets coarser instead.
+const DIFF_TIMEOUT: Duration = Duration::from_secs(2);
+/// A diff has no more lines than this; the rest is cut off.
+pub const MAX_DIFF_LINES: usize = 5000;
 
 /// What a snapshot holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +134,11 @@ pub enum DiffLine {
     Gap { lines: usize },
     /// A line without its line break.
     Line { kind: LineKind, parts: Vec<Part> },
+    /// The diff has more than [`MAX_DIFF_LINES`] lines and ends here.
+    Truncated,
+    /// The two sides differ only in their line endings (`\r\n` or `\n`, or one at the
+    /// very end); the lines themselves are the same.
+    LineEndingsOnly,
 }
 
 /// Why a snapshot cannot be made, read or compared. `Display` is German, for the author.
@@ -173,7 +182,7 @@ fn write_error(path: &Path, e: &io::Error) -> VersionError {
 
 /// Whether `name` is one plain part of a path that does not start with a dot.
 fn is_single(name: &str) -> bool {
-    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', '\0']) {
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\0']) {
         return false;
     }
     let mut parts = Path::new(name).components();
@@ -208,12 +217,49 @@ impl Scope {
     }
 }
 
-fn is_real_file(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
-}
-
 fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
+}
+
+/// What the last part of a path has to be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    File,
+    Folder,
+}
+
+/// Whether `relative` below `base` is a plain file or folder (as `kind` says) and every
+/// part on the way to it a plain folder. A link anywhere below `base` makes it `false`,
+/// so nothing is read from outside `base`.
+fn is_plain(base: &Path, relative: &Path, kind: Kind) -> bool {
+    let mut path = base.to_owned();
+    let mut parts = relative.components().peekable();
+    if parts.peek().is_none() {
+        return false;
+    }
+    while let Some(part) = parts.next() {
+        if !matches!(part, Component::Normal(_)) {
+            return false;
+        }
+        path.push(part);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return false;
+        };
+        let wanted = if parts.peek().is_some() {
+            Kind::Folder
+        } else {
+            kind
+        };
+        let found = meta.file_type();
+        let fits = match wanted {
+            Kind::File => found.is_file(),
+            Kind::Folder => found.is_dir(),
+        };
+        if !fits {
+            return false;
+        }
+    }
+    true
 }
 
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
@@ -252,19 +298,19 @@ struct Collector<'a> {
 
 impl Collector<'_> {
     fn file(&mut self, relative: PathBuf) {
-        if is_real_file(&self.base.join(&relative)) {
+        if is_plain(self.base, &relative, Kind::File) {
             self.files.insert(relative);
         }
     }
 
     fn book(&mut self, book: &str) -> Result<(), VersionError> {
         let folder = Path::new(BOOKS).join(book);
-        if !is_real_dir(&self.base.join(&folder)) {
+        if !is_plain(self.base, &folder, Kind::Folder) {
             return Ok(());
         }
         self.file(folder.join(BOOK_FILE));
         let manuscript = folder.join(MANUSCRIPT);
-        if !is_real_dir(&self.base.join(&manuscript)) {
+        if !is_plain(self.base, &manuscript, Kind::Folder) {
             return Ok(());
         }
         for name in children(&self.base.join(&manuscript))? {
@@ -277,12 +323,12 @@ impl Collector<'_> {
     }
 
     fn almanac(&mut self, folder: &Path, depth: usize) -> Result<(), VersionError> {
-        if depth > MAX_ALMANAC_DEPTH || !is_real_dir(&self.base.join(folder)) {
+        if depth > MAX_ALMANAC_DEPTH || !is_plain(self.base, folder, Kind::Folder) {
             return Ok(());
         }
         for name in children(&self.base.join(folder))? {
             let child = folder.join(name);
-            if is_real_dir(&self.base.join(&child)) {
+            if is_plain(self.base, &child, Kind::Folder) {
                 self.almanac(&child, depth + 1)?;
             } else if has_extension(&child, &["md", "yml", "yaml"]) {
                 self.file(child);
@@ -295,14 +341,14 @@ impl Collector<'_> {
         match scope {
             Scope::Chapter { book, file } => {
                 let manuscript = Path::new(BOOKS).join(book).join(MANUSCRIPT);
-                if is_real_dir(&self.base.join(&manuscript)) {
+                if is_plain(self.base, &manuscript, Kind::Folder) {
                     self.file(manuscript.join(file));
                 }
             }
             Scope::Book { book } => self.book(book)?,
             Scope::Series => {
                 self.file(PathBuf::from(SERIES_FILE));
-                if is_real_dir(&self.base.join(BOOKS)) {
+                if is_plain(self.base, Path::new(BOOKS), Kind::Folder) {
                     for book in children(&self.base.join(BOOKS))? {
                         self.book(&book)?;
                     }
@@ -406,32 +452,97 @@ fn version_file(snapshot: &Snapshot) -> String {
     text
 }
 
+/// The value of a line of `fassung.yml` after the colon: plain, or in double or single
+/// quotes. `None` if it is not one of these.
+fn scalar(value: &str) -> Option<String> {
+    let value = value.trim();
+    if let Some(rest) = value.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        loop {
+            match chars.next()? {
+                '"' => break,
+                '\\' => match chars.next()? {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    'u' => {
+                        let code: String = chars.by_ref().take(4).collect();
+                        if code.len() != 4 {
+                            return None;
+                        }
+                        out.push(char::from_u32(u32::from_str_radix(&code, 16).ok()?)?);
+                    }
+                    _ => return None,
+                },
+                c => out.push(c),
+            }
+        }
+        let rest = chars.as_str().trim_start();
+        return (rest.is_empty() || rest.starts_with('#')).then_some(out);
+    }
+    if let Some(rest) = value.strip_prefix('\'') {
+        let inner = rest.strip_suffix('\'')?;
+        if inner.replace("''", "").contains('\'') {
+            return None;
+        }
+        return Some(inner.replace("''", "'"));
+    }
+    Some(value.to_owned())
+}
+
+/// The fields of a `fassung.yml`. Writer reads only what it writes itself: one
+/// `schluessel: wert` per line, empty lines and lines with `#` at the start aside. Of
+/// two equal keys the first counts. `None` if a line is anything else, so that no
+/// nested or referring YAML is ever followed.
+fn fields(text: &str) -> Option<Vec<(String, String)>> {
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, value) = line.split_once(':')?;
+        if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        let value = scalar(value)?;
+        if !fields.iter().any(|(k, _)| k == key) {
+            fields.push((key.to_owned(), value));
+        }
+    }
+    Some(fields)
+}
+
 /// Reads the text of a `fassung.yml`; `None` if it does not describe a snapshot.
 fn parse_version_file(id: &str, text: &str) -> Option<Snapshot> {
-    let docs = YamlLoader::load_from_str(text).ok()?;
-    let doc = docs.first()?;
-    let Yaml::Hash(_) = doc else { return None };
-    let string = |key: &str| doc[key].as_str().map(str::to_owned);
-    let scope = match doc["umfang"].as_str()? {
+    let fields = fields(text)?;
+    let field = |key: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, value)| value.clone())
+    };
+    let scope = match field("umfang")?.as_str() {
         "reihe" => Scope::Series,
         "band" => Scope::Book {
-            book: string("band")?,
+            book: field("band")?,
         },
         "kapitel" => Scope::Chapter {
-            book: string("band")?,
-            file: string("kapitel")?,
+            book: field("band")?,
+            file: field("kapitel")?,
         },
         _ => return None,
     };
     scope.check().ok()?;
-    let created = NaiveDateTime::parse_from_str(doc["erstellt"].as_str()?, CREATED_FORMAT).ok()?;
-    let name = match &doc["name"] {
-        Yaml::BadValue | Yaml::Null => None,
-        value => clean_name(Some(value.as_str()?)).ok()?,
+    let created = NaiveDateTime::parse_from_str(&field("erstellt")?, CREATED_FORMAT).ok()?;
+    let name = match field("name") {
+        None => None,
+        Some(name) => clean_name(Some(&name)).ok()?,
     };
-    let files = doc["dateien"]
-        .as_i64()
-        .and_then(|n| usize::try_from(n).ok())
+    let files = field("dateien")
+        .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(0);
     Some(Snapshot {
         id: id.to_owned(),
@@ -570,17 +681,26 @@ fn fill(
     let mut budget = MAX_SERIES_BYTES;
     for relative in files {
         let source = root.join(relative);
-        // Collected as a plain file; a link put there since is not followed.
-        if !is_real_file(&source) {
-            return Err(VersionError::Read(format!(
-                "{}: Die Datei ist nicht mehr da.",
-                source.display()
-            )));
+        let too_large = || invalid("Die Reihe ist zu groß für eine Fassung (über 256 MB).");
+        // Collected as a plain file; a link put on the way since is not followed.
+        let size = fs::symlink_metadata(&source)
+            .ok()
+            .filter(|_| is_plain(root, relative, Kind::File))
+            .map(|meta| meta.len())
+            .ok_or_else(|| {
+                VersionError::Read(format!(
+                    "{}: Die Datei ist nicht mehr da.",
+                    source.display()
+                ))
+            })?;
+        // Before reading: a huge file is never taken into memory.
+        if size > budget {
+            return Err(too_large());
         }
         let bytes = fs::read(&source).map_err(|e| read_error(&source, &e))?;
         budget = budget
             .checked_sub(bytes.len() as u64)
-            .ok_or_else(|| invalid("Die Reihe ist zu groß für eine Fassung (über 256 MB)."))?;
+            .ok_or_else(too_large)?;
         let target = into.join(relative);
         write_new(&target, &bytes).map_err(|e| write_error(&target, &e))?;
     }
@@ -686,10 +806,7 @@ pub fn compare(root: &Path, older: &Side, newer: &Side) -> Result<Comparison, Ve
             (true, false) => ChangeKind::Removed,
             (false, true) => ChangeKind::Added,
             _ => {
-                let (a, b) = (pair.older.join(path), pair.newer.join(path));
-                let same = fs::read(&a).map_err(|e| read_error(&a, &e))?
-                    == fs::read(&b).map_err(|e| read_error(&b, &e))?;
-                if same {
+                if same_content(&pair.older, &pair.newer, path)? {
                     unchanged += 1;
                     continue;
                 }
@@ -708,12 +825,66 @@ pub fn compare(root: &Path, older: &Side, newer: &Side) -> Result<Comparison, Ve
     })
 }
 
+/// Fills `buffer` from `file` as far as it goes; less than its length only at the end.
+fn read_full(file: &mut fs::File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match file.read(&mut buffer[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
+}
+
+/// Whether the file `relative` holds the same bytes below `older` and `newer`. Reads
+/// piece by piece, so the size of the files does not matter.
+fn same_content(older: &Path, newer: &Path, relative: &Path) -> Result<bool, VersionError> {
+    let open = |base: &Path| {
+        let path = base.join(relative);
+        if !is_plain(base, relative, Kind::File) {
+            return Err(VersionError::Read(format!(
+                "{}: Die Datei ist nicht mehr da.",
+                path.display()
+            )));
+        }
+        let file = fs::File::open(&path).map_err(|e| read_error(&path, &e))?;
+        let size = file.metadata().map_err(|e| read_error(&path, &e))?.len();
+        Ok((path, file, size))
+    };
+    let (old_path, mut old, old_size) = open(older)?;
+    let (new_path, mut new, new_size) = open(newer)?;
+    if old_size != new_size {
+        return Ok(false);
+    }
+    let mut a = vec![0u8; 64 * 1024];
+    let mut b = vec![0u8; 64 * 1024];
+    loop {
+        let n = read_full(&mut old, &mut a).map_err(|e| read_error(&old_path, &e))?;
+        let m = read_full(&mut new, &mut b).map_err(|e| read_error(&new_path, &e))?;
+        if n != m || a[..n] != b[..m] {
+            return Ok(false);
+        }
+        if n == 0 {
+            return Ok(true);
+        }
+    }
+}
+
 /// The text of the file `relative` below `base`; empty if `present` says it is not there.
 fn text_of(base: &Path, relative: &Path, present: bool) -> Result<String, VersionError> {
     if !present {
         return Ok(String::new());
     }
     let path = base.join(relative);
+    if !is_plain(base, relative, Kind::File) {
+        return Err(VersionError::Read(format!(
+            "{}: Die Datei ist nicht mehr da.",
+            path.display()
+        )));
+    }
     let meta = fs::symlink_metadata(&path).map_err(|e| read_error(&path, &e))?;
     if meta.len() > MAX_MARKDOWN_BYTES {
         return Err(invalid(format!(
@@ -762,13 +933,25 @@ pub fn diff(
     }
     let old = text_of(&pair.older, &relative, in_old)?;
     let new = text_of(&pair.newer, &relative, in_new)?;
+    if in_old && in_new && old != new && same_lines(&old, &new) {
+        return Ok(vec![DiffLine::LineEndingsOnly]);
+    }
     Ok(diff_text(&old, &new))
 }
 
-/// The diff of two texts, see [`diff`].
+/// Whether two texts have the same lines, whatever ends them.
+fn same_lines(old: &str, new: &str) -> bool {
+    old.lines().eq(new.lines())
+}
+
+/// The diff of two texts, see [`diff`]. Texts that take too long to compare get a
+/// coarser diff, and a diff with more than [`MAX_DIFF_LINES`] lines ends with
+/// [`DiffLine::Truncated`].
 #[must_use]
 pub fn diff_text(old: &str, new: &str) -> Vec<DiffLine> {
-    let diff = similar::TextDiff::from_lines(old, new);
+    let mut config = similar::TextDiff::configure();
+    config.timeout(DIFF_TIMEOUT);
+    let diff = config.diff_lines(old, new);
     let mut lines = Vec::new();
     let gap = |lines: &mut Vec<DiffLine>, from: usize, to: usize| {
         if to > from {
@@ -783,6 +966,10 @@ pub fn diff_text(old: &str, new: &str) -> Vec<DiffLine> {
         for op in &group {
             at = op.old_range().end;
             for change in diff.iter_inline_changes(op) {
+                if lines.len() >= MAX_DIFF_LINES {
+                    lines.push(DiffLine::Truncated);
+                    return lines;
+                }
                 let kind = match change.tag() {
                     similar::ChangeTag::Equal => LineKind::Same,
                     similar::ChangeTag::Delete => LineKind::Removed,
@@ -886,9 +1073,27 @@ mod tests {
             "umfang: reihe\n",
             "umfang: reihe\nname: \"a\\nb\"\nerstellt: \"2026-12-12T14:30:00\"\n",
             "{{{",
+            "umfang: reihe\nerstellt: \"2026-12-12T14:30:00\"\nmehr:\n  tief: 1\n",
+            "umfang: reihe\nerstellt: \"2026-12-12T14:30:00\" \"x\"\n",
+            "umfang: reihe\nerstellt: \"2026-12-12T14:30:00\n",
         ] {
             assert_eq!(parse_version_file("x", text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_version_file_written_by_hand_is_read() {
+        let text = "# von Hand\r\n\r\numfang: kapitel\r\nband: 01-eins\r\nkapitel: 'a''b.md'\r\nname: Lektorat # zweite Runde\r\nerstellt: 2026-12-12T14:30:00\r\nunbekannt: [1, 2]\r\n";
+        let snapshot = parse_version_file("x", text).expect("read");
+        assert_eq!(
+            snapshot.scope,
+            Scope::Chapter {
+                book: "01-eins".into(),
+                file: "a'b.md".into()
+            }
+        );
+        assert_eq!(snapshot.name.as_deref(), Some("Lektorat # zweite Runde"));
+        assert_eq!(snapshot.files, 0);
     }
 
     #[test]

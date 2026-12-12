@@ -3091,7 +3091,6 @@ dependencies = [
  "similar",
  "tempfile",
  "writer-model",
- "yaml-rust2",
 ]
 
 [[package]]

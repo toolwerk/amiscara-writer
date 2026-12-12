@@ -136,11 +136,17 @@ pub enum VersionDiffLine {
         kind: VersionLineKind,
         parts: Vec<VersionLinePart>,
     },
+    /// The diff is longer than the core shows and ends here.
+    Truncated,
+    /// The two sides differ only in their line endings.
+    LineEndingsOnly,
 }
 
 impl From<writer_versions::DiffLine> for VersionDiffLine {
     fn from(line: writer_versions::DiffLine) -> Self {
         match line {
+            writer_versions::DiffLine::Truncated => Self::Truncated,
+            writer_versions::DiffLine::LineEndingsOnly => Self::LineEndingsOnly,
             writer_versions::DiffLine::Gap { lines } => Self::Gap {
                 lines: lines as u64,
             },

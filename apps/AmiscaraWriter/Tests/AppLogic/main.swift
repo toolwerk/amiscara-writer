@@ -1,7 +1,8 @@
 // Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
 // von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
-// das Startfenster beim Start von außen (StartWindowGate) und das Sichern eines
-// Kapitels samt Änderungen von außen (ChapterSaving). Aufruf über scripts/app-logic-test.sh.
+// das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
+// Kapitels samt Änderungen von außen (ChapterSaving) und die Statistik
+// (WritingStats). Aufruf über scripts/app-logic-test.sh.
 import Foundation
 
 var failures = 0
@@ -311,6 +312,91 @@ do {
 
     var unasked = StartWindowGate()
     check(!unasked.take(hasWindow: false, canOpen: true), "ohne Pfade von außen soll kein Startfenster öffnen")
+}
+
+// Statistik: Tage als Schlüssel in Ortszeit
+do {
+    var berlin = Calendar(identifier: .gregorian)
+    berlin.timeZone = TimeZone(identifier: "Europe/Berlin")!
+    func date(_ iso: String) -> Date { ISO8601DateFormatter().date(from: iso)! }
+    check(WritingDay.key(for: date("2026-12-12T10:00:00Z"), calendar: berlin) == "2026-12-12", "Tag als JJJJ-MM-TT")
+    check(WritingDay.key(for: date("2026-12-12T23:30:00Z"), calendar: berlin) == "2026-12-13",
+          "kurz nach Mitternacht Ortszeit zählt der neue Tag")
+    check(WritingDay.key(for: date("2026-01-04T22:59:59Z"), calendar: berlin) == "2026-01-04",
+          "kurz vor Mitternacht Ortszeit zählt der alte Tag")
+    let recent = WritingDay.recent(3, until: date("2026-03-01T12:00:00Z"), calendar: berlin)
+        .map { WritingDay.key(for: $0, calendar: berlin) }
+    check(recent == ["2026-03-01", "2026-02-28", "2026-02-27"], "letzte Tage, neuester zuerst, über die Monatsgrenze")
+    check(WritingDay.recent(0, until: Date(), calendar: berlin).isEmpty, "null Tage sind keine")
+
+    // Verlauf je Tag
+    var log = WritingLog()
+    log.add(300, on: "2026-12-11")
+    log.add(120, on: "2026-12-12")
+    log.add(-20, on: "2026-12-12")
+    log.add(0, on: "2026-12-10")
+    check(log.words(on: "2026-12-12") == 100, "Saldo des Tages: Gelöschtes zieht ab")
+    check(log.words(on: "2026-12-11") == 300 && log.words(on: "2026-12-09") == 0, "andere Tage bleiben, fehlende sind 0")
+    check(log.days["2026-12-10"] == nil, "ein Sichern ohne Änderung legt keinen Tag an")
+    let rows = log.recent(4, until: date("2026-12-12T10:00:00Z"), calendar: berlin)
+    check(rows.map(\.words) == [100, 300, 0, 0], "Verlauf mit Tagen ohne Schreiben")
+    log.add(-500, on: "2026-12-13")
+    check(log.words(on: "2026-12-13") == -500, "ein Tag darf im Minus stehen")
+
+    // Höchstens 400 Tage, die ältesten gehen
+    var long = WritingLog()
+    for day in 0..<(WritingLog.keptDays + 5) {
+        long.add(1, on: String(format: "2000-%04d", day))
+    }
+    check(long.days.count == WritingLog.keptDays, "Verlauf wird auf die aufbewahrten Tage gekürzt")
+    check(long.words(on: "2000-0004") == 0 && long.words(on: "2000-0005") == 1, "die ältesten Tage gehen zuerst")
+
+    // Datei des Verlaufs: je Reihe, lesbar nach dem Schreiben, Unbekanntes scheitert sauber
+    var file = WritingLogFile()
+    file.series["/reihe"] = log
+    let data = try! JSONEncoder().encode(file)
+    check((try? JSONDecoder().decode(WritingLogFile.self, from: data)) == file, "Verlaufsdatei liest sich wie geschrieben")
+    check(String(data: data, encoding: .utf8)!.contains("\"reihen\""), "Verlaufsdatei nennt die Reihen")
+    check((try? JSONDecoder().decode(WritingLogFile.self, from: Data("[]".utf8))) == nil, "fremder Inhalt ist kein Verlauf")
+
+    // Wörter des offenen Kapitels von Sichern zu Sichern
+    var tracker = ChapterWordTracker()
+    check(tracker.words == nil, "ohne Kapitel keine Wortzahl")
+    check(tracker.saved(words: 50) == 0 && tracker.words == 50, "Sichern ohne geladenen Stand zählt nichts")
+    tracker.loaded(words: 1000)
+    check(tracker.saved(words: 1040) == 40, "neue Wörter zählen beim Sichern")
+    check(tracker.saved(words: 1040) == 0, "Sichern ohne Änderung zählt nichts")
+    check(tracker.saved(words: 1010) == -30, "gelöschte Wörter ziehen ab")
+    tracker.loaded(words: 5000)
+    check(tracker.saved(words: 5003) == 3, "eine Fassung von außen zählt nicht, erst was danach geschrieben wird")
+    tracker.closed()
+    check(tracker.words == nil, "nach dem Schließen keine Wortzahl")
+
+    // Ziele
+    check(WritingGoal.progress(words: 250, goal: 1000) == 0.25, "Anteil am Ziel")
+    check(WritingGoal.progress(words: 2500, goal: 1000) == 1, "Anteil höchstens 1")
+    check(WritingGoal.progress(words: -5, goal: 1000) == 0, "Anteil mindestens 0")
+    check(WritingGoal.progress(words: 5, goal: nil) == nil && WritingGoal.progress(words: 5, goal: 0) == nil,
+          "ohne Ziel und mit Ziel 0 kein Anteil")
+    check(WritingGoal.percent(words: 999, goal: 1000) == 99, "Prozent abgerundet, 100 erst am Ziel")
+    check(WritingGoal.percent(words: 1500, goal: 1000) == 150, "Prozent über dem Ziel")
+    check(WritingGoal.percent(words: -5, goal: 1000) == 0 && WritingGoal.percent(words: 5, goal: 0) == nil,
+          "Prozent nie unter 0, ohne Ziel keine")
+    check(WritingGoal.parse("") == .none && WritingGoal.parse("  ") == .none, "leeres Feld heißt kein Ziel")
+    check(WritingGoal.parse("90000") == .goal(90000) && WritingGoal.parse(" 0 ") == .goal(0), "Zahl als Ziel")
+    check(WritingGoal.parse("90.000") == .goal(90000) && WritingGoal.parse("1 500") == .goal(1500),
+          "Tausender mit Punkt oder Leerzeichen")
+    for wrong in ["viele", "-5", "+5", "1,5", "12a", ".", "5.", "١٢", "99999999999999999999", "100000001"] {
+        check(WritingGoal.parse(wrong) == .invalid, "„\(wrong)“ ist kein Ziel")
+    }
+    check(WritingGoal.parse("100000000") == .goal(WritingGoal.maximum), "das größte Ziel gilt noch")
+
+    // Wörter des Bandes: Summe der Gliederung, das offene Kapitel mit seinem Stand
+    let chapters: [(file: String, words: UInt64)] = [("01.md", 100), ("02.md", 200), ("03.md", 300)]
+    check(WritingGoal.bookWords(chapters: chapters, open: nil) == 600, "Band als Summe der Kapitel")
+    check(WritingGoal.bookWords(chapters: chapters, open: ("02.md", 250)) == 650, "offenes Kapitel mit seinem Stand")
+    check(WritingGoal.bookWords(chapters: chapters, open: ("09.md", 250)) == 600, "ein Kapitel außerhalb des Bandes zählt nicht")
+    check(WritingGoal.bookWords(chapters: [], open: nil) == 0, "Band ohne Kapitel hat keine Wörter")
 }
 
 if failures > 0 {

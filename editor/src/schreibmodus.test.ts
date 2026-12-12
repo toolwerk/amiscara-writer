@@ -80,6 +80,13 @@ describe("satzUm", () => {
     expect(satz(text, 40)).toBe("Und *dann.*");
   });
 
+  test("zählt einen Fußnotenverweis nach dem Satzzeichen zum Satz", () => {
+    const text = "Er ging.[^1] Sie blieb![^lang][^2] Ende.";
+    expect(satz(text, 2)).toBe("Er ging.[^1]");
+    expect(satz(text, 15)).toBe("Sie blieb![^lang][^2]");
+    expect(satz(text, text.length)).toBe("Ende.");
+  });
+
   test("trennt nicht, wo kein Leerraum folgt", () => {
     const text = "„Komm!“, rief er um 12.30 Uhr.";
     expect(satz(text, 2)).toBe(text);
@@ -184,6 +191,11 @@ describe("Schreibmaschine", () => {
 
   test("rollt nicht bei Klick und Ziehen mit der Maus", () => {
     expect(rollauftrag(an({ selection: { anchor: 40 }, userEvent: "select.pointer" }))).toBeNull();
+  });
+
+  test("rollt nicht beim Ablegen von gezogenem Text", () => {
+    expect(rollauftrag(an({ changes: { from: 3, insert: "x" }, selection: { anchor: 4 }, userEvent: "input.drop" }))).toBeNull();
+    expect(rollauftrag(an({ changes: { from: 3, to: 4 }, userEvent: "move.drop" }))).toBeNull();
   });
 
   test("lässt Suche und gekennzeichnete Transaktionen in Ruhe", () => {

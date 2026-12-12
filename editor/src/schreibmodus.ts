@@ -46,10 +46,11 @@ export function absatzUm(doc: Text, pos: number): Bereich {
 
 /**
  * Satzende: Punkt, Ausrufezeichen, Fragezeichen oder Auslassungspunkte, danach
- * schließende Anführungszeichen, Klammern und Auszeichnung, wenn Leerraum oder
- * das Textende folgt. Abkürzungen kennt die Regel nicht.
+ * schließende Anführungszeichen, Klammern, Auszeichnung und Fußnotenverweise
+ * `[^1]`, wenn Leerraum oder das Textende folgt. Abkürzungen kennt die Regel
+ * nicht.
  */
-const SATZENDE = /[.!?…]+["'“”‘’»«›‹)\]*_]*(?=\s|$)/g;
+const SATZENDE = /[.!?…]+["'“”‘’»«›‹)\]*_]*(?:\[\^[^\]\s]+\])*(?=\s|$)/g;
 
 /**
  * Der Satz um `offset` im Text eines Absatzes, ohne Leerraum am Rand. Im
@@ -129,15 +130,19 @@ const klassen = EditorView.editorAttributes.compute([schreibmodusConfig], (state
 /** Rollt so, dass die Zeile von `position` in der Mitte steht. */
 export const zentriere = (position: number) => EditorView.scrollIntoView(position, { y: "center" });
 
+/** Klick, Ziehen und Ablegen mit der Maus und die Suche: Hier rollt die Schreibmaschine nicht. */
+const OHNE_ROLLEN = ["select.pointer", "move.drop", "input.drop", "select.search"];
+
 /**
  * Schreibmaschine: Nach jeder Änderung von Text oder Auswahl steht die Zeile
- * mit dem Cursor in der Mitte. Ein Klick oder Ziehen mit der Maus rollt nicht,
- * sonst liefe der Text unter dem Zeiger weg; die Suche rollt wie sonst.
+ * mit dem Cursor in der Mitte. Klick, Ziehen und Ablegen mit der Maus rollen
+ * nicht, sonst liefe der Text unter dem Zeiger weg; die Suche rollt wie sonst
+ * selbst zu ihrem Treffer.
  */
 const schreibmaschine = EditorState.transactionExtender.of((tr) => {
   if (!tr.startState.facet(schreibmodusConfig).schreibmaschine) return null;
   if (!tr.docChanged && !tr.selection) return null;
-  if (tr.annotation(ohneZentrieren) || tr.isUserEvent("select.pointer") || tr.isUserEvent("select.search")) return null;
+  if (tr.annotation(ohneZentrieren) || OHNE_ROLLEN.some((ereignis) => tr.isUserEvent(ereignis))) return null;
   return { effects: zentriere(tr.newSelection.main.head) };
 });
 

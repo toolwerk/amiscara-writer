@@ -9,13 +9,15 @@
 //! of chapters and scenes of `writer_model::reorder`, `timeline` the timeline of
 //! `writer_model::timeline`. `almanac` passes on the forms of the entries, the entries
 //! with their relations and appearances, and the file of an entry open for the changes
-//! of its form.
+//! of its form. `import` passes on the import of Markdown and CSV files into the almanac
+//! of `writer_model::import`.
 
 use std::path::Path;
 
 mod almanac;
 mod chapter;
 mod goals;
+mod import;
 mod reorder;
 mod timeline;
 mod versions;
@@ -36,6 +38,12 @@ pub use versions::{
 };
 
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
+pub use import::{
+    ImportColumn, ImportColumnTarget, ImportConflict, ImportContent, ImportEntry, ImportFailure,
+    ImportGroup, ImportLabel, ImportLabelMapping, ImportLabelPart, ImportMapping, ImportOutline,
+    ImportPreview, ImportResult, ImportSkipped, ImportSource, ImportSourceSummary, ImportTarget,
+    import_apply, import_inspect, import_plan,
+};
 pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
 pub use timeline::{
     SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,

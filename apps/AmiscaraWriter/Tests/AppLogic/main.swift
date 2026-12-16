@@ -1234,8 +1234,11 @@ do {
           "Löschen nimmt nur die Notkopie des eigenen Fensters, zweimal schadet nicht")
     store.drop(finds[0])
     check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [later], "ein Fund geht einzeln")
+    // Eine Datei neben dem Ordner, auf die ein Name mit einem Weg zeigt.
+    let besideFolder = folder.deletingLastPathComponent().appendingPathComponent("kaputt.json")
+    try? Data("außerhalb".utf8).write(to: besideFolder)
     store.drop(RecoveryFind(name: "../kaputt.json", entry: later))
-    check(FileManager.default.fileExists(atPath: junk.path), "ein Fund mit einem Weg im Namen löscht nichts")
+    check(FileManager.default.fileExists(atPath: besideFolder.path), "ein Fund mit einem Weg im Namen löscht nichts")
 
     // Ohne Ordner und mit einem Ordner, der sich nicht anlegen lässt
     let none = RecoveryStore(folder: nil)

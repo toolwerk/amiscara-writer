@@ -27,12 +27,17 @@ enum SettingsRules {
         case outside
         /// The file is no Markdown file.
         case notMarkdown
+        /// A name on the way to the file has a character `reihe.yml` does
+        /// not take in the path of the calendar.
+        case unusualName
 
         /// The German text for the author.
         var text: String {
             switch self {
             case .outside: String(localized: "Der Kalender muss im Ordner der Reihe liegen.")
             case .notMarkdown: String(localized: "Der Kalender ist eine Markdown-Datei mit der Endung „.md“.")
+            case .unusualName:
+                String(localized: "Writer nimmt diesen Namen nicht als Kalender an: Datei und Ordner auf dem Weg dürfen kein „:“ und kein „\\“ enthalten, nicht „..“ heißen, der Pfad darf nicht mit „~“ beginnen und nicht mit einem Leerzeichen beginnen oder enden. Bitte die Datei umbenennen.")
             }
         }
     }
@@ -40,7 +45,9 @@ enum SettingsRules {
     /// The value of `kalender` for the file at `chosen`: its path relative
     /// to the series folder at `seriesPath`, with `/` between the parts.
     /// Links and detours count as the place they lead to, so a link out of
-    /// the folder is refused here already; the core checks the path again.
+    /// the folder is refused here already. A path the core would refuse or
+    /// read as another one (it drops blanks at both ends) is refused with
+    /// its own reason; the core checks the path again.
     static func calendarPath(chosen: String, seriesPath: String) -> Result<String, CalendarRefusal> {
         let file = resolved(chosen)
         let root = resolved(seriesPath)
@@ -51,7 +58,12 @@ enum SettingsRules {
         guard let name = parts.last, name.lowercased().hasSuffix(".md"), name.count > 3 else {
             return .failure(.notMarkdown)
         }
-        return .success(parts.joined(separator: "/"))
+        let relative = parts.joined(separator: "/")
+        let unusual = relative.hasPrefix("~")
+            || relative != relative.trimmingCharacters(in: .whitespacesAndNewlines)
+            || parts.contains { $0 == ".." || $0.contains(":") || $0.contains("\\") }
+            || relative.unicodeScalars.contains { $0.properties.generalCategory == .control }
+        return unusual ? .failure(.unusualName) : .success(relative)
     }
 
     /// The parts of `path` without detours and links.

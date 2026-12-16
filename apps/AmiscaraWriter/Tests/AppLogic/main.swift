@@ -1069,8 +1069,23 @@ do {
     check(choose(zeit.appendingPathComponent("kalender.yml").path) == .failure(.notMarkdown),
           "Datei ohne Endung .md angenommen")
     check(choose(zeit.appendingPathComponent(".md").path) == .failure(.notMarkdown), "Datei ohne Namen angenommen")
-    check(!SettingsRules.CalendarRefusal.outside.text.isEmpty && !SettingsRules.CalendarRefusal.notMarkdown.text.isEmpty,
-          "Ablehnung ohne Text")
+    for name in ["a:b.md", "a\\b.md", "k .md\n.md"] {
+        check(choose(zeit.appendingPathComponent(name).path) == .failure(.unusualName),
+              "Name, den der Kern nicht annimmt, angenommen: \(name)")
+    }
+    check(choose(series.appendingPathComponent(" k.md").path) == .failure(.unusualName),
+          "Pfad mit Leerzeichen am Anfang läse der Kern als anderen Pfad")
+    check(choose(zeit.appendingPathComponent(" k.md").path) == .success("almanach/zeit/ k.md"),
+          "Leerzeichen am Anfang eines Namens mitten im Pfad bleibt")
+    check(choose(series.appendingPathComponent("~kalender.md").path) == .failure(.unusualName),
+          "Pfad mit ~ am Anfang angenommen")
+    check(choose(zeit.appendingPathComponent("~kalender.md").path) == .success("almanach/zeit/~kalender.md"),
+          "~ mitten im Pfad nimmt der Kern an")
+    check(choose(zeit.appendingPathComponent("Jahr 1488.md").path) == .success("almanach/zeit/Jahr 1488.md"),
+          "Leerzeichen mitten im Namen sollen gelten")
+    for refusal in [SettingsRules.CalendarRefusal.outside, .notMarkdown, .unusualName] {
+        check(!refusal.text.isEmpty, "Ablehnung ohne Text: \(refusal)")
+    }
     try? FileManager.default.removeItem(at: root)
 
     check(SettingsRules.selection(current: nil, open: []) == nil, "ohne offene Reihe gibt es keine Auswahl")

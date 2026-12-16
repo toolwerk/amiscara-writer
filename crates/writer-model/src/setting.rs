@@ -713,6 +713,18 @@ mod tests {
     }
 
     #[test]
+    fn removes_a_calendar_line_the_core_refused() {
+        // Such a line reads as no calendar; removing it is what the app offers.
+        let changed =
+            set_calendar("titel: A\nkalender: ../andere/kalender.md\n", None).expect("remove");
+        assert_eq!(changed, "titel: A\n");
+        assert_eq!(
+            set_calendar("titel: A\n", None).expect("none"),
+            "titel: A\n"
+        );
+    }
+
+    #[test]
     fn refuses_a_calendar_it_cannot_change_in_one_line() {
         for text in [
             "titel: A\nkalender: a.md\nkalender: b.md\n",

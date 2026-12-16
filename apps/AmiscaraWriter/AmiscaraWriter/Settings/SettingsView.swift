@@ -180,10 +180,11 @@ private struct CalendarFields: View {
         }
         HStack {
             Button("Kalenderdatei wählen …") { choose() }
+            // Also without a calendar: a `kalender` line the core refused
+            // reads as none, and this removes it.
             Button("Gregorianisch rechnen") {
                 Task { await model.removeCalendar() }
             }
-            .disabled(model.calendar == nil)
         }
         Note("Monate, Wochentage und Feiertage stehen in der Kalenderdatei. Meldungen zum Kalender zeigt das Fenster der Reihe.")
     }

@@ -23,7 +23,7 @@ const STANDARD: &str = "Library/Application Support/net.staude.amiscara.writer/s
 const HILFE: &str = "Aufruf:
   erwaehnungen kandidaten --almanach <ordner> --band <ordner> [--aus <ordner>] [--ersetzen]
   erwaehnungen stichprobe --almanach <ordner> --band <ordner> --seed <zahl> [--n 100] [--aus <ordner>] [--ersetzen]
-  erwaehnungen messen --almanach <ordner> --band <ordner> [--aus <ordner>] [--ersetzen]
+  erwaehnungen messen --almanach <ordner> --band <ordner> [--vorlaeufig] [--aus <ordner>] [--ersetzen]
   erwaehnungen pruefe-text --band <ordner> [--band <ordner>]... <datei>...";
 
 fn main() -> ExitCode {
@@ -44,6 +44,7 @@ struct Args {
     baende: Vec<PathBuf>,
     aus: Option<PathBuf>,
     ersetzen: bool,
+    vorlaeufig: bool,
     n: usize,
     seed: Option<u64>,
     dateien: Vec<PathBuf>,
@@ -68,6 +69,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--band" => a.baende.push(value(arg)?.into()),
             "--aus" => a.aus = Some(value(arg)?.into()),
             "--ersetzen" => a.ersetzen = true,
+            "--vorlaeufig" => a.vorlaeufig = true,
             "--n" => {
                 a.n = value(arg)?
                     .parse()
@@ -374,7 +376,7 @@ fn messen(a: &Args) -> Result<(), String> {
     v::pruefe_kandidaten(&lies(&l.ziel, v::KANDIDATEN)?, &l.band, &list)?;
     let urteile = v::lies_vergleich(&lies(&l.ziel, v::VERGLEICH)?, &l.entries, list.len())?;
     let zusatz = v::lies_zusatz(&lies(&l.ziel, v::ZUSATZ)?, &l.entries)?;
-    let (kapitel, probe) = v::lies_stichprobe(&lies(&l.ziel, v::STICHPROBE)?)?;
+    let probe = v::lies_stichprobe(&lies(&l.ziel, v::STICHPROBE)?, a.vorlaeufig)?;
     let uebersehen = v::lies_uebersehen(&lies(&l.ziel, v::UEBERSEHEN)?)?;
     let gross = v::grossschreibung(&l.band, &list);
     let md = v::auswertung(&v::Eingaben {
@@ -383,7 +385,6 @@ fn messen(a: &Args) -> Result<(), String> {
         list: &list,
         urteile: &urteile,
         zusatz: &zusatz,
-        kapitel: &kapitel,
         stichprobe: &probe,
         uebersehen: &uebersehen,
         gross: &gross,

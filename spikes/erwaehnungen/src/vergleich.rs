@@ -417,8 +417,18 @@ pub fn stichprobe(
     }
 }
 
-/// The checked sample: chapter and per id whether the judgement is right.
-pub fn lies_stichprobe(text: &str) -> Result<(String, Vec<(String, bool)>), String> {
+/// The checked sample: chapter to read, per id whether the judgement is right, and
+/// how many judgements are still without an answer.
+#[derive(Debug, Clone, Default)]
+pub struct Probe {
+    pub kapitel: String,
+    pub urteile: Vec<(String, bool)>,
+    pub offen: usize,
+}
+
+/// Reads `stichprobe.md`. Without `vorlaeufig` every judgement needs `ja` or `nein`;
+/// with it, open judgements are counted and the measurement says it is preliminary.
+pub fn lies_stichprobe(text: &str, vorlaeufig: bool) -> Result<Probe, String> {
     let mut kapitel = None;
     let mut out = Vec::new();
     let mut current: Option<String> = None;
@@ -439,16 +449,20 @@ pub fn lies_stichprobe(text: &str) -> Result<(String, Vec<(String, bool)>), Stri
             }
         }
     }
-    if !open.is_empty() {
+    if !open.is_empty() && !vorlaeufig {
         return Err(format!(
-            "{STICHPROBE}: {} Urteile ohne ja oder nein, zuerst {}",
+            "{STICHPROBE}: {} Urteile ohne ja oder nein, zuerst {} (vorläufige Zahlen mit --vorlaeufig)",
             open.len(),
             open[0]
         ));
     }
     let kapitel =
         kapitel.ok_or_else(|| format!("{STICHPROBE}: Zeile `Kapitel zum Lesen:` fehlt"))?;
-    Ok((kapitel, out))
+    Ok(Probe {
+        kapitel,
+        urteile: out,
+        offen: open.len(),
+    })
 }
 
 /// A mention the reader found missing in the chapter.
@@ -519,6 +533,9 @@ pub struct Stufenergebnis {
     pub mehrdeutig: usize,
     pub mehrdeutig_richtig: usize,
     pub mehrdeutig_formen: BTreeMap<String, usize>,
+    /// Positions with at least one false alarm, and false alarms per word form.
+    pub stellen_mit_fehlalarm: usize,
+    pub fehlalarm_formen: BTreeMap<String, usize>,
 }
 
 /// Measures one stage.
@@ -569,10 +586,16 @@ pub fn miss_stufe(
         // Every predicted entry other than the meant one is a false alarm: it would be a
         // wrong line in the index.
         if let Some(p) = pred {
+            if p.entries.iter().any(|&(e, _)| u.eintrag != Some(e)) {
+                r.stellen_mit_fehlalarm += 1;
+            }
             for &(e, art) in &p.entries {
                 if u.eintrag == Some(e) {
                     continue;
                 }
+                *r.fehlalarm_formen
+                    .entry(wortform(band, p).to_lowercase())
+                    .or_default() += 1;
                 r.je_typ.entry(kind(e)).or_default().fehlalarme += 1;
                 r.gesamt.fehlalarme += 1;
                 if art == Art::Zusammensetzung {
@@ -617,8 +640,7 @@ pub struct Eingaben<'a> {
     pub list: &'a [Treffer],
     pub urteile: &'a [Urteil],
     pub zusatz: &'a [Zusatz],
-    pub kapitel: &'a str,
-    pub stichprobe: &'a [(String, bool)],
+    pub stichprobe: &'a Probe,
     pub uebersehen: &'a [Uebersehen],
     pub gross: &'a [(String, usize)],
 }
@@ -670,6 +692,23 @@ pub fn auswertung(x: &Eingaben) -> Result<String, String> {
                     z.zeile()
                 );
             }
+        }
+    }
+
+    md.push_str("\n## Fehlalarme nach Stelle und Wortform\n\nEin Fehlalarm ist eine falsche Zeile im Index: Nennt ein Treffer mehrere Einträge, zählt jeder nicht gemeinte einzeln.\n\n| Stufe | Fehlalarme | Stellen mit Fehlalarm |\n|---|---|---|\n");
+    for (stufe, r) in &results {
+        let _ = writeln!(
+            md,
+            "| {} | {} | {} |",
+            stufe.label(),
+            r.gesamt.fehlalarme,
+            r.stellen_mit_fehlalarm
+        );
+    }
+    for (stufe, r) in results.iter().filter(|(s, _)| *s >= Stufe::S2) {
+        let _ = writeln!(md, "\nHäufigste Fehlalarme in {}:\n", stufe.label());
+        for (form, n) in top(&r.fehlalarm_formen, 15) {
+            let _ = writeln!(md, "- {form}: {n}");
         }
     }
 
@@ -754,8 +793,16 @@ pub fn auswertung(x: &Eingaben) -> Result<String, String> {
     }
 
     md.push_str("\n## Stichprobe\n\n");
+    if x.stichprobe.offen > 0 {
+        let _ = writeln!(
+            md,
+            "**Vorläufig:** {} Urteile noch ohne Antwort. Zahlen zur Stichprobe und zum gelesenen Kapitel sind erst nach dem Abhaken gültig.\n",
+            x.stichprobe.offen
+        );
+    }
     let nein: Vec<&str> = x
         .stichprobe
+        .urteile
         .iter()
         .filter(|(_, ok)| !ok)
         .map(|(id, _)| id.as_str())
@@ -763,10 +810,10 @@ pub fn auswertung(x: &Eingaben) -> Result<String, String> {
     let _ = writeln!(
         md,
         "- Urteile geprüft: {}, richtig: {}, falsch: {} ({})\n- Falsch: {}",
-        x.stichprobe.len(),
-        x.stichprobe.len() - nein.len(),
+        x.stichprobe.urteile.len(),
+        x.stichprobe.urteile.len() - nein.len(),
         nein.len(),
-        pct(nein.len(), x.stichprobe.len()),
+        pct(nein.len(), x.stichprobe.urteile.len()),
         if nein.is_empty() {
             "-".to_string()
         } else {
@@ -780,7 +827,7 @@ pub fn auswertung(x: &Eingaben) -> Result<String, String> {
         .iter()
         .enumerate()
         .filter(|(i, t)| {
-            x.band.files[x.band.tokens[t.pos].file] == x.kapitel
+            x.band.files[x.band.tokens[t.pos].file] == x.stichprobe.kapitel
                 && x.urteile[*i].eintrag.is_some()
                 && x.urteile[*i].art != "innen"
         })
@@ -793,7 +840,7 @@ pub fn auswertung(x: &Eingaben) -> Result<String, String> {
         .chain(
             x.zusatz
                 .iter()
-                .filter(|z| z.datei == x.kapitel)
+                .filter(|z| z.datei == x.stichprobe.kapitel)
                 .map(|z| (z.zeile, z.wortform.to_lowercase())),
         )
         .collect();
@@ -802,7 +849,7 @@ pub fn auswertung(x: &Eingaben) -> Result<String, String> {
         .iter()
         .filter(|u| {
             let w = u.wortform.to_lowercase();
-            !(u.datei == x.kapitel
+            !(u.datei == x.stichprobe.kapitel
                 && gold_in_chapter
                     .iter()
                     .any(|(line, form)| *line == u.zeile && (form == &w || form.contains(&w))))
@@ -811,7 +858,7 @@ pub fn auswertung(x: &Eingaben) -> Result<String, String> {
     let _ = writeln!(
         md,
         "- Kapitel: `{}`\n- Erwähnungen in der Vergleichsliste: {}\n- Vom Leser nachgetragen: {}, davon nicht in der Vergleichsliste: {}\n- Anteil, den die Vergleichsliste übersah: {}",
-        x.kapitel,
+        x.stichprobe.kapitel,
         gold_in_chapter.len(),
         x.uebersehen.len(),
         missed.len(),
@@ -880,6 +927,8 @@ mod tests {
         assert_eq!(s0.gesamt.treffer, 1);
         assert_eq!(s0.gesamt.fehlalarme, 1);
         assert_eq!(s0.gesamt.uebersehen, 2);
+        assert_eq!(s0.stellen_mit_fehlalarm, 1);
+        assert_eq!(s0.fehlalarm_formen["kelle"], 1);
         let s2 = miss_stufe(&band, &entries, &erkennung, &list, &urteile, &[], Stufe::S2)
             .expect("messen");
         assert_eq!(s2.gesamt.treffer, 2);
@@ -888,6 +937,8 @@ mod tests {
         assert_eq!(s2.je_typ["figur"].fehlalarme, 1);
         assert_eq!(s2.mehrdeutig, 1);
         assert_eq!(s2.mehrdeutig_richtig, 1);
+        assert_eq!(s2.stellen_mit_fehlalarm, 2);
+        assert_eq!(s2.fehlalarm_formen["mahl"], 1);
     }
 
     #[test]
@@ -919,10 +970,12 @@ mod tests {
         let a = stichprobe(&band, &entries, &list, &urteile, 2, 7);
         let b = stichprobe(&band, &entries, &list, &urteile, 2, 7);
         assert_eq!(a.markdown, b.markdown);
-        assert!(lies_stichprobe(&a.markdown).is_err());
+        assert!(lies_stichprobe(&a.markdown, false).is_err());
+        let vorlaeufig = lies_stichprobe(&a.markdown, true).expect("vorläufig");
+        assert_eq!((vorlaeufig.urteile.len(), vorlaeufig.offen), (0, 2));
         let filled = a.markdown.replace("Stimmt: \n", "Stimmt: ja\n");
-        let (kapitel, results) = lies_stichprobe(&filled).expect("lesen");
-        assert_eq!(kapitel, "01.md");
-        assert_eq!(results.len(), 2);
+        let probe = lies_stichprobe(&filled, false).expect("lesen");
+        assert_eq!(probe.kapitel, "01.md");
+        assert_eq!((probe.urteile.len(), probe.offen), (2, 0));
     }
 }

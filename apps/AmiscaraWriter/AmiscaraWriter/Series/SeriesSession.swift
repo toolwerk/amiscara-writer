@@ -405,13 +405,9 @@ final class SeriesSession {
             return false
         case .failure(let error):
             perform(saving.saveFailed(documentFailureText(error)))
-            if case .failed = saving.phase {
-                keepRecovery(text.text)
-            } else {
-                // A conflict or a missing file meanwhile: the editor may
-                // hold more than the text of this save.
-                Task { await keepCurrentRecovery() }
-            }
+            // The editor may hold more than the text of this save: what was
+            // typed while it ran. Only if it cannot be asked, this text.
+            Task { await keepCurrentRecovery(orElse: text.text) }
             return false
         }
     }
@@ -442,12 +438,13 @@ final class SeriesSession {
         }
     }
 
-    /// Keeps the text the editor holds now, see `keepRecovery`.
-    private func keepCurrentRecovery() async {
+    /// Keeps the text the editor holds now, see `keepRecovery`; `fallback`
+    /// if the editor cannot be asked.
+    private func keepCurrentRecovery(orElse fallback: String? = nil) async {
         guard let document else { return }
-        let text = await currentText() ?? editorTextFallback()
+        let text = await currentText()?.text ?? editorTextFallback()?.text ?? fallback
         guard document === self.document, let text else { return }
-        keepRecovery(text.text)
+        keepRecovery(text)
     }
 
     /// Removes the copy this window keeps: the text is in the file, or the

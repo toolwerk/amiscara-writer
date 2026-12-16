@@ -191,7 +191,7 @@ impl fmt::Display for VersionError {
             Self::Read(reason) => write!(f, "Lesen fehlgeschlagen: {reason}"),
             Self::Write(reason) => write!(f, "Die Fassung wurde nicht angelegt: {reason}"),
             Self::Restore(reason) => write!(f, "Wiederherstellen fehlgeschlagen: {reason}"),
-            Self::Delete(reason) => write!(f, "Löschen fehlgeschlagen: {reason}"),
+            Self::Delete(reason) => write!(f, "Die Fassung wurde nicht gelöscht: {reason}"),
         }
     }
 }

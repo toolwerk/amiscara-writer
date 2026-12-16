@@ -45,6 +45,8 @@ const DELETING: &str = ".weg-";
 const RESTORING: &str = ".wiederherstellen";
 /// Name of the snapshot [`restore`] makes of the current state before it writes.
 pub const BACKUP_NAME: &str = "Vor Wiederherstellung";
+/// [`MAX_SERIES_BYTES`] in megabytes, for messages.
+const MAX_SERIES_MB: u64 = MAX_SERIES_BYTES / (1024 * 1024);
 /// Folders below `almanach/` deeper than this are not copied.
 const MAX_ALMANAC_DEPTH: usize = 16;
 const CREATED_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
@@ -179,7 +181,8 @@ pub enum VersionError {
     /// A file could not be written back. Files written before it stay restored; what
     /// they held is in the snapshot made before.
     Restore(String),
-    /// The snapshot could not be removed, or not all of it: the text says which.
+    /// The snapshot could not be removed, or not all of it: the text says which, in
+    /// full.
     Delete(String),
 }
 
@@ -191,7 +194,7 @@ impl fmt::Display for VersionError {
             Self::Read(reason) => write!(f, "Lesen fehlgeschlagen: {reason}"),
             Self::Write(reason) => write!(f, "Die Fassung wurde nicht angelegt: {reason}"),
             Self::Restore(reason) => write!(f, "Wiederherstellen fehlgeschlagen: {reason}"),
-            Self::Delete(reason) => write!(f, "Die Fassung wurde nicht gelöscht: {reason}"),
+            Self::Delete(reason) => f.write_str(reason),
         }
     }
 }
@@ -709,7 +712,11 @@ fn fill(
     let mut budget = MAX_SERIES_BYTES;
     for relative in files {
         let source = root.join(relative);
-        let too_large = || invalid("Die Reihe ist zu groß für eine Fassung (über 256 MB).");
+        let too_large = || {
+            invalid(format!(
+                "Die Reihe ist zu groß für eine Fassung (über {MAX_SERIES_MB} MB)."
+            ))
+        };
         // Collected as a plain file; a link put on the way since is not followed.
         let size = fs::symlink_metadata(&source)
             .ok()
@@ -934,9 +941,9 @@ pub fn restore(
         differing.push(relative);
     }
     if size > MAX_SERIES_BYTES {
-        return Err(invalid(
-            "Die Fassung ist zu groß zum Wiederherstellen (über 256 MB).",
-        ));
+        return Err(invalid(format!(
+            "Die Fassung ist zu groß zum Wiederherstellen (über {MAX_SERIES_MB} MB)."
+        )));
     }
     let left = match file {
         None => files_of(root, &scope)?.difference(&held).count(),
@@ -987,7 +994,9 @@ pub fn restore(
             .map(|meta| meta.len())
             .ok_or_else(|| failed("Die Datei ist nicht mehr in der Fassung".to_owned()))?;
         if size > budget {
-            return Err(failed("Die Fassung ist zu groß (über 256 MB)".to_owned()));
+            return Err(failed(format!(
+                "Die Fassung ist zu groß (über {MAX_SERIES_MB} MB)"
+            )));
         }
         let bytes = fs::read(&source).map_err(|e| failed(e.to_string()))?;
         budget = budget.saturating_sub(bytes.len() as u64);
@@ -1019,8 +1028,12 @@ pub fn delete(root: &Path, id: &str) -> Result<(), VersionError> {
             "„{VERSIONS}“ führt aus der Reihe hinaus, Writer löscht dort nichts."
         )));
     }
-    let failed =
-        |path: &Path, e: &io::Error| VersionError::Delete(format!("{}: {e}", path.display()));
+    let failed = |path: &Path, e: &io::Error| {
+        VersionError::Delete(format!(
+            "Die Fassung wurde nicht gelöscht: {}: {e}",
+            path.display()
+        ))
+    };
     let going = versions.join(format!("{DELETING}{id}"));
     match fs::symlink_metadata(&going) {
         // Left over from a deletion that broke off; it is Writer's own.
@@ -1029,7 +1042,7 @@ pub fn delete(root: &Path, id: &str) -> Result<(), VersionError> {
         }
         Ok(_) => {
             return Err(VersionError::Delete(format!(
-                "{}: Der Name ist belegt.",
+                "Die Fassung wurde nicht gelöscht: {}: Der Name ist belegt.",
                 going.display()
             )));
         }
@@ -1039,7 +1052,7 @@ pub fn delete(root: &Path, id: &str) -> Result<(), VersionError> {
     // Removes links themselves, never what they point to.
     fs::remove_dir_all(&going).map_err(|e| {
         VersionError::Delete(format!(
-            "Die Fassung steht nicht mehr in der Liste, ein Rest ihres Ordners liegt aber noch unter {VERSIONS}/{DELETING}{id}: {e}"
+            "Die Fassung ist gelöscht und steht nicht mehr in der Liste, ein Rest ihres Ordners liegt aber noch unter {VERSIONS}/{DELETING}{id}: {e}"
         ))
     })
 }

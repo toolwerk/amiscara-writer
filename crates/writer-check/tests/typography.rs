@@ -334,6 +334,15 @@ fn the_target_of_a_wiki_link_without_a_label_is_left_alone() {
 }
 
 #[test]
+fn a_wiki_link_ends_in_its_paragraph() {
+    let text = "Er sah [[ nichts.\n\n\"Komm\", sagte er [[Merle]].\n";
+    assert_eq!(
+        short(&check(text, GERMAN)),
+        vec![hit(3, 1, "\"", "„"), hit(3, 6, "\"", "“")]
+    );
+}
+
+#[test]
 fn the_text_of_a_link_is_prose() {
     let found = check("Siehe [das \"Buch\"](http://x.de/\"a\") hier.\n", GERMAN);
     assert_eq!(

@@ -161,7 +161,7 @@ fn blank(c: Option<char>) -> bool {
 /// there are that many, the rest of the chapter is not read.
 fn chapter_findings(markdown: &str, marks: &Marks, path: &Path, limit: usize) -> Vec<Finding> {
     let (text, paragraphs) = chapter_prose(markdown);
-    let text = mask_bare_links(markdown, text);
+    let text = mask_bare_links(markdown, text, &paragraphs);
     let lines = line_starts(markdown);
     let mut out = Vec::new();
     for (from, to) in paragraphs {
@@ -198,17 +198,26 @@ fn chapter_findings(markdown: &str, marks: &Marks, path: &Path, limit: usize) ->
 /// (`[[Ziel]]`, `[[Ziel#Abschnitt]]`) masked, if the link ends within [`MAX_SPAN`]: the
 /// target is written as the entry is named, and another mark there would lead the link
 /// nowhere. The prose of the style check keeps it, it is the text shown. `markdown` is the
-/// chapter as written, with the same offsets as `text`.
-fn mask_bare_links(markdown: &str, text: String) -> String {
+/// chapter as written, with the same offsets as `text`; a link ends in its paragraph.
+fn mask_bare_links(markdown: &str, text: String, paragraphs: &[(usize, usize)]) -> String {
     let mut bytes = text.into_bytes();
-    let mut at = 0;
-    while let Some(open) = markdown[at..].find("[[").map(|i| at + i + 2) {
+    for &(from, to) in paragraphs {
+        mask_bare_links_in(markdown, &mut bytes, from, to);
+    }
+    // Whole characters were masked, so this is still UTF-8.
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Masks the wiki-links without a label in the paragraph `from..to` of `markdown`.
+fn mask_bare_links_in(markdown: &str, bytes: &mut [u8], from: usize, to: usize) {
+    let mut at = from;
+    while let Some(open) = markdown[at..to].find("[[").map(|i| at + i + 2) {
         at = open;
         // A link that does not stand in the prose was masked as a whole.
         if bytes[open - 2] != b'[' {
             continue;
         }
-        let mut end = markdown.len().min(open + MAX_SPAN);
+        let mut end = to.min(open + MAX_SPAN);
         while !markdown.is_char_boundary(end) {
             end -= 1;
         }
@@ -224,8 +233,6 @@ fn mask_bare_links(markdown: &str, text: String) -> String {
         }
         at = close + 2;
     }
-    // Whole characters were masked, so this is still UTF-8.
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// A paragraph being read.

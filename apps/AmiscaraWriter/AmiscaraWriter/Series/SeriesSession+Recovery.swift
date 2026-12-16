@@ -94,7 +94,6 @@ extension SeriesSession {
     /// The chapter file of `find`; its book and file are plain names
     /// (`RecoveryStore.entries`).
     private nonisolated static func chapterFile(of find: RecoveryFind, seriesPath: String) -> URL {
-        URL(fileURLWithPath: seriesPath, isDirectory: true)
-            .appending(components: "baende", find.entry.bookFolder, "manuskript", find.entry.file)
+        chapterFile(seriesPath: seriesPath, chapter: ChapterRef(bookFolder: find.entry.bookFolder, file: find.entry.file))
     }
 }

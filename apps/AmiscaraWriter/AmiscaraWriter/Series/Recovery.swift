@@ -35,8 +35,8 @@ final class RecoveryStore: Sendable {
 
     /// `~/Library/Application Support/AmiscaraWriter/wiederherstellung`.
     static var defaultFolder: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("AmiscaraWriter", isDirectory: true)
+        // Next to the writing log.
+        WritingLogStore.defaultFile?.deletingLastPathComponent()
             .appendingPathComponent("wiederherstellung", isDirectory: true)
     }
 
@@ -46,7 +46,7 @@ final class RecoveryStore: Sendable {
 
     /// The folder a path leads to, so a link to a series counts as the series.
     static func key(_ path: String) -> String {
-        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        WritingLogStore.key(path)
     }
 
     /// A new name for the files one window writes.

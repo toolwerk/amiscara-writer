@@ -770,8 +770,7 @@ final class SeriesSession {
             return
         }
         chapterState = .loading
-        let file = URL(fileURLWithPath: path, isDirectory: true)
-            .appending(components: "baende", selection.chapter.bookFolder, "manuskript", selection.chapter.file)
+        let file = Self.chapterFile(seriesPath: path, chapter: selection.chapter)
         Task {
             let result = await Task.detached { Result { try ChapterDocument.open(path: file.path) } }.value
             guard request == chapterRequest else { return }
@@ -792,6 +791,12 @@ final class SeriesSession {
                 chapterState = .failed(documentFailureText(error))
             }
         }
+    }
+
+    /// The file of `chapter` in the series at `seriesPath`.
+    nonisolated static func chapterFile(seriesPath: String, chapter: ChapterRef) -> URL {
+        URL(fileURLWithPath: seriesPath, isDirectory: true)
+            .appending(components: "baende", chapter.bookFolder, "manuskript", chapter.file)
     }
 
     /// The chosen chapter could not be read: tries again.

@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use writer_check::{
-    FindingKind, INTENDED_FILE, IntendedMark, MAX_INTENDED, Origin, REVIEW_FOLDER, Review,
-    ReviewError, Suggestion, apply_suggestion, review, set_intended,
+    FindingKind, INTENDED_FILE, IntendedMark, MAX_FINDINGS, MAX_INTENDED, Origin, REVIEW_FOLDER,
+    Review, ReviewError, Suggestion, apply_suggestion, review, set_intended,
 };
 use writer_model::load_series;
 
@@ -662,6 +662,51 @@ fn typography_findings_stand_last_in_the_list_with_place_and_proposal() {
     assert_eq!(
         intended,
         [false, false, true, false, false, false, false, false]
+    );
+}
+
+#[test]
+fn typography_findings_take_only_the_room_the_others_leave() {
+    // More marks than the list holds, and a style finding on the last line.
+    let mut text = String::from("# Ankunft\n\n");
+    for _ in 0..MAX_FINDINGS {
+        text.push_str("Er rief \"a\" laut.\n");
+    }
+    text.push_str("\nDann komm.\n");
+    let root = typed_series(&text);
+    write(
+        root.path(),
+        "reihe.yml",
+        "titel: Testreihe\ntypografie:\n  anfuehrungszeichen: deutsch\n  gedankenstrich: halbgeviert\nstil:\n  fuellwoerter: [komm]\n",
+    );
+    let found = run(root.path()).findings;
+    assert_eq!(found.len(), MAX_FINDINGS);
+    let style: Vec<_> = found.iter().filter(|f| f.origin == Origin::Style).collect();
+    assert_eq!(style.len(), 1);
+    assert_eq!(style[0].finding.line, Some(MAX_FINDINGS + 4));
+    assert_eq!(
+        found
+            .iter()
+            .filter(|f| f.origin == Origin::Typography)
+            .count(),
+        MAX_FINDINGS - 1
+    );
+}
+
+#[test]
+fn a_mark_in_a_chapter_grown_too_large_is_not_written() {
+    let root = typed_series(TYPED);
+    let first = proposals(root.path())[0].clone();
+    let size = usize::try_from(writer_model::MAX_MARKDOWN_BYTES).expect("size") + 1;
+    let text = format!("{TYPED}{}", "x".repeat(size));
+    fs::write(root.path().join(CHAPTER), &text).expect("write");
+    assert_eq!(
+        apply_suggestion(root.path(), Path::new(CHAPTER), &first),
+        Err(ReviewError::Path)
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join(CHAPTER)).expect("read"),
+        text
     );
 }
 

@@ -263,6 +263,45 @@ fn hyphens_that_are_no_dash_stay() {
     }
 }
 
+fn miss(line: usize, column: usize, old: &str) -> (usize, usize, String, Option<String>) {
+    (line, column, old.to_owned(), None)
+}
+
+#[test]
+fn single_marks_without_a_clear_place_have_no_proposal() {
+    // Between blanks, the place is unclear.
+    assert_eq!(
+        short(&check("Er sagte ' nichts.\n", GERMAN)),
+        vec![miss(1, 10, "'")]
+    );
+    // Closing behind no letter and with no single quotation open: no apostrophe either.
+    assert_eq!(
+        short(&check("Er sagte (so)' nichts.\n", GERMAN)),
+        vec![miss(1, 14, "'")]
+    );
+    // A single mark of another style between blanks.
+    assert_eq!(
+        short(&check("Er sagte \u{2039} nichts.\n", GERMAN)),
+        vec![miss(1, 10, "\u{2039}")]
+    );
+}
+
+#[test]
+fn a_dash_in_an_address_is_no_finding() {
+    assert_eq!(
+        check(
+            "Siehe https://x.de/a\u{2014}b und www.x.de/c\u{2014}d hier.\n",
+            GERMAN
+        ),
+        Vec::new()
+    );
+    // The same dash in a word is found.
+    assert_eq!(
+        short(&check("Siehe x.de/a\u{2014}b hier.\n", GERMAN)),
+        vec![miss(1, 13, "\u{2014}")]
+    );
+}
+
 #[test]
 fn the_other_dash_is_found() {
     // In a series with en dashes every em dash is a finding; only one between blanks has

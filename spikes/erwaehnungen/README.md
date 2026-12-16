@@ -38,7 +38,7 @@ Almanach und Band werden nur gelesen.
 
 ## Ablauf
 
-1. Almanach erzeugen: `spikes/import-reich` mit `--aus` in einen Ordner unter `TMPDIR` laufen lassen.
+1. Almanach erzeugen: `spikes/import-reich` mit `--aus` in einen Ordner unter `TMPDIR` laufen lassen. Seit dem Stand der Figurendatei vom 2026-12-13 legt der Import zwei Abschnittsüberschriften als Figuren an (Dateien `figuren/erste-auftritte-in-der-pentalogie-2026-12-13.md` und `figuren/nachtraege-aus-der-neufassung-von-buch-5-2026-12-12.md`). Beide vor dem nächsten Schritt löschen, sonst passt die Vergleichsliste des Spikes nicht mehr.
 2. `kandidaten`: schreibt `kandidaten.tsv` (jede Stelle, die S3 ohne Rücksicht auf Schreibweise findet, mit Umgebung) und `grossschreibung.tsv` (großgeschriebene Wörter ohne Kandidat) und legt einmalig `vergleich-zusatz.tsv` mit Kopfzeile an.
 3. Vergleichsliste: Je Kandidat ein Urteil in `vergleich.tsv` (`id`, Eintrag als `<typ>/<kennung>` oder `keine`, Art `name`, `zusammensetzung`, `ableitung`, `alltagswort`, `anderer-eintrag` oder `innen` für ein Wort innerhalb einer längeren Erwähnung). Erwähnungen ohne Kandidat kommen in `vergleich-zusatz.tsv`. Im Spike hat ein Agent geurteilt.
 4. `stichprobe`: zieht mit festem Seed Urteile für die Prüfung von Hand (`stichprobe.md`, je Urteil `Stimmt: ja` oder `nein`) und ein Kapitel zum Lesen (`uebersehen.tsv`, je übersehene Erwähnung eine Zeile). **Hier anhalten**, bis beide Dateien von Hand ausgefüllt sind.

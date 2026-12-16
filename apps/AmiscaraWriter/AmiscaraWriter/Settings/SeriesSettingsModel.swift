@@ -13,6 +13,9 @@ final class SeriesSettingsModel {
     private(set) var typography = SeriesTypography(quotes: .off, dash: .off)
     /// `kalender` of the series, `nil` for the Gregorian calendar.
     private(set) var calendar: String?
+    /// Whether `reihe.yml` has a `kalender` line the core refused; then
+    /// `calendar` is `nil` though the line is there.
+    private(set) var calendarRefused = false
     /// Whether the values of `path` are read.
     private(set) var isLoaded = false
     private(set) var isWriting = false
@@ -56,6 +59,7 @@ final class SeriesSettingsModel {
         case .success(let outline):
             typography = outline.typography
             calendar = outline.calendar
+            calendarRefused = outline.calendarRefused
             isLoaded = true
             problem = nil
         case .failure(let error):

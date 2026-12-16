@@ -10,9 +10,12 @@ enum SettingsRules {
     /// Whether the series open at the last quit open again at the start.
     static let restoreKey = "start.reihenWiederOeffnen"
 
-    /// The switch `restoreKey`; without a stored value it is on.
+    /// The switch `restoreKey` without a stored value: on.
+    static let restoresByDefault = true
+
+    /// The switch `restoreKey`; without a stored value `restoresByDefault`.
     static func restoresAtLaunch(_ defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: restoreKey) == nil ? true : defaults.bool(forKey: restoreKey)
+        defaults.object(forKey: restoreKey) == nil ? restoresByDefault : defaults.bool(forKey: restoreKey)
     }
 
     /// The series to open at the start: those of the last quit, or none
@@ -27,17 +30,12 @@ enum SettingsRules {
         case outside
         /// The file is no Markdown file.
         case notMarkdown
-        /// A name on the way to the file has a character `reihe.yml` does
-        /// not take in the path of the calendar.
-        case unusualName
 
         /// The German text for the author.
         var text: String {
             switch self {
             case .outside: String(localized: "Der Kalender muss im Ordner der Reihe liegen.")
             case .notMarkdown: String(localized: "Der Kalender ist eine Markdown-Datei mit der Endung „.md“.")
-            case .unusualName:
-                String(localized: "Writer nimmt diesen Namen nicht als Kalender an: Datei und Ordner auf dem Weg dürfen kein „:“ und kein „\\“ enthalten, nicht „..“ heißen, der Pfad darf nicht mit „~“ beginnen und nicht mit einem Leerzeichen beginnen oder enden. Er darf auch keine unsichtbaren Zeichen enthalten. Bitte die Datei umbenennen.")
             }
         }
     }
@@ -45,9 +43,9 @@ enum SettingsRules {
     /// The value of `kalender` for the file at `chosen`: its path relative
     /// to the series folder at `seriesPath`, with `/` between the parts.
     /// Links and detours count as the place they lead to, so a link out of
-    /// the folder is refused here already. A path the core would refuse or
-    /// read as another one (it drops blanks at both ends) is refused with
-    /// its own reason; the core checks the path again.
+    /// the folder is refused here already. Which names the core does not
+    /// take in the path (blanks at the edges, `:`, invisible characters and
+    /// more) it checks itself and names the reason.
     static func calendarPath(chosen: String, seriesPath: String) -> Result<String, CalendarRefusal> {
         let file = resolved(chosen)
         let root = resolved(seriesPath)
@@ -58,26 +56,7 @@ enum SettingsRules {
         guard let name = parts.last, name.lowercased().hasSuffix(".md"), name.count > 3 else {
             return .failure(.notMarkdown)
         }
-        let relative = parts.joined(separator: "/")
-        let unusual = relative.hasPrefix("~")
-            || relative != relative.trimmingCharacters(in: .whitespacesAndNewlines)
-            || parts.contains { $0 == ".." || $0.contains(":") || $0.contains("\\") }
-            || relative.unicodeScalars.contains(where: invisible)
-        return unusual ? .failure(.unusualName) : .success(relative)
-    }
-
-    /// Control characters and characters that show nothing; the same set
-    /// the core refuses in the path of the calendar (`yaml::invisible`).
-    static func invisible(_ scalar: Unicode.Scalar) -> Bool {
-        if scalar.properties.generalCategory == .control { return true }
-        let ranges: [ClosedRange<UInt32>] = [
-            0x00AD...0x00AD, 0x061C...0x061C, 0x200B...0x200F, 0x2028...0x202E,
-            0x034F...0x034F, 0x115F...0x1160, 0x17B4...0x17B5, 0x180B...0x180F,
-            0x2060...0x206F, 0x3164...0x3164, 0xFE00...0xFE0F, 0xFEFF...0xFEFF,
-            0xFFA0...0xFFA0, 0xFFF0...0xFFFB, 0x1BCA0...0x1BCA3, 0x1D173...0x1D17A,
-            0xE0000...0xE0FFF,
-        ]
-        return ranges.contains { $0.contains(scalar.value) }
+        return .success(parts.joined(separator: "/"))
     }
 
     /// The parts of `path` without detours and links.

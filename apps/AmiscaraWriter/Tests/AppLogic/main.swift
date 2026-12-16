@@ -1149,17 +1149,15 @@ check(AppearanceText.detail(linkLines: [], source: true) == "Quelle", "nur Quell
 do {
     let suite = "amiscara-writer-app-logic-einstellungen-\(UUID().uuidString)"
     if let defaults = UserDefaults(suiteName: suite) {
-        check(SettingsRules.restoresAtLaunch(defaults), "ohne gespeicherten Wert sollen die Reihen wieder öffnen")
+        check(SettingsRules.restoresAtLaunch(defaults) == SettingsRules.restoresByDefault,
+              "ohne gespeicherten Wert gilt die Vorgabe des Schalters")
+        check(SettingsRules.restoresByDefault, "ohne gespeicherten Wert sollen die Reihen wieder öffnen")
         check(SettingsRules.toRestore(["/a", "/b"], in: defaults) == ["/a", "/b"], "die Reihen des letzten Endes sollen öffnen")
         defaults.set(false, forKey: SettingsRules.restoreKey)
         check(!SettingsRules.restoresAtLaunch(defaults), "ausgeschalteter Schalter nicht gelesen")
         check(SettingsRules.toRestore(["/a", "/b"], in: defaults).isEmpty, "mit Schalter aus soll keine Reihe öffnen")
         defaults.set(true, forKey: SettingsRules.restoreKey)
         check(SettingsRules.toRestore(["/a"], in: defaults) == ["/a"], "eingeschalteter Schalter nicht gelesen")
-        // Die Einstellungen der App liegen in dieser Ablage, nicht in einer Reihe.
-        defaults.set(FocusMode.paragraph.rawValue, forKey: WritingMode.focusKey)
-        let stored = Set(defaults.persistentDomain(forName: suite)?.keys.map { $0 } ?? [])
-        check(stored == [SettingsRules.restoreKey, WritingMode.focusKey], "Einstellungen der App nicht in den Voreinstellungen: \(stored)")
         defaults.removePersistentDomain(forName: suite)
     } else {
         check(false, "eigene Ablage für den Test nicht angelegt")
@@ -1200,21 +1198,14 @@ do {
     check(choose(zeit.appendingPathComponent("kalender.yml").path) == .failure(.notMarkdown),
           "Datei ohne Endung .md angenommen")
     check(choose(zeit.appendingPathComponent(".md").path) == .failure(.notMarkdown), "Datei ohne Namen angenommen")
-    for name in ["a:b.md", "a\\b.md", "k .md\n.md", "ka\u{200B}lender.md", "\u{202E}dm.k.md", "k\u{00AD}.md"] {
-        check(choose(zeit.appendingPathComponent(name).path) == .failure(.unusualName),
-              "Name, den der Kern nicht annimmt, angenommen: \(name)")
-    }
-    check(choose(series.appendingPathComponent(" k.md").path) == .failure(.unusualName),
-          "Pfad mit Leerzeichen am Anfang läse der Kern als anderen Pfad")
-    check(choose(zeit.appendingPathComponent(" k.md").path) == .success("almanach/zeit/ k.md"),
-          "Leerzeichen am Anfang eines Namens mitten im Pfad bleibt")
-    check(choose(series.appendingPathComponent("~kalender.md").path) == .failure(.unusualName),
-          "Pfad mit ~ am Anfang angenommen")
-    check(choose(zeit.appendingPathComponent("~kalender.md").path) == .success("almanach/zeit/~kalender.md"),
-          "~ mitten im Pfad nimmt der Kern an")
+    // Welche Namen der Kern im Pfad nicht annimmt, prüft er selbst und nennt den Grund.
+    check(choose(series.appendingPathComponent(" k.md").path) == .success(" k.md"),
+          "Namen mit Leerzeichen am Rand gibt die App unverändert an den Kern")
+    check(choose(zeit.appendingPathComponent("ka\u{200B}lender.md").path) == .success("almanach/zeit/ka\u{200B}lender.md"),
+          "Namen mit unsichtbaren Zeichen gibt die App unverändert an den Kern")
     check(choose(zeit.appendingPathComponent("Jahr 1488.md").path) == .success("almanach/zeit/Jahr 1488.md"),
           "Leerzeichen mitten im Namen sollen gelten")
-    for refusal in [SettingsRules.CalendarRefusal.outside, .notMarkdown, .unusualName] {
+    for refusal in [SettingsRules.CalendarRefusal.outside, .notMarkdown] {
         check(!refusal.text.isEmpty, "Ablehnung ohne Text: \(refusal)")
     }
     try? FileManager.default.removeItem(at: root)

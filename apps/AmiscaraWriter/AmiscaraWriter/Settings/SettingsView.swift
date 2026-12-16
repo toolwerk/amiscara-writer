@@ -173,6 +173,9 @@ private struct CalendarFields: View {
             if let calendar = model.calendar {
                 Text(calendar)
                     .textSelection(.enabled)
+            } else if model.calendarRefused {
+                Text("Die Zeile „kalender“ in der reihe.yml gilt nicht, Writer rechnet gregorianisch. „Gregorianisch rechnen“ entfernt sie.")
+                    .foregroundStyle(.secondary)
             } else {
                 Text("Keine, Writer rechnet gregorianisch")
                     .foregroundStyle(.secondary)
@@ -180,11 +183,11 @@ private struct CalendarFields: View {
         }
         HStack {
             Button("Kalenderdatei wählen …") { choose() }
-            // Also without a calendar: a `kalender` line the core refused
-            // reads as none, and this removes it.
+            // Also for a `kalender` line the core refused: this removes it.
             Button("Gregorianisch rechnen") {
                 Task { await model.removeCalendar() }
             }
+            .disabled(model.calendar == nil && !model.calendarRefused)
         }
         Note("Monate, Wochentage und Feiertage stehen in der Kalenderdatei. Meldungen zum Kalender zeigt das Fenster der Reihe.")
     }
@@ -207,7 +210,7 @@ private struct CalendarFields: View {
 /// the start. Removing a folder here only takes it off the list.
 private struct FolderSettingsPane: View {
     let library: SeriesLibrary
-    @AppStorage(SettingsRules.restoreKey) private var restores = true
+    @AppStorage(SettingsRules.restoreKey) private var restores = SettingsRules.restoresByDefault
 
     var body: some View {
         Form {

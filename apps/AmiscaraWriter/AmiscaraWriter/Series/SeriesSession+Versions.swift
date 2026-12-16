@@ -108,7 +108,7 @@ extension SeriesSession {
         }
         await flush()
         let target: RestoreTarget = file.map(RestoreTarget.file) ?? .scope(VersionScope(snapshot.scope))
-        if RestoreGate.refuses(open: selection?.chapter, needsAttention: needsAttention, target: target) {
+        if RestoreGate.refuses(open: openChapter, needsAttention: needsAttention, target: target) {
             return .failure(VersionProblem(text: String(localized: "Das offene Kapitel hat ungesicherten Text oder wartet auf eine Entscheidung und würde überschrieben. Sichere es oder wähle in der Leiste über dem Editor, dann geht es weiter.")))
         }
         let path = path

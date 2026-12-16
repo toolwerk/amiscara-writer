@@ -18,23 +18,10 @@ extension SeriesSession {
         return (saved, result.mapError { TimelineProblem(text: seriesErrorText($0)) })
     }
 
-    /// Whether a click can open `chapter` now: the outline still has it, and
-    /// no reordering runs.
-    func canJump(toChapter chapter: ChapterRef?) -> Bool {
-        guard let chapter else { return false }
-        return !isReordering && self.chapter(chapter) != nil
-    }
-
     /// Chooses the chapter of an appearance in the outline and closes the
     /// sheet. Does nothing if the chapter is gone or a reordering runs.
     func jumpFromFigureCourse(to chapter: ChapterRef?) {
-        guard canJump(toChapter: chapter), let target = FigureCourseLine.target(chapter: chapter) else { return }
-        if selection?.chapter != target.chapter {
-            selection = target
-        }
-        showsFigureCourse = false
-        // From the almanac the chapter is shown in the writing screen.
-        if screen != .writing { Task { await show(.writing) } }
+        if jump(to: FigureCourseLine.target(chapter: chapter)) { showsFigureCourse = false }
     }
 }
 

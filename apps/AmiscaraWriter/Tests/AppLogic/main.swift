@@ -599,7 +599,7 @@ do {
     let open = ChapterRef(bookFolder: "01-eins", file: "01-anfang.md")
     let other = ChapterRef(bookFolder: "01-eins", file: "02-mitte.md")
     let path = "baende/01-eins/manuskript/01-anfang.md"
-    check(RestoreTarget.path(of: open) == path, "Pfad eines Kapitels wie im Kern")
+    check(open.path == path, "Pfad eines Kapitels wie im Kern")
     check(RestoreTarget.file(path).touches(open) && !RestoreTarget.file(path).touches(other),
           "eine Datei trifft nur ihr Kapitel")
     check(!RestoreTarget.file("baende/01-eins/band.yml").touches(open), "band.yml trifft kein Kapitel")
@@ -614,7 +614,7 @@ do {
     check(RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.series))
           && RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("01-eins"))),
           "auch nicht als Teil eines Bandes oder der Reihe")
-    check(!RestoreGate.refuses(open: open, needsAttention: true, target: .file(RestoreTarget.path(of: other)))
+    check(!RestoreGate.refuses(open: open, needsAttention: true, target: .file(other.path))
           && !RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("02-zwei"))),
           "andere Dateien lassen sich trotzdem wiederherstellen")
     check(!RestoreGate.refuses(open: open, needsAttention: false, target: .file(path))

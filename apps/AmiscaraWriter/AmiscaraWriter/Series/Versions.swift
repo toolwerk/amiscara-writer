@@ -136,15 +136,10 @@ enum RestoreTarget: Hashable, Sendable {
     /// Every file of a snapshot with this scope.
     case scope(VersionScope)
 
-    /// The path of a chapter file in the series folder, as the core names it.
-    static func path(of chapter: ChapterRef) -> String {
-        "baende/\(chapter.bookFolder)/manuskript/\(chapter.file)"
-    }
-
     /// Whether restoring may write the file of `chapter`.
     func touches(_ chapter: ChapterRef) -> Bool {
         switch self {
-        case .file(let path): path == RestoreTarget.path(of: chapter)
+        case .file(let path): path == chapter.path
         case .scope(.series): true
         case .scope(.book(let folder)): folder == chapter.bookFolder
         case .scope(.chapter(let ref)): ref == chapter

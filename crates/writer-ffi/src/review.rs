@@ -1,0 +1,289 @@
+//! The list of findings for the Mac app: runs the checks of `writer-check` on a series
+//! folder and passes on what the author decides about a finding. The rules stay in
+//! `writer_check::review`.
+
+use std::path::Path;
+
+use writer_check::{IntendedMark, ReviewError, Suggestion};
+use writer_model::{BOOKS, MANUSCRIPT};
+
+use crate::SeriesError;
+
+/// Why a decision about a finding was not carried out, mirrors
+/// `writer_check::ReviewError`. Nothing was written then.
+///
+/// Flat: in Swift every case carries `message`, the German text of the core, ready to
+/// show to the author.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum ReviewFailure {
+    /// `pruefung/gewollt.yml` cannot be read, so it is not written over.
+    Store {
+        reason: String,
+    },
+    /// The list of intended findings is full.
+    Full,
+    /// The file is no plain file of the series Writer changes.
+    Path,
+    /// The line no longer reads the way the proposal expects.
+    Changed,
+    /// The proposal is none Writer carries out.
+    Suggestion,
+    Read {
+        reason: String,
+    },
+    Write {
+        reason: String,
+    },
+}
+
+impl ReviewFailure {
+    fn to_core(&self) -> ReviewError {
+        match self {
+            Self::Store { reason } => ReviewError::Store(reason.clone()),
+            Self::Full => ReviewError::Full,
+            Self::Path => ReviewError::Path,
+            Self::Changed => ReviewError::Changed,
+            Self::Suggestion => ReviewError::Suggestion,
+            Self::Read { reason } => ReviewError::Read(reason.clone()),
+            Self::Write { reason } => ReviewError::Write(reason.clone()),
+        }
+    }
+}
+
+impl std::fmt::Display for ReviewFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.to_core().fmt(f)
+    }
+}
+
+impl std::error::Error for ReviewFailure {}
+
+impl From<ReviewError> for ReviewFailure {
+    fn from(err: ReviewError) -> Self {
+        match err {
+            ReviewError::Store(reason) => Self::Store { reason },
+            ReviewError::Full => Self::Full,
+            ReviewError::Path => Self::Path,
+            ReviewError::Changed => Self::Changed,
+            ReviewError::Suggestion => Self::Suggestion,
+            ReviewError::Read(reason) => Self::Read { reason },
+            ReviewError::Write(reason) => Self::Write { reason },
+        }
+    }
+}
+
+/// The findings of all checks on a series.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SeriesReview {
+    /// By path, then by line.
+    pub findings: Vec<ReviewFinding>,
+    /// Why the intended findings could not be read, in German; every finding counts as
+    /// open then.
+    pub note: Option<String>,
+}
+
+/// A finding in the list.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReviewFinding {
+    /// Name of the check the finding comes from, for the author, `Konsistenz` or `Stil`.
+    pub origin: String,
+    /// The file relative to the series folder, parts joined with `/`.
+    pub path: String,
+    /// The chapter, if the file is one.
+    pub chapter: Option<FindingChapter>,
+    /// 1-based line in the file; `None` if the finding is about the file as a whole.
+    pub line: Option<u64>,
+    /// The line on one line, cut after 160 characters.
+    pub excerpt: Option<String>,
+    /// What was found, in German.
+    pub message: String,
+    pub suggestion: Option<FindingSuggestion>,
+    /// Whether the author marked the finding as intended.
+    pub intended: bool,
+    /// What tells this finding from another, also after the next check.
+    pub mark: FindingMark,
+}
+
+/// The chapter a finding is about: folder of its book under `baende/` and file name in
+/// `manuskript/`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FindingChapter {
+    pub book_folder: String,
+    pub file: String,
+}
+
+/// What Writer proposes to settle a finding, mirrors `writer_check::Suggestion`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FindingSuggestion {
+    /// The proposal in German for the author.
+    pub text: String,
+    /// 1-based line in the file of the finding.
+    pub line: u64,
+    /// The value as it stands in the line.
+    pub old: String,
+    /// The value Writer proposes.
+    pub new: String,
+}
+
+/// Mirrors `writer_check::IntendedMark`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct FindingMark {
+    /// Stable name of the kind of finding, e.g. `alter`.
+    pub kind: String,
+    pub path: String,
+    pub message: String,
+    /// Fingerprint of the line; `None` without a readable line.
+    pub place: Option<String>,
+}
+
+impl From<IntendedMark> for FindingMark {
+    fn from(mark: IntendedMark) -> Self {
+        Self {
+            kind: mark.kind,
+            path: mark.path,
+            message: mark.message,
+            place: mark.place,
+        }
+    }
+}
+
+impl From<FindingMark> for IntendedMark {
+    fn from(mark: FindingMark) -> Self {
+        Self {
+            kind: mark.kind,
+            path: mark.path,
+            message: mark.message,
+            place: mark.place,
+        }
+    }
+}
+
+/// The chapter at `path` (parts joined with `/`): `baende/<book>/manuskript/<file>`.
+fn chapter_of(path: &str) -> Option<FindingChapter> {
+    let parts: Vec<&str> = path.split('/').collect();
+    match parts.as_slice() {
+        [books, book, manuscript, file] if *books == BOOKS && *manuscript == MANUSCRIPT => {
+            Some(FindingChapter {
+                book_folder: (*book).to_owned(),
+                file: (*file).to_owned(),
+            })
+        }
+        _ => None,
+    }
+}
+
+impl From<writer_check::ReviewFinding> for ReviewFinding {
+    fn from(found: writer_check::ReviewFinding) -> Self {
+        Self {
+            origin: found.origin.label().to_owned(),
+            chapter: chapter_of(&found.mark.path),
+            path: found.mark.path.clone(),
+            line: found.finding.line.map(|line| line as u64),
+            excerpt: found.excerpt,
+            message: found.finding.message,
+            suggestion: found.finding.suggestion.map(|s| FindingSuggestion {
+                text: s.text(),
+                line: s.line as u64,
+                old: s.old,
+                new: s.new,
+            }),
+            intended: found.intended,
+            mark: found.mark.into(),
+        }
+    }
+}
+
+/// Loads the series folder at `path` and runs every check on it. Writes nothing.
+///
+/// # Errors
+///
+/// If `path` is not a folder, cannot be read or has no `reihe.yml`.
+#[uniffi::export]
+pub fn review_series(path: String) -> Result<SeriesReview, SeriesError> {
+    let root = Path::new(&path);
+    let folder = writer_model::load_series(root)?;
+    let review = writer_check::review(root, &folder);
+    Ok(SeriesReview {
+        findings: review.findings.into_iter().map(Into::into).collect(),
+        note: review.note,
+    })
+}
+
+/// Remembers the finding with `mark` as intended in `pruefung/gewollt.yml` of the series
+/// at `path`, or forgets it again.
+///
+/// # Errors
+///
+/// If the list cannot be read (it is never written over then), is full or cannot be
+/// written.
+#[uniffi::export]
+pub fn set_finding_intended(
+    path: String,
+    mark: FindingMark,
+    intended: bool,
+) -> Result<(), ReviewFailure> {
+    Ok(writer_check::set_intended(
+        Path::new(&path),
+        &mark.into(),
+        intended,
+    )?)
+}
+
+/// Carries out the proposal of a finding about `file` (relative to the series folder at
+/// `path`, parts joined with `/`): writes the proposed value into the line.
+///
+/// # Errors
+///
+/// If the file is no entry of the series, the line no longer holds the old value, or
+/// reading or saving fails. Nothing is written then.
+#[uniffi::export]
+pub fn apply_finding_suggestion(
+    path: String,
+    file: String,
+    suggestion: FindingSuggestion,
+) -> Result<(), ReviewFailure> {
+    let line = usize::try_from(suggestion.line).map_err(|_| ReviewFailure::Changed)?;
+    let suggestion = Suggestion {
+        line,
+        old: suggestion.old,
+        new: suggestion.new,
+    };
+    Ok(writer_check::apply_suggestion(
+        Path::new(&path),
+        Path::new(&file),
+        &suggestion,
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_manuscript_files_are_chapters() {
+        assert_eq!(
+            chapter_of("baende/01-erster/manuskript/01-ankunft.md"),
+            Some(FindingChapter {
+                book_folder: "01-erster".to_owned(),
+                file: "01-ankunft.md".to_owned()
+            })
+        );
+        for path in [
+            "almanach/figuren/merle.md",
+            "baende/01-erster/band.yml",
+            "baende/01-erster/manuskript/alt/01.md",
+            "baende/01-erster/werkstatt/01.md",
+        ] {
+            assert_eq!(chapter_of(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn failures_carry_the_text_of_the_core() {
+        let failure = ReviewFailure::from(ReviewError::Changed);
+        assert_eq!(failure.to_string(), ReviewError::Changed.to_string());
+        let failure = ReviewFailure::from(ReviewError::Store("Grund.".to_owned()));
+        assert!(failure.to_string().ends_with("Grund."));
+    }
+}

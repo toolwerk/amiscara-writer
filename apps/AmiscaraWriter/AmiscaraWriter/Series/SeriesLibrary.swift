@@ -97,8 +97,7 @@ final class SeriesLibrary {
         guard !restored else { return }
         restored = true
         let paths = SettingsRules.toRestore(toRestore, in: defaults)
-        // With the switch off the series of the last quit are not kept for a later start.
-        if paths.isEmpty, !toRestore.isEmpty { saveOpen() }
+        // With the switch off the list of the last quit stays until a window opens.
         toRestore = []
         var gone: [String] = []
         for path in paths {

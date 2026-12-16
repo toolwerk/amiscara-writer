@@ -847,6 +847,8 @@ Writer liest aus `fassung.yml` nur diese einfache Form: je Zeile `feld: wert`, d
 
 Ein Ordner unter `fassungen/` ohne lesbare `fassung.yml` gilt nicht als Fassung, Writer übergeht ihn. Liegt auf dem Weg zu einer Datei eine Verknüpfung, im Reihenordner oder in einer Fassung, gilt die Datei als nicht vorhanden. Ist `fassungen` eine Verknüpfung, legt Writer dort nichts ab und liest dort nichts.
 
+Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder eine Fassung und den aktuellen Stand gegenüber. Verglichen wird der Umfang, den beide Seiten gemeinsam haben: ein Kapitel gegen seinen Band ergibt nur dieses Kapitel. Haben zwei Fassungen keinen gemeinsamen Umfang, zum Beispiel zwei verschiedene Bände, gibt es nichts zu vergleichen.
+
 ### Wiederherstellen und Löschen
 
 Im Blatt "Fassungen vergleichen" lässt sich eine Fassung zurückholen, wenn sie mit dem aktuellen Stand verglichen wird: eine einzelne Datei oder alle Dateien der Fassung. Writer fragt vorher nach und geht dann so vor:
@@ -860,5 +862,3 @@ Im Blatt "Fassungen vergleichen" lässt sich eine Fassung zurückholen, wenn sie
 Jede Datei schreibt Writer erst vollständig unter dem Namen `.<dateiname>.wiederherstellen` neben das Ziel und benennt sie dann um. Bricht er dabei ab, kann eine solche Datei liegen bleiben; sie zählt nicht als Kapitel und wird beim nächsten Wiederherstellen ersetzt.
 
 Löschen entfernt nach Rückfrage den Ordner der Fassung endgültig, nicht in den Papierkorb. Writer löscht nur einen Ordner direkt unter `fassungen/`, den er als Fassung liest, folgt dabei keiner Verknüpfung und fasst außerhalb von `fassungen/` nichts an. Der Ordner heißt währenddessen `.weg-<ordnername>`.
-
-Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder eine Fassung und den aktuellen Stand gegenüber. Verglichen wird der Umfang, den beide Seiten gemeinsam haben: ein Kapitel gegen seinen Band ergibt nur dieses Kapitel. Haben zwei Fassungen keinen gemeinsamen Umfang, zum Beispiel zwei verschiedene Bände, gibt es nichts zu vergleichen.

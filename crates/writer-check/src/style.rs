@@ -11,14 +11,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use writer_model::{
-    BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, SeriesFolder, StyleRules, one_line,
-    shown,
-};
+use writer_model::{SeriesFolder, StyleRules, one_line, shown};
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
-use crate::prose::{MASK, chapter_prose, line_starts, read};
+use crate::prose::{MASK, chapter_prose, chapters_findings, line_starts};
 
 /// Letters a word needs to count as a repetition; shorter words repeat all the time.
 const MIN_REPEATED_LETTERS: usize = 5;
@@ -47,28 +44,9 @@ pub fn check_style(folder: &SeriesFolder) -> Vec<Finding> {
     }
     let names = name_words(folder);
     let rules = Rules::new(&series.style, &names);
-    let mut findings = Vec::new();
-    // Like loading: no more than the largest series in all.
-    let mut budget = MAX_SERIES_BYTES;
-    'books: for book in &folder.books {
-        for chapter in &book.chapters {
-            if findings.len() >= MAX_FINDINGS {
-                break 'books;
-            }
-            let path = Path::new(BOOKS)
-                .join(&book.folder)
-                .join(MANUSCRIPT)
-                .join(&chapter.file);
-            let Some(text) = read(&folder.root.join(&path), MAX_MARKDOWN_BYTES.min(budget)) else {
-                continue;
-            };
-            budget -= text.len() as u64;
-            let limit = MAX_FINDINGS - findings.len();
-            findings.extend(chapter_findings(&text, &rules, &path, limit));
-        }
-    }
-    findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
-    findings
+    chapters_findings(folder, |text, path, limit| {
+        chapter_findings(text, &rules, path, limit)
+    })
 }
 
 /// Checks the text of one chapter file against `rules`.

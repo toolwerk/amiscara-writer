@@ -9,13 +9,11 @@
 
 use std::path::Path;
 
-use writer_model::{
-    BOOKS, Dash, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, Quotes, SeriesFolder, Typography,
-};
+use writer_model::{Dash, Quotes, SeriesFolder, Typography};
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind, Suggestion};
-use crate::prose::{MASK, MAX_SPAN, chapter_prose, line_starts, read};
+use crate::prose::{MASK, MAX_SPAN, chapter_prose, chapters_findings, line_starts, mask, span_end};
 
 /// The typographic apostrophe.
 const APOSTROPHE: char = '’';
@@ -35,29 +33,9 @@ pub fn check_typography(folder: &SeriesFolder) -> Vec<Finding> {
     let Some(marks) = Marks::of(series.typography) else {
         return Vec::new();
     };
-    let mut findings = Vec::new();
-    // Like loading: no more than the largest series in all.
-    let mut budget = MAX_SERIES_BYTES;
-    'books: for book in &folder.books {
-        for chapter in &book.chapters {
-            if findings.len() >= MAX_FINDINGS {
-                break 'books;
-            }
-            let path = Path::new(BOOKS)
-                .join(&book.folder)
-                .join(MANUSCRIPT)
-                .join(&chapter.file);
-            let Some(text) = read(&folder.root.join(&path), MAX_MARKDOWN_BYTES.min(budget)) else {
-                continue;
-            };
-            budget -= text.len() as u64;
-            let limit = MAX_FINDINGS - findings.len();
-            findings.extend(chapter_findings(&text, &marks, &path, limit));
-        }
-    }
-    // Stable: the findings of a line stay in the order of their columns.
-    findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
-    findings
+    chapters_findings(folder, |text, path, limit| {
+        chapter_findings(text, &marks, path, limit)
+    })
 }
 
 /// Checks the text of one chapter file against `typography`; `path` is the path of the
@@ -217,19 +195,12 @@ fn mask_bare_links_in(markdown: &str, bytes: &mut [u8], from: usize, to: usize) 
         if bytes[open - 2] != b'[' {
             continue;
         }
-        let mut end = to.min(open + MAX_SPAN);
-        while !markdown.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = span_end(markdown, open).min(to);
         let Some(close) = markdown[open..end].find("]]").map(|i| open + i) else {
             continue;
         };
         if !markdown[open..close].contains('|') {
-            for b in &mut bytes[open..close] {
-                if *b != b'\n' && *b != b'\r' {
-                    *b = MASK;
-                }
-            }
+            mask(bytes, open, close);
         }
         at = close + 2;
     }

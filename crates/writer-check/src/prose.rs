@@ -9,7 +9,12 @@ use std::io::Read as _;
 use std::path::Path;
 
 use writer_markdown::{BlockKind, blocks};
-use writer_model::read_workshop;
+use writer_model::{
+    BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, SeriesFolder, read_workshop,
+};
+
+use crate::consistency::MAX_FINDINGS;
+use crate::finding::Finding;
 
 /// Bytes within which inline code, a link target, an HTML tag or the label of a footnote
 /// marker must end to be passed over; no search runs to the end of a long paragraph.
@@ -55,8 +60,44 @@ pub(crate) fn chapter_prose(markdown: &str) -> (String, Vec<(usize, usize)>) {
     (String::from_utf8_lossy(&text).into_owned(), paragraphs)
 }
 
+/// The findings of `check` on each chapter of `folder`, sorted by path, then by line,
+/// keeping the order of `check` at the same line; at most [`MAX_FINDINGS`].
+///
+/// `check` gets the text of a chapter, the path of its findings and how many it may still
+/// return. A chapter that is no ordinary file, too large or no UTF-8 is passed over, and
+/// no more than the largest series is read in all; once there are enough findings, no
+/// further chapter is read.
+pub(crate) fn chapters_findings(
+    folder: &SeriesFolder,
+    mut check: impl FnMut(&str, &Path, usize) -> Vec<Finding>,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    // Like loading: no more than the largest series in all.
+    let mut budget = MAX_SERIES_BYTES;
+    'books: for book in &folder.books {
+        for chapter in &book.chapters {
+            if findings.len() >= MAX_FINDINGS {
+                break 'books;
+            }
+            let path = Path::new(BOOKS)
+                .join(&book.folder)
+                .join(MANUSCRIPT)
+                .join(&chapter.file);
+            let Some(text) = read(&folder.root.join(&path), MAX_MARKDOWN_BYTES.min(budget)) else {
+                continue;
+            };
+            budget -= text.len() as u64;
+            let limit = MAX_FINDINGS - findings.len();
+            findings.extend(check(&text, &path, limit));
+        }
+    }
+    // Stable: the findings of a line stay in the order of `check`.
+    findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+    findings
+}
+
 /// The text of the ordinary file at `path` if it is at most `limit` bytes of UTF-8.
-pub(crate) fn read(path: &Path, limit: u64) -> Option<String> {
+fn read(path: &Path, limit: u64) -> Option<String> {
     // A link is not followed, and opening a pipe would wait for someone to write.
     if !fs::symlink_metadata(path).ok()?.file_type().is_file() {
         return None;
@@ -75,12 +116,21 @@ pub(crate) fn read(path: &Path, limit: u64) -> Option<String> {
 
 /// The end of the search for the end of a span that starts at `at`: at most [`MAX_SPAN`]
 /// bytes on, at a character boundary.
-fn span_end(raw: &str, at: usize) -> usize {
+pub(crate) fn span_end(raw: &str, at: usize) -> usize {
     let mut end = raw.len().min(at + MAX_SPAN);
     while !raw.is_char_boundary(end) {
         end -= 1;
     }
     end
+}
+
+/// Replaces the bytes `from..to` of `bytes` by [`MASK`], all but line breaks.
+pub(crate) fn mask(bytes: &mut [u8], from: usize, to: usize) {
+    for b in &mut bytes[from..to] {
+        if *b != b'\n' && *b != b'\r' {
+            *b = MASK;
+        }
+    }
 }
 
 /// The bytes of `raw` with everything that is no prose replaced by [`MASK`], byte for
@@ -90,15 +140,8 @@ fn span_end(raw: &str, at: usize) -> usize {
 /// only if it ends within [`MAX_SPAN`].
 fn prose(raw: &str, hidden: impl Iterator<Item = (usize, usize)>) -> Vec<u8> {
     let mut bytes = raw.as_bytes().to_vec();
-    let mask = |bytes: &mut Vec<u8>, from: usize, to: usize| {
-        for b in &mut bytes[from..to] {
-            if *b != b'\n' && *b != b'\r' {
-                *b = MASK;
-            }
-        }
-    };
     for (from, to) in hidden {
-        mask(&mut bytes, from, to);
+        mask(&mut bytes[..], from, to);
     }
     // What a comment holds opens and closes nothing.
     let without_comments = String::from_utf8_lossy(&bytes).into_owned();
@@ -110,9 +153,9 @@ fn prose(raw: &str, hidden: impl Iterator<Item = (usize, usize)>) -> Vec<u8> {
             continue;
         };
         if raw[..open - 2].ends_with('!') {
-            mask(&mut bytes, open, close);
+            mask(&mut bytes[..], open, close);
         } else if let Some(pipe) = raw[open..close].find('|') {
-            mask(&mut bytes, open, open + pipe + 1);
+            mask(&mut bytes[..], open, open + pipe + 1);
         }
         at = close + 2;
     }
@@ -124,7 +167,7 @@ fn prose(raw: &str, hidden: impl Iterator<Item = (usize, usize)>) -> Vec<u8> {
             .map(|i| at + i)
             .filter(|&i| raw[i..].starts_with(']'));
         if let Some(close) = close {
-            mask(&mut bytes, open, close + 1);
+            mask(&mut bytes[..], open, close + 1);
             at = close + 1;
         }
     }
@@ -134,7 +177,7 @@ fn prose(raw: &str, hidden: impl Iterator<Item = (usize, usize)>) -> Vec<u8> {
         at = open + ticks;
         if let Some(close) = raw[at..span_end(raw, at)].find(&raw[open..at]) {
             at += close + ticks;
-            mask(&mut bytes, open, at);
+            mask(&mut bytes[..], open, at);
         }
     }
     at = 0;
@@ -142,7 +185,7 @@ fn prose(raw: &str, hidden: impl Iterator<Item = (usize, usize)>) -> Vec<u8> {
         at = open;
         if let Some(close) = raw[at..span_end(raw, at)].find(')') {
             at += close;
-            mask(&mut bytes, open, at);
+            mask(&mut bytes[..], open, at);
         }
     }
     at = 0;
@@ -152,7 +195,7 @@ fn prose(raw: &str, hidden: impl Iterator<Item = (usize, usize)>) -> Vec<u8> {
             && let Some(close) = raw[at..span_end(raw, at)].find('>')
         {
             at += close + 1;
-            mask(&mut bytes, open, at);
+            mask(&mut bytes[..], open, at);
         }
     }
     bytes

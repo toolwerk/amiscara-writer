@@ -150,7 +150,8 @@ impl BookTime {
     fn holds(&self, start: &DateSpan) -> bool {
         match (&start.anchor, &self.number) {
             (Some(anchor), Some(number)) => {
-                *anchor == format!("Band {number}") || *anchor == format!("Ende Band {number}")
+                *anchor == DateSpan::book_anchor(number, false)
+                    || *anchor == DateSpan::book_anchor(number, true)
             }
             (Some(_), None) => false,
             (None, _) => start.first >= self.span.first && start.last <= self.span.last,
@@ -343,7 +344,10 @@ impl SeriesFolder {
         };
         // `Band <n>` is the same point in time as a line written with `ab Band <n>`.
         let on = number
-            .and_then(|number| self.date_with(&format!("Band {number}"), anchors).ok())
+            .and_then(|number| {
+                self.date_with(&DateSpan::book_anchor(number, false), anchors)
+                    .ok()
+            })
             .unwrap_or_else(|| span.clone());
         Some(BookTime {
             span,

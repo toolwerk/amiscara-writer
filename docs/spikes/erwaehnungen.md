@@ -10,7 +10,7 @@ Eine Erkennung aus Namen und Aliasen trägt den Erwähnungsindex (#26), aber nic
 
 - **Namensteile sind Pflicht.** Figuren werden fast nie mit vollem Namen genannt. Nur mit Name und Alias (S0, S1) findet die Erkennung 3,5 % der Figuren-Erwähnungen, mit Namensteilen (S2) 99,9 %.
 - **Titel sind keine Namensteile.** Magister, Magistra und Doktor erzeugen in S2 1135 der 1593 Fehlalarme (71 %) und keinen einzigen Treffer. Ohne sie steigt die Genauigkeit in S2 von 49,3 % auf 77,2 %, bei gleicher Trefferquote.
-- **Gleiche Namen in mehreren Einträgen brauchen eine Bestätigung.** In S2 nennen 217 Treffer mehrere Einträge, nur bei 94 ist der gemeinte dabei. Aktenberg allein (Ort, drei Figuren, ein Brettspiel) erzeugt 243 Fehlalarme.
+- **Gleiche Namen in mehreren Einträgen brauchen eine Bestätigung.** In S2 nennen 217 Treffer mehrere Einträge, nur bei 94 ist der gemeinte dabei. Aktenberg allein (drei Figuren und ein Brettspiel tragen den Namen, gemeint ist meist die Hauptstadt) erzeugt 243 Fehlalarme.
 - **Zusammensetzungen nur als Vorschlag.** S3 bringt 72 Treffer mehr und 201 Fehlalarme mehr. Automatisch in den Index gehören sie nicht.
 - **Ortsnamen müssen sauber im Eintrag stehen.** Orte heißen im Almanach z. B. "Aktenberg - Hauptstadt". So findet keine Stufe mehr als 5,2 % der Orts-Erwähnungen. Der Teil vor dem Strich gehört als Name oder Alias in den Eintrag.
 - **Die Erwähnung im Index sollte eine Stufe tragen.** Name und Alias genau: sicher. Namensteil eines einzigen Eintrags: sicher. Mehrere Einträge oder Zusammensetzung: Vorschlag zur Bestätigung.
@@ -95,7 +95,8 @@ Die Beispielsätze sind für diesen Bericht neu geschrieben und stammen nicht au
 
 ### Gleicher Name in mehreren Einträgen
 
-- Gezählt: 217 Treffer in S2 nennen mehrere Einträge, bei 94 ist der gemeinte dabei. Häufigste Formen: Aktenberg 71, Konrad 50, Habenwill 15, Reichsformulardirektion 7, Eberhard 1. Im Almanach teilen sich 25 Formen mehrere Einträge, z. B. Aktenberg (Ort, drei Figuren, Brettspiel), Konrad (zwei Figuren), Aktenstille (Begriff und Regel), Amt der Ämter (Gruppe und Ort), RP (Reichspolizei und Reichspost).
+- Gezählt: 217 Treffer in S2 nennen mehrere Einträge, bei 94 ist der gemeinte dabei. Häufigste Formen: Aktenberg 71, Konrad 50, Magister 40, Habenwill 15, Doktor 13, Magistra 11, Konrads 7, Reichsformulardirektion 7, Aktenbergs 2, Eberhard 1; die Titel sind oben gezählt. Im Almanach teilen sich 25 Formen mehrere Einträge, z. B. Aktenberg (drei Figuren und ein Brettspiel), Konrad (zwei Figuren), Aktenstille (Begriff und Regel), Amt der Ämter (Gruppe und Ort), RP (Reichspolizei und Reichspost).
+- Sonderfall Aktenberg: Der Ort heißt im Almanach "Aktenberg - Hauptstadt" und wird deshalb nie als "Aktenberg" erkannt. Stellen, die die Stadt meinen, schreibt die Erkennung den vier anderen Einträgen zu. Hier hilft zuerst der saubere Ortsname (siehe "Woran die Typen scheitern"), danach bleibt die Doppeldeutigkeit zwischen Ort und Figuren.
 - Beispiel: "In Aktenberg regnete es seit Tagen." (der Ort) neben "Frau Aktenberg sah von der Akte auf." (eine Figur).
 - Behandlung: Vorrang nach Zusammenhang, wenn er eindeutig ist (Präposition vor einem Ort, Anrede vor einer Figur, im selben Kapitel zuvor voll genannter Eintrag). Sonst Vorschlag mit allen Einträgen zur Bestätigung; die Entscheidung des Autors wird je Stelle gemerkt.
 
@@ -107,13 +108,14 @@ Die Beispielsätze sind für diesen Bericht neu geschrieben und stammen nicht au
 
 ### Zusammensetzungen und Ableitungen
 
-- Gezählt: 136 Kandidaten sind Zusammensetzung oder Ableitung, 85 davon meinen einen Eintrag. S3 bringt 72 Treffer und 201 Fehlalarme. Treffer z. B. Reichsstempel, Drachenhöhle, Reichsbahn-Hauptbahnhof, Aktenberg-Mitte; Fehlalarme z. B. Stempelfels und Stempelblick (eigene Namen, die nicht im Almanach stehen), Lichtschutt-Akte.
+- Gezählt: 136 Kandidaten sind Zusammensetzung oder Ableitung, 85 davon meinen einen Eintrag. S3 bringt 72 Treffer und 201 Fehlalarme. Treffer z. B. Reichsstempel, Drachenhöhle, Reichsbahn-Hauptbahnhof; Fehlalarme z. B. Stempelfels und Stempelblick (eigene Namen, die nicht im Almanach stehen), Lichtschutt-Akte und Aktenberg-Mitte (gemeint ist der Ort, erkannt werden die Figuren, 24 Fehlalarme).
 - Beispiel: "Hinter dem Stempelwerk begann die Altstadt." Das Wort enthält "Stempel", meint aber ein Gebäude.
 - Behandlung: Zusammensetzungen mit Bindestrich, deren Teil ein Ort ist, als Vorschlag für den Ort; alle übrigen nur auf Anfrage ("verwandte Wörter zeigen"), nicht im Index.
 
 ### Name eines Eintrags, gemeint ist etwas anderes
 
 - Gezählt: 162 Kandidaten (67 meinen einen anderen Eintrag, 95 etwas, das nicht im Almanach steht). Häufig: Lichtschutt 34 (laut Vergleichsliste keiner der Einträge mit diesem Namen), Helga 9, Stempelfest 6.
+- Beispiel: "Die Familie Krummfeder wohnte seit jeher am Markt." Steht im Almanach nur eine Figur mit dem Familiennamen Krummfeder, nennt die Erkennung sie, obwohl die Familie gemeint ist.
 - Behandlung: wie bei gleichen Namen. Häufige Namen ohne passenden Eintrag deuten auf fehlende Einträge.
 
 ### Mögliche fehlende Einträge
@@ -123,7 +125,7 @@ Großgeschriebene Wörter ohne Kandidat, ohne Satzanfänge und Alltagswörter: K
 ## Grenzen der Vergleichsliste
 
 - Die Vergleichsliste stammt von einem KI-Agenten. Sie ist bisher nicht von Hand bestätigt. Die Zahlen oben gelten unter dieser Einschränkung.
-- Erwähnungen ohne Kandidat (153) kennt die Liste nur, soweit der Agent sie beim Lesen der Umgebungen und beim Durchsuchen nachgetragen hat. Erwähnungen durch Pronomen und Umschreibungen ("der alte Mann") zählen bewusst nicht als Erwähnung.
+- Erwähnungen ohne Kandidat (153) kennt die Liste nur, soweit der Agent sie beim Lesen der Umgebungen und beim Durchsuchen nachgetragen hat. Die Stichprobe zieht nur aus den Urteilen zu Kandidaten; die Zusatzzeilen prüft sie nicht, und das gelesene Kapitel deckt nur Übersehenes auf. An ihnen hängen 103 der 146 übersehenen Orts-Erwähnungen. Erwähnungen durch Pronomen und Umschreibungen ("der alte Mann") zählen bewusst nicht als Erwähnung.
 - Die Urteile hängen am Almanach: Ändert sich ein Name oder kommt ein Eintrag dazu, passt die Kandidatenliste nicht mehr, und das Werkzeug bricht ab.
 
 ## Stichprobe

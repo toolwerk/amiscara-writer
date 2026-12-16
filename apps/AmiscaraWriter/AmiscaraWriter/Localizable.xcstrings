@@ -135,7 +135,7 @@
     "Bekannte Reihenordner": {},
     "Der Kalender ist eine Markdown-Datei mit der Endung „.md“.": {},
     "Der Kalender muss im Ordner der Reihe liegen.": {},
-    "Writer nimmt diesen Namen nicht als Kalender an: Datei und Ordner auf dem Weg dürfen kein „:“ und kein „\\“ enthalten, nicht „..“ heißen, der Pfad darf nicht mit „~“ beginnen und nicht mit einem Leerzeichen beginnen oder enden. Bitte die Datei umbenennen.": {},
+    "Writer nimmt diesen Namen nicht als Kalender an: Datei und Ordner auf dem Weg dürfen kein „:“ und kein „\\“ enthalten, nicht „..“ heißen, der Pfad darf nicht mit „~“ beginnen und nicht mit einem Leerzeichen beginnen oder enden. Er darf auch keine unsichtbaren Zeichen enthalten. Bitte die Datei umbenennen.": {},
     "Deutsch „…“ und ‚…‘": {},
     "Entfernen": {},
     "Fokus:": {},

@@ -1200,7 +1200,7 @@ do {
     check(choose(zeit.appendingPathComponent("kalender.yml").path) == .failure(.notMarkdown),
           "Datei ohne Endung .md angenommen")
     check(choose(zeit.appendingPathComponent(".md").path) == .failure(.notMarkdown), "Datei ohne Namen angenommen")
-    for name in ["a:b.md", "a\\b.md", "k .md\n.md"] {
+    for name in ["a:b.md", "a\\b.md", "k .md\n.md", "ka\u{200B}lender.md", "\u{202E}dm.k.md", "k\u{00AD}.md"] {
         check(choose(zeit.appendingPathComponent(name).path) == .failure(.unusualName),
               "Name, den der Kern nicht annimmt, angenommen: \(name)")
     }

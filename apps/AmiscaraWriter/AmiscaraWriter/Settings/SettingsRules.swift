@@ -37,7 +37,7 @@ enum SettingsRules {
             case .outside: String(localized: "Der Kalender muss im Ordner der Reihe liegen.")
             case .notMarkdown: String(localized: "Der Kalender ist eine Markdown-Datei mit der Endung „.md“.")
             case .unusualName:
-                String(localized: "Writer nimmt diesen Namen nicht als Kalender an: Datei und Ordner auf dem Weg dürfen kein „:“ und kein „\\“ enthalten, nicht „..“ heißen, der Pfad darf nicht mit „~“ beginnen und nicht mit einem Leerzeichen beginnen oder enden. Bitte die Datei umbenennen.")
+                String(localized: "Writer nimmt diesen Namen nicht als Kalender an: Datei und Ordner auf dem Weg dürfen kein „:“ und kein „\\“ enthalten, nicht „..“ heißen, der Pfad darf nicht mit „~“ beginnen und nicht mit einem Leerzeichen beginnen oder enden. Er darf auch keine unsichtbaren Zeichen enthalten. Bitte die Datei umbenennen.")
             }
         }
     }
@@ -62,8 +62,22 @@ enum SettingsRules {
         let unusual = relative.hasPrefix("~")
             || relative != relative.trimmingCharacters(in: .whitespacesAndNewlines)
             || parts.contains { $0 == ".." || $0.contains(":") || $0.contains("\\") }
-            || relative.unicodeScalars.contains { $0.properties.generalCategory == .control }
+            || relative.unicodeScalars.contains(where: invisible)
         return unusual ? .failure(.unusualName) : .success(relative)
+    }
+
+    /// Control characters and characters that show nothing; the same set
+    /// the core refuses in the path of the calendar (`yaml::invisible`).
+    static func invisible(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.properties.generalCategory == .control { return true }
+        let ranges: [ClosedRange<UInt32>] = [
+            0x00AD...0x00AD, 0x061C...0x061C, 0x200B...0x200F, 0x2028...0x202E,
+            0x034F...0x034F, 0x115F...0x1160, 0x17B4...0x17B5, 0x180B...0x180F,
+            0x2060...0x206F, 0x3164...0x3164, 0xFE00...0xFE0F, 0xFEFF...0xFEFF,
+            0xFFA0...0xFFA0, 0xFFF0...0xFFFB, 0x1BCA0...0x1BCA3, 0x1D173...0x1D17A,
+            0xE0000...0xE0FFF,
+        ]
+        return ranges.contains { $0.contains(scalar.value) }
     }
 
     /// The parts of `path` without detours and links.

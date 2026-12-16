@@ -347,6 +347,12 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                             .then(|| alone_blocks.get(&byte(at.line, at.column)).copied())
                             .flatten()
                     });
+                    // Only blank lines may stand between the two: comrak keeps no node for
+                    // a link or footnote definition there.
+                    let alone_before = alone_before.filter(|(index, _)| {
+                        let gap = &body[html[*index].end.min(html[this].start)..html[this].start];
+                        is_margin(&gap.replace(['\n', '\r'], ""))
+                    });
                     let before = match alone_before {
                         Some((index, before)) => {
                             runs.push((index, this));
@@ -1343,6 +1349,11 @@ mod tests {
         assert_eq!(
             cut("- <!-- x -->\n\n  <!-- y -->\n\n  text\n- b\n"),
             "- text\n- b\n"
+        );
+        // A definition between two comments is no blank line; it stays.
+        assert_eq!(
+            cut("- <!-- x -->\n\n  [r]: /u\n\n  <!-- y -->\n\n  text [r]\n"),
+            "- \n\n  [r]: /u\n\n  \n\n  text [r]\n"
         );
         // One with text of its own stays a block.
         assert_eq!(

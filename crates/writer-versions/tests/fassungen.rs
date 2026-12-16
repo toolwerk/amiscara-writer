@@ -1053,9 +1053,86 @@ fn a_file_left_from_a_broken_restore_is_replaced_and_never_read_as_a_chapter() {
             .iter()
             .all(|f| !f.contains("wiederherstellen"))
     );
+    // Nor does the loader of the series take it for a chapter.
+    let loaded = writer_model::load_series(root).expect("load");
+    let first = loaded
+        .books
+        .iter()
+        .find(|b| b.folder == "01-eins")
+        .expect("book");
+    assert_eq!(
+        first
+            .chapters
+            .iter()
+            .map(|c| c.file.as_str())
+            .collect::<Vec<_>>(),
+        ["01-anfang.md", "02-mitte.md"]
+    );
     let done = restore(root, &snapshot.id, Some(FIRST), at(15, 0)).expect("restore");
     assert_eq!(done.restored, 1);
     assert!(files(root).iter().all(|f| !f.contains("wiederherstellen")));
+}
+
+#[test]
+fn restoring_band_yml_alone_holds_the_book_and_reihe_yml_the_series() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &Scope::Series, None, at(14, 30)).expect("create");
+    write(root, "baende/01-eins/band.yml", "band: 1\ntitel: Neu\n");
+    write(root, "reihe.yml", "titel: Neu\n");
+
+    let done = restore(
+        root,
+        &snapshot.id,
+        Some("baende/01-eins/band.yml"),
+        at(15, 0),
+    )
+    .expect("restore band.yml");
+    assert_eq!(
+        read(root, "baende/01-eins/band.yml"),
+        "band: 1\ntitel: Eins\n"
+    );
+    assert_eq!(done.backup.expect("backup").scope, book("01-eins"));
+
+    let done =
+        restore(root, &snapshot.id, Some("reihe.yml"), at(15, 10)).expect("restore reihe.yml");
+    assert_eq!(read(root, "reihe.yml"), "titel: Probe\n");
+    assert_eq!(done.backup.expect("backup").scope, Scope::Series);
+}
+
+/// On a file system that ignores case, a chapter renamed only in case is the same file.
+/// Restoring the whole book cannot hold its state before under the name the snapshot
+/// knows, so it is refused; restoring the one file holds it in a chapter snapshot.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_chapter_renamed_only_in_case_is_never_written_over_without_its_state_before() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &book("01-eins"), None, at(14, 30)).expect("create");
+    let renamed = "baende/01-eins/manuskript/01-Anfang.md";
+    fs::rename(root.join(FIRST), root.join(renamed)).expect("rename");
+    if !root.join(FIRST).exists() {
+        // The file system tells case apart; there is nothing to guard here.
+        return;
+    }
+    write(root, renamed, "Neuer Text.\n");
+    let before = state(root);
+
+    let refused = restore(root, &snapshot.id, None, at(15, 0)).expect_err("refused");
+    assert!(matches!(refused, VersionError::Invalid(_)), "{refused:?}");
+    assert!(
+        refused.to_string().contains("Groß- und Kleinschreibung"),
+        "{refused}"
+    );
+    assert_eq!(state(root), before);
+    assert_eq!(list(root).expect("list").len(), 1);
+
+    let done = restore(root, &snapshot.id, Some(FIRST), at(15, 10)).expect("restore");
+    let backup = done.backup.expect("backup");
+    assert_eq!(
+        read(&root.join(VERSIONS).join(&backup.id), FIRST),
+        "Neuer Text.\n"
+    );
 }
 
 #[test]
@@ -1179,6 +1256,23 @@ fn a_folder_left_from_a_broken_deletion_does_not_stand_in_the_way() {
     assert_eq!(list(root).expect("list").len(), 1);
     delete(root, &snapshot.id).expect("delete");
     assert_eq!(fs::read_dir(root.join(VERSIONS)).expect("list").count(), 0);
+}
+
+#[test]
+fn a_file_in_the_way_of_a_deletion_stays_and_so_does_the_snapshot() {
+    let dir = series();
+    let root = dir.path();
+    let snapshot = create(root, &Scope::Series, None, at(14, 30)).expect("create");
+    write(root, &format!("fassungen/.weg-{}", snapshot.id), "fremd");
+
+    let refused = delete(root, &snapshot.id).expect_err("refused");
+    assert!(matches!(refused, VersionError::Delete(_)), "{refused:?}");
+    assert!(refused.to_string().contains("belegt"), "{refused}");
+    assert_eq!(list(root).expect("list").len(), 1);
+    assert_eq!(
+        read(root, &format!("fassungen/.weg-{}", snapshot.id)),
+        "fremd"
+    );
 }
 
 #[cfg(unix)]

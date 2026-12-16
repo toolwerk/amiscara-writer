@@ -120,6 +120,38 @@ fn the_calendar_is_set_and_removed() {
 }
 
 #[test]
+fn a_refused_calendar_line_is_shown_and_can_be_removed() {
+    let dir = series("titel: Reihe\nkalender: ../andere/kalender.md\n");
+    let path = path_string(dir.path());
+    let outline = load_series(path.clone()).expect("load");
+    assert_eq!(outline.calendar, None);
+    assert!(outline.calendar_refused);
+    set_series_calendar(path.clone(), None).expect("remove");
+    assert_eq!(file(&dir), "titel: Reihe\n");
+    assert!(!load_series(path).expect("load").calendar_refused);
+    let fine = series(SERIES);
+    assert!(
+        !load_series(path_string(fine.path()))
+            .expect("load")
+            .calendar_refused
+    );
+}
+
+#[test]
+fn a_calendar_name_the_core_would_not_take_is_refused_with_its_reason() {
+    let dir = series(SERIES);
+    let refused = set_series_calendar(
+        path_string(dir.path()),
+        Some("almanach/zeit/ka\u{200b}lender.md".to_owned()),
+    );
+    let Err(SettingFailure::Refused { reason }) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(reason.contains("unsichtbaren Zeichen"), "{reason}");
+    assert_eq!(file(&dir), SERIES);
+}
+
+#[test]
 fn a_refused_setting_writes_nothing() {
     let dir = series(SERIES);
     let path = path_string(dir.path());

@@ -109,6 +109,9 @@ pub struct SeriesOutline {
     /// `kalender` from `reihe.yml`: path of the calendar file relative to the series
     /// folder; `None` means the Gregorian calendar.
     pub calendar: Option<String>,
+    /// Whether `reihe.yml` has an error about `kalender`, e.g. a path out of the series
+    /// folder. With it `calendar` is `None` though the field is there.
+    pub calendar_refused: bool,
     /// The books under `baende/`, in the order of their folder names.
     pub books: Vec<BookOutline>,
     /// Every message about the folder, in the order of the core.
@@ -303,7 +306,13 @@ impl From<writer_model::SeriesFolder> for SeriesOutline {
             .map(|series| series.typography)
             .unwrap_or_default()
             .into();
+        let calendar_refused = folder.messages.iter().any(|m| {
+            m.path == Path::new(writer_model::SERIES_FILE)
+                && m.severity == writer_model::Severity::Error
+                && m.field.as_deref() == Some(writer_model::CALENDAR_KEY)
+        });
         Self {
+            calendar_refused,
             calendar: folder
                 .series
                 .as_ref()

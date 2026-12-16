@@ -71,7 +71,7 @@ pub fn manuscript_word_count(text: String) -> u64 {
 #[uniffi::export]
 pub fn set_daily_word_goal(series_path: String, goal: Option<u64>) -> Result<(), GoalFailure> {
     let root = PathBuf::from(series_path);
-    set_goal(&root, &[SERIES_FILE], |text| {
+    change_file(&root, &[SERIES_FILE], |text| {
         writer_model::set_daily_word_goal(text, goal)
     })
 }
@@ -96,7 +96,7 @@ pub fn set_book_word_goal(
         return Err(GoalFailure::NoBook);
     }
     let root = PathBuf::from(series_path);
-    set_goal(&root, &[BOOKS, &book_folder, BOOK_FILE], |text| {
+    change_file(&root, &[BOOKS, &book_folder, BOOK_FILE], |text| {
         writer_model::set_book_word_goal(text, goal)
     })
 }
@@ -152,10 +152,11 @@ fn plain_file(root: &Path, parts: &[&str], name: &str) -> Result<PathBuf, GoalFa
     Ok(path)
 }
 
-/// Reads the file at `parts` under `root`, applies `change` and saves the result. A
-/// refusal of `change` becomes [`GoalFailure::Refused`] with its text. Also used for the
-/// settings in `reihe.yml` (`settings`).
-pub(crate) fn set_goal<E: std::fmt::Display>(
+/// Reads the YAML file at `parts` under `root`, applies `change` and saves the result:
+/// the shared way to change `reihe.yml` and `band.yml`, for the goals here and for the
+/// settings (`settings`). A refusal of `change` becomes [`GoalFailure::Refused`] with its
+/// text.
+pub(crate) fn change_file<E: std::fmt::Display>(
     root: &Path,
     parts: &[&str],
     change: impl FnOnce(&str) -> Result<String, E>,

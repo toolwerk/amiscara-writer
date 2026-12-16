@@ -3,14 +3,14 @@
 //!
 //! The rules stay in `writer_model::setting`; here the file is read, changed in the
 //! lines of the setting and saved, never over a change from outside and never through
-//! a link (`goals::set_goal`). Settings of the app itself are kept by the app on the
+//! a link (`goals::change_file`). Settings of the app itself are kept by the app on the
 //! Mac and never in the series folder.
 
 use std::path::PathBuf;
 
 use writer_model::SERIES_FILE;
 
-use crate::goals::{GoalFailure, set_goal};
+use crate::goals::{GoalFailure, change_file};
 use crate::{DashStyle, QuoteStyle};
 
 /// Why a setting of a series was not changed. Nothing was written then.
@@ -100,7 +100,7 @@ pub fn set_series_typography(
     let root = PathBuf::from(series_path);
     let quotes = quotes.map(writer_model::Quotes::from);
     let dash = dash.map(writer_model::Dash::from);
-    set_goal(&root, &[SERIES_FILE], |text| {
+    change_file(&root, &[SERIES_FILE], |text| {
         writer_model::set_typography_rules(text, quotes, dash)
     })?;
     Ok(())
@@ -121,7 +121,7 @@ pub fn set_series_calendar(
     path: Option<String>,
 ) -> Result<(), SettingFailure> {
     let root = PathBuf::from(series_path);
-    set_goal(&root, &[SERIES_FILE], |text| {
+    change_file(&root, &[SERIES_FILE], |text| {
         writer_model::set_calendar(text, path.as_deref())
     })?;
     Ok(())

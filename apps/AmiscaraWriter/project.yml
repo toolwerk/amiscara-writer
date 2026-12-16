@@ -1,0 +1,109 @@
+name: AmiscaraWriter
+options:
+  bundleIdPrefix: net.staude
+  createIntermediateGroups: true
+  developmentLanguage: de
+  deploymentTarget:
+    macOS: "27.0"
+  # Build the Rust core once if the XCFramework is missing (fresh checkout).
+  postGenCommand: test -d Generated/WriterFFI.xcframework || ../../scripts/build-ffi.sh debug
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Signed only locally for now (ad hoc), Developer ID follows with #41.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    # The FFI build script writes to target/, which the sandbox would block.
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    SWIFT_EMIT_LOC_STRINGS: YES
+    # The XCFramework only has a macos-arm64 slice.
+    ARCHS: arm64
+aggregateTargets:
+  WriterFFI:
+    buildScripts:
+      - name: Build writer-ffi
+        script: |
+          if [ "$CONFIGURATION" = "Release" ]; then profile=release; else profile=debug; fi
+          "$SRCROOT/../../scripts/build-ffi.sh" "$profile"
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/Generated/WriterFFI.xcframework
+          - $(SRCROOT)/Generated/writer_ffi.swift
+  EditorSurface:
+    buildScripts:
+      # Needs Node; the script says which version is missing.
+      - name: Build editor surface
+        script: |
+          "$SRCROOT/../../scripts/build-editor.sh"
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/../../editor/dist/index.html
+targets:
+  AmiscaraWriter:
+    type: application
+    platform: macOS
+    sources:
+      - path: AmiscaraWriter
+        excludes:
+          - "**/.DS_Store"
+      # App icon in the format of Icon Composer, made by scripts/icon.sh.
+      - path: ../../design/icon/mac/AppIcon.icon
+      - path: Generated/writer_ffi.swift
+        optional: true
+    dependencies:
+      - target: WriterFFI
+      - target: EditorSurface
+      - framework: Generated/WriterFFI.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.staude.amiscara.writer
+        PRODUCT_NAME: AmiscaraWriter
+        INFOPLIST_FILE: AmiscaraWriter/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    postBuildScripts:
+      # The editor surface goes to Contents/Resources/Editor, loaded by EditorSchemeHandler.
+      - name: Copy editor surface
+        script: |
+          src="$SRCROOT/../../editor/dist"
+          if [ ! -f "$src/index.html" ]; then
+            echo "error: Editor-Fläche fehlt ($src/index.html). scripts/build-editor.sh ausführen."
+            exit 1
+          fi
+          dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Editor"
+          mkdir -p "$dest"
+          rsync -a --delete "$src/" "$dest/"
+        basedOnDependencyAnalysis: false
+    entitlements:
+      path: AmiscaraWriter/AmiscaraWriter.entitlements
+      properties:
+        # Opens series folders anywhere the author keeps them.
+        com.apple.security.app-sandbox: false
+    info:
+      path: AmiscaraWriter/Info.plist
+      properties:
+        CFBundleDisplayName: Amiscara Writer
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSApplicationCategoryType: public.app-category.productivity
+        NSHumanReadableCopyright: "© 2026 Frank Neumann-Staude"
+        # amiscara-writer://open?path=<series folder>; jumps to places follow with #59.
+        CFBundleURLTypes:
+          - CFBundleURLName: net.staude.amiscara.writer
+            CFBundleURLSchemes:
+              - amiscara-writer
+schemes:
+  AmiscaraWriter:
+    build:
+      targets:
+        AmiscaraWriter: all
+    run:
+      config: Debug
+    archive:
+      config: Release

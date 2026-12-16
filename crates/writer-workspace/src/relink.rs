@@ -23,7 +23,7 @@ use writer_core::Document;
 use writer_markdown::Span;
 use writer_markdown::relink::{Target, targets};
 
-use crate::links::resolve_in;
+use crate::links::{LineCursor, resolve_in};
 use crate::replace::{hash, read_file};
 use crate::search::in_parallel;
 use crate::tree::{State, is_markdown};
@@ -257,19 +257,28 @@ impl Workspace {
         if hash(&bytes) != file.content_hash {
             return Err(RelinkError::ChangedSincePreview);
         }
-        let mut text = document.text();
-        let mut changes: Vec<&RelinkChange> = file.changes.iter().collect();
-        changes.sort_by_key(|c| std::cmp::Reverse(c.bytes.start));
-        for change in changes {
-            let range = change.bytes.start..change.bytes.end;
-            if text.get(range.clone()).is_none() {
-                return Err(RelinkError::ChangedSincePreview);
-            }
-            text.replace_range(range, &change.insert);
-        }
-        document.save(&text, false).map_err(|e| error(&e))?;
+        let text = document.text();
+        let new_text = apply(&text, &file.changes).ok_or(RelinkError::ChangedSincePreview)?;
+        document.save(&new_text, false).map_err(|e| error(&e))?;
         Ok(file.changes.len())
     }
+}
+
+/// `text` with every change, built in one pass so that many changes take
+/// linear time; `None` if a change does not fit the text.
+fn apply(text: &str, changes: &[RelinkChange]) -> Option<String> {
+    let mut changes: Vec<&RelinkChange> = changes.iter().collect();
+    changes.sort_by_key(|c| c.bytes.start);
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for change in changes {
+        text.get(change.bytes.start..change.bytes.end)?;
+        out.push_str(text.get(done..change.bytes.start)?);
+        out.push_str(&change.insert);
+        done = change.bytes.end;
+    }
+    out.push_str(&text[done..]);
+    Some(out)
 }
 
 /// `path` after `from` became `to`: `to` for `from`, the rest kept for
@@ -348,14 +357,18 @@ impl Trees<'_> {
         let new_rel = self.map(rel);
         let mut ambiguous = false;
         let mut changes = Vec::new();
+        // Targets are in document order, as the cursor needs them.
+        let mut cursor = LineCursor::new(&text);
         for target in targets(&text) {
+            let start = target.link.bytes.start;
+            let line = cursor.place(start, start).0.line;
             let insert = if target.kind.is_wiki() {
                 self.wiki(rel, &new_rel, &target)
             } else {
                 Ok(self.markdown(rel, &new_rel, &target))
             };
             match insert {
-                Ok(Some(insert)) => changes.push(change(&text, &target, insert)),
+                Ok(Some(insert)) => changes.push(change(&text, &target, line, insert)),
                 Ok(None) => {}
                 Err(Ambiguous) => ambiguous = true,
             }
@@ -450,8 +463,8 @@ impl Trees<'_> {
     }
 }
 
-/// The change of `target` in `text` to the path `insert`.
-fn change(text: &str, target: &Target, insert: String) -> RelinkChange {
+/// The change of `target`, in line `line` of `text`, to the path `insert`.
+fn change(text: &str, target: &Target, line: usize, insert: String) -> RelinkChange {
     let link = target.link.bytes;
     let path = target.path.bytes;
     let before = text
@@ -468,7 +481,7 @@ fn change(text: &str, target: &Target, insert: String) -> RelinkChange {
         after.replace_range(range, &insert);
     }
     RelinkChange {
-        line: text[..link.start.min(text.len())].matches('\n').count() + 1,
+        line,
         before,
         after,
         bytes: path,
@@ -638,7 +651,7 @@ fn file_name(path: &Path, with_ending: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::test_support::{LONG_LINE_LIMIT, TempDir};
 
     fn open(dir: &TempDir) -> Workspace {
         Workspace::open(dir.path()).expect("open")
@@ -655,6 +668,51 @@ mod tests {
             .expect("preview");
         let outcomes = ws.rename_relinked(&preview, None).expect("rename");
         (preview, outcomes)
+    }
+
+    #[test]
+    fn renaming_with_many_links_in_one_line_takes_linear_time() {
+        let dir = TempDir::new("relink-long-line");
+        dir.write("Ziel.md", "");
+        // About 400 KB in one line, then one link in the next line.
+        let count = 400_000 / "[[Ziel]] ".len();
+        dir.write("Von.md", "[[Ziel]] ".repeat(count) + "\n[[Ziel]]\n");
+        let ws = open(&dir);
+        let start = std::time::Instant::now();
+        let (preview, outcomes) = rename(&ws, "Ziel.md", "Neu.md");
+        let took = start.elapsed();
+        assert_eq!(preview.link_count(), count + 1);
+        let changes = &preview.files[0].changes;
+        assert_eq!((changes[count - 1].line, changes[count].line), (1, 2));
+        assert!(outcomes.iter().all(|o| o.result.is_ok()));
+        assert_eq!(
+            read(&dir, "Von.md"),
+            "[[Neu]] ".repeat(count) + "\n[[Neu]]\n"
+        );
+        assert!(took < LONG_LINE_LIMIT, "took {took:?}");
+    }
+
+    #[test]
+    fn changes_apply_in_any_order_and_only_where_they_fit() {
+        let change = |start, end, insert: &str| RelinkChange {
+            line: 1,
+            before: String::new(),
+            after: String::new(),
+            bytes: Span { start, end },
+            editor: Span { start, end },
+            insert: insert.to_owned(),
+        };
+        let text = "ab cd ef";
+        assert_eq!(
+            apply(text, &[change(6, 8, "Z"), change(0, 2, "XYZ")]).as_deref(),
+            Some("XYZ cd Z")
+        );
+        assert_eq!(apply(text, &[]).as_deref(), Some(text));
+        // Overlapping, past the end, backwards and inside a character.
+        assert_eq!(apply(text, &[change(0, 4, "x"), change(3, 5, "y")]), None);
+        assert_eq!(apply(text, &[change(6, 9, "x")]), None);
+        assert_eq!(apply(text, &[change(5, 3, "x")]), None);
+        assert_eq!(apply("ä", &[change(1, 2, "x")]), None);
     }
 
     #[test]
@@ -677,6 +735,8 @@ mod tests {
         assert_eq!(first.changes[0].before, "[weiter](Kapitel%202.md#Ende)");
         assert_eq!(first.changes[0].after, "[weiter](Einleitung.md#Ende)");
         assert_eq!(first.changes[1].after, "[[Einleitung#Ende|Schluss]]");
+        let lines: Vec<_> = first.changes.iter().map(|c| c.line).collect();
+        assert_eq!(lines, [1, 3, 3]);
         assert!(outcomes.iter().all(|o| o.result.is_ok()));
         assert_eq!(
             read(&dir, "Notizen/Kapitel 1.md"),

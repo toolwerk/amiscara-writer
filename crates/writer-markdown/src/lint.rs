@@ -6,11 +6,11 @@
 //! change that does. Inside code blocks, front matter and HTML blocks no rule
 //! about Markdown syntax applies. The linter never changes the text itself.
 
+use comrak::Arena;
 use comrak::nodes::{AstNode, ListType, NodeValue, Sourcepos};
-use comrak::{Arena, parse_document};
 use std::collections::HashMap;
 
-use crate::parse::{options, plain_text};
+use crate::parse::{plain_text, tree};
 use crate::position::{LineIndex, Pos};
 use crate::toc::TextEdit;
 
@@ -204,7 +204,7 @@ pub fn lint(text: &str, rules: &LintRules) -> Vec<LintHint> {
         None => (text, false),
     };
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = tree(&arena, body);
     let mut ctx = Ctx::new(body, has_bom, root, *rules);
     ctx.lines_rules();
     ctx.headings(root);

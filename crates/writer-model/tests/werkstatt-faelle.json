@@ -1,0 +1,152 @@
+[
+  {
+    "name": "ATX-Überschrift",
+    "text": "# Kapitel\n\nText.\n\n## Werkstatt\n\n- Notiz\n",
+    "anfang": 18
+  },
+  {
+    "name": "Setext-Überschrift",
+    "text": "Text.\n\nWerkstatt\n---------\n\nNotiz.\n",
+    "anfang": 7
+  },
+  {
+    "name": "klein geschrieben",
+    "text": "Text.\n\n## werkstatt\n\nNotiz.\n",
+    "anfang": 7
+  },
+  {
+    "name": "mit Zusatz",
+    "text": "Text.\n\n## Werkstatt-Anmerkungen (intern)\n\nNotiz.\n",
+    "anfang": 7
+  },
+  {
+    "name": "kursiv",
+    "text": "Text.\n\n## *Anmerkungen zum Kapitel*\n\nNotiz.\n",
+    "anfang": 7
+  },
+  {
+    "name": "die erste von zweien",
+    "text": "Text.\n\n## Anmerkungen\n\n## Werkstatt\n",
+    "anfang": 7
+  },
+  {
+    "name": "Kommentar in der Überschrift",
+    "text": "Text.\n\n## <!-- intern --> Werkstatt\n",
+    "anfang": 7
+  },
+  {
+    "name": "nach Trennlinie",
+    "text": "Text.\n\n---\n\n## Werkstatt\n\nNotiz.\n",
+    "anfang": 12
+  },
+  {
+    "name": "Zeilenenden CRLF",
+    "text": "# K\r\n\r\nText.\r\n\r\n## Anmerkungen\r\n\r\nNotiz.\r\n",
+    "anfang": 12
+  },
+  {
+    "name": "Umlaut und Emoji davor",
+    "text": "Ärger über 😀 Text.\n\n## Werkstatt\n",
+    "anfang": 21
+  },
+  {
+    "name": "vor dem ersten Absatz",
+    "text": "# Kapitel\n\n## Anmerkungen\n\nText.\n",
+    "anfang": null
+  },
+  {
+    "name": "Ebene 3",
+    "text": "Text.\n\n### Werkstatt\n\nNotiz.\n",
+    "anfang": null
+  },
+  {
+    "name": "Ebene 1",
+    "text": "Text.\n\n# Werkstatt\n",
+    "anfang": null
+  },
+  {
+    "name": "andere Überschrift",
+    "text": "Text.\n\n## Weiter im Text\n",
+    "anfang": null
+  },
+  {
+    "name": "in einer Liste",
+    "text": "Text.\n\n- Punkt\n\n  ## Werkstatt\n",
+    "anfang": null
+  },
+  {
+    "name": "in einem Zitat",
+    "text": "Text.\n\n> ## Werkstatt\n",
+    "anfang": null
+  },
+  {
+    "name": "in einem Kommentar",
+    "text": "Text.\n\n<!--\n## Werkstatt\n-->\n",
+    "anfang": null
+  },
+  {
+    "name": "in einem Codeblock",
+    "text": "Text.\n\n```\n## Werkstatt\n```\n",
+    "anfang": null
+  },
+  {
+    "name": "nur Front Matter davor",
+    "text": "---\ntitel: Werkstatt\n---\n\n## Werkstatt\n\nText.\n",
+    "anfang": null
+  },
+  {
+    "name": "Front Matter mit Leerzeile davor",
+    "text": "---\ntitel: A\n\nstand: entwurf\n---\n\n## Werkstatt\n\nText.\n",
+    "anfang": null
+  },
+  {
+    "name": "nur Fußnote davor",
+    "text": "[^1]: Fußnote.\n\n## Werkstatt\n",
+    "anfang": null
+  },
+  {
+    "name": "Front Matter und Absatz davor",
+    "text": "---\ntitel: A\n---\n\nText.\n\n## Werkstatt\n",
+    "anfang": 25
+  },
+  {
+    "name": "nur Tabelle davor",
+    "text": "| a | b |\n|---|:-:|\n| c | d |\n\n## Werkstatt\n",
+    "anfang": null
+  },
+  {
+    "name": "Tabelle und Absatz davor",
+    "text": "| a |\n|---|\n| b |\n\nText.\n\n## Werkstatt\n",
+    "anfang": 26
+  },
+  {
+    "name": "Zellen passen nicht, also Absatz",
+    "text": "a | b\n|---|\n\n## Werkstatt\n",
+    "anfang": 13
+  },
+  {
+    "name": "Trennzeile ohne Strich, also Absatz",
+    "text": "Text | mehr\n:-\n\n## Werkstatt\n",
+    "anfang": 16
+  },
+  {
+    "name": "Tabelle mit Kopf ohne Strich",
+    "text": "a\n-|\n\n## Werkstatt\n",
+    "anfang": null
+  },
+  {
+    "name": "durchgestrichen",
+    "text": "Text.\n\n## ~~Werkstatt~~\n",
+    "anfang": 7
+  },
+  {
+    "name": "Listenpunkt unter Kopfzeile, also Absatz",
+    "text": "a | b\n- | -\n\n## Werkstatt\n",
+    "anfang": 13
+  },
+  {
+    "name": "leer",
+    "text": "",
+    "anfang": null
+  }
+]

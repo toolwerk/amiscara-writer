@@ -5,10 +5,10 @@
 //! All positions given and returned are editor positions (UTF-16 code units, a line
 //! break counts as one).
 
+use comrak::Arena;
 use comrak::nodes::NodeValue;
-use comrak::{Arena, parse_document};
 
-use crate::parse::{options, parse};
+use crate::parse::{parse, tree};
 use crate::position::LineIndex;
 
 /// Line that opens the table of contents.
@@ -110,7 +110,7 @@ impl Blocks {
         };
         let index = LineIndex::new(body, has_bom);
         let arena = Arena::new();
-        let root = parse_document(&arena, body, &options());
+        let root = tree(&arena, body);
         let mut tops = Vec::new();
         let mut start = None;
         let mut toc = None;

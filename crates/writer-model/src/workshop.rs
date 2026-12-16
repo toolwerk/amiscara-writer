@@ -1,0 +1,436 @@
+//! What in a chapter file is workshop and not manuscript.
+//!
+//! The workshop of a chapter starts where its scenes end (see [`crate::scene`]): at a
+//! heading of level 2 starting with "Werkstatt" or "Anmerkungen" after the first
+//! paragraph. It reaches to the end of the file. Comments `<!-- -->` are workshop
+//! wherever they stand. Export and statistics take only the manuscript text.
+//! Footnote and reference definitions in or behind the workshop that the manuscript
+//! uses stay part of the manuscript text.
+//! Writer only reads the workshop, it never writes it.
+
+use writer_markdown::{
+    CommentCut, Model, Pos, blocks, comment_cuts, comments, parse, reference_definitions,
+    unresolved_labels,
+};
+
+use crate::scene::{span, workshop_start};
+
+/// The workshop of a chapter.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Workshop {
+    /// From the start of the heading that opens the workshop to the end of its last
+    /// block; `None` without such a heading.
+    pub section: Option<Pos>,
+    /// The comments outside the section, ordered by their start.
+    pub comments: Vec<Pos>,
+}
+
+/// Reads the workshop of a chapter file. Never fails.
+#[must_use]
+pub fn read_workshop(markdown: &str) -> Workshop {
+    let all = blocks(markdown);
+    let section =
+        workshop_start(&all).map(|i| span(all[i].pos, all.last().map_or(all[i].pos, |b| b.pos)));
+    let comments = comments(markdown)
+        .into_iter()
+        .filter(|c| section.is_none_or(|s| c.bytes.start < s.bytes.start))
+        .collect();
+    Workshop { section, comments }
+}
+
+/// The manuscript text of a chapter file: without byte order mark, front matter (with
+/// the line break of its closing line), comments and workshop. Everything else stays
+/// byte for byte as it is, but for the lines of the comments: these are cut so that the
+/// rest reads as Markdown as before, where needed with a backslash before a mark that
+/// would start a block (see [`comment_cuts`]). Definitions in or behind the
+/// workshop that the manuscript needs stay and follow at the end, each after a blank
+/// line: footnote definitions that the text before the workshop or a footnote kept this
+/// way refers to, in their order in the file and without comments, then the definitions
+/// of the reference links in all of it, as the parser reads them, written anew as
+/// `[label]: <target> "title"`. Never fails.
+#[must_use]
+pub fn manuscript_text(markdown: &str) -> String {
+    let workshop = read_workshop(markdown);
+    let model = parse(markdown);
+    let comments = comment_cuts(markdown);
+    let mut cut: Vec<CommentCut> = Vec::new();
+    let leave_out = |bytes| CommentCut {
+        bytes,
+        insert: String::new(),
+    };
+    if markdown.starts_with('\u{feff}') {
+        cut.push(leave_out(0..'\u{feff}'.len_utf8()));
+    }
+    let mut body_start = cut.last().map_or(0, |c| c.bytes.end);
+    if let Some(front) = &model.front_matter {
+        let end = front.pos.bytes.end;
+        let rest = &markdown[end..];
+        let blanks = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        let brk = ["\r\n", "\n", "\r"]
+            .into_iter()
+            .find(|b| rest[blanks..].starts_with(b))
+            .map_or(0, str::len);
+        body_start = end + blanks + brk;
+        cut.push(leave_out(front.pos.bytes.start..body_start));
+    }
+    let Some(section) = workshop.section else {
+        cut.extend(comments);
+        return without(markdown, 0, markdown.len(), cut);
+    };
+    let start = section.bytes.start;
+    cut.extend(comments.iter().filter(|c| c.bytes.start < start).cloned());
+    cut.push(leave_out(start..markdown.len()));
+    let mut out = without(markdown, 0, markdown.len(), cut);
+
+    let brk = if markdown.contains("\r\n") {
+        "\r\n"
+    } else if markdown.contains('\n') || !markdown.contains('\r') {
+        "\n"
+    } else {
+        "\r"
+    };
+    let separate = |out: &mut String| {
+        let blank = format!("{brk}{brk}");
+        if !out.is_empty() {
+            while !out.ends_with(&blank) {
+                out.push_str(brk);
+            }
+        }
+    };
+    for (from, to) in used_footnotes(markdown, &model, start) {
+        separate(&mut out);
+        // The cuts that start inside the definition; they do not overlap and are sorted.
+        // One that reaches behind it ends with it.
+        let first = comments.partition_point(|c| c.bytes.start < from);
+        let inside = comments[first..]
+            .iter()
+            .take_while(|c| c.bytes.start < to)
+            .cloned()
+            .collect();
+        out.push_str(&without(markdown, from, to, inside));
+    }
+    // What the manuscript and its footnotes refer to without a definition of their own.
+    let labels = unresolved_labels(&out);
+    for definition in reference_definitions(&markdown[body_start..], &labels) {
+        separate(&mut out);
+        out.push_str(&definition.replace('\n', brk));
+        out.push_str(brk);
+    }
+    out
+}
+
+/// `markdown[from..to]` with the ranges in `cut` replaced by what they insert. A cut that
+/// starts inside another one inserts nothing.
+fn without(markdown: &str, from: usize, to: usize, mut cut: Vec<CommentCut>) -> String {
+    cut.sort_unstable_by_key(|c| (c.bytes.start, c.bytes.end));
+    let mut out = String::with_capacity(to - from);
+    let mut at = from;
+    for c in cut {
+        let (start, end) = (c.bytes.start, c.bytes.end);
+        if start > at {
+            out.push_str(&markdown[at..start.min(to)]);
+        }
+        if start >= at && start < to {
+            out.push_str(&c.insert);
+        }
+        at = at.max(end);
+        if at >= to {
+            return out;
+        }
+    }
+    if at < to {
+        out.push_str(&markdown[at..to]);
+    }
+    out
+}
+
+/// Byte ranges, each to the end of its last line with the line break, of the footnote
+/// definitions from `start` on that the text before `start` refers to, directly or
+/// through other such definitions, in their order in the file.
+fn used_footnotes(markdown: &str, model: &Model, start: usize) -> Vec<(usize, usize)> {
+    // The definitions from `start` on, ordered by their start (as in the model).
+    let late: Vec<(usize, usize)> = model
+        .footnotes
+        .iter()
+        .filter(|f| f.definition.bytes.start >= start)
+        .map(|f| {
+            (
+                f.definition.bytes.start,
+                line_end(markdown, f.definition.bytes.end),
+            )
+        })
+        .collect();
+    let first_late = model.footnotes.len() - late.len();
+    // The late definition a reference stands in, if any.
+    let owner = |at: usize| {
+        let i = late.partition_point(|d| d.0 <= at);
+        (i > 0 && at < late[i - 1].1).then(|| i - 1)
+    };
+    // For each late definition the late definitions it refers to.
+    let mut refers: Vec<Vec<usize>> = vec![Vec::new(); late.len()];
+    let mut queue: Vec<usize> = Vec::new();
+    for (i, f) in model.footnotes[first_late..].iter().enumerate() {
+        for r in &f.references {
+            if r.bytes.start < start {
+                queue.push(i);
+            } else if let Some(o) = owner(r.bytes.start) {
+                refers[o].push(i);
+            }
+        }
+    }
+    let mut kept = vec![false; late.len()];
+    while let Some(i) = queue.pop() {
+        if !kept[i] {
+            kept[i] = true;
+            queue.extend(refers[i].iter().copied());
+        }
+    }
+    late.into_iter()
+        .zip(kept)
+        .filter_map(|(range, keep)| keep.then_some(range))
+        .collect()
+}
+
+/// The end of the line that contains byte `at`, behind its line break.
+fn line_end(markdown: &str, at: usize) -> usize {
+    let rest = &markdown[at..];
+    match rest.find(['\n', '\r']) {
+        Some(i) if rest[i..].starts_with("\r\n") => at + i + 2,
+        Some(i) => at + i + 1,
+        None => markdown.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use writer_markdown::{BlockKind, blocks};
+
+    use super::{manuscript_text, read_workshop};
+    use crate::testdaten::reihe_pfad;
+
+    #[test]
+    fn the_section_reaches_from_the_heading_to_the_end() {
+        let text = "# T\n\nText <!-- a -->.\n\n## Werkstatt\n\n- Notiz <!-- b -->\n";
+        let w = read_workshop(text);
+        let s = w.section.expect("section");
+        assert_eq!(
+            &text[s.bytes.start..s.bytes.end],
+            "## Werkstatt\n\n- Notiz <!-- b -->"
+        );
+        assert_eq!(w.comments.len(), 1);
+        assert_eq!(&text[w.comments[0].bytes.start..][..10], "<!-- a -->");
+    }
+
+    #[test]
+    fn before_the_first_paragraph_there_is_no_workshop() {
+        let w = read_workshop("# T\n\n## Anmerkungen\n\nText.\n");
+        assert_eq!(w.section, None);
+        assert!(w.comments.is_empty());
+    }
+
+    #[test]
+    fn the_manuscript_text_leaves_out_front_matter_comments_and_workshop() {
+        let text = "\u{feff}---\r\ntitel: A\r\n---  \r\n\r\n# T\r\n\r\nEins <!-- a --> zwei.\r\n\r\n\
+                    <!--\r\nNotiz\r\n-->\r\n\r\nDrei.\r\n\r\n## Werkstatt\r\n\r\nNotiz.\r\n";
+        assert_eq!(
+            manuscript_text(text),
+            "\r\n# T\r\n\r\nEins  zwei.\r\n\r\n\r\n\r\nDrei.\r\n\r\n"
+        );
+        assert_eq!(manuscript_text(""), "");
+        assert_eq!(manuscript_text("Nur Text.\n"), "Nur Text.\n");
+    }
+
+    /// The kinds of the blocks of `text`, short: paragraph, heading, break, other.
+    fn kinds(text: &str) -> Vec<&'static str> {
+        blocks(text)
+            .into_iter()
+            .map(|b| match b.kind {
+                BlockKind::Paragraph { .. } => "p",
+                BlockKind::Heading { .. } => "h",
+                BlockKind::ThematicBreak => "hr",
+                BlockKind::Other => "other",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn text_behind_a_comment_stays_a_paragraph_before_a_break() {
+        let text = "Letzter Satz.\n<!-- x --> y\n---\n\nWeiter.\n";
+        let manuscript = manuscript_text(text);
+        assert_eq!(manuscript, "Letzter Satz.\n\ny\n\n---\n\nWeiter.\n");
+        assert_eq!(kinds(&manuscript), ["p", "p", "hr", "p"]);
+        // Cutting only the comment would make a heading of both lines.
+        assert_eq!(kinds("Letzter Satz.\n y\n---\n"), ["h"]);
+    }
+
+    #[test]
+    fn a_comment_between_two_paragraphs_keeps_them_apart() {
+        let manuscript = manuscript_text("Eins.\n<!-- Notiz -->\nZwei.\n");
+        assert_eq!(manuscript, "Eins.\n\nZwei.\n");
+        assert_eq!(kinds(&manuscript), ["p", "p"]);
+        let manuscript = manuscript_text("Eins.\n\n<!--\nNotiz\n-->\n\nZwei.\n");
+        assert_eq!(manuscript, "Eins.\n\n\n\nZwei.\n");
+        assert_eq!(kinds(&manuscript), ["p", "p"]);
+    }
+
+    #[test]
+    fn a_comment_inside_a_paragraph_or_list_keeps_their_shape() {
+        // A line with nothing but the comment would part the paragraph.
+        assert_eq!(
+            manuscript_text("Eins\n     <!-- x -->\nzwei.\n"),
+            "Eins\nzwei.\n"
+        );
+        // Two blanks at the end of a line would break the line.
+        assert_eq!(
+            manuscript_text("Eins  <!-- x -->\nzwei.\n"),
+            "Eins\nzwei.\n"
+        );
+        // A blank line between the items would loosen the list.
+        assert_eq!(
+            manuscript_text("Text.\n\n- a\n  <!-- x -->\n- b\n\n## Werkstatt\n\n<!-- y --> z\n"),
+            "Text.\n\n- a\n- b\n\n"
+        );
+    }
+
+    #[test]
+    fn the_rest_of_a_line_reads_as_in_the_chapter() {
+        // Each chapter reads as paragraphs only, and so does its manuscript text.
+        for (chapter, expected) in [
+            ("Eins\n--- <!-- x -->\n", "Eins\n\\---\n"),
+            (
+                "Eins.\n\n---  <!-- Szenenwechsel -->\n\nZwei.\n",
+                "Eins.\n\n\\---\n\nZwei.\n",
+            ),
+            ("*<!-- x -->\n", "\\*\n"),
+            ("1986<!-- x -->. Jahr\n", "1986\\. Jahr\n"),
+            ("#<!-- x --> Titel\n", "\\# Titel\n"),
+            ("*<!-- x --> <!--*\n", "\\* <!--*\n"),
+            ("Eins\n    > <!-- x -->\nzwei.\n", "Eins\n    >\nzwei.\n"),
+        ] {
+            let manuscript = manuscript_text(chapter);
+            assert_eq!(manuscript, expected);
+            assert_eq!(kinds(&manuscript), kinds(chapter), "{chapter:?}");
+            assert!(kinds(chapter).iter().all(|k| *k == "p"), "{chapter:?}");
+            assert!(
+                read_workshop(&manuscript).comments.is_empty(),
+                "{chapter:?}"
+            );
+        }
+        // Text behind a comment on lines of its own is a paragraph, whatever it starts with.
+        for (chapter, expected) in [
+            ("<!-- x --> # Titel\n", "\\# Titel\n\n"),
+            ("<!-- x --> - a\n", "\\- a\n\n"),
+        ] {
+            let manuscript = manuscript_text(chapter);
+            assert_eq!(manuscript, expected);
+            assert_eq!(kinds(&manuscript), ["p"], "{chapter:?}");
+        }
+    }
+
+    #[test]
+    fn a_kept_footnote_loses_the_lines_of_its_comments() {
+        let text = "Text[^1].\n\n## Werkstatt\n\n[^1]: Eins.\n    <!-- x --> zwei\n    drei.\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text[^1].\n\n[^1]: Eins.\n    \n    zwei\n    \n    drei.\n"
+        );
+    }
+
+    #[test]
+    fn a_comment_that_reaches_behind_a_kept_footnote_ends_with_it() {
+        let text =
+            "Text[^1].\n\n## Werkstatt\n\n[^1]: Eins.\n    <!-- a --> b <!-- c\n\nNotiz --> d\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text[^1].\n\n[^1]: Eins.\n    \n    b"
+        );
+    }
+
+    #[test]
+    fn definitions_the_manuscript_uses_stay() {
+        let text = "Text[^1], [Ort][a], [b], [c][], ![Bild][B c].\n\n## Anmerkungen\n\n\
+                    Notiz[^2] und [d].\n\n[^1]: Fußnote <!-- x -->eins.\n    Weiter.\n\n\
+                    [^2]: Nur Werkstatt.\n\n[a]: https://example.org/a\n\n\
+                    [b]: <https://example.org/b> \"B\"\n> [c]: http://zitat\n\n\
+                    [b c]:\n  bild.png\n  \"Titel\"\n\n[d]: http://nur-werkstatt\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text[^1], [Ort][a], [b], [c][], ![Bild][B c].\n\n\
+             [^1]: Fußnote eins.\n    Weiter.\n\n\
+             [a]: <https://example.org/a>\n\n[b]: <https://example.org/b> \"B\"\n\n\
+             [c]: <http://zitat>\n\n[B c]: <bild.png> \"Titel\"\n"
+        );
+    }
+
+    #[test]
+    fn footnotes_keep_what_they_refer_to() {
+        let text = "Text[^1].\n\n## Werkstatt\n\n[^1]: Siehe [a] und [^2].\n\n\
+                    [^2]: Zwei.\n\n[^3]: Frei[^1].\n\n[a]: http://x\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text[^1].\n\n[^1]: Siehe [a] und [^2].\n\n[^2]: Zwei.\n\n[a]: <http://x>\n"
+        );
+    }
+
+    #[test]
+    fn a_note_behind_a_kept_footnote_keeps_nothing() {
+        let text = "Text[^1].\n\n## Werkstatt\n\n[^1]: Eins.\n\nNotiz[^2].\n\n[^2]: Zwei.\n";
+        assert_eq!(manuscript_text(text), "Text[^1].\n\n[^1]: Eins.\n");
+    }
+
+    #[test]
+    fn a_label_over_two_lines_keeps_the_line_breaks_of_the_file() {
+        let text = "Text [Hafen][von\r\nSalzburg].\r\n\r\n## Werkstatt\r\n\r\n\
+                    [von Salzburg]: https://example.org/s\r\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text [Hafen][von\r\nSalzburg].\r\n\r\n\
+             [von\r\nSalzburg]: <https://example.org/s>\r\n"
+        );
+    }
+
+    #[test]
+    fn only_what_the_parser_reads_as_a_definition_stays() {
+        // A definition before the workshop wins over a note that looks like one.
+        let text = "Text [Ort].\n\n[Ort]: http://x\n\n## Werkstatt\n\n[Ort]: Name noch prüfen\n";
+        assert_eq!(manuscript_text(text), "Text [Ort].\n\n[Ort]: http://x\n\n");
+        // A line in a paragraph or in code is no definition.
+        let text = "Text [a].\n\n## Werkstatt\n\nNotiz:\n[a]: http://falsch\n\n\
+                    ```\n[a]: http://code\n```\n\n[a]: http://richtig\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text [a].\n\n[a]: <http://richtig>\n"
+        );
+        // Without a definition nothing comes along.
+        let text = "Text [a] und [^9].\n\n## Werkstatt\n\n```\n[a]: x\n```\n";
+        assert_eq!(manuscript_text(text), "Text [a] und [^9].\n\n");
+    }
+
+    #[test]
+    fn kept_definitions_use_the_line_breaks_of_the_file() {
+        let text = "Text[^1] [a].\r\n\r\n## Werkstatt\r\n\r\n[^1]: Fuß.\r\n\r\n\
+                    [a]: http://x \"zwei\r\nZeilen\"\r\n";
+        assert_eq!(
+            manuscript_text(text),
+            "Text[^1] [a].\r\n\r\n[^1]: Fuß.\r\n\r\n[a]: <http://x> \"zwei\r\nZeilen\"\r\n"
+        );
+        let text = "Text[^1].\r\r## Werkstatt\r\r[^1]: Fuß.\rNotiz.\r\rMehr.\r";
+        assert_eq!(manuscript_text(text), "Text[^1].\r\r[^1]: Fuß.\rNotiz.\r");
+    }
+
+    #[test]
+    fn the_manuscript_text_of_the_test_series() {
+        let path = reihe_pfad().join("baende/01-steuerpruefung/manuskript/01-kapitel.md");
+        let text = fs::read_to_string(path).expect("Kapitel lesbar");
+        let manuscript = manuscript_text(&text);
+        assert!(!manuscript.contains("## Werkstatt"), "{manuscript}");
+        assert!(!manuscript.contains("titel:"), "{manuscript}");
+        assert!(manuscript.starts_with("\n# Platzhalter A"), "{manuscript}");
+        assert!(
+            manuscript.contains("[^1]: Platzhalter für eine Fußnote der Testreihe."),
+            "{manuscript}"
+        );
+    }
+}

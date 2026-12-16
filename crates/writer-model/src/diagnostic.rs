@@ -88,13 +88,32 @@ pub(crate) const MAX_MESSAGES: usize = 100;
 /// The hint that stands for the messages left out.
 pub(crate) const OMITTED: &str = "Weitere Meldungen zu dieser Datei werden ausgelassen.";
 
+/// The error that stands for the messages left out if one of them is an error.
+pub(crate) const OMITTED_ERRORS: &str =
+    "Weitere Meldungen zu dieser Datei werden ausgelassen, darunter Fehler.";
+
+/// Whether `message` stands for the messages left out.
+pub(crate) fn is_omitted(message: &str) -> bool {
+    message == OMITTED || message == OMITTED_ERRORS
+}
+
 /// Adds `d` to `list` unless it holds [`MAX_MESSAGES`] already; the first message too many
-/// becomes a hint that the rest is left out.
+/// becomes a hint that the rest is left out. If an error is left out, that hint becomes an
+/// error, so that no error is lost for [`Read::has_errors`].
 pub(crate) fn push(list: &mut Vec<Diagnostic>, d: Diagnostic) {
+    let error = d.severity == Severity::Error;
     match list.len() {
         n if n < MAX_MESSAGES => list.push(d),
         MAX_MESSAGES => list.push(Diagnostic::hint(d.line, None, None, OMITTED)),
         _ => {}
+    }
+    if error
+        && list.len() > MAX_MESSAGES
+        && let Some(last) = list.last_mut()
+        && last.message == OMITTED
+    {
+        last.severity = Severity::Error;
+        OMITTED_ERRORS.clone_into(&mut last.message);
     }
 }
 
@@ -127,7 +146,7 @@ impl<T> Read<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Diagnostic, Read, Severity};
+    use super::{Diagnostic, MAX_MESSAGES, OMITTED, OMITTED_ERRORS, Read, Severity, push};
 
     #[test]
     fn display_with_and_without_field() {
@@ -149,5 +168,48 @@ mod tests {
         };
         assert!(read.has_errors());
         assert_eq!(read.errors().count(), 1);
+    }
+
+    #[test]
+    fn an_error_after_the_limit_is_not_lost() {
+        let mut list = Vec::new();
+        for i in 0..MAX_MESSAGES {
+            push(&mut list, Diagnostic::hint(i + 1, None, None, "h"));
+        }
+        push(&mut list, Diagnostic::hint(101, None, None, "h"));
+        assert_eq!(list.len(), MAX_MESSAGES + 1);
+        assert_eq!(list[MAX_MESSAGES].message, OMITTED);
+        let read: Read<()> = Read {
+            value: None,
+            diagnostics: list.clone(),
+        };
+        assert!(!read.has_errors());
+
+        push(&mut list, Diagnostic::error(102, Some(3), Some("a"), "e"));
+        push(&mut list, Diagnostic::hint(103, None, None, "h"));
+        assert_eq!(list.len(), MAX_MESSAGES + 1);
+        let last = &list[MAX_MESSAGES];
+        assert_eq!(
+            (last.severity, last.line, last.column, last.field.as_deref()),
+            (Severity::Error, 101, None, None)
+        );
+        assert_eq!(last.message, OMITTED_ERRORS);
+        let read: Read<()> = Read {
+            value: None,
+            diagnostics: list,
+        };
+        assert!(read.has_errors());
+    }
+
+    #[test]
+    fn the_first_message_too_many_may_be_the_error() {
+        let mut list = Vec::new();
+        for i in 0..MAX_MESSAGES {
+            push(&mut list, Diagnostic::hint(i + 1, None, None, "h"));
+        }
+        push(&mut list, Diagnostic::error(101, None, None, "e"));
+        assert_eq!(list.len(), MAX_MESSAGES + 1);
+        assert_eq!(list[MAX_MESSAGES].severity, Severity::Error);
+        assert_eq!(list[MAX_MESSAGES].message, OMITTED_ERRORS);
     }
 }

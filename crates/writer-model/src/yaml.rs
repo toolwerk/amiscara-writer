@@ -5,6 +5,7 @@
 //! the events of the parser.
 
 use std::collections::HashSet;
+use std::ops::RangeInclusive;
 use std::str::Chars;
 
 use yaml_rust2::parser::{Event, Parser};
@@ -42,6 +43,8 @@ pub(crate) struct Node {
     pub line: usize,
     /// 1-based column.
     pub column: usize,
+    /// Written as a reference with `*`, whose value stays empty.
+    pub alias: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +58,8 @@ pub(crate) struct Key {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Map {
     pub entries: Vec<(Key, Node)>,
+    /// A field was passed over because its name is no text.
+    pub unnamed: bool,
 }
 
 impl Map {
@@ -86,7 +91,8 @@ pub(crate) fn document(
             ),
         )]);
     }
-    if let Some(i) = text.lines().position(|l| l.starts_with('%')) {
+    // The parser takes a lone `\r` for a line break too.
+    if let Some(i) = lines(text).position(|l| l.starts_with('%')) {
         return Err(vec![Diagnostic::error(
             line_offset + i + 1,
             Some(1),
@@ -126,6 +132,7 @@ fn load(text: &str, line_offset: usize) -> Result<(Node, Vec<Diagnostic>), Diagn
         value: Value::Empty,
         line: line_offset + 1,
         column: 1,
+        alias: false,
     };
     let (event, _) = b.next()?;
     if event != Event::StreamStart {
@@ -179,6 +186,13 @@ impl Builder<'_> {
                 d.line = line + self.offset;
                 d.column = Some(column);
             }
+            // The parser reports tabs behind a colon at the character after the last one.
+            if is_colon_error(e.info())
+                && let Some(c) = e.marker().col().checked_sub(1)
+                && char_at(self.text, e.marker().line(), c) == Some('\t')
+            {
+                d.column = Some(c + 1);
+            }
             // Only this error points into the value of the key on its line.
             if e.info().contains("mapping values are not allowed")
                 && let Some((line, path)) = &self.last_key
@@ -207,6 +221,7 @@ impl Builder<'_> {
                 format!("{UNREADABLE}: zu tief verschachtelt."),
             ));
         }
+        let alias = matches!(event, Event::Alias(_));
         let value = match event {
             Event::Scalar(text, style, _, _) => scalar(text, style),
             Event::SequenceStart(_, _) => {
@@ -243,6 +258,7 @@ impl Builder<'_> {
             value,
             line,
             column,
+            alias,
         })
     }
 
@@ -265,6 +281,7 @@ impl Builder<'_> {
                         "Ein Feldname muss Text sein, das Feld wird übergangen.",
                     ));
                     self.node(other, mark, path, depth + 1)?;
+                    map.unnamed = true;
                     None
                 }
             };
@@ -315,6 +332,25 @@ fn is_number(text: &str) -> bool {
         && text.parse::<f64>().is_ok()
 }
 
+/// The message for a tab behind the colon of a field.
+const COLON_TAB: &str =
+    "Tabulator nach dem Doppelpunkt. Zwischen Doppelpunkt und Wert ein Leerzeichen setzen.";
+
+/// The parser raises this only for tabs behind the colon, followed by `-` or a letter.
+fn is_colon_error(info: &str) -> bool {
+    info.starts_with("':' must be followed by a valid YAML whitespace")
+}
+
+/// The character at `line` (1-based) and `column` (0-based, in characters), with the
+/// lines as the parser counts them.
+fn char_at(text: &str, line: usize, column: usize) -> Option<char> {
+    lines(text)
+        .nth(line.checked_sub(1)?)?
+        .trim_end_matches(['\n', '\r'])
+        .chars()
+        .nth(column)
+}
+
 fn is_tab_error(info: &str) -> bool {
     info.contains("tab") && !info.contains("tag")
 }
@@ -350,10 +386,7 @@ fn unreadable(e: &ScanError, offset: usize) -> Diagnostic {
 /// A value or key of the file as shown in a message: control characters and line breaks
 /// become blanks, and it is cut after 40 characters.
 pub(crate) fn shown(value: &str) -> String {
-    let value: String = value
-        .chars()
-        .map(|c| if invisible(c) { ' ' } else { c })
-        .collect();
+    let value = crate::one_line(value);
     let value = value.trim();
     match value.char_indices().nth(40) {
         Some((end, _)) => format!("{}…", &value[..end]),
@@ -361,20 +394,43 @@ pub(crate) fn shown(value: &str) -> String {
     }
 }
 
+/// Variation selectors: they choose the look (text or emoji) of the character before.
+pub(crate) const VARIATION_SELECTORS: RangeInclusive<char> = '\u{fe00}'..='\u{fe0f}';
+
+/// Tag characters that spell a region behind the flag U+1F3F4 and end with U+E007F.
+pub(crate) const EMOJI_TAGS: RangeInclusive<char> = '\u{e0020}'..='\u{e007f}';
+
+/// The flag that a sequence of [`EMOJI_TAGS`] follows.
+pub(crate) const TAG_BASE: char = '\u{1f3f4}';
+
+/// The tag character that ends a sequence of [`EMOJI_TAGS`].
+pub(crate) const CANCEL_TAG: char = '\u{e007f}';
+
 /// Control characters, line and paragraph separators, and characters that are invisible
-/// or change the direction of text.
+/// or change the direction of text: the soft hyphen, joiners, fillers, variation
+/// selectors, tag characters, interlinear annotation and the other characters Unicode
+/// marks as default ignorable.
 pub(crate) fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
             '\u{00ad}'
                 | '\u{061c}'
-                | '\u{180e}'
                 | '\u{200b}'..='\u{200f}'
                 | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{2069}'
+                | '\u{034f}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
                 | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fffb}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
         )
 }
 
@@ -383,6 +439,8 @@ fn explain(info: &str) -> &'static str {
     let has = |s: &str| info.contains(s);
     if has("mapping values are not allowed") {
         "Doppelpunkt mit Leerzeichen in einem Wert ohne Anführungszeichen. Den Wert in Anführungszeichen setzen."
+    } else if is_colon_error(info) {
+        COLON_TAB
     } else if is_tab_error(info) {
         "Tabulator in der Einrückung. Mit Leerzeichen einrücken."
     } else if has("quoted scalar") && (has("end of stream") || has("document indicator")) {
@@ -507,35 +565,61 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// A whole number not below zero.
+    /// A whole number not below zero, without sign.
     pub(crate) fn count(&self, key: &str, d: &mut Vec<Diagnostic>) -> Option<u64> {
         let node = self.map.get(key)?;
-        match &node.value {
+        let expected =
+            "Eine ganze Zahl ab 0 ohne Punkt, Komma oder Vorzeichen erwartet, zum Beispiel `90000`";
+        let found = match &node.value {
             Value::Number(t) => {
-                if let Ok(n) = t.parse::<u64>() {
+                if !t.starts_with('+')
+                    && let Ok(n) = t.parse::<u64>()
+                {
                     return Some(n);
                 }
+                format!("gefunden `{}`", shown(t))
             }
+            Value::Text(t)
+                if t.trim().bytes().all(|b| b.is_ascii_digit())
+                    && t.trim().parse::<u64>().is_ok() =>
+            {
+                format!(
+                    "gefunden Text in Anführungszeichen `{}`. Die Zahl ohne Anführungszeichen schreiben",
+                    shown(t)
+                )
+            }
+            Value::Text(t) => format!("gefunden `{}`", shown(t)),
             Value::Empty => return None,
-            _ => {}
-        }
-        if let Value::Text(t) | Value::Number(t) = &node.value {
-            push(
-                d,
-                Diagnostic::error(
-                    node.line,
-                    Some(node.column),
-                    Some(&self.path(key)),
-                    format!(
-                        "Eine ganze Zahl ab 0 ohne Punkt, Komma oder Vorzeichen erwartet, zum Beispiel `90000`; gefunden `{}`. Das Feld bleibt leer.",
-                        shown(t)
-                    ),
-                ),
-            );
-        } else {
-            self.wrong(node, key, "Eine ganze Zahl ab 0", d);
-        }
+            _ => {
+                self.wrong(node, key, "Eine ganze Zahl ab 0", d);
+                return None;
+            }
+        };
+        push(
+            d,
+            Diagnostic::error(
+                node.line,
+                Some(node.column),
+                Some(&self.path(key)),
+                format!("{expected}; {found}. Das Feld bleibt leer."),
+            ),
+        );
         None
+    }
+
+    /// Whether `key` has a value, a reference with `*` included.
+    pub(crate) fn is_filled(&self, key: &str) -> bool {
+        self.map
+            .get(key)
+            .is_some_and(|node| node.alias || !matches!(node.value, Value::Empty))
+    }
+
+    /// Whether `key` has a value that [`Fields::text`] cannot take: a list, a table or a
+    /// reference with `*`.
+    pub(crate) fn is_no_text(&self, key: &str) -> bool {
+        self.map
+            .get(key)
+            .is_some_and(|node| node.alias || matches!(node.value, Value::List(_) | Value::Map(_)))
     }
 
     /// The fields of a nested table.
@@ -553,6 +637,36 @@ impl<'a> Fields<'a> {
                 None
             }
         }
+    }
+
+    /// The fields of every table in the list `key`, each with the path `key[i]` (0-based)
+    /// and the line of its element. An element that is no table is an error and passed
+    /// over; a single table is no list and an error too.
+    pub(crate) fn tables(&self, key: &str, d: &mut Vec<Diagnostic>) -> Vec<Fields<'a>> {
+        let Some(node) = self.map.get(key) else {
+            return Vec::new();
+        };
+        let items = match &node.value {
+            Value::List(items) => items,
+            Value::Empty => return Vec::new(),
+            _ => {
+                self.wrong(node, key, "Eine Liste", d);
+                return Vec::new();
+            }
+        };
+        let mut tables = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let element = format!("{key}[{i}]");
+            match &item.value {
+                Value::Map(map) => tables.push(Fields {
+                    map,
+                    line: item.line,
+                    prefix: self.path(&element),
+                }),
+                _ => self.wrong(item, &element, "Felder der Form `name: wert`", d),
+            }
+        }
+        tables
     }
 
     /// Line and column of `key`, or the line of the table if it is not there.
@@ -644,8 +758,10 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// The front matter of a Markdown file and the number of lines before it.
+/// The front matter of a Markdown file and the number of lines before it. Blanks and tabs
+/// behind the closing line change nothing.
 pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
+    let markdown = &*writer_markdown::trim_closing_line(markdown);
     let front = writer_markdown::parse(front_part(markdown)?).front_matter?;
     let before = markdown
         .get(..front.content.bytes.start)
@@ -653,33 +769,152 @@ pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
     Some((front.text, line_breaks(before)))
 }
 
+/// Like [`front_matter`], for a file whose text behind it is read by [`body`]: the front
+/// matter ends where that text begins, so nothing of the text is taken for YAML.
+pub(crate) fn fields_before_body(markdown: &str) -> Option<(String, usize)> {
+    let (mut text, offset) = front_matter(markdown)?;
+    if let Some((end, ..)) = closing_line(&text) {
+        text.truncate(end);
+    }
+    Some((text, offset))
+}
+
+/// The text of a Markdown file behind its front matter and the number of its first line
+/// in the file; without front matter the whole text.
+pub(crate) fn body(markdown: &str) -> (&str, usize) {
+    if front_matter(markdown).is_some() {
+        let open = lines(markdown).next().map_or(0, str::len);
+        let rest = &markdown[open..];
+        if let Some((_, end, number)) = closing_line(rest) {
+            // The opening line and the first of `rest` are the lines 1 and 2.
+            return (&rest[end..], number + 3);
+        }
+    }
+    (markdown, 1)
+}
+
+/// The bytes between the opening line of the front matter and its closing line, as
+/// [`body`] finds them; `None` without front matter.
+pub(crate) fn fields_span(markdown: &str) -> Option<std::ops::Range<usize>> {
+    front_matter(markdown)?;
+    let open = lines(markdown).next().map_or(0, str::len);
+    let (start, ..) = closing_line(&markdown[open..])?;
+    Some(open..open + start)
+}
+
+/// Start and end in bytes and the 0-based number of the first line `---` behind the
+/// fields in `text`, where their YAML document ends. A `---` in front of the fields only
+/// starts the document.
+///
+/// The Markdown parser may take the front matter further, to a rule in the text, if the
+/// line break of that line differs.
+fn closing_line(text: &str) -> Option<(usize, usize, usize)> {
+    let mut at = 0;
+    let mut fields = false;
+    for (number, line) in lines(text).enumerate() {
+        let start = at;
+        at += line.len();
+        if line.trim_end() == "---" {
+            if fields {
+                return Some((start, at, number));
+            }
+        } else {
+            let content = line.trim_start();
+            fields |= !content.is_empty() && !content.starts_with('#');
+        }
+    }
+    None
+}
+
+/// The lines of `text`, each with its line break (`\n`, `\r\n` or `\r`).
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = match rest.find(['\n', '\r']) {
+            Some(i) if rest[i..].starts_with("\r\n") => i + 2,
+            Some(i) => i + 1,
+            None => rest.len(),
+        };
+        let (line, tail) = rest.split_at(end);
+        rest = tail;
+        Some(line)
+    })
+}
+
+/// Length of the line break at the start of `text`, as the Markdown parser knows it.
+fn line_break(text: &str) -> Option<usize> {
+    ["\n", "\r\n"]
+        .into_iter()
+        .find(|b| text.starts_with(b))
+        .map(str::len)
+}
+
+/// `markdown` behind its byte order marks: the Markdown model and its parser each pass
+/// over one.
+fn without_bom(markdown: &str) -> &str {
+    let once = |text: &'_ str| {
+        text.strip_prefix('\u{feff}')
+            .map_or(0, |_| '\u{feff}'.len_utf8())
+    };
+    let rest = &markdown[once(markdown)..];
+    &rest[once(rest)..]
+}
+
+/// Why [`front_matter`] finds none in `markdown`. `None` if the closing line stands
+/// directly behind the opening one and nothing follows: that front matter is only empty.
+pub(crate) fn no_front_matter_reason(markdown: &str) -> Option<&'static str> {
+    const NOT_CLOSED: &str = "Es fehlt die schließende Zeile `---`.";
+    let only_cr = |line: &str| {
+        line.strip_suffix('\r')
+            .is_some_and(|content| content.trim_end_matches([' ', '\t']) == "---")
+    };
+    if let Some(open) = writer_markdown::fields_start(markdown) {
+        let mut behind = lines(&markdown[open..]);
+        // The parser takes the line directly behind the opening one for no closing line.
+        if behind.next().is_some_and(|line| line.trim_end() == "---") {
+            let nothing = behind.all(|line| line.trim().is_empty());
+            return (!nothing).then_some(
+                "Zwischen den ersten beiden Zeilen `---` steht kein Feld, und danach fehlt eine schließende Zeile.",
+            );
+        }
+        return Some(if lines(&markdown[open..]).skip(1).any(only_cr) {
+            "Die schließende Zeile `---` endet nur mit einem Wagenrücklauf (CR)."
+        } else {
+            NOT_CLOSED
+        });
+    }
+    let first = lines(without_bom(markdown)).next().unwrap_or_default();
+    let content = first.trim_end_matches(['\n', '\r']);
+    Some(if only_cr(first) {
+        "Die Zeile `---` am Anfang endet nur mit einem Wagenrücklauf (CR)."
+    } else if content == "---" {
+        NOT_CLOSED
+    } else if content.trim_end() == "---" {
+        "In der ersten Zeile steht hinter `---` noch Leerraum."
+    } else {
+        "Die Datei beginnt nicht mit einer Zeile `---`."
+    })
+}
+
 /// The start of `markdown` up to the end of its front matter, found as the Markdown
 /// parser finds it. The parser gets only this part, because its time grows with the
 /// square of the length of a line full of links.
 fn front_part(markdown: &str) -> Option<&str> {
-    let line_break = |text: &str| {
-        ["\n", "\r\n"]
-            .into_iter()
-            .find(|b| text.starts_with(b))
-            .map(str::len)
-    };
-    // The Markdown model and its parser each pass over one byte order mark.
-    let skip = |text: &'_ str| text.len() - text.strip_prefix('\u{feff}').unwrap_or(text).len();
-    let first = skip(markdown);
-    let text = markdown.get(first + skip(markdown.get(first..)?)..)?;
-    let after_open = text.strip_prefix("---")?;
-    let open = 3 + line_break(after_open)?;
-    let rest = text.get(open..)?;
+    let open = writer_markdown::fields_start(markdown)?;
+    let rest = markdown.get(open..)?;
     let close = ["\n---\r\n", "\n---\n", "\n---"]
         .into_iter()
         .find_map(|end| rest.find(end))?;
     let mut end = open + close + "\n---".len();
     // The break of the closing line is needed, one empty line behind it belongs to it.
-    if end < text.len() {
-        end += line_break(text.get(end..)?)?;
-        end += text.get(end..).and_then(line_break).unwrap_or(0);
+    if end < markdown.len() {
+        end += line_break(markdown.get(end..)?)?;
+        end += markdown.get(end..).and_then(line_break).unwrap_or(0);
     }
-    markdown.get(..markdown.len() - text.len() + end)
+    markdown.get(..end)
 }
 
 /// Line breaks of any kind (`\n`, `\r\n`, `\r`).
@@ -694,7 +929,10 @@ fn line_breaks(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fields, MAX_YAML_BYTES, Map, UNREADABLE, Value, document, front_matter, load};
+    use super::{
+        Fields, MAX_YAML_BYTES, Map, UNREADABLE, Value, document, front_matter, load,
+        no_front_matter_reason,
+    };
     use crate::diagnostic::Severity;
 
     fn map(text: &str) -> Map {
@@ -866,6 +1104,26 @@ mod tests {
     }
 
     #[test]
+    fn list_of_tables() {
+        let m = map("l:\n  - { a: 1 }\n  - x\n  - a: 2\n    b: 3\nt: { a: 1 }\nleer:\n");
+        let f = Fields::new(&m, 1);
+        let mut d = Vec::new();
+        let tables = f.tables("l", &mut d);
+        assert_eq!(tables.len(), 2);
+        assert_eq!((tables[0].line, tables[0].prefix.as_str()), (2, "l[0]"));
+        assert_eq!((tables[1].line, tables[1].path("b")), (4, "l[2].b".into()));
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!((d[0].line, d[0].field.as_deref()), (3, Some("l[1]")));
+        assert!(f.tables("t", &mut d).is_empty());
+        assert_eq!((d[1].line, d[1].field.as_deref()), (6, Some("t")));
+        assert!(f.tables("leer", &mut d).is_empty());
+        assert!(f.tables("fehlt", &mut d).is_empty());
+        assert_eq!(d.len(), 2);
+        let inner = tables[0].tables("x", &mut d);
+        assert!(inner.is_empty());
+    }
+
+    #[test]
     fn missing_and_unknown() {
         let m = map("a: 1\nname: \"\"\n");
         let f = Fields::new(&m, 1);
@@ -931,6 +1189,68 @@ mod tests {
     }
 
     #[test]
+    fn blanks_behind_the_closing_line_change_nothing() {
+        for (exact, blanks) in [
+            ("---\na: 1\n---\nText\n", "---\na: 1\n--- \nText\n"),
+            ("---\na: 1\n---\n\nText\n", "---\na: 1\n---\t \t\n\nText\n"),
+            (
+                "---\r\na: 1\r\n---\r\nText\r\n",
+                "---\r\na: 1\r\n---  \r\nText\r\n",
+            ),
+            ("---\na: 1\n---", "---\na: 1\n---  "),
+            (
+                "---\na: 1\n---\nText\n---\n",
+                "---\na: 1\n--- \nText\n---\n",
+            ),
+            ("\u{feff}---\na: 1\n---\n", "\u{feff}---\na: 1\n--- \n"),
+            ("---\n---\na: 1\n---\n", "---\n---\na: 1\n--- \n"),
+            ("---\n\n---\n", "---\n\n--- \n"),
+            ("---\n\n---\nText\n\n---\n", "---\n\n--- \nText\n\n---\n"),
+            (
+                "---\n# a: 1\n---\nText\n\n---\n",
+                "---\n# a: 1\n--- \nText\n\n---\n",
+            ),
+        ] {
+            assert!(front_matter(exact).is_some(), "{exact:?}");
+            assert_eq!(front_matter(blanks), front_matter(exact), "{blanks:?}");
+        }
+        assert_eq!(front_matter("---\na: 1\n--- x\n"), None);
+    }
+
+    #[test]
+    fn reason_for_missing_front_matter() {
+        for (text, part) in [
+            ("", "beginnt nicht"),
+            ("Text\n", "beginnt nicht"),
+            ("\n---\na: 1\n---\n", "beginnt nicht"),
+            ("----\na: 1\n---\n", "beginnt nicht"),
+            ("--- \na: 1\n---\n", "noch Leerraum"),
+            ("---\ra: 1\r---\r", "(CR)"),
+            ("---", "fehlt die schließende Zeile"),
+            ("---\n", "fehlt die schließende Zeile"),
+            ("---\na: 1\n", "fehlt die schließende Zeile"),
+            ("---\na: 1\n--- x\n", "fehlt die schließende Zeile"),
+            ("---\n---\na: 1\n", "steht kein Feld"),
+            ("---\n---\nText.\n", "steht kein Feld"),
+            ("---\n--- \nText.\n", "steht kein Feld"),
+            (
+                "---\na: 1\n---\rText\n",
+                "schließende Zeile `---` endet nur",
+            ),
+            (
+                "---\na: 1\n--- \rText\n",
+                "schließende Zeile `---` endet nur",
+            ),
+            ("--- \t\ra: 1\r", "am Anfang endet nur"),
+        ] {
+            assert_eq!(front_matter(text), None, "{text:?}");
+            let reason = no_front_matter_reason(text).expect("reason");
+            assert!(reason.contains(part), "{text:?}: {reason}");
+        }
+        assert_eq!(no_front_matter_reason("---\n---\n"), None);
+    }
+
+    #[test]
     fn many_keys_and_long_values() {
         let text: String = (0..5_000).map(|i| format!("k{i}: 1\n")).collect();
         let (m, _, d) = document(&text, 0).expect("readable");
@@ -986,7 +1306,9 @@ mod tests {
             d.iter()
                 .all(|x| x.field.as_ref().is_none_or(|f| f.chars().count() < 100))
         );
-        assert_eq!(d[100].severity, Severity::Hint);
+        // The keys that stand twice are errors, so the last message is one too.
+        assert_eq!(d[100].severity, Severity::Error);
+        assert_eq!(d[100].message, crate::diagnostic::OMITTED_ERRORS);
         assert_eq!(super::shown("a\nb\u{1b}c"), "a b c");
         assert_eq!(super::shown("a\u{2028}b\u{202e}c\u{200b}d"), "a b c d");
     }
@@ -1047,5 +1369,103 @@ mod tests {
             (Severity::Error, 5, None)
         );
         assert!(d[0].message.starts_with("Ein Feldname muss Text sein"));
+    }
+
+    #[test]
+    fn directives_after_a_lone_carriage_return_are_refused() {
+        for (text, line) in [
+            ("a: 1\r%YAML 1.2\r", 2),
+            ("a: 1\r\n%YAML 1.2\r\n", 2),
+            ("a: 1\rb: 2\r\n%TAG !h! tag:x,2000:\n", 3),
+        ] {
+            let d = document(text, 1).expect_err(text);
+            assert_eq!(d.len(), 1, "{text:?}");
+            assert_eq!((d[0].line, d[0].column), (line + 1, Some(1)), "{text:?}");
+            assert!(d[0].message.contains('%'), "{}", d[0].message);
+        }
+        // A `%` inside a line is no directive.
+        assert!(document("a: 1\rb: x%y\r", 0).is_ok());
+    }
+
+    #[test]
+    fn a_tab_behind_the_colon_is_explained() {
+        for (text, line, column) in [
+            ("a:\tb\n", 3, 3),
+            ("x: 1\ny:\n  b:\t1\n", 5, 5),
+            ("größe:\t1\n", 3, 7),
+            ("a:\t\tb\n", 3, 4),
+            ("a: {b:\tc}\n", 3, 7),
+        ] {
+            let d = document(text, 2).expect_err(text);
+            assert_eq!(d.len(), 1, "{text:?}");
+            assert_eq!((d[0].line, d[0].column), (line, Some(column)), "{text:?}");
+            assert_eq!(d[0].field, None);
+            assert!(d[0].message.starts_with(UNREADABLE), "{}", d[0].message);
+            assert!(
+                d[0].message.contains("Tabulator nach dem Doppelpunkt"),
+                "{}",
+                d[0].message
+            );
+        }
+        // A tab behind a dash is no tab behind a colon.
+        let d = document("-\t- x\n", 0).expect_err("dash");
+        assert!(!d[0].message.contains("Doppelpunkt"), "{}", d[0].message);
+    }
+
+    #[test]
+    fn every_invisible_range_is_covered_to_its_edges() {
+        let ranges = [
+            ('\u{0}', '\u{1f}'),
+            ('\u{7f}', '\u{9f}'),
+            ('\u{ad}', '\u{ad}'),
+            ('\u{34f}', '\u{34f}'),
+            ('\u{61c}', '\u{61c}'),
+            ('\u{115f}', '\u{1160}'),
+            ('\u{17b4}', '\u{17b5}'),
+            ('\u{180b}', '\u{180f}'),
+            ('\u{200b}', '\u{200f}'),
+            ('\u{2028}', '\u{202e}'),
+            ('\u{2060}', '\u{206f}'),
+            ('\u{3164}', '\u{3164}'),
+            ('\u{fe00}', '\u{fe0f}'),
+            ('\u{feff}', '\u{feff}'),
+            ('\u{ffa0}', '\u{ffa0}'),
+            ('\u{fff0}', '\u{fffb}'),
+            ('\u{1bca0}', '\u{1bca3}'),
+            ('\u{1d173}', '\u{1d17a}'),
+            ('\u{e0000}', '\u{e0fff}'),
+        ];
+        for (first, last) in ranges {
+            for c in (first..=last).filter(|c| *c == first || *c == last) {
+                assert!(super::invisible(c), "U+{:04X}", c as u32);
+            }
+            if let Some(before) = (first as u32).checked_sub(1).and_then(char::from_u32) {
+                let inside = ranges.iter().any(|(a, b)| (*a..=*b).contains(&before));
+                assert_eq!(super::invisible(before), inside, "U+{:04X}", before as u32);
+            }
+            if let Some(after) = char::from_u32(last as u32 + 1) {
+                let inside = ranges.iter().any(|(a, b)| (*a..=*b).contains(&after));
+                assert_eq!(super::invisible(after), inside, "U+{:04X}", after as u32);
+            }
+        }
+        for c in [
+            'a',
+            'ß',
+            ' ',
+            '\u{a0}',
+            '\u{2010}',
+            '\u{3165}',
+            '\u{fffc}',
+            '\u{e1000}',
+        ] {
+            assert!(!super::invisible(c), "U+{:04X}", c as u32);
+        }
+        for range in [super::VARIATION_SELECTORS, super::EMOJI_TAGS] {
+            assert!(range.clone().all(super::invisible));
+        }
+        assert_eq!(
+            super::shown("a\u{206a}b\u{fff9}c\u{3164}d\u{e0041}e"),
+            "a b c d e"
+        );
     }
 }

@@ -62,7 +62,9 @@ reihe/
         00-prolog.md
         01-kapitel.md       Szenen als Abschnitte oder eigene Dateien
       werkstatt/            Notizen, Lektoratsprotokolle
+        konflikte/          Fassungen, die Writer bei einem Konflikt beiseitelegt
   ausgabe/                  Vorlagen für Export
+  fassungen/                Schnappschüsse und benannte Fassungen, je ein Ordner mit Kopien
 ```
 
 ### Eintragstypen
@@ -74,6 +76,8 @@ reihe/
 - **Regel**: Regeln der Welt, Gesetze und Logik, mit dem Zeitpunkt, ab dem sie gelten.
 - **Strang**: ein Handlungsfaden über mehrere Bände, mit Aufhängern, Hinweisen und Auflösung.
 - **Szene**: Kapitel, POV-Figur, Ort, Erzählzeit, Beteiligte, Funktion, Stand (Skizze, Rohfassung, überarbeitet, final).
+
+Jeder Almanach-Eintrag hat unter dem Front Matter einen Freitext. Aussehen, Stimme und Eigenarten einer Figur und bei allen Typen der Verlauf stehen darin als benannte Abschnitte.
 
 ### Der Kernbegriff: Zustand über Zeit
 
@@ -174,6 +178,7 @@ Wie bei Edit: Vorschläge, die man im Text annimmt oder ablehnt, nie stilles Üb
 
 - Schnappschüsse pro Kapitel, Band und Reihe, Vergleich zweier Fassungen.
 - Fassungen nebeneinander (Rohfassung, Probelese, Lektorat), benannt.
+- Eine Fassung ist ein Ordner unter `fassungen/` im Reihenordner mit unveränderten Kopien der Dateien ihres Umfangs (Aufbau in `format.md`, Abschnitt "Fassungen"). So wandert sie mit Sync und Datensicherung mit und bleibt ohne Writer lesbar.
 - Dateien bleiben reines Markdown; Verlauf liegt außerhalb der Dateien wie in Edit. Git ist optional nutzbar, aber Pflicht ist es nicht (Autoren sind keine Entwickler).
 
 ### 9. MCP und Befehl

@@ -13,7 +13,7 @@ mod stream;
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -30,16 +30,18 @@ use stream::Stream;
 pub const ID: &str = "claude-code";
 /// Name in the interface; Claude Code itself is only named in plain text.
 pub const NAME: &str = "Claude (über Claude Code)";
-/// Oldest version whose flags and stream are verified (spike #11).
-/// Newer versions are allowed.
-pub const MIN_VERSION: (u32, u32, u32) = (2, 1, 322);
+/// Oldest version that is allowed; newer ones are too. Flags and stream
+/// are verified since 2.1.322 (spike #11), but `mcp add-json` reads the
+/// entry from stdin only since 2.1.327 ([`mcp_add_args`]): 2.1.326 and
+/// older take the `-` as the entry itself and fail.
+pub const MIN_VERSION: (u32, u32, u32) = (2, 1, 327);
 
 /// Name of the MCP server in the configuration; its tools are
 /// `mcp__amiscara-writer__*`.
 const MCP_NAME: &str = "amiscara-writer";
 /// How long `claude --version` and `claude auth status` may take.
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
-/// How long each of `claude mcp remove` and `claude mcp add` may take.
+/// How long each of `claude mcp remove` and `claude mcp add-json` may take.
 const MCP_SETUP_LIMIT: Duration = Duration::from_secs(30);
 /// How long a run may take before Claude Code is ended, unless the
 /// request sets its own [`Request::timeout`].
@@ -243,24 +245,34 @@ impl ClaudeCode {
     /// Code for all projects, through Claude Code itself, so the app never
     /// touches its files ([`mcp_add_args`]). An entry of the same name is
     /// replaced. Runs in the temporary folder, so no project of the user
-    /// is involved.
+    /// is involved. The token goes to Claude Code over stdin and is never
+    /// an argument, so the process list does not show it ([`capture_with`]).
     ///
     /// # Errors
     ///
     /// [`ProviderError::NotFound`] or [`ProviderError::TooOld`] if Claude
     /// Code cannot be used, [`ProviderError::Timeout`] if a call takes too
-    /// long, [`ProviderError::Failed`] with its message if `mcp add` fails.
+    /// long, [`ProviderError::Failed`] with its message if `mcp add-json`
+    /// fails. No message ever holds `token` ([`redact`]).
     pub fn add_mcp_server(&self, url: &str, token: &str) -> Result<(), ProviderError> {
         let program = self.program()?;
-        let [remove, add] = mcp_add_args(url, token);
+        let [remove, add] = mcp_add_args();
+        let entry = mcp_entry(url, token);
         let workdir = std::env::temp_dir();
-        let run = |args: &[String]| {
+        let run = |args: &[String], input: Option<&str>| {
             let mut command = self.base_command(&program);
             command.current_dir(&workdir).args(args);
-            capture(command, MCP_SETUP_LIMIT).map_err(|e| e.into_provider(&program))
+            capture_with(command, input.map(str::as_bytes), MCP_SETUP_LIMIT).map_err(|e| {
+                match e.into_provider(&program) {
+                    ProviderError::Failed(message) => {
+                        ProviderError::Failed(redact(&message, token))
+                    }
+                    other => other,
+                }
+            })
         };
         // Without an entry `remove` fails; that is fine.
-        let removed = run(&remove)?.status.success();
+        let removed = run(&remove, None)?.status.success();
         // The old entry is gone: say so, it has to be entered anew.
         let gone = |message: String| {
             ProviderError::Failed(if removed {
@@ -271,7 +283,7 @@ impl ClaudeCode {
                 message
             })
         };
-        let out = match run(&add) {
+        let out = match run(&add, Some(&entry)) {
             Ok(out) => out,
             Err(e) if removed => return Err(gone(e.to_string())),
             Err(e) => return Err(e),
@@ -279,8 +291,10 @@ impl ClaudeCode {
         if out.status.success() {
             return Ok(());
         }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
+        // Redacted before shortening, so no piece of the token is left at
+        // the cut.
+        let stderr = redact(&String::from_utf8_lossy(&out.stderr), token);
+        let stdout = redact(&String::from_utf8_lossy(&out.stdout), token);
         let message = [stderr.trim(), stdout.trim()]
             .into_iter()
             .find(|text| !text.is_empty())
@@ -292,30 +306,34 @@ impl ClaudeCode {
     }
 }
 
-/// Arguments for Claude Code that enter the MCP server at `url` with
-/// `token` for all projects: first `mcp remove` of an entry of the same
-/// name, then `mcp add`.
+/// Arguments for Claude Code that enter the MCP server of the app for all
+/// projects: first `mcp remove` of an entry of the same name, then
+/// `mcp add-json`, which with `-` reads the entry ([`mcp_entry`]) from
+/// stdin.
+///
+/// No argument holds the token: on the Mac `ps` shows the arguments of all
+/// processes to every local account. `mcp add` takes a header only as an
+/// argument, so it is not used. Reading from stdin needs [`MIN_VERSION`];
+/// inside a session of Claude Code it is refused by Claude Code itself.
 #[must_use]
-pub fn mcp_add_args(url: &str, token: &str) -> [Vec<String>; 2] {
+pub fn mcp_add_args() -> [Vec<String>; 2] {
     let remove = ["mcp", "remove", "--scope", "user", MCP_NAME];
-    let header = format!("Authorization: Bearer {token}");
-    let add = [
-        "mcp",
-        "add",
-        "--transport",
-        "http",
-        "--scope",
-        "user",
-        MCP_NAME,
-        url,
-        // Last: `--header` takes every following argument as a header.
-        "--header",
-        &header,
-    ];
+    let add = ["mcp", "add-json", "--scope", "user", MCP_NAME, "-"];
     [
         remove.into_iter().map(str::to_owned).collect(),
         add.into_iter().map(str::to_owned).collect(),
     ]
+}
+
+/// The entry for `mcp add-json`: the MCP server at `url` over HTTP with
+/// `token` as bearer. Holds the token, so it only ever goes to stdin.
+fn mcp_entry(url: &str, token: &str) -> String {
+    serde_json::json!({
+        "type": "http",
+        "url": url,
+        "headers": { "Authorization": format!("Bearer {token}") },
+    })
+    .to_string()
 }
 
 impl Provider for ClaudeCode {
@@ -598,6 +616,60 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Shortest piece of a secret that [`redact`] still replaces. Shorter
+/// pieces would hit ordinary words of a message.
+const REDACT_PIECE: usize = 8;
+/// What [`redact`] leaves in place of a secret.
+const REDACTED: &str = "[Token entfernt]";
+
+/// `text` with every occurrence of `secret` replaced, for messages that
+/// may repeat the input of the call. A shortened or masked secret is
+/// caught too: every stretch of `text` that shares [`REDACT_PIECE`] or
+/// more characters in a row with `secret` is replaced.
+fn redact(text: &str, secret: &str) -> String {
+    if secret.is_empty() {
+        return text.to_owned();
+    }
+    let text = text.replace(secret, REDACTED);
+    let bounds: Vec<usize> = secret
+        .char_indices()
+        .map(|(index, _)| index)
+        .chain([secret.len()])
+        .collect();
+    // Byte ranges of `text` that hold a piece of the secret, in any order.
+    let mut hits: Vec<(usize, usize)> = bounds
+        .windows(REDACT_PIECE + 1)
+        .flat_map(|window| {
+            let piece = &secret[window[0]..window[REDACT_PIECE]];
+            text.match_indices(piece)
+                .map(|(start, found)| (start, start + found.len()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if hits.is_empty() {
+        return text;
+    }
+    hits.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    let mut hits = hits.into_iter().peekable();
+    while let Some((start, mut end)) = hits.next() {
+        // Pieces that overlap or touch are one stretch.
+        while let Some(&(next, next_end)) = hits.peek() {
+            if next > end {
+                break;
+            }
+            end = end.max(next_end);
+            hits.next();
+        }
+        out.push_str(&text[done..start]);
+        out.push_str(REDACTED);
+        done = end;
+    }
+    out.push_str(&text[done..]);
+    out
+}
+
 /// The last `limit` characters of `text`.
 fn tail(text: &str, limit: usize) -> String {
     let count = text.chars().count();
@@ -653,11 +725,35 @@ fn collect(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> 
     rx
 }
 
-/// Runs `command` without input and collects stdout and stderr on threads
-/// of their own. Ends the program after `limit`.
-fn capture(mut command: Command, limit: Duration) -> Result<Finished, RunError> {
+/// [`capture_with`] without input.
+fn capture(command: Command, limit: Duration) -> Result<Finished, RunError> {
+    capture_with(command, None, limit)
+}
+
+/// Runs `command` and collects stdout and stderr on threads of their own.
+/// With `input` the program gets it over stdin, without it stdin is empty.
+/// Ends the program after `limit`.
+///
+/// The input is a file without a name, not a pipe: a pipe the program
+/// closes early would end the whole app with SIGPIPE. The file is gone
+/// from the folder before the input is written, so no other program finds
+/// it by name, and it ends with the call.
+fn capture_with(
+    mut command: Command,
+    input: Option<&[u8]>,
+    limit: Duration,
+) -> Result<Finished, RunError> {
+    let stdin = match input {
+        Some(input) => {
+            let mut file = tempfile::tempfile().map_err(RunError::Io)?;
+            file.write_all(input).map_err(RunError::Io)?;
+            file.rewind().map_err(RunError::Io)?;
+            Stdio::from(file)
+        }
+        None => Stdio::null(),
+    };
     command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(RunError::Spawn)?;
@@ -698,30 +794,73 @@ fn capture(mut command: Command, limit: Duration) -> Result<Finished, RunError> 
 
 #[cfg(test)]
 mod tests {
-    use super::{mcp_add_args, parse_version, tail};
+    use super::{mcp_add_args, mcp_entry, parse_version, redact, tail};
 
     #[test]
-    fn mcp_server_for_all_projects_with_token() {
-        let [remove, add] = mcp_add_args("http://127.0.0.1:47322/mcp", "amw_abc");
+    fn mcp_server_for_all_projects_without_token_in_the_arguments() {
+        let [remove, add] = mcp_add_args();
         assert_eq!(
             remove,
             ["mcp", "remove", "--scope", "user", "amiscara-writer"]
         );
         assert_eq!(
             add,
-            [
-                "mcp",
-                "add",
-                "--transport",
-                "http",
-                "--scope",
-                "user",
-                "amiscara-writer",
-                "http://127.0.0.1:47322/mcp",
-                "--header",
-                "Authorization: Bearer amw_abc"
-            ]
+            ["mcp", "add-json", "--scope", "user", "amiscara-writer", "-"]
         );
+    }
+
+    #[test]
+    fn mcp_entry_holds_address_and_token() {
+        let entry: serde_json::Value =
+            serde_json::from_str(&mcp_entry("http://127.0.0.1:47322/mcp", "amw_abc"))
+                .expect("json");
+        assert_eq!(
+            entry,
+            serde_json::json!({
+                "type": "http",
+                "url": "http://127.0.0.1:47322/mcp",
+                "headers": { "Authorization": "Bearer amw_abc" }
+            })
+        );
+    }
+
+    #[test]
+    fn redact_replaces_the_secret_and_its_pieces() {
+        let token = "amw_0123456789abcdef";
+        assert_eq!(redact("ohne", token), "ohne");
+        assert_eq!(
+            redact("a amw_0123456789abcdef b", token),
+            "a [Token entfernt] b"
+        );
+        // Shortened at the end, at the start and in the middle.
+        assert_eq!(redact("a amw_0123… b", token), "a [Token entfernt]… b");
+        assert_eq!(redact("a …89abcdef b", token), "a …[Token entfernt] b");
+        assert_eq!(redact("a 23456789ab b", token), "a [Token entfernt] b");
+        // Masked in the middle: an end of seven characters stays, one of
+        // eight does not.
+        assert_eq!(
+            redact("amw_0123****9abcdef!", token),
+            "[Token entfernt]****9abcdef!"
+        );
+        assert_eq!(
+            redact("amw_0123****89abcdef!", token),
+            "[Token entfernt]****[Token entfernt]!"
+        );
+        // Twice, and right next to each other.
+        assert_eq!(
+            redact("amw_0123456 amw_0123456", token),
+            "[Token entfernt] [Token entfernt]"
+        );
+        // Seven characters are too few to tell a piece from a word.
+        assert_eq!(redact("a amw_012 b", token), "a amw_012 b");
+        // A short secret only as a whole, an empty one never.
+        assert_eq!(
+            redact("amw_abc amw_ab", "amw_abc"),
+            "[Token entfernt] amw_ab"
+        );
+        assert_eq!(redact("text", ""), "text");
+        // Characters of more than one byte.
+        assert_eq!(redact("x äöüßäöüß y", "äöüßäöüßé"), "x [Token entfernt] y");
     }
 
     #[test]
@@ -864,8 +1003,8 @@ mod fake_tests {
         let root = tempfile::tempdir().expect("tempdir");
         let first = root.path().join("a");
         let second = root.path().join("b");
-        fake(&first, "2.1.322", LOGGED_IN, 0, "exit 0");
-        fake(&second, "2.1.322", LOGGED_IN, 0, "exit 0");
+        fake(&first, "2.1.327", LOGGED_IN, 0, "exit 0");
+        fake(&second, "2.1.327", LOGGED_IN, 0, "exit 0");
         fs::create_dir_all(root.path().join("leer")).expect("dir");
         let path_var =
             std::env::join_paths([root.path().join("leer"), first.clone()]).expect("join");
@@ -928,9 +1067,9 @@ mod fake_tests {
 
     #[test]
     fn version_and_login() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         let ready = s.claude.check().expect("ready");
-        assert_eq!(ready.version, "2.1.322");
+        assert_eq!(ready.version, "2.1.327");
         assert_eq!(ready.auth_method, "claude.ai");
         assert_eq!(s.claude.id(), ID);
         assert_eq!(s.claude.name(), NAME);
@@ -940,33 +1079,33 @@ mod fake_tests {
             assert_eq!(s.claude.check().expect("newer").version, newer);
         }
 
-        let s = setup("2.1.321", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.326", LOGGED_IN, 0, "exit 0");
         let err = s.claude.check().expect_err("too old");
         assert_eq!(
             err,
             ProviderError::TooOld {
-                version: "2.1.321".into()
+                version: "2.1.326".into()
             }
         );
         assert!(err.to_string().contains("zu alt"));
-        assert!(MIN_VERSION > (2, 1, 321));
+        assert!(MIN_VERSION > (2, 1, 326));
 
         let s = setup("kaputt", LOGGED_IN, 0, "exit 0");
         assert!(matches!(s.claude.check(), Err(ProviderError::Failed(_))));
 
-        let s = setup("2.1.322", LOGGED_OUT, 1, "exit 0");
+        let s = setup("2.1.327", LOGGED_OUT, 1, "exit 0");
         assert_eq!(s.claude.check(), Err(ProviderError::NotLoggedIn));
 
-        let s = setup("2.1.322", r#"{"authMethod":"none"}"#, 0, "exit 0");
+        let s = setup("2.1.327", r#"{"authMethod":"none"}"#, 0, "exit 0");
         assert_eq!(s.claude.check(), Err(ProviderError::NotLoggedIn));
 
-        let s = setup("2.1.322", "keine Ausgabe in JSON", 1, "exit 0");
+        let s = setup("2.1.327", "keine Ausgabe in JSON", 1, "exit 0");
         assert!(matches!(s.claude.check(), Err(ProviderError::Failed(_))));
     }
 
     #[test]
     fn arguments_without_mcp_and_empty_working_folder() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         stream(
             &s.bin,
             &[
@@ -1015,7 +1154,7 @@ mod fake_tests {
 
     #[test]
     fn arguments_with_mcp_model_and_resume() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         stream(
             &s.bin,
             &[r#"{"type":"result","is_error":false,"result":"ok"}"#],
@@ -1075,7 +1214,7 @@ mod fake_tests {
 
     #[test]
     fn environment_without_keys_and_with_the_folder_of_claude() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         let program = s.bin.join("claude");
         let command = s
             .claude
@@ -1106,7 +1245,7 @@ mod fake_tests {
 
     #[test]
     fn events_while_running() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 0");
         let first = delta("Kurzer ");
         let second = delta("Text");
         stream(
@@ -1151,7 +1290,7 @@ mod fake_tests {
 
     #[test]
     fn reached_limit_blocks_the_next_run_without_starting() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 1");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 1");
         let resets_at = super::now() + 3600;
         let reached = format!(
             r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"rejected","rateLimitType":"five_hour","resetsAt":{resets_at}}}}}"#
@@ -1192,7 +1331,7 @@ mod fake_tests {
 
     #[test]
     fn limit_in_the_past_does_not_block_and_429_blocks_until_the_latest_reset() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 1");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 1");
         stream(
             &s.bin,
             &[
@@ -1250,7 +1389,7 @@ mod fake_tests {
     #[test]
     fn a_child_holding_stdout_does_not_delay_the_end() {
         // With a result: the answer comes without waiting for the child.
-        let s = setup("2.1.322", LOGGED_IN, 0, "(sleep 30) &\nexit 0");
+        let s = setup("2.1.327", LOGGED_IN, 0, "(sleep 30) &\nexit 0");
         stream(
             &s.bin,
             &[r#"{"type":"result","is_error":false,"result":"fertig"}"#],
@@ -1267,7 +1406,7 @@ mod fake_tests {
         );
 
         // Without a result: failed a while after the end, no timeout.
-        let s = setup("2.1.322", LOGGED_IN, 0, "(sleep 30) &\nexit 4");
+        let s = setup("2.1.327", LOGGED_IN, 0, "(sleep 30) &\nexit 4");
         let started = Instant::now();
         assert_eq!(
             run(&s.claude, &request("x")).0,
@@ -1286,7 +1425,7 @@ mod fake_tests {
         let path = root.path().join("claude");
         fs::write(
             &path,
-            "#!/bin/sh\n(sleep 30) &\necho '2.1.322 (Claude Code)'\nexit 0\n",
+            "#!/bin/sh\n(sleep 30) &\necho '2.1.327 (Claude Code)'\nexit 0\n",
         )
         .expect("write");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -1307,7 +1446,7 @@ mod fake_tests {
 
     #[test]
     fn not_logged_in_and_failures() {
-        let s = setup("2.1.322", LOGGED_OUT, 1, "exit 1");
+        let s = setup("2.1.327", LOGGED_OUT, 1, "exit 1");
         stream(
             &s.bin,
             &[
@@ -1321,7 +1460,7 @@ mod fake_tests {
         );
 
         let s = setup(
-            "2.1.322",
+            "2.1.327",
             LOGGED_IN,
             0,
             "echo 'error: unknown option' >&2; exit 2",
@@ -1332,7 +1471,7 @@ mod fake_tests {
             Err(ProviderError::Failed("error: unknown option".into()))
         );
 
-        let s = setup("2.1.322", LOGGED_IN, 0, "exit 3");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exit 3");
         assert_eq!(
             run(&s.claude, &request("x")).0,
             Err(ProviderError::Failed(
@@ -1343,7 +1482,7 @@ mod fake_tests {
 
     #[test]
     fn cancel_after_first_text_ends_quickly() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exec sleep 30");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exec sleep 30");
         let first = delta("Erstes");
         stream(&s.bin, &[INIT, &first]);
         let cancel = Cancel::new();
@@ -1367,7 +1506,7 @@ mod fake_tests {
     #[test]
     fn timeout_ends_the_run() {
         let s = setup_with_limit(
-            "2.1.322",
+            "2.1.327",
             LOGGED_IN,
             0,
             "exec sleep 30",
@@ -1380,7 +1519,7 @@ mod fake_tests {
 
     #[test]
     fn timeout_of_the_request_wins() {
-        let s = setup("2.1.322", LOGGED_IN, 0, "exec sleep 30");
+        let s = setup("2.1.327", LOGGED_IN, 0, "exec sleep 30");
         let request = Request {
             timeout: Some(Duration::from_millis(300)),
             ..request("x")
@@ -1399,9 +1538,12 @@ mod fake_tests {
             + add
     }
 
+    /// What the fake got over stdin in its last call.
+    const STDIN: &str = "\"$(cat \"$(dirname \"$0\")/stdin.txt\")\"";
+
     #[test]
     fn mcp_server_is_entered_through_claude_code() {
-        let s = setup("2.1.322", LOGGED_IN, 0, &mcp_body("exit 0"));
+        let s = setup("2.1.327", LOGGED_IN, 0, &mcp_body("exit 0"));
         s.claude
             .add_mcp_server("http://127.0.0.1:47322/mcp", "amw_abc")
             .expect("added");
@@ -1409,8 +1551,22 @@ mod fake_tests {
             lines(&s.bin.join("calls.txt")),
             [
                 "mcp|remove|--scope|user|amiscara-writer|",
-                "mcp|add|--transport|http|--scope|user|amiscara-writer|http://127.0.0.1:47322/mcp|--header|Authorization: Bearer amw_abc|"
+                "mcp|add-json|--scope|user|amiscara-writer|-|"
             ]
+        );
+        // The token is no argument of any call: it comes over stdin.
+        let calls = fs::read_to_string(s.bin.join("calls.txt")).expect("calls");
+        assert!(!calls.contains("amw_abc"), "{calls}");
+        let entry: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(s.bin.join("stdin.txt")).expect("stdin"))
+                .expect("json");
+        assert_eq!(
+            entry,
+            serde_json::json!({
+                "type": "http",
+                "url": "http://127.0.0.1:47322/mcp",
+                "headers": { "Authorization": "Bearer amw_abc" }
+            })
         );
         let cwd = fs::read_to_string(s.bin.join("cwd.txt")).expect("cwd");
         let temp = fs::canonicalize(std::env::temp_dir()).expect("temp");
@@ -1420,7 +1576,7 @@ mod fake_tests {
     #[test]
     fn a_failed_mcp_add_brings_its_message() {
         let s = setup(
-            "2.1.322",
+            "2.1.327",
             LOGGED_IN,
             0,
             &mcp_body("echo 'Invalid header' >&2; exit 1"),
@@ -1432,9 +1588,127 @@ mod fake_tests {
     }
 
     #[test]
+    fn a_failed_mcp_add_never_shows_the_token() {
+        // Repeats its input on stderr and stdout, the header too.
+        let s = setup(
+            "2.1.327",
+            LOGGED_IN,
+            0,
+            &mcp_body(&format!(
+                "echo \"Invalid: \"{STDIN} >&2; echo {STDIN}; exit 1"
+            )),
+        );
+        let Err(ProviderError::Failed(message)) = s
+            .claude
+            .add_mcp_server("http://127.0.0.1:1/mcp", "amw_geheim")
+        else {
+            panic!("expected Failed");
+        };
+        assert!(!message.contains("amw_geheim"), "{message}");
+        assert!(
+            message.contains(r#""Authorization":"Bearer [Token entfernt]""#),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_failed_mcp_add_with_only_stdout_never_shows_the_token() {
+        // Empty stderr: the message comes from stdout alone.
+        let s = setup(
+            "2.1.327",
+            LOGGED_IN,
+            0,
+            &mcp_body(&format!("echo {STDIN}; exit 1")),
+        );
+        let Err(ProviderError::Failed(message)) = s
+            .claude
+            .add_mcp_server("http://127.0.0.1:1/mcp", "amw_geheim")
+        else {
+            panic!("expected Failed");
+        };
+        assert!(!message.contains("amw_geheim"), "{message}");
+        assert!(
+            message.contains(r#""Authorization":"Bearer [Token entfernt]""#),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_long_failed_mcp_add_leaves_no_piece_of_the_token() {
+        // The token sits right at the cut of the shortened message: cut
+        // first, its end `bcdef` would be left.
+        let token = "amw_0123456789abcdef";
+        let s = setup(
+            "2.1.327",
+            LOGGED_IN,
+            0,
+            &mcp_body(&format!(
+                "printf '{token}%s' \"$(printf 'x%.0s' $(seq 1 1995))\" >&2; exit 1"
+            )),
+        );
+        let Err(ProviderError::Failed(message)) =
+            s.claude.add_mcp_server("http://127.0.0.1:1/mcp", token)
+        else {
+            panic!("expected Failed");
+        };
+        assert!(!message.contains("cdef"), "{message}");
+        assert!(!message.contains("amw_"), "{message}");
+    }
+
+    #[test]
+    fn a_failed_mcp_add_leaves_no_shortened_token() {
+        // Shows the start and the end of the token, as a masked output does.
+        let token = "amw_0123456789abcdef0123456789abcdef";
+        let s = setup(
+            "2.1.327",
+            LOGGED_IN,
+            0,
+            &mcp_body("echo 'Bearer amw_01234567… and …89abcdef' >&2; exit 1"),
+        );
+        assert_eq!(
+            s.claude.add_mcp_server("http://127.0.0.1:1/mcp", token),
+            Err(ProviderError::Failed(
+                "Bearer [Token entfernt]… and …[Token entfernt]".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_failed_mcp_add_that_reads_no_input_brings_its_message() {
+        // Ends before it reads stdin: its message counts all the same.
+        let root = tempfile::tempdir().expect("tempdir");
+        let path = root.path().join("claude");
+        fs::write(
+            &path,
+            "#!/bin/sh\n\
+             [ \"$1\" = --version ] && { echo '2.1.327 (Claude Code)'; exit 0; }\n\
+             exec <&-\n\
+             echo 'Unknown command' >&2; exit 1\n",
+        )
+        .expect("write");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let claude = ClaudeCode::with_path_var(
+            Some(path),
+            vec![],
+            Some(OsString::from("/usr/bin:/bin")),
+            Duration::from_secs(5),
+        );
+        let started = Instant::now();
+        assert_eq!(
+            claude.add_mcp_server("http://127.0.0.1:1/mcp", "amw_abc"),
+            Err(ProviderError::Failed("Unknown command".to_owned()))
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
     fn a_failed_mcp_add_after_remove_says_the_entry_is_gone() {
         let body = "[ \"$2\" = remove ] && exit 0\necho 'Invalid header' >&2; exit 1";
-        let s = setup("2.1.322", LOGGED_IN, 0, body);
+        let s = setup("2.1.327", LOGGED_IN, 0, body);
         assert_eq!(
             s.claude.add_mcp_server("http://127.0.0.1:1/mcp", "amw_abc"),
             Err(ProviderError::Failed(
@@ -1445,13 +1719,52 @@ mod fake_tests {
     }
 }
 
-/// Against the real `claude`, only by hand:
-/// `cargo test -p writer-ai -- --ignored real_claude --nocapture`.
+/// Against the real `claude`, only by hand, each test with its own call:
+/// `cargo test -p writer-ai -- --ignored real_claude --nocapture` and the
+/// call at [`real_tests::mcp_entry_over_stdin`].
 #[cfg(test)]
 mod real_tests {
     use super::ClaudeCode;
     use crate::{Cancel, Event, Provider, Request};
     use std::path::PathBuf;
+
+    /// Only outside a session of Claude Code, which refuses to read an
+    /// entry from stdin, and with `CLAUDE_CONFIG_DIR` set to an empty
+    /// folder, so the entry does not land in the configuration of the user:
+    /// `CLAUDE_CONFIG_DIR="$(mktemp -d)" cargo test -p writer-ai -- --ignored mcp_entry_over_stdin --nocapture`.
+    #[test]
+    #[ignore = "braucht Claude Code außerhalb einer Sitzung und CLAUDE_CONFIG_DIR auf einem leeren Ordner"]
+    fn mcp_entry_over_stdin() {
+        let config = PathBuf::from(
+            std::env::var_os("CLAUDE_CONFIG_DIR").expect("CLAUDE_CONFIG_DIR ist nicht gesetzt"),
+        );
+        let file = config.join(".claude.json");
+        assert!(
+            !file.exists(),
+            "{} gibt es schon: CLAUDE_CONFIG_DIR muss ein leerer Ordner sein",
+            file.display()
+        );
+        let mut dirs: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(home).join(".local/bin"));
+        }
+        let claude = ClaudeCode::new(None, dirs);
+        let token = "amw_0123456789abcdef0123456789abcdef";
+        claude
+            .add_mcp_server("http://127.0.0.1:47322/mcp", token)
+            .expect("eingetragen");
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("Konfiguration"))
+                .expect("json");
+        let entry = &written["mcpServers"]["amiscara-writer"];
+        println!("Eintrag: {}", super::redact(&entry.to_string(), token));
+        assert_eq!(entry["type"], "http");
+        assert_eq!(entry["url"], "http://127.0.0.1:47322/mcp");
+        assert_eq!(entry["headers"]["Authorization"], format!("Bearer {token}"));
+    }
 
     #[test]
     #[ignore = "braucht ein angemeldetes Claude Code"]

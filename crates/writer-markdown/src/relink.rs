@@ -6,12 +6,12 @@
 //! anchor, query, alias, title and angle brackets. Reference links
 //! (`[text][label]`) have no path of their own; their definition has.
 
+use comrak::Arena;
 use comrak::nodes::NodeValue;
-use comrak::{Arena, parse_document};
 
 use crate::links::{decode, is_external};
 use crate::model::LinkKind;
-use crate::parse::{options, parse};
+use crate::parse::{parse, tree};
 use crate::position::{LineIndex, Pos};
 
 /// What kind of link a [`Target`] belongs to.
@@ -228,7 +228,7 @@ fn definitions(body: &str, index: &LineIndex<'_>, out: &mut Vec<Target>) {
         return;
     }
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = tree(&arena, body);
     // Lines from 1: those of blocks that hold no definition, and the
     // paragraphs (definitions only in the run at their start).
     let mut closed: Vec<(usize, usize)> = Vec::new();

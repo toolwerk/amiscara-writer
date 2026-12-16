@@ -51,9 +51,16 @@ const STATUS: &[(&str, BookStatus)] = &[
 pub struct StoryTime {
     pub start: Option<String>,
     pub end: Option<String>,
+    /// Something is written that cannot be taken: `erzaehlzeit` is no table of fields, a
+    /// name of its fields is no text, or `beginn` or `ende` is a list, a table or a
+    /// reference with `*`.
+    pub malformed: bool,
 }
 
-const KEYS: &[&str] = &["band", "titel", "status", "erzaehlzeit", "ziel_woerter"];
+/// `ziel_woerter`, the key of the word goal of a book.
+pub const BOOK_GOAL_KEY: &str = "ziel_woerter";
+
+const KEYS: &[&str] = &["band", "titel", "status", "erzaehlzeit", BOOK_GOAL_KEY];
 const STORY_TIME_KEYS: &[&str] = &["beginn", "ende"];
 
 /// Reads the text of a `band.yml`.
@@ -78,7 +85,7 @@ pub fn read_book(text: &str) -> Read<Book> {
         .choice("status", STATUS, "Der Wert bleibt so erhalten.", &mut d)
         .map(|s| s.unwrap_or_else(BookStatus::Other));
     let story_time = story_time(&f, true, &mut d);
-    let word_goal = f.count("ziel_woerter", &mut d);
+    let word_goal = f.count(BOOK_GOAL_KEY, &mut d);
     f.unknown(KEYS, &mut d);
     Read {
         value: title.map(|title| Book {
@@ -95,14 +102,21 @@ pub fn read_book(text: &str) -> Read<Book> {
 /// `erzaehlzeit` of `f`; `strict` adds hints for unknown keys.
 pub(crate) fn story_time(f: &Fields<'_>, strict: bool, d: &mut Vec<Diagnostic>) -> StoryTime {
     let Some(t) = f.table("erzaehlzeit", d) else {
-        return StoryTime::default();
+        return StoryTime {
+            malformed: f.is_filled("erzaehlzeit"),
+            ..StoryTime::default()
+        };
     };
     if strict {
         t.unknown(STORY_TIME_KEYS, d);
     }
+    let start = t.text("beginn", d);
+    let end = t.text("ende", d);
+    let malformed = t.map.unnamed || STORY_TIME_KEYS.iter().any(|key| t.is_no_text(key));
     StoryTime {
-        start: t.text("beginn", d),
-        end: t.text("ende", d),
+        start,
+        end,
+        malformed,
     }
 }
 
@@ -125,7 +139,8 @@ mod tests {
             b.story_time,
             StoryTime {
                 start: Some("1488-04-01".into()),
-                end: Some("1488-06".into())
+                end: Some("1488-06".into()),
+                malformed: false,
             }
         );
         assert_eq!(b.word_goal, Some(90000));
@@ -187,6 +202,30 @@ mod tests {
     }
 
     #[test]
+    fn word_goal_message_names_quotes_and_long_numbers_are_cut() {
+        let read = read_book("titel: T\nziel_woerter: \"90000\"\n");
+        let m = &read.diagnostics[0].message;
+        assert!(m.contains("Text in Anführungszeichen `90000`"), "{m}");
+        assert!(m.contains("ohne Anführungszeichen schreiben"), "{m}");
+        // A quoted number that is wrong anyway gets no advice on the quotes.
+        for goal in ["-3", "99999999999999999999"] {
+            let read = read_book(&format!("titel: T\nziel_woerter: \"{goal}\"\n"));
+            let m = &read.diagnostics[0].message;
+            assert!(m.contains(&format!("gefunden `{goal}`")), "{m}");
+            assert!(!m.contains("Anführungszeichen schreiben"), "{m}");
+        }
+        let read = read_book("titel: T\nziel_woerter: +90000\n");
+        let m = &read.diagnostics[0].message;
+        assert!(m.contains("gefunden `+90000`"), "{m}");
+        assert!(!m.contains("Anführungszeichen"), "{m}");
+        let long = "1".repeat(60);
+        let read = read_book(&format!("titel: T\nziel_woerter: {long}\n"));
+        let m = &read.diagnostics[0].message;
+        assert!(m.contains(&format!("`{}…`", "1".repeat(40))), "{m}");
+        assert!(!m.contains(&long), "{m}");
+    }
+
+    #[test]
     fn title_of_wrong_kind_is_one_error() {
         let read = read_book("titel: [a, b]\n");
         assert!(read.value.is_none());
@@ -196,7 +235,7 @@ mod tests {
 
     #[test]
     fn word_goal_must_be_a_whole_number() {
-        for goal in ["viele", "7.25", "-3", "[1]"] {
+        for goal in ["viele", "7.25", "-3", "+90000", "\"90000\"", "[1]"] {
             let read = read_book(&format!("titel: T\nziel_woerter: {goal}\n"));
             assert_eq!(read.value.as_ref().expect("book").word_goal, None);
             assert_eq!(read.diagnostics.len(), 1, "{goal}");

@@ -1,0 +1,1152 @@
+// Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
+// von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
+// das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
+// Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
+// (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions), die
+// Reihenübersicht (SeriesOverview), das Umordnen in der Gliederung
+// (OutlineReorder), die Lage der Einträge auf dem Zeitstrahl (Timeline),
+// Liste und Formular des Almanachs (AlmanacRules) und die Fundliste
+// (FindingList). Aufruf über
+// scripts/app-logic-test.sh.
+import Foundation
+
+var failures = 0
+var checks = 0
+
+@MainActor
+func check(_ condition: Bool, _ message: String) {
+    checks += 1
+    if !condition {
+        failures += 1
+        FileHandle.standardError.write(Data("app-logic: \(message)\n".utf8))
+    }
+}
+
+// Adressen lesen
+check(ExternalOpen.seriesPath(fromOpenURL: URL(string: "amiscara-writer://open?path=/tmp/reihe")!) == "/tmp/reihe",
+      "Pfad aus der Adresse nicht gelesen")
+check(ExternalOpen.seriesPath(fromOpenURL: URL(string: "AMISCARA-WRITER://OPEN?path=/tmp/reihe")!) == "/tmp/reihe",
+      "Schema und Host sollen ohne Groß- und Kleinschreibung gelten")
+check(ExternalOpen.seriesPath(fromOpenURL: URL(string: "amiscara-writer://open?path=%2Ftmp%2Fmit%20leer")!) == "/tmp/mit leer",
+      "kodierter Pfad nicht dekodiert")
+check(ExternalOpen.seriesPath(fromOpenURL: URL(string: "amiscara-writer://open?path=")!) == nil,
+      "leerer Pfad angenommen")
+check(ExternalOpen.seriesPath(fromOpenURL: URL(string: "amiscara-writer://open")!) == nil,
+      "Adresse ohne Pfad angenommen")
+check(ExternalOpen.seriesPath(fromOpenURL: URL(string: "amiscara-writer://delete?path=/tmp/reihe")!) == nil,
+      "fremder Befehl angenommen")
+check(ExternalOpen.seriesPath(fromOpenURL: URL(string: "https://open?path=/tmp/reihe")!) == nil,
+      "fremdes Schema angenommen")
+
+// Entscheidung: bekannte Ordner direkt, alle anderen erst nach Bestätigung
+let known = ["/Users/a/reihe", "/Users/a/andere"]
+check(ExternalOpen.decision(for: "/Users/a/reihe", known: known).decision == .open,
+      "bekannter Ordner soll ohne Rückfrage öffnen")
+check(ExternalOpen.decision(for: "/Users/a/fremd", known: known).decision == .confirm,
+      "unbekannter Ordner soll nur nach Bestätigung öffnen")
+check(ExternalOpen.decision(for: "/Users/a/reihe/unter", known: known).decision == .confirm,
+      "Unterordner eines bekannten Ordners gilt nicht als bekannt")
+check(ExternalOpen.decision(for: "/Users/a/reihe", known: []).decision == .confirm,
+      "ohne bekannte Ordner soll jede Adresse nachfragen")
+
+// Umwege, Schrägstrich am Ende und Links zählen als der Ordner, auf den sie zeigen
+let temp = FileManager.default.temporaryDirectory
+    .appendingPathComponent("amiscara-writer-app-logic-\(ProcessInfo.processInfo.processIdentifier)")
+let knownFolder = temp.appendingPathComponent("bekannt")
+let otherFolder = temp.appendingPathComponent("fremd")
+let linkToKnown = temp.appendingPathComponent("link-bekannt")
+let linkToOther = temp.appendingPathComponent("link-fremd")
+do {
+    try FileManager.default.createDirectory(at: knownFolder, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: otherFolder, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: linkToKnown, withDestinationURL: knownFolder)
+    try FileManager.default.createSymbolicLink(at: linkToOther, withDestinationURL: otherFolder)
+} catch {
+    FileHandle.standardError.write(Data("app-logic: Testordner nicht angelegt: \(error)\n".utf8))
+    exit(1)
+}
+let knownNormalized = [ExternalOpen.normalized(knownFolder.path)]
+check(ExternalOpen.decision(for: knownFolder.path + "/", known: knownNormalized).decision == .open,
+      "Schrägstrich am Ende soll den bekannten Ordner treffen")
+check(ExternalOpen.decision(for: otherFolder.path + "/../bekannt", known: knownNormalized).decision == .open,
+      "Umweg über .. soll den bekannten Ordner treffen")
+check(ExternalOpen.decision(for: linkToKnown.path + "/", known: knownNormalized).path == knownNormalized[0],
+      "Pfad für Rückfrage und Fenster soll der aufgelöste sein")
+check(ExternalOpen.decision(for: linkToKnown.path, known: knownNormalized).decision == .open,
+      "Link auf den bekannten Ordner soll ihn treffen")
+check(ExternalOpen.decision(for: linkToOther.path, known: knownNormalized).decision == .confirm,
+      "Link auf einen fremden Ordner soll nachfragen")
+check(ExternalOpen.decision(for: knownFolder.path + "/../fremd", known: knownNormalized).decision == .confirm,
+      "Umweg aus dem bekannten Ordner hinaus soll nachfragen")
+try? FileManager.default.removeItem(at: temp)
+
+// Gemerkt für den nächsten Start wird nur, was der Autor selbst geöffnet hat
+var unconfirmed = ExternalOpen.Unconfirmed()
+unconfirmed.openedFromAddress("/Users/a/fremd")
+check(unconfirmed.toKeep(["/Users/a/reihe", "/Users/a/fremd", "/Users/a/andere"]) == ["/Users/a/reihe", "/Users/a/andere"],
+      "Ordner aus einer Adresse soll nicht für den nächsten Start gemerkt werden")
+unconfirmed.openedByAuthor("/Users/a/fremd")
+check(unconfirmed.toKeep(["/Users/a/reihe", "/Users/a/fremd"]) == ["/Users/a/reihe", "/Users/a/fremd"],
+      "selbst geöffneter Ordner soll wieder gemerkt werden")
+check(unconfirmed.paths.isEmpty, "selbst geöffneter Ordner bleibt als unbestätigt stehen")
+
+// Auswahl in der Gliederung: anderes Kapitel lädt, andere Szene springt nur
+let kapitelA = ChapterRef(bookFolder: "01", file: "a.md")
+let kapitelB = ChapterRef(bookFolder: "01", file: "b.md")
+let a1 = OutlineSelection(chapter: kapitelA, scene: 1)
+let a2 = OutlineSelection(chapter: kapitelA, scene: 2)
+let aKapitel = OutlineSelection(chapter: kapitelA, scene: nil)
+let b1 = OutlineSelection(chapter: kapitelB, scene: 1)
+check(OutlineSelection.change(from: a1, to: a1) == .none, "gleiche Auswahl soll nichts auslösen")
+check(OutlineSelection.change(from: a1, to: a2) == .jump, "andere Szene im Kapitel soll nur springen")
+check(OutlineSelection.change(from: a2, to: aKapitel) == .jump, "Kapitelzeile im selben Kapitel soll nur springen")
+check(OutlineSelection.change(from: a1, to: b1) == .load, "anderes Kapitel soll laden")
+check(OutlineSelection.change(from: nil, to: a1) == .load, "erste Auswahl soll laden")
+check(OutlineSelection.change(from: a1, to: nil) == .load, "keine Auswahl soll den Text leeren")
+
+// Szenenzeilen erst ab zwei Szenen
+check(!OutlineSelection.listsScenes(sceneCount: 0), "ohne Szenen keine Szenenzeilen")
+check(!OutlineSelection.listsScenes(sceneCount: 1), "eine Szene ist das Kapitel selbst")
+check(OutlineSelection.listsScenes(sceneCount: 2), "ab zwei Szenen Szenenzeilen")
+
+// Nach dem Neuladen bleibt eine Szene nur, wenn die Gliederung sie noch zeigt
+check(OutlineSelection.keptScene(2, among: [1, 2, 3]) == 2, "vorhandene Szene soll gewählt bleiben")
+check(OutlineSelection.keptScene(3, among: [1, 2]) == nil, "verschwundene Szene soll entfallen")
+check(OutlineSelection.keptScene(1, among: [1]) == nil, "Szene eines Kapitels mit nur einer Szene soll entfallen")
+check(OutlineSelection.keptScene(nil, among: [1, 2]) == nil, "ohne Szene bleibt keine")
+
+// Sichern: Eingabe plant das Sichern, danach ist das Kapitel sauber
+var state = ChapterSaveState()
+check(!state.needsAttention, "frisch geladenes Kapitel soll nichts zu sichern haben")
+check(state.changed(version: 1) == .scheduleSave, "Eingabe soll das Sichern planen")
+check(state.phase == .dirty && state.hasUnsavedInput, "nach Eingabe soll etwas ungesichert sein")
+check(state.changed(version: 2) == .scheduleSave, "weitere Eingabe soll das Sichern neu planen")
+_ = state.text(EditorText(version: 2, text: "ab"))
+check(state.latestText == EditorText(version: 2, text: "ab"), "letzter Text soll gemerkt sein")
+check(state.startSave(), "Sichern soll starten dürfen")
+check(state.phase == .saving, "während des Sicherns")
+check(state.changed(version: 3) == .none, "Eingabe während des Sicherns plant erst nach dem Sichern")
+check(state.saved(version: 2, generation: state.surfaceGeneration) == .scheduleSave, "Eingabe während des Sicherns soll ein weiteres Sichern planen")
+check(state.phase == .dirty, "Eingabe während des Sicherns bleibt ungesichert")
+check(state.startSave(), "zweites Sichern soll starten")
+check(state.saved(version: 3, generation: state.surfaceGeneration) == .none, "letzter Stand gesichert")
+check(state.phase == .clean && !state.needsAttention, "nach dem Sichern soll alles gesichert sein")
+
+// Sichern scheitert: Text bleibt ungesichert, nächste Eingabe versucht es erneut
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.startSave()
+_ = state.saveFailed("Platte voll")
+check(state.phase == .failed("Platte voll"), "Fehler beim Sichern soll gemeldet sein")
+check(state.hasUnsavedInput && state.needsAttention, "nach Fehler soll Schließen nachfragen")
+check(state.isWritable, "nach Fehler soll Schreiben weitergehen")
+check(state.changed(version: 2) == .scheduleSave, "nach Fehler soll die nächste Eingabe erneut sichern")
+check(state.startSave(), "nach Fehler soll Sichern wieder starten dürfen")
+
+// Änderung von außen ohne ungesicherte Eingabe: übernehmen ohne Rückfrage
+state = ChapterSaveState()
+check(state.disk(.modified) == .replaceFromDisk, "saubere Änderung von außen soll übernommen werden")
+check(state.startReplace(with: "neu von außen"), "Ersetzen soll starten")
+check(!state.isWritable, "während des Ersetzens soll nicht getippt werden")
+check(!state.startSave(), "während des Ersetzens soll nicht gesichert werden")
+check(state.changed(version: 1) == .none, "Änderung durch das Ersetzen plant kein Sichern")
+check(state.text(EditorText(version: 1, text: "neu von außen")) == .none, "Ersetzen angewandt")
+check(state.phase == .clean && !state.needsAttention, "nach dem Ersetzen soll das Kapitel sauber sein")
+
+// Ersetzen greift nicht, weil dazwischen getippt wurde: Konflikt statt Verlust
+state = ChapterSaveState()
+_ = state.disk(.modified)
+_ = state.startReplace(with: "von außen")
+check(state.text(EditorText(version: 1, text: "eigener Text")) == .showConflict,
+      "abgelehntes Ersetzen soll als Konflikt gemeldet werden")
+check(state.phase == .conflict && !state.isWritable && !state.startSave(),
+      "im Konflikt soll weder getippt noch gesichert werden")
+
+// Gleicher Text von außen: nichts zu ersetzen
+state = ChapterSaveState()
+_ = state.disk(.modified)
+_ = state.startReplace(with: "gleich")
+state.replaceNotNeeded()
+check(state.phase == .clean, "gleicher Text von außen soll nichts ändern")
+
+// Änderung von außen bei ungesicherter Eingabe: Konflikt, Sichern stoppt
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+check(state.disk(.modified) == .showConflict, "Änderung auf beiden Seiten soll ein Konflikt sein")
+check(!state.startSave(), "im Konflikt soll nicht gesichert werden")
+check(state.changed(version: 2) == .none, "im Konflikt plant Eingabe kein Sichern")
+check(state.needsAttention, "Konflikt soll beim Schließen nachfragen")
+check(!state.startReplace(with: "x") && state.phase == .conflict, "im Konflikt soll nichts ersetzt werden")
+check(state.resolved(version: 2) == .none, "nach der Wahl soll das Kapitel sauber sein")
+check(state.phase == .clean && !state.needsAttention, "nach der Wahl ist alles gesichert")
+
+// Änderung von außen während des Sicherns: Konflikt, auch wenn das Sichern danach gelingt
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.startSave()
+check(state.disk(.modified) == .showConflict, "Änderung während des Sicherns soll ein Konflikt sein")
+check(state.saved(version: 1, generation: state.surfaceGeneration) == .none && state.phase == .conflict, "der Konflikt soll bleiben")
+
+// Sichern abgelehnt, weil die Datei sich geändert hat
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.startSave()
+check(state.saveRefused() == .showConflict, "abgelehntes Sichern soll ein Konflikt sein")
+check(state.hasUnsavedInput, "abgelehntes Sichern lässt den Text ungesichert")
+
+// Änderung von außen nach Fehler beim Sichern: Konflikt
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.startSave()
+_ = state.saveFailed("x")
+check(state.disk(.modified) == .showConflict, "Änderung nach Fehler soll ein Konflikt sein")
+
+// Datei verschwunden: Text bleibt, kein Sichern, kein Neuanlegen von selbst
+state = ChapterSaveState()
+check(state.disk(.removed) == .showMissing, "verschwundene Datei soll gemeldet werden")
+check(state.phase == .missing && !state.isWritable && !state.startSave(),
+      "fehlende Datei soll nicht von selbst neu angelegt werden")
+check(state.needsAttention, "fehlende Datei soll beim Schließen nachfragen")
+check(state.saveRefused() == .none && state.phase == .missing, "abgelehntes Sichern lässt die Meldung stehen")
+check(state.saveFailed("x") == .none && state.phase == .missing, "Fehler lässt die Meldung stehen")
+check(state.disk(.modified) == .showConflict, "zurückgekehrte andere Datei soll ein Konflikt sein")
+_ = state.disk(.removed)
+check(state.diskUnchanged() == .none && state.phase == .clean, "unverändert zurückgekehrte Datei soll sauber sein")
+_ = state.changed(version: 1)
+_ = state.disk(.removed)
+check(state.diskUnchanged() == .scheduleSave, "zurückgekehrte Datei mit Eingabe soll sichern")
+check(state.resolved(version: 1) == .none, "wieder angelegt")
+
+// Verschwunden während des Ersetzens: Meldung statt Ersetzen
+state = ChapterSaveState()
+_ = state.disk(.modified)
+_ = state.startReplace(with: "x")
+check(state.disk(.removed) == .showMissing && state.pendingReplace == nil, "verschwunden beim Ersetzen")
+check(state.text(EditorText(version: 0, text: "alt")) == .none && state.phase == .missing,
+      "späte Antwort auf das Ersetzen ändert nichts")
+
+// Neu geladene Fläche mit Text, den die Datei nicht hat: ungesichert
+state = ChapterSaveState(unsaved: true)
+check(state.hasUnsavedInput && state.needsAttention, "nachgeladener ungesicherter Text soll gesichert werden")
+check(state.startSave(), "nachgeladener Text darf gesichert werden")
+check(state.saved(version: 0, generation: state.surfaceGeneration) == .none && state.phase == .clean, "nachgeladener Text gesichert")
+
+// Fläche lädt neu (Absturz ihres Prozesses) mit dem zuletzt gemeldeten Text
+state = ChapterSaveState()
+_ = state.changed(version: 3)
+_ = state.text(EditorText(version: 3, text: "neu"))
+check(state.surfaceReloaded(text: "neu", unsaved: true) == .scheduleSave, "nachgeladener ungesicherter Text soll gesichert werden")
+check(state.hasUnsavedInput && state.editorVersion == 0, "Zählung beginnt neu, Text bleibt ungesichert")
+check(state.latestText == EditorText(version: 0, text: "neu"),
+      "nach dem Neuladen soll der gezeigte Text der letzte bekannte bleiben, nie der vom Öffnen")
+check(state.surfaceReloaded(text: "neu", unsaved: false) == .none && state.phase == .clean, "gesicherter Text nach Neuladen")
+_ = state.changed(version: 1)
+_ = state.disk(.modified)
+check(state.surfaceReloaded(text: "neu", unsaved: true) == .none && state.phase == .conflict, "offener Konflikt bleibt nach Neuladen")
+_ = state.disk(.removed)
+check(state.surfaceReloaded(text: "neu", unsaved: false) == .none && state.phase == .missing, "fehlende Datei bleibt nach Neuladen")
+state = ChapterSaveState()
+_ = state.disk(.modified)
+_ = state.startReplace(with: "x")
+check(state.surfaceReloaded(text: "neu", unsaved: true) == .showConflict && state.phase == .conflict && state.pendingReplace == nil,
+      "Neuladen während des Ersetzens soll ein Konflikt sein, nie den alten Text über die neue Fassung sichern")
+
+// Fläche lädt neu, während eine Sicherung der alten Seite läuft: deren Ende zählt nicht
+state = ChapterSaveState()
+_ = state.changed(version: 5)
+_ = state.startSave()
+let oldGeneration = state.surfaceGeneration
+check(state.surfaceReloaded(text: "neu", unsaved: true) == .scheduleSave, "nachgeladener Text soll gesichert werden")
+_ = state.changed(version: 5)
+check(state.saved(version: 5, generation: oldGeneration) == .scheduleSave && state.hasUnsavedInput,
+      "Sicherung der alten Seite soll Eingaben der neuen Seite nicht als gesichert zählen")
+
+// Schließen eines Kapitels nur ohne ungesicherte Eingabe und ohne offene Wahl
+state = ChapterSaveState()
+check(state.mayCloseDocument, "sauberes Kapitel darf geschlossen werden")
+_ = state.changed(version: 1)
+check(!state.mayCloseDocument, "ungesicherte Eingabe verbietet das Schließen")
+_ = state.startSave()
+check(!state.mayCloseDocument, "laufendes Sichern verbietet das Schließen")
+_ = state.saved(version: 1, generation: state.surfaceGeneration)
+check(state.mayCloseDocument, "nach dem Sichern darf geschlossen werden")
+_ = state.disk(.removed)
+check(!state.mayCloseDocument, "fehlende Datei verbietet das Schließen")
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.disk(.modified)
+check(!state.mayCloseDocument, "offener Konflikt verbietet das Schließen")
+
+// Nach einer Wahl: eine danach gefundene Fassung von außen wird wieder erkannt
+_ = state.resolved(version: 1)
+check(state.phase == .clean, "nach der Wahl sauber")
+check(state.disk(.modified) == .replaceFromDisk, "die erneute Prüfung nach der Wahl soll eine dritte Fassung finden")
+state = ChapterSaveState()
+_ = state.changed(version: 1)
+_ = state.disk(.modified)
+_ = state.changed(version: 2)
+check(state.resolved(version: 1) == .scheduleSave && state.hasUnsavedInput,
+      "Eingabe nach dem gewählten Stand soll nach der Wahl gesichert werden")
+
+// Zeitpunkt des Sicherns: zwei Sekunden Pause, höchstens zehn Sekunden nach der ersten Eingabe
+check(SaveTiming.delay(sinceFirstUnsaved: 0) == 2, "Pause von zwei Sekunden")
+check(SaveTiming.delay(sinceFirstUnsaved: 9) == 1, "spätestens zehn Sekunden nach der ersten Eingabe")
+check(SaveTiming.delay(sinceFirstUnsaved: 30) == 0, "überfälliges Sichern sofort")
+
+// Startfenster beim Start durch Adresse oder Ordner: höchstens eins je Lauf
+do {
+    var gate = StartWindowGate()
+    gate.want(hasWindow: false)
+    check(gate.take(hasWindow: false, canOpen: true), "ohne Fenster soll das Startfenster öffnen")
+    check(!gate.take(hasWindow: false, canOpen: true), "dasselbe Startfenster soll nur einmal öffnen")
+    gate.want(hasWindow: false)
+    check(!gate.take(hasWindow: false, canOpen: true), "ein zweiter Aufruf im selben Lauf soll kein Startfenster öffnen")
+
+    var withWindow = StartWindowGate()
+    withWindow.want(hasWindow: true)
+    check(!withWindow.take(hasWindow: true, canOpen: true), "mit Fenster soll kein Startfenster öffnen")
+
+    var early = StartWindowGate()
+    early.want(hasWindow: false)
+    check(!early.take(hasWindow: false, canOpen: false), "ohne Menü soll das Startfenster warten")
+    check(early.take(hasWindow: false, canOpen: true), "mit dem Menü soll das wartende Startfenster öffnen")
+
+    var appeared = StartWindowGate()
+    appeared.want(hasWindow: false)
+    check(!appeared.take(hasWindow: true, canOpen: true), "ein inzwischen erschienenes Fenster soll das Startfenster ersetzen")
+
+    var unasked = StartWindowGate()
+    check(!unasked.take(hasWindow: false, canOpen: true), "ohne Pfade von außen soll kein Startfenster öffnen")
+}
+
+// Statistik: Tage als Schlüssel in Ortszeit
+do {
+    var berlin = Calendar(identifier: .gregorian)
+    berlin.timeZone = TimeZone(identifier: "Europe/Berlin")!
+    func date(_ iso: String) -> Date { ISO8601DateFormatter().date(from: iso)! }
+    check(WritingDay.key(for: date("2026-12-12T10:00:00Z"), calendar: berlin) == "2026-12-12", "Tag als JJJJ-MM-TT")
+    check(WritingDay.key(for: date("2026-12-12T23:30:00Z"), calendar: berlin) == "2026-12-13",
+          "kurz nach Mitternacht Ortszeit zählt der neue Tag")
+    check(WritingDay.key(for: date("2026-01-04T22:59:59Z"), calendar: berlin) == "2026-01-04",
+          "kurz vor Mitternacht Ortszeit zählt der alte Tag")
+    let recent = WritingDay.recent(3, until: date("2026-03-01T12:00:00Z"), calendar: berlin)
+        .map { WritingDay.key(for: $0, calendar: berlin) }
+    check(recent == ["2026-03-01", "2026-02-28", "2026-02-27"], "letzte Tage, neuester zuerst, über die Monatsgrenze")
+    check(WritingDay.recent(0, until: Date(), calendar: berlin).isEmpty, "null Tage sind keine")
+
+    // Verlauf je Tag
+    var log = WritingLog()
+    log.add(300, on: "2026-12-11")
+    log.add(120, on: "2026-12-12")
+    log.add(-20, on: "2026-12-12")
+    log.add(0, on: "2026-12-10")
+    check(log.words(on: "2026-12-12") == 100, "Saldo des Tages: Gelöschtes zieht ab")
+    check(log.words(on: "2026-12-11") == 300 && log.words(on: "2026-12-09") == 0, "andere Tage bleiben, fehlende sind 0")
+    check(log.days["2026-12-10"] == nil, "ein Sichern ohne Änderung legt keinen Tag an")
+    let rows = log.recent(4, until: date("2026-12-12T10:00:00Z"), calendar: berlin)
+    check(rows.map(\.words) == [100, 300, 0, 0], "Verlauf mit Tagen ohne Schreiben")
+    log.add(-500, on: "2026-12-13")
+    check(log.words(on: "2026-12-13") == -500, "ein Tag darf im Minus stehen")
+
+    // Höchstens 400 Tage, die ältesten gehen
+    var long = WritingLog()
+    for day in 0..<(WritingLog.keptDays + 5) {
+        long.add(1, on: String(format: "2000-%04d", day))
+    }
+    check(long.days.count == WritingLog.keptDays, "Verlauf wird auf die aufbewahrten Tage gekürzt")
+    check(long.words(on: "2000-0004") == 0 && long.words(on: "2000-0005") == 1, "die ältesten Tage gehen zuerst")
+
+    // Datei des Verlaufs: je Reihe, lesbar nach dem Schreiben, Unbekanntes scheitert sauber
+    var file = WritingLogFile()
+    file.series["/reihe"] = log
+    let data = try! JSONEncoder().encode(file)
+    check((try? JSONDecoder().decode(WritingLogFile.self, from: data)) == file, "Verlaufsdatei liest sich wie geschrieben")
+    check(String(data: data, encoding: .utf8)!.contains("\"reihen\""), "Verlaufsdatei nennt die Reihen")
+    check((try? JSONDecoder().decode(WritingLogFile.self, from: Data("[]".utf8))) == nil, "fremder Inhalt ist kein Verlauf")
+
+    // Wörter des offenen Kapitels von Sichern zu Sichern
+    var tracker = ChapterWordTracker()
+    check(tracker.words == nil, "ohne Kapitel keine Wortzahl")
+    check(tracker.saved(words: 50) == 0 && tracker.words == 50, "Sichern ohne geladenen Stand zählt nichts")
+    tracker.loaded(words: 1000)
+    check(tracker.saved(words: 1040) == 40, "neue Wörter zählen beim Sichern")
+    check(tracker.saved(words: 1040) == 0, "Sichern ohne Änderung zählt nichts")
+    check(tracker.saved(words: 1010) == -30, "gelöschte Wörter ziehen ab")
+    tracker.loaded(words: 5000)
+    check(tracker.saved(words: 5003) == 3, "eine Fassung von außen zählt nicht, erst was danach geschrieben wird")
+    tracker.closed()
+    check(tracker.words == nil, "nach dem Schließen keine Wortzahl")
+
+    // Ziele
+    check(WritingGoal.percent(words: 999, goal: 1000) == 99, "Prozent abgerundet, 100 erst am Ziel")
+    check(WritingGoal.percent(words: 1500, goal: 1000) == 150, "Prozent über dem Ziel")
+    check(WritingGoal.percent(words: Int.max, goal: 50) == Int.max, "riesige Wortzahl bricht die Prozente nicht ab")
+    check(WritingGoal.percent(words: -5, goal: 1000) == 0 && WritingGoal.percent(words: 5, goal: 0) == nil,
+          "Prozent nie unter 0, ohne Ziel keine")
+    check(WritingGoal.parse("") == .none && WritingGoal.parse("  ") == .none, "leeres Feld heißt kein Ziel")
+    check(WritingGoal.parse("90000") == .goal(90000) && WritingGoal.parse(" 0 ") == .goal(0), "Zahl als Ziel")
+    check(WritingGoal.parse("90.000") == .goal(90000) && WritingGoal.parse("1 500") == .goal(1500),
+          "Tausender mit Punkt oder Leerzeichen")
+    for wrong in ["viele", "-5", "+5", "1,5", "12a", ".", "5.", "١٢", "99999999999999999999", "100000001"] {
+        check(WritingGoal.parse(wrong) == .invalid, "„\(wrong)“ ist kein Ziel")
+    }
+    check(WritingGoal.parse("100000000") == .goal(WritingGoal.maximum), "das größte Ziel gilt noch")
+
+    // Buchung eines Fensters: Sitzung, offenes Kapitel, Bände
+    let chapters: [(file: String, words: UInt64)] = [("01.md", 100), ("02.md", 200), ("03.md", 300)]
+    let first = WordBooking.key(bookFolder: "01-band", file: "01.md")
+    let second = WordBooking.key(bookFolder: "01-band", file: "02.md")
+    var booking = WordBooking()
+    check(booking.session == 0 && booking.chapterWords == nil, "neues Fenster: Sitzung 0, kein Kapitel")
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 600, "Band als Summe der Gliederung")
+    booking.loaded(chapter: first, words: 100)
+    check(booking.saved(words: 600) == 500 && booking.session == 500 && booking.chapterWords == 600,
+          "Sichern bucht den Saldo auf die Sitzung")
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 1100, "Band mit dem Stand des offenen Kapitels")
+    booking.closed()
+    booking.loaded(chapter: second, words: 200)
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 1100,
+          "nach dem Kapitelwechsel behält der Band die Wörter des vorigen Kapitels")
+    check(booking.bookWords(folder: "02-band", chapters: chapters) == 600,
+          "gleiche Dateinamen in einem anderen Band bleiben beim Stand der Gliederung")
+    check(booking.saved(words: 180) == -20 && booking.session == 480, "Gelöschtes zieht von der Sitzung ab")
+    check(booking.bookWords(folder: "01-band", chapters: chapters) == 1080, "Band folgt jedem Sichern")
+    let reloaded: [(file: String, words: UInt64)] = [("01.md", 610), ("02.md", 150), ("03.md", 300)]
+    booking.outlineLoaded()
+    check(booking.bookWords(folder: "01-band", chapters: reloaded) == 1090,
+          "neu geladene Gliederung gilt, nur das offene Kapitel behält seinen Stand")
+    booking.closed()
+    booking.outlineLoaded()
+    check(booking.bookWords(folder: "01-band", chapters: reloaded) == 1060, "ohne offenes Kapitel gilt die Gliederung ganz")
+    check(booking.session == 480, "die Sitzung übersteht Schließen und Neuladen")
+
+    // Fassung von außen: zählt erst als Stand, wenn der Editor sie zeigt, und nie als geschrieben
+    var outside = WordBooking()
+    outside.loaded(chapter: first, words: 100)
+    outside.replacing(with: "von außen")
+    check(outside.chapterWords == 100, "vor der Antwort der Fläche gilt der alte Stand")
+    check(!outside.tookOutside("getippt"), "anderer Text der Fläche ist nicht die Fassung von außen")
+    check(outside.saved(words: 101) == 1 && outside.session == 1,
+          "Konflikt nach Eingabe: meine Fassung zählt gegen den Stand davor, nicht gegen die Fassung von außen")
+    outside.replacing(with: "von außen")
+    check(outside.tookOutside("von außen"), "die Fläche zeigt die Fassung von außen")
+    check(!outside.tookOutside("von außen"), "dieselbe Antwort zählt nur einmal")
+    outside.loaded(chapter: first, words: 600)
+    check(outside.session == 1 && outside.chapterWords == 600, "die Fassung von außen ändert den Stand, nicht die Sitzung")
+    check(outside.saved(words: 603) == 3 && outside.session == 4, "danach zählt, was dazukommt")
+    outside.replacing(with: "noch eine")
+    outside.closed()
+    check(!outside.tookOutside("noch eine"), "nach dem Schließen wartet kein Ersetzen mehr")
+    var unnamed = WordBooking()
+    unnamed.loaded(chapter: nil, words: 10)
+    check(unnamed.saved(words: 15) == 5 && unnamed.bookWords(folder: "01-band", chapters: chapters) == 600,
+          "ohne Schlüssel zählt die Sitzung, der Band bleibt bei der Gliederung")
+    check(WordBooking().bookWords(folder: "01-band", chapters: []) == 0, "Band ohne Kapitel hat keine Wörter")
+}
+
+// Ablage des Verlaufs: je Reihe, übersteht einen neuen Start, überschreibt nichts Unverstandenes
+do {
+    let folder = temp.appendingPathComponent("verlauf")
+    try? FileManager.default.removeItem(at: folder)
+    let file = folder.appendingPathComponent("schreibverlauf.json")
+    let store = WritingLogStore(file: file)
+    check(store.log(forSeriesAt: "/reihe/a").days.isEmpty, "ohne Datei ist der Verlauf leer")
+    check(store.add(120, on: "2026-12-12", forSeriesAt: "/reihe/a").words(on: "2026-12-12") == 120, "Sichern bucht auf den Tag")
+    store.add(-20, on: "2026-12-12", forSeriesAt: "/reihe/a")
+    store.add(7, on: "2026-12-12", forSeriesAt: "/reihe/b")
+    let again = WritingLogStore(file: file)
+    check(again.log(forSeriesAt: "/reihe/a").words(on: "2026-12-12") == 100, "der Verlauf übersteht einen neuen Start")
+    check(again.log(forSeriesAt: "/reihe/b").words(on: "2026-12-12") == 7, "jede Reihe hat ihren Verlauf")
+    check(again.log(forSeriesAt: "/reihe/a/../a/").words(on: "2026-12-12") == 100, "Umwege im Pfad zählen als dieselbe Reihe")
+
+    // Unverstandene Datei: beiseitegelegt, dann neu begonnen
+    try? Data("kein Verlauf".utf8).write(to: file)
+    let fresh = WritingLogStore(file: file)
+    let aside = folder.appendingPathComponent("schreibverlauf-unlesbar.json")
+    check(fresh.log(forSeriesAt: "/reihe/a").days.isEmpty, "eine unverstandene Datei ergibt einen leeren Verlauf")
+    check((try? String(contentsOf: aside, encoding: .utf8)) == "kein Verlauf", "die unverstandene Datei liegt beiseite")
+    fresh.add(5, on: "2026-12-13", forSeriesAt: "/reihe/a")
+    check(WritingLogStore(file: file).log(forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 5,
+          "nach dem Beiseitelegen wird wieder gesichert")
+
+    // Vorhanden, aber nicht zu lesen: dieser Lauf schreibt nichts darüber
+    let blocked = folder.appendingPathComponent("gesperrt.json")
+    WritingLogStore(file: blocked).add(40, on: "2026-12-10", forSeriesAt: "/reihe/a")
+    let held = try? Data(contentsOf: blocked)
+    check(held != nil, "Datei für den gesperrten Fall nicht angelegt")
+    try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: blocked.path)
+    if (try? Data(contentsOf: blocked)) == nil {
+        let unreadable = WritingLogStore(file: blocked)
+        check(unreadable.log(forSeriesAt: "/reihe/a").days.isEmpty, "eine nicht lesbare Datei ergibt einen leeren Verlauf")
+        unreadable.add(9, on: "2026-12-13", forSeriesAt: "/reihe/a")
+        check(unreadable.log(forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 9, "die Zahlen des Laufs bleiben im Speicher")
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blocked.path)
+        check((try? Data(contentsOf: blocked)) == held, "was nicht zu lesen ist, wird nicht ersetzt")
+        check(WritingLogStore(file: blocked).log(forSeriesAt: "/reihe/a").words(on: "2026-12-10") == 40,
+              "die Tage der gesperrten Datei sind nach dem Lauf noch da")
+    } else {
+        // Als root ist jede Datei lesbar; der Fall lässt sich dann nicht stellen.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blocked.path)
+    }
+
+    // Ohne Datei nur im Speicher
+    let memory = WritingLogStore(file: nil)
+    check(memory.add(3, on: "2026-12-13", forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 3, "ohne Datei zählt der Lauf")
+    try? FileManager.default.removeItem(at: temp)
+}
+
+// Schreibmodi: Abbildung auf die Editor-Fläche, Rückfall und Ablage
+do {
+    check(FocusMode.allCases.map(\.surfaceValue) == ["aus", "absatz", "satz"], "Stufen des Fokus falsch abgebildet")
+    check(WritingMode() == WritingMode(focus: .off, typewriter: false), "ohne Angabe sollen beide Modi aus sein")
+    check(WritingMode(focusRaw: "sentence", typewriter: true) == WritingMode(focus: .sentence, typewriter: true),
+          "gespeicherte Stufe nicht gelesen")
+    check(WritingMode(focusRaw: nil, typewriter: false).focus == .off, "fehlende Stufe soll aus sein")
+    check(WritingMode(focusRaw: "wort", typewriter: true) == WritingMode(focus: .off, typewriter: true),
+          "unbekannte Stufe soll aus sein, die Schreibmaschine bleibt")
+
+    let settings = WritingMode(focus: .paragraph, typewriter: true).surfaceSettings
+    check(settings.count == 2, "schreibmodus soll genau zwei Felder haben")
+    check(settings["fokus"] as? String == "absatz", "fokus fehlt in den Einstellungen der Fläche")
+    check(settings["schreibmaschine"] as? Bool == true, "schreibmaschine fehlt in den Einstellungen der Fläche")
+    // Als JSON muss die Schreibmaschine ein Boolean bleiben, keine Zahl.
+    let json = (try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]))
+        .flatMap { String(data: $0, encoding: .utf8) }
+    check(json == #"{"fokus":"absatz","schreibmaschine":true}"#, "Einstellungen der Fläche als JSON falsch: \(json ?? "nil")")
+
+    let suite = "amiscara-writer-app-logic-\(UUID().uuidString)"
+    if let defaults = UserDefaults(suiteName: suite) {
+        check(WritingMode.stored(in: defaults) == WritingMode(), "ohne gespeicherte Werte sollen beide Modi aus sein")
+        defaults.set(FocusMode.sentence.rawValue, forKey: WritingMode.focusKey)
+        defaults.set(true, forKey: WritingMode.typewriterKey)
+        check(WritingMode.stored(in: defaults) == WritingMode(focus: .sentence, typewriter: true),
+              "gespeicherte Modi nicht gelesen")
+        defaults.set(7, forKey: WritingMode.focusKey)
+        check(WritingMode.stored(in: defaults).focus == .off, "ein fremder Wert soll als aus gelten")
+        defaults.removePersistentDomain(forName: suite)
+    } else {
+        check(false, "eigene Ablage für den Test nicht angelegt")
+    }
+}
+
+// Fassungen: Umfang eines Schnappschusses folgt der Auswahl in der Gliederung
+do {
+    let chapter = ChapterRef(bookFolder: "01-eins", file: "01-anfang.md")
+    check(SnapshotDraft.scopes(for: nil) == [.series], "ohne Kapitel soll nur die ganze Reihe wählbar sein")
+    check(SnapshotDraft.scopes(for: OutlineSelection(chapter: chapter, scene: nil)) == [.chapter(chapter), .book("01-eins"), .series],
+          "mit Kapitel sollen Kapitel, sein Band und die Reihe wählbar sein, das Kapitel zuerst")
+    check(SnapshotDraft.scopes(for: OutlineSelection(chapter: chapter, scene: 2)).first == .chapter(chapter),
+          "eine gewählte Szene soll für ihr Kapitel stehen")
+
+    check(SnapshotDraft.name("  Rohfassung \n") == "Rohfassung", "der Name soll ohne Leerraum außen gelten")
+    check(SnapshotDraft.name("   ") == nil && SnapshotDraft.name("") == nil, "ein leerer Name ist ein Schnappschuss ohne Namen")
+    check(SnapshotDraft.isValid(name: "") && SnapshotDraft.isValid(name: "Für Lektorat (2. Runde)"), "leere und gewöhnliche Namen gelten")
+    check(!SnapshotDraft.isValid(name: "zwei\nZeilen"), "ein Name mit Zeilenumbruch soll nicht gelten")
+    check(!SnapshotDraft.isValid(name: "a\tb"), "ein Name mit Steuerzeichen soll nicht gelten")
+    check(SnapshotDraft.isValid(name: String(repeating: "ä", count: 80)), "80 Zeichen sollen gelten")
+    check(!SnapshotDraft.isValid(name: String(repeating: "x", count: 81)), "81 Zeichen sollen nicht gelten")
+    check(SnapshotDraft.isValid(name: "Fa\u{00AD}ssung \u{1F469}\u{200D}\u{1F4BB}"), "Formatzeichen wie der weiche Trennstrich sollen gelten, wie im Kern")
+    check(!SnapshotDraft.isValid(name: String(repeating: "e\u{0301}", count: 41)), "gezählt werden Zeichen wie im Kern, nicht sichtbare Buchstaben")
+    check(SnapshotDraft.suggestedNames == ["Rohfassung", "Probelese", "Lektorat"], "Vorschläge für Namen")
+}
+
+// Fassungen: Vorgabe und Erhalt der beiden Seiten im Vergleich
+do {
+    check(VersionPick.initial(snapshotIDs: []) == nil, "ohne Fassungen gibt es nichts zu vergleichen")
+    let start = VersionPick.initial(snapshotIDs: ["neu", "alt"])
+    check(start == VersionPick(older: .snapshot("neu"), newer: .current),
+          "Vorgabe soll die neueste Fassung gegen den aktuellen Stand sein")
+    check(start?.isComparable == true, "die Vorgabe soll vergleichbar sein")
+    check(!VersionPick(older: .current, newer: .current).isComparable, "der aktuelle Stand zweimal ist nicht vergleichbar")
+    check(!VersionPick(older: .snapshot("a"), newer: .snapshot("a")).isComparable, "dieselbe Fassung zweimal ist nicht vergleichbar")
+    check(VersionPick(older: .snapshot("a"), newer: .snapshot("b")).isComparable, "zwei Fassungen sind vergleichbar")
+
+    let pick = VersionPick(older: .snapshot("alt"), newer: .snapshot("neu"))
+    check(pick.kept(snapshotIDs: ["neu", "alt"]) == pick, "vorhandene Seiten sollen bleiben")
+    check(pick.kept(snapshotIDs: ["neu"]) == VersionPick(older: .snapshot("neu"), newer: .snapshot("neu")),
+          "eine verschwundene ältere Seite soll auf die neueste Fassung fallen")
+    check(pick.kept(snapshotIDs: ["alt"]) == VersionPick(older: .snapshot("alt"), newer: .current),
+          "eine verschwundene neuere Seite soll auf den aktuellen Stand fallen")
+    check(pick.kept(snapshotIDs: []) == nil, "ohne Fassungen bleibt keine Wahl")
+}
+
+// Fassungen: Texte der Liste
+check(VersionText.title(name: "Rohfassung", plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Band 1")
+      == "Rohfassung · 12.12.2026 14:30 · Band 1", "Titel einer Fassung mit Namen")
+check(VersionText.title(name: nil, plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Reihe")
+      == "Schnappschuss · 12.12.2026 14:30 · Reihe", "Titel eines Schnappschusses ohne Namen")
+check(VersionText.fileName(ofPath: "baende/01/manuskript/01-kapitel.md") == "01-kapitel.md", "Dateiname aus dem Pfad")
+check(VersionText.folder(ofPath: "baende/01/manuskript/01-kapitel.md") == "baende/01/manuskript", "Ordner aus dem Pfad")
+check(VersionText.fileName(ofPath: "reihe.yml") == "reihe.yml" && VersionText.folder(ofPath: "reihe.yml") == "",
+      "Datei direkt im Reihenordner")
+
+// Reihenübersicht: Erzählzeit eines Bandes als Text
+check(StoryTimeText.span(start: "2026-05", end: "2026-06") == "2026-05 bis 2026-06", "Beginn und Ende der Erzählzeit")
+check(StoryTimeText.span(start: "2027-04", end: "2027-04") == "2027-04", "gleicher Beginn und gleiches Ende stehen einmal da")
+check(StoryTimeText.span(start: "2026-05", end: nil) == "ab 2026-05", "nur der Beginn")
+check(StoryTimeText.span(start: nil, end: "2026-06") == "bis 2026-06", "nur das Ende")
+check(StoryTimeText.span(start: nil, end: nil) == nil, "ohne Erzählzeit kein Text")
+check(StoryTimeText.span(start: "  ", end: "") == nil, "leere Angaben zählen nicht")
+check(StoryTimeText.span(start: " 2026-05 ", end: "\n") == "ab 2026-05", "Leerraum um die Angabe fällt weg")
+
+// Reihenübersicht: zuletzt bearbeitete Kapitel
+do {
+    func ref(_ book: String, _ file: String) -> ChapterRef { ChapterRef(bookFolder: book, file: file) }
+    let base = Date(timeIntervalSince1970: 1_800_000_000)
+    func at(_ hours: Double) -> Date { base.addingTimeInterval(hours * 3600) }
+    let candidates = [
+        RecentChapters.Candidate(chapter: ref("01", "01.md"), modified: at(1)),
+        RecentChapters.Candidate(chapter: ref("01", "02.md"), modified: at(5)),
+        RecentChapters.Candidate(chapter: ref("01", "03.md"), modified: nil),
+        RecentChapters.Candidate(chapter: ref("02", "01.md"), modified: at(5)),
+        RecentChapters.Candidate(chapter: ref("02", "02.md"), modified: at(9)),
+        RecentChapters.Candidate(chapter: ref("02", "03.md"), modified: at(2)),
+        RecentChapters.Candidate(chapter: ref("07", "01.md"), modified: at(3)),
+    ]
+    let newest = RecentChapters.newest(candidates).map(\.chapter)
+    check(newest == [ref("02", "02.md"), ref("01", "02.md"), ref("02", "01.md"), ref("07", "01.md"), ref("02", "03.md")],
+          "die fünf jüngsten Kapitel, bei gleicher Zeit in der Reihenfolge der Gliederung: \(newest)")
+    check(RecentChapters.limit == 5, "die Liste zeigt fünf Kapitel")
+    check(RecentChapters.newest(candidates, limit: 2).map(\.chapter) == [ref("02", "02.md"), ref("01", "02.md")], "Grenze der Liste")
+    check(RecentChapters.newest(candidates, limit: 0).isEmpty && RecentChapters.newest(candidates, limit: -1).isEmpty,
+          "keine oder eine negative Grenze ergibt nichts")
+    check(RecentChapters.newest([]).isEmpty, "ohne Kapitel keine Liste")
+    check(RecentChapters.newest([RecentChapters.Candidate(chapter: ref("01", "01.md"), modified: nil)]).isEmpty,
+          "ein Kapitel ohne Zeit steht nicht in der Liste")
+
+    // Karte eines Bandes: das zuletzt bearbeitete Kapitel, ohne Zeit das erste
+    check(RecentChapters.entry(of: Array(candidates.prefix(3))) == ref("01", "02.md"), "die Karte öffnet das jüngste Kapitel")
+    check(RecentChapters.entry(of: [
+        RecentChapters.Candidate(chapter: ref("01", "01.md"), modified: nil),
+        RecentChapters.Candidate(chapter: ref("01", "02.md"), modified: nil),
+    ]) == ref("01", "01.md"), "ohne Zeiten öffnet die Karte das erste Kapitel")
+    check(RecentChapters.entry(of: []) == nil, "ein Band ohne Kapitel öffnet nichts")
+
+    // Sichern im Fenster ist neuer als die Gliederung
+    let saved = [ref("01", "01.md"): at(8)]
+    check(RecentChapters.time(of: ref("01", "01.md"), outline: at(1), saved: saved) == at(8), "das Sichern im Fenster gilt vor der Gliederung")
+    check(RecentChapters.time(of: ref("01", "01.md"), outline: at(10), saved: saved) == at(10), "eine neuere Zeit der Gliederung bleibt")
+    check(RecentChapters.time(of: ref("01", "01.md"), outline: nil, saved: saved) == at(8), "ohne Zeit der Gliederung gilt das Sichern")
+    check(RecentChapters.time(of: ref("01", "02.md"), outline: at(5), saved: saved) == at(5), "ein anderes Kapitel behält seine Zeit")
+    check(RecentChapters.time(of: ref("01", "02.md"), outline: nil, saved: saved) == nil, "ohne beides keine Zeit")
+
+    // Neu laden: nur ein Sichern seit Beginn des Ladens bleibt gemerkt
+    let both = [ref("01", "01.md"): at(8), ref("01", "02.md"): at(6)]
+    check(RecentChapters.kept(both, afterLoadFrom: at(7)) == [ref("01", "01.md"): at(8)], "ein Sichern vor dem Laden kennt die Gliederung schon")
+    check(RecentChapters.kept(both, afterLoadFrom: at(8)) == [ref("01", "01.md"): at(8)], "ein Sichern im Augenblick des Ladens bleibt")
+    check(RecentChapters.kept(both, afterLoadFrom: at(9)).isEmpty, "nach dem Laden ist nichts mehr gemerkt")
+    check(RecentChapters.kept(both, afterLoadFrom: at(1)) == both, "ein Sichern während des Ladens bleibt")
+
+    // Umordnen: die Zeit des Sicherns folgt dem Kapitel zum neuen Dateinamen
+    let swapped = ["01.md": "02.md", "02.md": "01.md"]
+    let times = [ref("01", "01.md"): at(8), ref("02", "01.md"): at(4)]
+    check(RecentChapters.renamed(times, inBook: "01", swapped) == [ref("01", "02.md"): at(8), ref("02", "01.md"): at(4)],
+          "die Zeit folgt dem Kapitel, ein anderer Band bleibt")
+    check(RecentChapters.renamed([ref("01", "01.md"): at(8), ref("01", "02.md"): at(6)], inBook: "01", swapped)
+          == [ref("01", "02.md"): at(8), ref("01", "01.md"): at(6)], "getauschte Namen tauschen die Zeiten")
+    check(RecentChapters.renamed(times, inBook: "01", [:]) == times, "ohne Umbenennung bleibt alles")
+}
+
+// Reihenübersicht: heute, gestern, früher
+do {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+    func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+    let now = date(12, 10)
+    check(RecentDay.kind(of: date(12, 9, 12), now: now, calendar: calendar) == .today, "heute früh ist heute")
+    check(RecentDay.kind(of: date(12, 0), now: now, calendar: calendar) == .today, "Mitternacht gehört zu heute")
+    check(RecentDay.kind(of: date(11, 23, 59), now: now, calendar: calendar) == .yesterday, "kurz vor Mitternacht ist gestern")
+    check(RecentDay.kind(of: date(11, 0), now: now, calendar: calendar) == .yesterday, "der Beginn von gestern ist gestern")
+    check(RecentDay.kind(of: date(10, 23, 59), now: now, calendar: calendar) == .earlier, "vorgestern ist früher")
+    check(RecentDay.kind(of: date(13, 8), now: now, calendar: calendar) == .today, "eine Zeit in der Zukunft zählt als heute")
+}
+
+// Reihenübersicht: Balken zum Ziel
+check(OverviewProgress.share(words: 500, goal: 1000) == 0.5, "halbes Ziel ist ein halber Balken")
+check(OverviewProgress.share(words: 1500, goal: 1000) == 1, "über dem Ziel ist der Balken voll")
+check(OverviewProgress.share(words: -20, goal: 1000) == 0, "ein Minus ergibt einen leeren Balken")
+check(OverviewProgress.share(words: 500, goal: nil) == nil, "ohne Ziel kein Balken")
+check(OverviewProgress.share(words: 500, goal: 0) == nil, "das Ziel 0 ergibt keinen Balken")
+
+// Reihenübersicht: Wörter eines Kapitels mit dem Stand seit der Gliederung
+do {
+    var booking = WordBooking()
+    check(booking.chapterWords(folder: "01-band", file: "01.md", outline: 100) == 100, "ohne neueren Stand gilt die Gliederung")
+    booking.loaded(chapter: WordBooking.key(bookFolder: "01-band", file: "01.md"), words: 120)
+    _ = booking.saved(words: 150)
+    check(booking.chapterWords(folder: "01-band", file: "01.md", outline: 100) == 150, "das gesicherte Kapitel zählt mit seinem Stand")
+    check(booking.chapterWords(folder: "01-band", file: "02.md", outline: 70) == 70, "ein anderes Kapitel bleibt beim Stand der Gliederung")
+    booking.closed()
+    check(booking.chapterWords(folder: "01-band", file: "01.md", outline: 100) == 150, "der Stand bleibt nach dem Schließen")
+    booking.outlineLoaded()
+    check(booking.chapterWords(folder: "01-band", file: "01.md", outline: 155) == 155, "nach dem Laden gilt die Gliederung wieder")
+}
+
+// Umordnen: Zeilen verschieben, wie die Liste es meldet
+do {
+    let rows = ["a", "b", "c", "d"]
+    check(OutlineReorder.moved(rows, from: [3], to: 1) == ["a", "d", "b", "c"], "letzte Zeile nach oben")
+    check(OutlineReorder.moved(rows, from: [0], to: 3) == ["b", "c", "a", "d"], "erste Zeile nach unten")
+    check(OutlineReorder.moved(rows, from: [0], to: 4) == ["b", "c", "d", "a"], "erste Zeile ans Ende")
+    check(OutlineReorder.moved(rows, from: [1], to: 1) == rows, "Ablegen vor sich selbst ändert nichts")
+    check(OutlineReorder.moved(rows, from: [1], to: 2) == rows, "Ablegen hinter sich selbst ändert nichts")
+    check(OutlineReorder.moved(rows, from: [3, 0], to: 2) == ["b", "a", "d", "c"], "mehrere Zeilen bleiben in ihrer Folge")
+    check(OutlineReorder.moved(rows, from: [9], to: 0) == rows, "eine Zeile außerhalb ändert nichts")
+    check(OutlineReorder.moved(rows, from: [], to: 0) == rows, "ohne Zeile ändert sich nichts")
+    check(OutlineReorder.moved(rows, from: [1], to: 99) == ["a", "c", "d", "b"], "ein Ziel hinter dem Ende gilt als Ende")
+    check(OutlineReorder.moved([String](), from: [0], to: 0).isEmpty, "leere Liste bleibt leer")
+}
+
+// Umordnen: eine Szene, wie der Kern sie verschiebt
+do {
+    func move(_ source: Int, _ destination: Int, _ count: Int) -> [UInt32]? {
+        OutlineReorder.sceneMove(from: [source], to: destination, count: count).map { [$0.from, $0.to] }
+    }
+    check(move(2, 0, 3) == [3, 1], "dritte Szene an den Anfang")
+    check(move(0, 3, 3) == [1, 3], "erste Szene ans Ende")
+    check(move(0, 2, 3) == [1, 2], "erste Szene hinter die zweite")
+    check(move(1, 1, 3) == nil && move(1, 2, 3) == nil, "Ablegen an derselben Stelle ist kein Zug")
+    check(move(3, 0, 3) == nil && move(0, 4, 3) == nil, "Szene oder Ziel außerhalb ist kein Zug")
+    check(OutlineReorder.sceneMove(from: [0, 1], to: 3, count: 3) == nil, "nur eine Szene je Zug")
+
+    // Der Zug aus der Liste und der Zug des Kerns ergeben dieselbe Reihenfolge.
+    for source in 0..<4 {
+        for destination in 0...4 {
+            let rows: [UInt32] = [1, 2, 3, 4]
+            let listed = OutlineReorder.moved(rows, from: [source], to: destination)
+            guard let move = OutlineReorder.sceneMove(from: [source], to: destination, count: 4) else {
+                check(listed == rows, "kein Zug, aber die Liste ändert sich (\(source) nach \(destination))")
+                continue
+            }
+            var core = rows
+            let scene = core.remove(at: Int(move.from) - 1)
+            core.insert(scene, at: Int(move.to) - 1)
+            check(core == listed, "Zug des Kerns weicht von der Liste ab (\(source) nach \(destination))")
+            // Jede Szene kennt danach ihre neue Nummer.
+            for number in rows {
+                let now = OutlineReorder.sceneNumber(number, afterMoveFrom: move.from, to: move.to)
+                check(listed[Int(now) - 1] == number, "neue Nummer der Szene \(number) falsch (\(source) nach \(destination))")
+            }
+        }
+    }
+}
+
+// Umordnen: eine Zeile nach oben oder unten
+check(OutlineReorder.destination(movingRowAt: 0, up: true, count: 3) == nil, "die erste Zeile geht nicht nach oben")
+check(OutlineReorder.destination(movingRowAt: 2, up: false, count: 3) == nil, "die letzte Zeile geht nicht nach unten")
+check(OutlineReorder.destination(movingRowAt: 5, up: true, count: 3) == nil, "eine Zeile außerhalb bewegt sich nicht")
+do {
+    let rows = ["a", "b", "c"]
+    let up = OutlineReorder.destination(movingRowAt: 2, up: true, count: 3)
+    let down = OutlineReorder.destination(movingRowAt: 0, up: false, count: 3)
+    check(up.map { OutlineReorder.moved(rows, from: [2], to: $0) } == ["a", "c", "b"], "eine Zeile nach oben")
+    check(down.map { OutlineReorder.moved(rows, from: [0], to: $0) } == ["b", "a", "c"], "eine Zeile nach unten")
+}
+
+// Umordnen: Auswahl und Schritte folgen neuen Dateinamen
+do {
+    let names = ["01-a.md": "02-a.md", "02-b.md": "01-b.md"]
+    let chosen = OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), scene: 2)
+    check(chosen.renamed(inBook: "01", names) == OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), scene: 2),
+          "die Auswahl soll dem neuen Dateinamen folgen")
+    check(chosen.renamed(inBook: "02", names) == chosen, "ein anderer Band ändert die Auswahl nicht")
+    check(chosen.renamed(inBook: "01", ["03-c.md": "04-c.md"]) == chosen, "eine andere Datei ändert die Auswahl nicht")
+    check(chosen.afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == 1, "die gewählte Szene bleibt dieselbe Szene")
+    check(chosen.afterSceneMove(in: chosen.chapter, from: 1, to: 3).scene == 1, "eine Szene davor rückt die gewählte nach vorn")
+    check(chosen.afterSceneMove(in: ChapterRef(bookFolder: "01", file: "09-x.md"), from: 2, to: 1) == chosen,
+          "ein Zug in einem anderen Kapitel ändert die Auswahl nicht")
+    check(OutlineSelection(chapter: chosen.chapter, scene: nil).afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == nil,
+          "ohne gewählte Szene bleibt es dabei")
+
+    let open: Set<ChapterRef> = [ChapterRef(bookFolder: "01", file: "01-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")]
+    check(ChapterRenames(bookFolder: "01", names: names).applied(to: open)
+          == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")],
+          "aufgeklappte Kapitel sollen dem neuen Dateinamen folgen")
+
+    // Die Reihenfolge davor, in den Namen danach: Sie nimmt das Umordnen zurück.
+    check(OutlineReorder.orderBefore(["01-a.md", "02-b.md", "03-c.md"], renamed: names) == ["02-a.md", "01-b.md", "03-c.md"],
+          "die alte Reihenfolge soll die neuen Dateinamen nennen")
+    let swapped = ["01-kapitel.md": "02-kapitel.md", "02-kapitel.md": "01-kapitel.md"]
+    check(OutlineReorder.orderBefore(["01-kapitel.md", "02-kapitel.md"], renamed: swapped) == ["02-kapitel.md", "01-kapitel.md"],
+          "getauschte Namen: zurück führt die umgekehrte Reihenfolge")
+    check(OutlineReorder.orderBefore(["01-a.md"], renamed: [:]) == ["01-a.md"], "ohne Umbenennung bleibt die Reihenfolge")
+
+    var history = ReorderHistory()
+    check(history.isEmpty && history.last == nil, "am Anfang gibt es keinen Schritt")
+    history.push(.scene(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), from: 1, to: 2, textAfter: "t"))
+    history.push(.chapters(bookFolder: "01", previousOrder: ["01-a.md", "02-b.md"]))
+    history.push(.chapters(bookFolder: "02", previousOrder: ["01-a.md"]))
+    history.renamed(inBook: "01", names)
+    check(history.steps == [
+        .scene(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), from: 1, to: 2, textAfter: "t"),
+        .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]),
+        .chapters(bookFolder: "02", previousOrder: ["01-a.md"]),
+    ], "ältere Schritte sollen die neuen Dateinamen nennen")
+    history.dropLast()
+    check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]), "der neueste Schritt geht zuerst")
+    history.dropLast()
+    history.dropLast()
+    history.dropLast()
+    check(history.isEmpty, "mehr Schritte als vorhanden zurückzunehmen ändert nichts")
+    for n in 0..<(ReorderHistory.limit + 5) {
+        history.push(.chapters(bookFolder: "\(n)", previousOrder: []))
+    }
+    check(history.steps.count == ReorderHistory.limit, "der Stapel soll begrenzt bleiben")
+    check(history.steps.first == .chapters(bookFolder: "5", previousOrder: []), "die ältesten Schritte fallen weg")
+}
+
+// Zeitstrahl: Lage in beiden Sichten, Zeilen ohne Überdeckung, Sprungziel
+do {
+    func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+    let first = ChapterRef(bookFolder: "01", file: "01-a.md")
+    let entries = [
+        // Tage 0 bis 49 von 100, erster Platz
+        TimelineEntry(tracks: [0], days: 0...49, slot: 0, chapter: first),
+        // überdeckt den ersten in der erzählten Zeit, liegt auf zwei Spuren
+        TimelineEntry(tracks: [0, 1], days: 25...74, slot: 1, chapter: ChapterRef(bookFolder: "01", file: "02-b.md")),
+        // beginnt, wo der erste endet
+        TimelineEntry(tracks: [0], days: 50...99, slot: 1, chapter: nil),
+        // ohne Datum und ohne Platz
+        TimelineEntry(tracks: [1], days: nil, slot: nil, chapter: nil),
+    ]
+    check(TimelineLayout.extent(of: entries) == 0...99, "die Spanne reicht vom ersten bis zum letzten Tag")
+    check(TimelineLayout.extent(of: [entries[3]]) == nil, "ohne Datum gibt es keine Spanne")
+
+    let story = TimelineLayout.make(entries: entries, axis: .storyTime, trackCount: 2, slots: 2)
+    check(story.leftOut == 1, "ein Eintrag ohne Datum steht nicht in der erzählten Zeit")
+    check(story.rows == [2, 1], "zwei Zeilen auf der ersten Spur, eine auf der zweiten")
+    check(story.bars.map(\.entry) == [0, 1, 2, 1] && story.bars.map(\.track) == [0, 0, 0, 1],
+          "Balken je Spur von links nach rechts: \(story.bars)")
+    check(story.bars.map(\.row) == [0, 1, 0, 0], "wer überdeckt, rutscht eine Zeile tiefer; wer anschließt, nicht: \(story.bars)")
+    check(near(story.bars[0].start, 0) && near(story.bars[0].width, 0.5), "50 von 100 Tagen sind die halbe Achse")
+    check(near(story.bars[1].start, 0.25) && near(story.bars[2].start, 0.5), "der Beginn folgt dem ersten Tag")
+    for bar in story.bars {
+        for other in story.bars where other.track == bar.track && other.row == bar.row && other.entry != bar.entry {
+            check(bar.start + bar.width <= other.start + 1e-9 || other.start + other.width <= bar.start + 1e-9,
+                  "Balken einer Zeile überdecken sich: \(bar) und \(other)")
+        }
+    }
+
+    let publication = TimelineLayout.make(entries: entries, axis: .publication, trackCount: 2, slots: 2)
+    check(publication.leftOut == 1, "ein Eintrag ohne Platz steht nicht in der Erscheinungsreihenfolge")
+    check(publication.bars.allSatisfy { near($0.width, 0.5) }, "jeder Platz ist gleich breit")
+    check(publication.bars.filter { $0.track == 0 }.map(\.start) == [0, 0.5, 0.5], "der Beginn folgt dem Platz")
+    check(publication.rows == [2, 1], "zwei Einträge am selben Platz stehen untereinander")
+
+    // Ein einzelner Tag unter vielen bleibt breit genug und in der Achse
+    let wide = [
+        TimelineEntry(tracks: [0], days: 0...0, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 365_000_000...365_000_000, slot: nil, chapter: nil),
+    ]
+    let far = TimelineLayout.make(entries: wide, axis: .storyTime, trackCount: 1, slots: 0)
+    check(far.bars.count == 2 && far.bars.allSatisfy { near($0.width, TimelineLayout.minWidth) }, "Mindestbreite fehlt")
+    check(near(far.bars[1].start + far.bars[1].width, 1), "der letzte Balken ragt über die Achse")
+    check(far.rows == [1], "zwei weit entfernte Tage stehen in einer Zeile")
+    check(far.leftOut == 0, "datierte Einträge fehlen")
+
+    // Nur ein Tag insgesamt: keine Division durch null, der Balken füllt die Achse
+    let single = TimelineLayout.make(entries: [wide[0]], axis: .storyTime, trackCount: 1, slots: 0)
+    check(single.bars.count == 1 && near(single.bars[0].start, 0) && near(single.bars[0].width, 1), "ein einziger Tag: \(single.bars)")
+
+    // Ohne Kapitel hat nichts einen Platz; Spuren außerhalb werden übergangen
+    let none = TimelineLayout.make(entries: entries, axis: .publication, trackCount: 2, slots: 0)
+    check(none.bars.isEmpty && none.leftOut == 4 && none.rows == [1, 1], "ohne Plätze steht nichts auf der Achse")
+    let outside = TimelineLayout.make(
+        entries: [TimelineEntry(tracks: [5, -1], days: 0...1, slot: 0, chapter: nil)], axis: .storyTime, trackCount: 1, slots: 1)
+    check(outside.bars.isEmpty && outside.rows == [1], "eine unbekannte Spur ergibt keinen Balken")
+    let beyond = TimelineLayout.make(
+        entries: [TimelineEntry(tracks: [0], days: nil, slot: 3, chapter: nil)], axis: .publication, trackCount: 1, slots: 2)
+    check(beyond.bars.isEmpty && beyond.leftOut == 1, "ein Platz hinter dem letzten Kapitel steht nicht auf der Achse")
+    check(TimelineLayout.make(entries: [], axis: .storyTime, trackCount: 0, slots: 0) == TimelineLayout(bars: [], rows: [], leftOut: 0),
+          "ein leerer Zeitstrahl hat keine Balken")
+
+    // Marken der Achse
+    check(near(TimelineLayout.position(ofDay: 50, in: 0...99), 0.5), "Tag 50 von 100 liegt in der Mitte")
+    check(TimelineLayout.position(ofDay: -5, in: 0...99) == 0 && TimelineLayout.position(ofDay: 500, in: 0...99) == 1,
+          "ein Tag außerhalb liegt am Rand")
+    check(near(TimelineLayout.position(ofSlot: 3, slots: 6), 0.5) && TimelineLayout.position(ofSlot: 1, slots: 0) == 0,
+          "Platz 3 von 6 liegt in der Mitte, ohne Plätze am Anfang")
+
+    // Sprungziel: das Kapitel ohne Szene, sonst keins
+    check(TimelineLayout.target(of: entries[0]) == OutlineSelection(chapter: first, scene: nil), "ein Eintrag mit Kapitel führt dorthin")
+    check(TimelineLayout.target(of: entries[2]) == nil, "ein Eintrag ohne Kapitel führt nirgends hin")
+
+    check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
+          "Name, Datum und Fundstelle je in einer Zeile")
+    check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
+}
+
+// Fundliste: offen, gewollt, verworfen, Filter und Markierungen im Kapitel
+do {
+    let markt = ChapterRef(bookFolder: "01-erster", file: "02-markt.md")
+    let abschied = ChapterRef(bookFolder: "01-erster", file: "03-abschied.md")
+    func item(
+        _ id: Int, origin: String = "Konsistenz", chapter: ChapterRef? = nil, line: UInt64? = nil,
+        message: String, place: String? = nil, intended: Bool = false
+    ) -> FindingItem {
+        let path = chapter.map { "baende/\($0.bookFolder)/manuskript/\($0.file)" } ?? "almanach/figuren/merle.md"
+        return FindingItem(
+            id: id, key: FindingKey(kind: "lebenszeit", path: path, message: message, place: place),
+            origin: origin, path: path, chapter: chapter, line: line, excerpt: nil, message: message,
+            proposal: nil, intended: intended)
+    }
+    let found = [
+        item(0, line: 9, message: "Alter"),
+        item(1, chapter: markt, line: 14, message: "Nach dem Tod", place: "aa"),
+        item(2, chapter: markt, line: 20, message: "Nach dem Tod", place: "bb"),
+        item(3, chapter: markt, message: "Ohne Zeile"),
+        item(4, origin: "Stil", chapter: abschied, line: 3, message: "Füllwort", place: "cc", intended: true),
+        item(5, origin: "Stil", chapter: markt, line: 14, message: "Füllwort", place: "aa"),
+    ]
+    var list = FindingList()
+    check(list.openCount == 0 && list.origins.isEmpty && list.marks(for: markt).isEmpty, "leere Fundliste ist nicht leer")
+    list.replace(with: found)
+    check(list.openCount == 5, "offene Funde falsch gezählt: \(list.openCount)")
+    check(list.origins == ["Konsistenz", "Stil"], "Herkunft nicht in der Reihenfolge der Funde: \(list.origins)")
+    check(list.visible(origin: nil, showDone: false).map(\.id) == [0, 1, 2, 3, 5], "offene Funde falsch gefiltert")
+    check(list.visible(origin: nil, showDone: true).map(\.id) == [0, 1, 2, 3, 4, 5], "erledigte Funde fehlen")
+    check(list.visible(origin: "Stil", showDone: false).map(\.id) == [5], "Filter nach Herkunft falsch")
+    check(list.visible(origin: "Stil", showDone: true).map(\.id) == [4, 5], "Filter nach Herkunft mit Erledigten falsch")
+    check(list.state(of: found[4]) == .intended, "gewollter Fund gilt nicht als gewollt")
+    func marked(_ list: FindingList, _ chapter: ChapterRef) -> [UInt64] {
+        list.marks(for: chapter).filter { !$0.hidden }.map(\.line)
+    }
+    check(
+        list.marks(for: markt) == [
+            FindingLine(line: 14, text: "Nach dem Tod", hidden: false),
+            FindingLine(line: 20, text: "Nach dem Tod", hidden: false),
+            FindingLine(line: 14, text: "Füllwort", hidden: false),
+        ], "Markierungen des Kapitels falsch: \(list.marks(for: markt))")
+    check(list.marks(for: abschied) == [FindingLine(line: 3, text: "Füllwort", hidden: true)],
+          "gewollter Fund ist im Text nicht verborgen")
+
+    // Verwerfen gilt für genau eine Stelle und merkt nichts auf Dauer.
+    list.dismiss(found[1].key)
+    check(list.state(of: list.items[1]) == .dismissed && list.state(of: list.items[2]) == .open,
+          "Verwerfen trifft nicht genau eine Stelle")
+    check(list.openCount == 4 && marked(list, markt) == [20, 14], "verworfener Fund bleibt markiert")
+    check(list.marks(for: markt).count == 3, "die Fläche verliert die Stelle eines verworfenen Funds")
+    check(list.visible(origin: nil, showDone: false).map(\.id) == [0, 2, 3, 5], "verworfener Fund bleibt offen")
+    check(list.visible(origin: nil, showDone: true).count == 6, "verworfener Fund fehlt unter den erledigten")
+    // Ein neuer Lauf behält, was verworfen ist.
+    list.replace(with: found)
+    check(list.state(of: list.items[1]) == .dismissed, "neuer Lauf vergisst verworfene Funde")
+    list.restore(found[1].key)
+    check(list.state(of: list.items[1]) == .open && list.openCount == 5, "Zurücknehmen öffnet den Fund nicht")
+
+    // Gewollt und zurück; gewollt gilt auch für einen verworfenen Fund.
+    list.dismiss(found[2].key)
+    list.setIntended(found[2].key, true)
+    check(list.state(of: list.items[2]) == .intended && list.items[1].intended == false,
+          "Gewollt trifft nicht genau eine Stelle")
+    check(marked(list, markt) == [14, 14], "gewollter Fund bleibt markiert")
+    list.setIntended(found[2].key, false)
+    check(list.state(of: list.items[2]) == .dismissed, "nach dem Zurücknehmen von Gewollt gilt Verworfen nicht mehr")
+
+    // Ein seit dem Lauf geändertes Kapitel: Seine Zeilen gelten bis zum nächsten Lauf nicht mehr.
+    check(!list.isStale(markt) && !list.hasStaleFindings, "frische Liste gilt als veraltet")
+    list.markStale(markt)
+    check(list.isStale(markt) && !list.isStale(abschied) && list.hasStaleFindings, "geändertes Kapitel gilt nicht als veraltet")
+    list.replace(with: found)
+    check(!list.isStale(markt) && !list.hasStaleFindings, "neuer Lauf behält veraltete Kapitel")
+    list.replace(with: found, stale: [abschied])
+    check(list.isStale(abschied), "während des Laufs geändertes Kapitel gilt nicht als veraltet")
+    list.replace(with: [found[0]], stale: [abschied])
+    check(!list.hasStaleFindings, "veraltetes Kapitel ohne Funde zählt")
+
+    // Was die Fläche bekommt: Zeilen setzen nur in einem Text, der die geprüfte Datei ist.
+    list.replace(with: found, stale: [abschied])
+    check(list.lines(for: markt, keepingPlaces: false, unsavedInput: false).count == 3, "frisches Kapitel wird nicht markiert")
+    check(list.lines(for: markt, keepingPlaces: false, unsavedInput: true).isEmpty, "ungesicherter Text wird nach Zeilen markiert")
+    check(list.lines(for: abschied, keepingPlaces: false, unsavedInput: false).isEmpty, "veraltetes Kapitel wird nach Zeilen markiert")
+    check(list.lines(for: abschied, keepingPlaces: true, unsavedInput: true).count == 1,
+          "nach einer Entscheidung fehlen der Fläche die Funde, deren Stellen sie kennt")
+
+    // Umbenannte Kapiteldateien (Umordnen): Funde, Verworfenes und Veraltetes folgen den neuen Namen.
+    do {
+        var renamed = FindingList()
+        renamed.replace(with: found, stale: [abschied])
+        renamed.dismiss(found[1].key)
+        renamed.renameChapters(inBook: "01-erster", ["02-markt.md": "03-markt.md", "03-abschied.md": "02-abschied.md"])
+        let neuMarkt = ChapterRef(bookFolder: "01-erster", file: "03-markt.md")
+        let neuAbschied = ChapterRef(bookFolder: "01-erster", file: "02-abschied.md")
+        check(renamed.marks(for: markt).isEmpty && renamed.marks(for: neuMarkt).count == 3,
+              "Funde folgen dem neuen Dateinamen nicht")
+        check(renamed.items[1].path == "baende/01-erster/manuskript/03-markt.md"
+              && renamed.items[1].key.path == renamed.items[1].path, "Pfad des Funds nennt den alten Dateinamen")
+        check(renamed.state(of: renamed.items[1]) == .dismissed, "verworfener Fund ist nach dem Umbenennen wieder offen")
+        check(renamed.isStale(neuAbschied) && !renamed.isStale(abschied), "veraltetes Kapitel folgt dem neuen Namen nicht")
+        check(renamed.items[0] == found[0], "ein Fund im Almanach ändert sich beim Umbenennen")
+        check(renamed.items[4].chapter == neuAbschied && renamed.items[4].intended, "gewollter Fund folgt dem neuen Namen nicht")
+        // Ein Tausch: Jeder neue Name ist zugleich ein alter, ersetzt wird in einem Schritt.
+        var swapped = FindingList()
+        swapped.replace(with: found, stale: [markt])
+        swapped.dismiss(found[4].key)
+        swapped.renameChapters(inBook: "01-erster", ["02-markt.md": "03-abschied.md", "03-abschied.md": "02-markt.md"])
+        check(swapped.marks(for: abschied).map(\.line) == [14, 20, 14] && swapped.marks(for: markt).map(\.line) == [3],
+              "nach einem Tausch der Namen stehen die Funde nicht im jeweils anderen Kapitel")
+        check(swapped.items[1].path == "baende/01-erster/manuskript/03-abschied.md"
+              && swapped.items[4].key.path == "baende/01-erster/manuskript/02-markt.md", "Pfade nach dem Tausch falsch")
+        check(swapped.isStale(abschied) && !swapped.isStale(markt), "veraltetes Kapitel folgt dem Tausch nicht")
+        check(swapped.dismissed == [swapped.items[4].key], "Verworfenes folgt dem Tausch nicht")
+
+        var other = FindingList()
+        other.replace(with: found)
+        other.renameChapters(inBook: "02-zweiter", ["02-markt.md": "09-markt.md"])
+        other.renameChapters(inBook: "01-erster", [:])
+        check(other.items == found, "ein anderer Band oder keine Umbenennung ändert die Funde")
+    }
+
+    // Die Fläche nimmt höchstens 1000 Markierungen.
+    var many = FindingList()
+    many.replace(with: (0..<1200).map { item($0, chapter: markt, line: UInt64($0 + 1), message: "Fund \($0)") })
+    check(many.marks(for: markt).count == FindingList.maxMarks, "mehr Markierungen als die Fläche nimmt")
+    check(FindingList.place(name: "02 Markt", line: 14) == "02 Markt, Zeile 14", "Fundstelle mit Zeile falsch")
+    check(FindingList.place(name: "almanach/figuren/merle.md", line: nil) == "almanach/figuren/merle.md",
+          "Fundstelle ohne Zeile falsch")
+}
+
+// Almanach: Suche und Filter der Liste
+do {
+    let items = [
+        AlmanacItem(id: "konrad", name: "Konrad von Aktenberg", stage: "importiert", module: "Recht"),
+        AlmanacItem(id: "bernadette", name: "Bernadette von Aktenberg", aliases: ["Berni"], stage: "importiert",
+                    category: "Hauptfigur"),
+        AlmanacItem(id: "baer", name: "Bär", stage: "entwurf", module: "Wald", hasGaps: true),
+        AlmanacItem(id: "adalbert", name: "adalbert", hasGaps: true, checkKind: true),
+    ]
+    func ids(_ query: String, _ filter: AlmanacFilter = AlmanacFilter()) -> [String] {
+        AlmanacList.visible(items, query: query, filter: filter).map(\.id)
+    }
+    check(ids("") == ["adalbert", "baer", "bernadette", "konrad"], "ohne Suche alle Einträge nach Namen, ohne Groß- und Kleinschreibung")
+    check(ids("  ") == ["adalbert", "baer", "bernadette", "konrad"], "eine Suche nur aus Leerzeichen zeigt alle")
+    check(ids("AKTENBERG") == ["bernadette", "konrad"], "Suche im Namen ohne Groß- und Kleinschreibung")
+    check(ids("berni") == ["bernadette"], "Suche soll Aliase treffen")
+    check(ids("bar") == ["baer"], "Suche ohne Rücksicht auf Umlaute und Akzente")
+    check(ids("baer") == ["baer"], "Suche soll den Dateinamen treffen")
+    check(ids("von bern") == ["bernadette"], "mehrere Wörter müssen alle vorkommen")
+    check(ids("von xyz").isEmpty, "ein Wort ohne Treffer leert die Liste")
+
+    var filter = AlmanacFilter()
+    check(!filter.isActive, "ein neuer Filter ist nicht aktiv")
+    filter.stage = .named("importiert")
+    check(filter.isActive && ids("", filter) == ["bernadette", "konrad"], "Filter nach Stand")
+    check(ids("konrad", filter) == ["konrad"], "Suche und Filter gelten zusammen")
+    filter.stage = .none
+    check(ids("", filter) == ["adalbert"], "Filter nach Einträgen ohne Stand")
+    filter = AlmanacFilter(module: "Wald")
+    check(ids("", filter) == ["baer"], "Filter nach Modul")
+    filter = AlmanacFilter(category: "Hauptfigur")
+    check(ids("", filter) == ["bernadette"], "Filter nach Kategorie")
+    filter = AlmanacFilter(onlyGaps: true)
+    check(ids("", filter) == ["adalbert", "baer"], "Filter nur mit Lücken")
+    filter.onlyCheckKind = true
+    check(ids("", filter) == ["adalbert"], "Filter Typ prüfen zusammen mit Lücken")
+
+    check(AlmanacList.values(items, of: \.module) == ["Recht", "Wald"], "Module für das Filtermenü je einmal, sortiert")
+    check(AlmanacList.values(items, of: \.category) == ["Hauptfigur"], "Kategorien für das Filtermenü")
+    let stale = AlmanacFilter(stage: .named("fertig"), module: "Meer", category: "Hauptfigur", onlyGaps: true)
+    let kept = AlmanacList.kept(stale, for: items)
+    check(kept == AlmanacFilter(category: "Hauptfigur", onlyGaps: true),
+          "Filterwerte, die kein Eintrag mehr hat, sollen zurückgenommen werden")
+    let twins = [AlmanacItem(id: "b", name: "Konrad"), AlmanacItem(id: "a", name: "Konrad")]
+    check(AlmanacList.visible(twins, query: "", filter: AlmanacFilter()).map(\.id) == ["a", "b"],
+          "gleiche Namen nach Dateiname")
+}
+
+// Almanach: was das Formular schreibt
+do {
+    var file = EntryDraft()
+    file.add(field: "name", kind: .text, value: .text("Merle"))
+    file.add(field: "aliase", kind: .list, value: .list(["Merle F.", "Lotsin"]))
+    file.add(field: "beruf", kind: .text, value: .empty)
+    file.add(field: "typ_pruefen", kind: .flag, value: .empty)
+    file.addProse("Erste Zeile.\n\nZweite.")
+    file.add(section: "Verlauf", text: "")
+    check(file[.field("aliase")] == "Merle F.\nLotsin", "Listen stehen im Formular zeilenweise")
+    check(file.slots == [.field("name"), .field("aliase"), .field("beruf"), .field("typ_pruefen"), .prose, .section("Verlauf")],
+          "Reihenfolge des Formulars")
+
+    var draft = file
+    check(draft.changes(against: file).isEmpty && !draft.isDirty(against: file), "ohne Eingabe nichts zu schreiben")
+    draft[.field("name")] = "  Merle  "
+    draft[.field("aliase")] = "Merle F.\n\n  Lotsin \n"
+    draft[.prose] = "\n  \nErste Zeile.\n\nZweite.\n\n"
+    draft[.section("Verlauf")] = " \n"
+    check(draft.changes(against: file).isEmpty, "Leerraum an den Rändern und leere Listenzeilen sind keine Änderung")
+
+    draft[.field("beruf")] = " Lotsin "
+    draft[.field("aliase")] = "Lotsin"
+    draft[.field("typ_pruefen")] = EntryDraft.on
+    draft[.prose] = "  Eingerückt bleibt.\n"
+    draft[.section("Verlauf")] = "- ab 1488 | Beruf | Lotsin\n"
+    check(draft.changes(against: file) == [
+        .field(key: "aliase", value: .list(["Lotsin"])),
+        .field(key: "beruf", value: .text("Lotsin")),
+        .field(key: "typ_pruefen", value: .flag(true)),
+        .prose("  Eingerückt bleibt."),
+        .section(title: "Verlauf", text: "- ab 1488 | Beruf | Lotsin"),
+    ], "Änderungen in der Reihenfolge des Formulars, Werte ohne Leerraum an den Rändern")
+    check(draft.isDirty(against: file), "offene Eingabe erkannt")
+
+    var emptied = file
+    emptied[.field("name")] = " "
+    emptied[.field("aliase")] = "\n"
+    emptied[.prose] = ""
+    check(emptied.changes(against: file) == [
+        .field(key: "name", value: .empty), .field(key: "aliase", value: .empty), .prose(""),
+    ], "geleerte Felder werden als leer geschrieben")
+    var unknown = file
+    unknown[.field("fremd")] = "x"
+    check(unknown == file, "ein Platz außerhalb des Formulars nimmt keinen Text an")
+
+    // Die Datei hat sich geändert: Plätze ohne offene Eingabe übernehmen sie
+    var outside = EntryDraft()
+    outside.add(field: "name", kind: .text, value: .text("Merle Fanholt"))
+    outside.add(field: "aliase", kind: .list, value: .list(["Merle F.", "Lotsin"]))
+    outside.add(field: "beruf", kind: .text, value: .text("Hafenmeisterin"))
+    outside.add(field: "typ_pruefen", kind: .flag, value: .empty)
+    outside.addProse("Erste Zeile.\n\nZweite.")
+    outside.add(section: "Verlauf", text: "- ab 1490 | Wohnort | Mole")
+    var typing = file
+    typing[.field("beruf")] = "Lotsin"
+    typing[.prose] = "Erste Zeile.\n\nZweite.\n"
+    typing.rebase(from: file, onto: outside)
+    check(typing[.field("name")] == "Merle Fanholt", "ein Feld ohne Eingabe übernimmt den Wert von außen")
+    check(typing[.field("beruf")] == "Lotsin", "ein Feld mit offener Eingabe behält sie")
+    check(typing[.prose] == "Erste Zeile.\n\nZweite.\n", "ein Text, der schon dem neuen Stand entspricht, bleibt wie getippt")
+    check(typing[.section("Verlauf")] == "- ab 1490 | Wohnort | Mole", "ein Abschnitt ohne Eingabe übernimmt den Text von außen")
+    check(typing.changes(against: outside) == [.field(key: "beruf", value: .text("Lotsin"))],
+          "nach dem Umsetzen bleibt nur die offene Eingabe zu schreiben")
+
+    // Nach dem Sichern: getippter Text bleibt, auch mit Leerraum am Rand
+    var saved = file
+    saved[.field("beruf")] = "Lotsin "
+    var onDisk = EntryDraft()
+    onDisk.add(field: "name", kind: .text, value: .text("Merle"))
+    onDisk.add(field: "aliase", kind: .list, value: .list(["Merle F.", "Lotsin"]))
+    onDisk.add(field: "beruf", kind: .text, value: .text("Lotsin"))
+    onDisk.add(field: "typ_pruefen", kind: .flag, value: .empty)
+    onDisk.addProse("Erste Zeile.\n\nZweite.")
+    onDisk.add(section: "Verlauf", text: "")
+    saved.rebase(from: file, onto: onDisk)
+    check(saved[.field("beruf")] == "Lotsin " && !saved.isDirty(against: onDisk),
+          "nach dem Sichern bleibt der getippte Text stehen und gilt als gesichert")
+
+    check(EntryDraft.withoutBlankEdges("\n \n a \n\n b\n \n") == " a \n\n b", "nur leere Zeilen an den Rändern fallen weg")
+    check(EntryDraft.withoutBlankEdges(" \n") == "", "nur Leerraum ist leer")
+}
+
+// Almanach: Auftritte
+check(AppearanceText.detail(linkLines: [16], source: true) == "Verweis in Zeile 16, Quelle", "ein Verweis mit Zeile und Quelle")
+check(AppearanceText.detail(linkLines: [3, 9, 12], source: false) == "3 Verweise", "mehrere Verweise als Anzahl")
+check(AppearanceText.detail(linkLines: [], source: true) == "Quelle", "nur Quelle")
+
+if failures > 0 {
+    FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))
+    exit(1)
+}
+print("app-logic ok: \(checks) Prüfungen")

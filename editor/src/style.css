@@ -12,6 +12,11 @@
   --tok-quote: #5b5648;
   --tok-code: #7a3e1d;
   --tok-code-bg: #f0ece2;
+  /* Werkstatt: zwischen Text und Markierungen, gut lesbar und doch zurückgenommen. */
+  --werkstatt-text: #5e5a51;
+  /* Zeile mit einem Fund der Prüfung: Strich am Rand und ein Hauch Grund. */
+  --fund: #c2571a;
+  --fund-grund: rgba(194, 87, 26, 0.07);
   /*
    * Grundschrift und Spalte. Als Länge in rem, damit sie in kleiner gesetzten
    * Zeilen (Zitat) gleich bleiben; der Rand rechnet mit der Breite der Zeile.
@@ -35,6 +40,9 @@
     --tok-quote: #b3ad9d;
     --tok-code: #e0a880;
     --tok-code-bg: #2a2723;
+    --werkstatt-text: #a9a498;
+    --fund: #e08a4f;
+    --fund-grund: rgba(224, 138, 79, 0.1);
   }
 }
 
@@ -99,6 +107,78 @@ body {
   padding: 0 calc(var(--spaltenrand) + 2 * var(--grundschrift));
 }
 
+/* Szenenwechsel: der Trenner gedämpft in der Mitte, mit Abstand davor und danach. */
+#editor .cm-line.cm-szenenwechsel {
+  text-align: center;
+  text-indent: 0;
+  opacity: 0.55;
+  padding-top: 0.6em;
+  padding-bottom: 0.6em;
+}
+
+/* Fußnotendefinition: kleiner und ohne Einzug, auch wenn sie zwischen Absätzen steht. */
+#editor .cm-line.cm-fussnote {
+  font-size: 0.85em;
+  text-indent: 0;
+}
+
+/*
+ * Werkstatt: ab ihrer Überschrift bis zum Textende zurückgenommen, mit einer
+ * Linie links der Spalte. Schriftgröße und Einzüge bleiben, der Text bleibt
+ * bearbeitbar.
+ */
+#editor .cm-line.cm-werkstatt {
+  color: var(--werkstatt-text);
+  background-image: linear-gradient(var(--panel-border), var(--panel-border));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: calc(var(--spaltenrand) - 0.75rem) 0;
+}
+
+#editor .cm-line.cm-werkstatt .tok-heading {
+  color: var(--werkstatt-text);
+}
+
+/*
+ * Fund einer Prüfung: Die Zeile trägt einen Strich dicht links am Text und
+ * einen zurückhaltenden Grund, der Fund steht als Hinweis (`title`) an der
+ * Zeile. Der Strich liegt näher am Text als die Linie der Werkstatt, beide
+ * bleiben nebeneinander sichtbar.
+ */
+#editor .cm-line.cm-fund {
+  position: relative;
+  background-color: var(--fund-grund);
+}
+
+#editor .cm-line.cm-fund::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--spaltenrand) - 0.45rem);
+  width: 3px;
+  border-radius: 1.5px;
+  background: var(--fund);
+}
+
+/*
+ * Fokusmodus: Alles außer dem Absatz mit dem Cursor ist zurückgenommen, bei
+ * der Stufe Satz auch der Rest dieses Absatzes. Der Text bleibt lesbar und
+ * bearbeitbar.
+ */
+#editor .cm-fokusmodus .cm-line:not(.cm-fokus-zeile),
+#editor .cm-fokus-blass {
+  opacity: 0.35;
+}
+
+/*
+ * Schreibmaschine: Der Text beginnt und endet in der Mitte des Fensters, damit
+ * auch die erste und die letzte Zeile dort stehen können.
+ */
+#editor .cm-schreibmaschine .cm-content {
+  padding: calc(50vh - 1em) 0;
+}
+
 /* Cursor und Auswahl zeichnet der Editor selbst, auch ihre Farben folgen dem System. */
 #editor .cm-cursor,
 #editor .cm-dropCursor {
@@ -142,6 +222,13 @@ body {
   font-weight: 700;
 }
 .tok-link {
+  color: var(--tok-link);
+}
+/* Fußnotenverweis `[^1]`: klein und erhöht, die Zeilenhöhe bleibt. */
+.tok-fussnote {
+  font-size: 0.75em;
+  vertical-align: super;
+  line-height: 0;
   color: var(--tok-link);
 }
 .tok-url,

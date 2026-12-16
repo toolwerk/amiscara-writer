@@ -1,12 +1,18 @@
 //! Reading a document with comrak.
 
+use std::borrow::Cow;
+use std::collections::HashMap;
+
 use comrak::nodes::{AstNode, NodeValue, Sourcepos, TableAlignment};
 use comrak::{Anchorizer, Arena, Options, parse_document};
 
 use crate::model::{Alignment, Footnote, FrontMatter, Heading, Link, LinkKind, Model, Table};
 use crate::position::{LineIndex, Pos};
 
-pub(crate) fn options() -> Options<'static> {
+/// The options every part of Writer reads Markdown with, so that a tool that walks the
+/// tree itself (the export) reads a text the way the model does.
+#[must_use]
+pub fn options() -> Options<'static> {
     let mut o = Options::default();
     o.extension.strikethrough = true;
     o.extension.table = true;
@@ -21,6 +27,64 @@ pub(crate) fn options() -> Options<'static> {
     o
 }
 
+/// The tree of `body` as comrak reads it, with [`trim_closing_line`] applied first. Line
+/// numbers and the columns up to the closing `---` stay those of `body`.
+pub(crate) fn tree<'a>(arena: &'a Arena<'a>, body: &str) -> &'a AstNode<'a> {
+    // The callers have passed over one byte order mark already, comrak passes over one more.
+    let trimmed = trim_behind(body, fields_start_behind(body, 1));
+    parse_document(arena, &trimmed, &options())
+}
+
+/// `markdown` without the blanks and tabs behind the closing line `---` of its front
+/// matter, which comrak does not accept. As for comrak, the closing line is the first
+/// `---` behind the line that follows the opening one; the opening line is the one
+/// [`fields_start`] finds.
+pub fn trim_closing_line(markdown: &str) -> Cow<'_, str> {
+    trim_behind(markdown, fields_start(markdown))
+}
+
+/// [`trim_closing_line`] for front matter whose fields start at byte `open`.
+fn trim_behind(markdown: &str, open: Option<usize>) -> Cow<'_, str> {
+    let Some(open) = open else {
+        return Cow::Borrowed(markdown);
+    };
+    let mut at = open;
+    for (number, line) in markdown[open..].split_inclusive('\n').enumerate() {
+        let content = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line);
+        if number > 0 && content.trim_end_matches([' ', '\t']) == "---" {
+            if content == "---" {
+                break;
+            }
+            let (kept, behind) = (&markdown[..at + 3], &markdown[at + content.len()..]);
+            return Cow::Owned([kept, behind].concat());
+        }
+        at += line.len();
+    }
+    Cow::Borrowed(markdown)
+}
+
+/// Where the line behind the opening line `---` of a file starts, in bytes. The opening
+/// line has nothing behind `---` and stands at the start, behind at most two byte order
+/// marks: [`parse`] and comrak each pass over one.
+#[must_use]
+pub fn fields_start(markdown: &str) -> Option<usize> {
+    fields_start_behind(markdown, 2)
+}
+
+/// [`fields_start`] behind at most `marks` byte order marks.
+fn fields_start_behind(markdown: &str, marks: usize) -> Option<usize> {
+    let mut text = markdown;
+    for _ in 0..marks {
+        text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    }
+    let rest = text.strip_prefix("---")?;
+    let brk = ["\n", "\r\n"].into_iter().find(|b| rest.starts_with(b))?;
+    Some(markdown.len() - text.len() + 3 + brk.len())
+}
+
 /// Reads a document. Never fails: whatever is not Markdown is text.
 pub fn parse(text: &str) -> Model {
     let (body, has_bom) = match text.strip_prefix('\u{feff}') {
@@ -29,7 +93,7 @@ pub fn parse(text: &str) -> Model {
     };
     let index = LineIndex::new(body, has_bom);
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = tree(&arena, body);
     let pos = |sp: Sourcepos| {
         index.pos_of(
             (sp.start.line, sp.start.column),
@@ -107,10 +171,18 @@ pub fn parse(text: &str) -> Model {
         }
     }
 
-    for (label, at) in references {
-        if let Some(f) = footnotes.iter_mut().find(|f| f.label == label) {
-            f.references.push(at);
-        }
+    // The first definition of a label takes its references, as before with a search.
+    let mut by_label: HashMap<&str, usize> = HashMap::with_capacity(footnotes.len());
+    for (i, f) in footnotes.iter().enumerate() {
+        by_label.entry(f.label.as_str()).or_insert(i);
+    }
+    let found: Vec<(usize, Pos)> = references
+        .into_iter()
+        .filter_map(|(label, at)| by_label.get(label.as_str()).map(|&i| (i, at)))
+        .collect();
+    drop(by_label);
+    for (i, at) in found {
+        footnotes[i].references.push(at);
     }
     model.footnotes = footnotes;
     // comrak moves footnote definitions to the end of the tree.

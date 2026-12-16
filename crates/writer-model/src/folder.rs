@@ -2,35 +2,59 @@
 //! entries of the almanac.
 //!
 //! This is the only module that reads files. It writes nothing, follows no link inside the
-//! folder and reads no file above [`MAX_YAML_BYTES`] (`.yml`) or [`MAX_MARKDOWN_BYTES`]
-//! (`.md`). The layout is described for authors in `docs/format.md`.
+//! folder, reads no file above [`MAX_YAML_BYTES`] (`.yml`) or [`MAX_MARKDOWN_BYTES`]
+//! (`.md`) and no more than [`MAX_SERIES_BYTES`] in all. The layout is described for
+//! authors in `docs/format.md`.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use crate::book::{Book, read_book};
+use crate::book::{Book, StoryTime, read_book};
+use crate::calendar::{Anchors, Calendar, DateError, DateSpan, read_calendar};
 use crate::chapter::{Chapter, read_chapter};
-use crate::diagnostic::{Diagnostic, OMITTED, Severity, write_located};
-use crate::entry::{Entry, EntryKind, read_entry};
+use crate::diagnostic::{
+    Diagnostic, MAX_MESSAGES, OMITTED, Severity, is_omitted, push, write_located,
+};
+use crate::entry::{Entry, EntryDetails, EntryKind, read_entry};
+use crate::event::{BookIndex, Named, SeriesEvent, SourcePlace, event_dates, names_book};
+use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, state_at};
+use crate::scene::{Scene, read_scenes};
 use crate::series::{Series, read_series};
-use crate::yaml::{self, MAX_YAML_BYTES};
+use crate::stats::manuscript_words;
+use crate::story::story_date;
+use crate::wiki::{LinkSource, Resolution, WikiLink, links_in, resolve};
+use crate::yaml::{self, MAX_YAML_BYTES, shown};
 
 /// Larger Markdown files are not read.
 pub const MAX_MARKDOWN_BYTES: u64 = 4 * 1024 * 1024;
 
-const SERIES_FILE: &str = "reihe.yml";
-const BOOK_FILE: &str = "band.yml";
-const ALMANAC: &str = "almanach";
-const BOOKS: &str = "baende";
-const MANUSCRIPT: &str = "manuskript";
-/// Folder under `almanach/` for the calendar, which is not read here.
+/// All files of a series together; files beyond are not read. Far above a series of eight
+/// books with a large almanac, which needs a few dozen MB.
+pub const MAX_SERIES_BYTES: u64 = 256 * 1024 * 1024;
+
+// Ten times eight books of 2 MB and an almanac of 4 MB.
+const _: () = assert!(MAX_SERIES_BYTES >= 10 * (8 * 2 + 4) * 1024 * 1024);
+
+/// File of the series in the series folder.
+pub const SERIES_FILE: &str = "reihe.yml";
+/// File of a book in its folder.
+pub const BOOK_FILE: &str = "band.yml";
+/// Folder of the almanac in the series folder.
+pub const ALMANAC: &str = "almanach";
+/// Folder of the books in the series folder.
+pub const BOOKS: &str = "baende";
+/// Folder of the chapters in a book folder.
+pub const MANUSCRIPT: &str = "manuskript";
+/// Folder under `almanach/` for the calendar. It holds no entries; the calendar is read
+/// from the path that `kalender` in `reihe.yml` names.
 const CALENDAR: &str = "zeit";
 
 const LINK: &str = "Verknüpfung, Writer folgt ihr nicht.";
+const CALENDAR_MISSING: &str = "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.";
 const SUBFOLDER: &str = "Unterordner, sein Inhalt wird nicht geladen.";
 
 /// Everything read from a series folder.
@@ -40,11 +64,19 @@ pub struct SeriesFolder {
     pub root: PathBuf,
     /// `reihe.yml`; `None` if it has errors that keep it from loading.
     pub series: Option<Series>,
+    /// The calendar of the series: the file `kalender` in `reihe.yml` names, without it
+    /// the Gregorian one. `None` if `reihe.yml` cannot be loaded or the named calendar is
+    /// missing or has errors; then Writer computes no dates.
+    pub calendar: Option<Calendar>,
     /// The books under `baende/`, in the order of their folder names.
     pub books: Vec<BookFolder>,
     /// The entries of the almanac, by kind in the order of [`EntryKind::ALL`] and within a
     /// kind in the order of the file names.
     pub entries: Vec<Entry>,
+    /// The wiki-links in the chapters and the loaded entries with what they lead to:
+    /// chapters in the order of [`SeriesFolder::books`], then entries in the order of
+    /// [`SeriesFolder::entries`], within a file in the order of the text.
+    pub links: Vec<WikiLink>,
     /// Every message about the folder, by path and line; the hint that further messages
     /// about a file are left out comes last for that file.
     pub messages: Vec<Message>,
@@ -61,6 +93,14 @@ pub struct BookFolder {
     pub chapters: Vec<ChapterFile>,
 }
 
+impl BookFolder {
+    /// The words of the manuscript text of all its chapters.
+    #[must_use]
+    pub fn words(&self) -> u64 {
+        self.chapters.iter().map(|chapter| chapter.words).sum()
+    }
+}
+
 /// A Markdown file in `manuskript/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChapterFile {
@@ -68,6 +108,13 @@ pub struct ChapterFile {
     pub file: String,
     /// The front matter; empty if the file was not read.
     pub chapter: Chapter,
+    /// The scenes of the text ([`read_scenes`]); empty if the file was not read. Their
+    /// positions count a byte order mark at the start like every [`writer_markdown::Pos`].
+    pub scenes: Vec<Scene>,
+    /// Whether the file begins with a byte order mark; `false` if it was not read.
+    pub byte_order_mark: bool,
+    /// The words of its manuscript text ([`manuscript_words`]); 0 if the file was not read.
+    pub words: u64,
 }
 
 /// A message about a file or folder of the series, in German for the author.
@@ -143,6 +190,11 @@ impl std::error::Error for LoadError {}
 ///
 /// If `root` is not a folder, cannot be read or has no `reihe.yml`.
 pub fn load_series(root: &Path) -> Result<SeriesFolder, LoadError> {
+    load_within(root, MAX_SERIES_BYTES)
+}
+
+/// [`load_series`], reading no more than `budget` bytes in all.
+fn load_within(root: &Path, budget: u64) -> Result<SeriesFolder, LoadError> {
     match fs::metadata(root) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return Err(LoadError::NotAFolder),
@@ -159,23 +211,213 @@ pub fn load_series(root: &Path) -> Result<SeriesFolder, LoadError> {
     let mut loader = Loader {
         root,
         messages: Vec::new(),
+        budget,
+        chapter_links: Vec::new(),
+        entry_links: Vec::new(),
     };
     let series = loader.series(series_kind);
+    let calendar = series.as_ref().and_then(|s| loader.calendar(s));
     let books = loader.books();
-    let entries = loader.entries();
+    let anchors = anchors(&books);
+    let entries = loader.entries(&books, calendar.as_ref().map(|c| (c, &anchors)));
+    let mut folder = SeriesFolder {
+        root: root.to_owned(),
+        series,
+        calendar,
+        books,
+        entries,
+        links: Vec::new(),
+        messages: Vec::new(),
+    };
+    folder.links = loader.links(&folder.entries);
+    loader.story_times(&folder);
     let mut messages = loader.messages;
     // Stable: messages about the same line keep the order of the reader.
     messages.sort_by(|a, b| {
-        let place = |m: &Message| (m.message == OMITTED, m.line);
+        let place = |m: &Message| (is_omitted(&m.message), m.line);
         a.path.cmp(&b.path).then_with(|| place(a).cmp(&place(b)))
     });
-    Ok(SeriesFolder {
-        root: root.to_owned(),
-        series,
-        books,
-        entries,
-        messages,
-    })
+    folder.messages = messages;
+    Ok(folder)
+}
+
+impl SeriesFolder {
+    /// Reads `text` as a date in the calendar of the series; `Band <n>` and
+    /// `Ende Band <n>` refer to the story time in the `band.yml` with `band: <n>`.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar or the date cannot be read.
+    pub fn date(&self, text: &str) -> Result<DateSpan, DateError> {
+        self.date_with(text, &self.anchors())
+    }
+
+    /// [`SeriesFolder::date`] with the anchors of [`SeriesFolder::anchors`] worked out
+    /// once, for a caller that reads many dates.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar or the date cannot be read.
+    pub fn date_with(&self, text: &str, anchors: &Anchors) -> Result<DateSpan, DateError> {
+        self.readable_calendar()?.parse_date(text, anchors)
+    }
+
+    /// The readable lines of the history of `entry`, empty without a section `Verlauf`.
+    /// Messages about the lines are left out; loading the series reports them.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar.
+    pub fn history(&self, entry: &Entry) -> Result<Vec<HistoryLine>, DateError> {
+        self.history_with(entry, &self.anchors())
+    }
+
+    /// [`SeriesFolder::history`] with the anchors of [`SeriesFolder::anchors`] worked out
+    /// once, for a caller that reads many entries.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar.
+    pub fn history_with(
+        &self,
+        entry: &Entry,
+        anchors: &Anchors,
+    ) -> Result<Vec<HistoryLine>, DateError> {
+        let calendar = self.readable_calendar()?;
+        let section = entry.sections.iter().find(|s| s.title == HISTORY_SECTION);
+        Ok(section
+            .and_then(|s| read_history(s, calendar, anchors).value)
+            .unwrap_or_default())
+    }
+
+    /// What holds for `entry` at the date `date`, after its history; see [`state_at`].
+    /// For `Band <n>` that is the start of the story time of the book.
+    ///
+    /// # Errors
+    ///
+    /// If the series has no readable calendar or the date cannot be read.
+    pub fn state(&self, entry: &Entry, date: &str) -> Result<Vec<StateLine>, DateError> {
+        let on = self.date(date)?;
+        Ok(state_at(&self.history(entry)?, &on))
+    }
+
+    /// The events of the almanac in the order of [`SeriesFolder::entries`]; empty if there
+    /// are none. Without a readable calendar they have no dates. Messages about the fields
+    /// are left out; loading the series reports them.
+    #[must_use]
+    pub fn events(&self) -> Vec<SeriesEvent> {
+        let anchors = self.anchors();
+        let books = BookIndex::new(&self.books);
+        // Most events name the same few entries; each name is resolved once.
+        let mut known: HashMap<String, Resolution> = HashMap::new();
+        let mut named = |text: &String| {
+            let text = text.trim();
+            (!text.is_empty()).then(|| Named {
+                text: text.to_owned(),
+                resolved: known
+                    .entry(text.to_owned())
+                    .or_insert_with(|| resolve(&self.entries, text))
+                    .clone(),
+            })
+        };
+        self.entries
+            .iter()
+            .filter_map(|entry| {
+                let EntryDetails::Event(event) = &entry.details else {
+                    return None;
+                };
+                let (date, end) = match &self.calendar {
+                    Some(calendar) => {
+                        let (date, end, _) = event_dates(event, calendar, &anchors);
+                        (date, end)
+                    }
+                    None => (None, None),
+                };
+                Some(SeriesEvent {
+                    id: entry.id.clone(),
+                    path: entry.path(),
+                    name: entry.name.clone(),
+                    date,
+                    end,
+                    place: event.place.as_ref().and_then(&mut named),
+                    participants: event.participants.iter().filter_map(&mut named).collect(),
+                    sources: entry
+                        .sources
+                        .iter()
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (s.to_owned(), books.place(s)))
+                        .collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// The book or chapter that the source `text` of an entry of any kind names, such as
+    /// `Band 2, Kapitel 1` or `Band 1, Prolog`; `None` for free text and for a book or
+    /// chapter the series does not have.
+    #[must_use]
+    pub fn source(&self, text: &str) -> Option<SourcePlace> {
+        BookIndex::new(&self.books).place(text)
+    }
+
+    /// [`SeriesFolder::source`] for every text of `texts`, in their order, with the books
+    /// looked through once for all of them.
+    #[must_use]
+    pub fn sources<'t>(
+        &self,
+        texts: impl IntoIterator<Item = &'t str>,
+    ) -> Vec<Option<SourcePlace>> {
+        let books = BookIndex::new(&self.books);
+        texts.into_iter().map(|text| books.place(text)).collect()
+    }
+
+    fn readable_calendar(&self) -> Result<&Calendar, DateError> {
+        self.calendar.as_ref().ok_or_else(|| {
+            DateError(
+                "Die Reihe hat keinen lesbaren Kalender, Writer rechnet ohne Kalender.".to_owned(),
+            )
+        })
+    }
+
+    /// The story times of the books that have a `band`, which `Band <n>` and
+    /// `Ende Band <n>` in a date refer to.
+    #[must_use]
+    pub fn anchors(&self) -> Anchors {
+        anchors(&self.books)
+    }
+
+    /// The links in [`SeriesFolder::links`] that lead to `entry`, in their order, without
+    /// those in `entry` itself; empty if none does. An ambiguous link counts for none.
+    #[must_use]
+    pub fn backlinks(&self, entry: &Entry) -> Vec<&WikiLink> {
+        self.links
+            .iter()
+            .filter(|link| {
+                matches!(&link.resolved, Resolution::Entry { kind, id }
+                    if *kind == entry.kind && *id == entry.id)
+            })
+            .filter(|link| {
+                !matches!(&link.from, LinkSource::Entry { kind, id }
+                    if *kind == entry.kind && *id == entry.id)
+            })
+            .collect()
+    }
+
+    /// What a wiki-link to `target` leads to among the entries of the series; see
+    /// [`resolve`].
+    #[must_use]
+    pub fn resolve_link(&self, target: &str) -> Resolution {
+        resolve(&self.entries, target)
+    }
+}
+
+/// The story times of the books that have a `band`.
+fn anchors(books: &[BookFolder]) -> Anchors {
+    Anchors::new(books.iter().filter_map(|b| {
+        let book = b.book.as_ref()?;
+        Some((book.number.clone()?, book.story_time.clone()))
+    }))
 }
 
 /// What lies at a path, without following a link.
@@ -225,9 +467,52 @@ impl Child {
     }
 }
 
+/// A file read while loading whose wiki-links are resolved once all entries are loaded.
+struct FileLinks {
+    /// Relative to the series folder.
+    path: PathBuf,
+    from: LinkSource,
+    /// Line and name of each link.
+    found: Vec<(usize, String)>,
+    /// The messages about the file so far; the hints about its links are added to them,
+    /// so that the file keeps to [`crate::diagnostic::MAX_MESSAGES`].
+    diagnostics: Vec<Diagnostic>,
+    /// The fields of an event that name an entry, each with its field.
+    named: Vec<(&'static str, String)>,
+    /// Hints about fields of an event, which have no line: field and reason. Together with
+    /// `diagnostics` they keep to [`crate::diagnostic::MAX_MESSAGES`].
+    notes: Vec<(&'static str, String)>,
+}
+
+/// Markers sync services put into the name of a conflict copy, compared without case.
+const CONFLICT_MARKERS: [&str; 2] = [" (conflicted copy", " (konflikt"];
+
+/// The name of the original if `name` is the conflict copy of a sync service, e.g.
+/// `03-markt (conflicted copy 2026-12-07 101500).md` gives `03-markt.md`.
+fn conflict_copy_of(name: &str) -> Option<String> {
+    let bytes = name.as_bytes();
+    // The markers are ASCII, so a match starts on a char boundary.
+    let start = (0..bytes.len()).find(|&i| {
+        CONFLICT_MARKERS.iter().any(|marker| {
+            bytes
+                .get(i..i + marker.len())
+                .is_some_and(|part| part.eq_ignore_ascii_case(marker.as_bytes()))
+        })
+    })?;
+    let stem = name.get(..start)?;
+    let (_, extension) = name.rsplit_once('.')?;
+    Some(format!("{stem}.{extension}"))
+}
+
 struct Loader<'a> {
     root: &'a Path,
     messages: Vec<Message>,
+    /// Bytes that may still be read.
+    budget: u64,
+    /// The wiki-links of the chapters read, in the order of books and files.
+    chapter_links: Vec<FileLinks>,
+    /// The wiki-links of the entries loaded, in the order of the entries.
+    entry_links: Vec<FileLinks>,
 }
 
 impl Loader<'_> {
@@ -327,15 +612,41 @@ impl Loader<'_> {
         self.error(path, format!("Der Ordner ist nicht lesbar: {}.", reason(e)));
     }
 
-    /// The text of the file at `path`; `None` and an error if it is not read.
+    /// The text of the file at `path`; `None` and an error if it is not read. What is read
+    /// counts against the budget.
     fn text(&mut self, path: &Path, kind: Kind, limit: u64) -> Option<String> {
         // Opening a pipe would wait for someone to write into it.
-        let text = if kind == Kind::File {
-            read_text(&self.root.join(path), limit)
-        } else {
-            Err("Keine gewöhnliche Datei, Writer liest sie nicht.".to_owned())
-        };
-        text.map_err(|message| self.error(path, message)).ok()
+        if kind != Kind::File {
+            self.error(path, "Keine gewöhnliche Datei, Writer liest sie nicht.");
+            return None;
+        }
+        let allowed = limit.min(self.budget);
+        match read_text(&self.root.join(path), allowed) {
+            Ok(text) => {
+                self.budget -= text.len() as u64;
+                Some(text)
+            }
+            Err(Refused::TooLarge) if allowed < limit => {
+                let message = format!(
+                    "Die Reihe ist zusammen größer als {}, Writer liest diese Datei nicht mehr.",
+                    size(MAX_SERIES_BYTES)
+                );
+                self.error(path, message);
+                None
+            }
+            Err(Refused::TooLarge) => {
+                let message = format!(
+                    "Die Datei ist größer als {}, Writer liest sie nicht.",
+                    size(limit)
+                );
+                self.error(path, message);
+                None
+            }
+            Err(Refused::Other(message)) => {
+                self.error(path, message);
+                None
+            }
+        }
     }
 
     /// The text of a `reihe.yml` or `band.yml`. A link is an error here, because the file
@@ -353,6 +664,104 @@ impl Loader<'_> {
         let read = read_series(&self.yml(path, kind)?);
         self.diagnostics(path, read.diagnostics);
         read.value
+    }
+
+    /// The calendar `series` names, without one the Gregorian.
+    fn calendar(&mut self, series: &Series) -> Option<Calendar> {
+        let Some(file) = &series.calendar else {
+            // A `kalender` that was refused names a calendar, but none Writer may read.
+            let refused = self.messages.iter().any(|m| {
+                m.path == Path::new(SERIES_FILE)
+                    && m.severity == Severity::Error
+                    && m.field.as_deref() == Some("kalender")
+            });
+            return (!refused).then(Calendar::gregorian);
+        };
+        let path = PathBuf::from(file);
+        // A link anywhere on the way would lead out of the series folder.
+        let mut way = PathBuf::new();
+        let parts: Vec<_> = path.components().collect();
+        for (i, part) in parts.iter().enumerate() {
+            way.push(part);
+            if i + 1 == parts.len() {
+                break;
+            }
+            match probe(&self.root.join(&way)) {
+                Ok(Some(Kind::Folder)) => {}
+                Ok(Some(Kind::Link)) => {
+                    self.error(&way, LINK);
+                    return None;
+                }
+                Ok(_) => {
+                    self.error(&path, CALENDAR_MISSING);
+                    return None;
+                }
+                Err(e) => {
+                    self.not_readable(&way, &e);
+                    return None;
+                }
+            }
+        }
+        let kind = match probe(&self.root.join(&path)) {
+            Ok(Some(Kind::Link)) => {
+                self.error(&path, LINK);
+                return None;
+            }
+            Ok(Some(kind)) => kind,
+            Ok(None) => {
+                self.error(&path, CALENDAR_MISSING);
+                return None;
+            }
+            Err(e) => {
+                self.not_readable(&path, &e);
+                return None;
+            }
+        };
+        let read = read_calendar(&self.text(&path, kind, MAX_MARKDOWN_BYTES)?);
+        self.diagnostics(&path, read.diagnostics);
+        read.value
+    }
+
+    /// A hint for every `erzaehlzeit` of a book or chapter that the calendar cannot read.
+    fn story_times(&mut self, folder: &SeriesFolder) {
+        let Some(calendar) = &folder.calendar else {
+            return;
+        };
+        let anchors = folder.anchors();
+        for book in &folder.books {
+            let base = Path::new(BOOKS).join(&book.folder);
+            if let Some(b) = &book.book {
+                self.story_time(calendar, &anchors, &base.join(BOOK_FILE), &b.story_time);
+            }
+            for chapter in &book.chapters {
+                let path = base.join(MANUSCRIPT).join(&chapter.file);
+                self.story_time(calendar, &anchors, &path, &chapter.chapter.story_time);
+            }
+        }
+    }
+
+    fn story_time(
+        &mut self,
+        calendar: &Calendar,
+        anchors: &Anchors,
+        path: &Path,
+        time: &StoryTime,
+    ) {
+        for (key, value) in [("beginn", &time.start), ("ende", &time.end)] {
+            let Some(value) = value else { continue };
+            let of_book = path.ends_with(BOOK_FILE);
+            if let Err(e) = story_date(calendar, value, anchors, of_book) {
+                let field = format!("erzaehlzeit.{key}");
+                self.messages.push(Message {
+                    path: path.to_owned(),
+                    severity: Severity::Hint,
+                    line: None,
+                    column: None,
+                    message: format!("Feld `{field}`: {e}"),
+                    field: Some(field),
+                });
+            }
+        }
     }
 
     fn books(&mut self) -> Vec<BookFolder> {
@@ -423,30 +832,150 @@ impl Loader<'_> {
         files
     }
 
+    /// Resolves the wiki-links found while loading and the names in fields of events among
+    /// `entries`; a hint for every ambiguous one. Reports the messages kept back with the
+    /// files.
+    fn links(&mut self, entries: &[Entry]) -> Vec<WikiLink> {
+        let files: Vec<_> = self
+            .chapter_links
+            .drain(..)
+            .chain(self.entry_links.drain(..))
+            .collect();
+        let mut links = Vec::new();
+        // Most links name the same few entries; each name is resolved once.
+        let mut known: HashMap<String, (Resolution, Option<String>)> = HashMap::new();
+        for file in files {
+            let FileLinks {
+                path,
+                from,
+                found,
+                mut diagnostics,
+                named,
+                mut notes,
+            } = file;
+            let mut look_up = |target: &str| {
+                known
+                    .entry(target.to_owned())
+                    .or_insert_with(|| {
+                        let resolved = resolve(entries, target);
+                        let hint = ambiguous(target, &resolved);
+                        (resolved, hint)
+                    })
+                    .clone()
+            };
+            for (line, target) in found {
+                let (resolved, hint) = look_up(&target);
+                if let Some(hint) = hint {
+                    push(&mut diagnostics, Diagnostic::hint(line, None, None, hint));
+                }
+                links.push(WikiLink {
+                    from: from.clone(),
+                    line,
+                    target,
+                    resolved,
+                });
+            }
+            // A name without an entry stays open without a message, like a wiki-link.
+            for (field, name) in named {
+                if let (Resolution::Ambiguous(matches), _) = look_up(name.trim()) {
+                    let reason = format!(
+                        "`{}` passt zu mehreren Einträgen: {}. Writer ordnet keinen zu.",
+                        shown(&name),
+                        match_list(&matches)
+                    );
+                    notes.push((field, reason));
+                }
+            }
+            self.notes(&path, diagnostics, notes);
+        }
+        links
+    }
+
+    /// Reports the messages about the file at `path` and then its `notes` as hints without
+    /// a line, no more than [`MAX_MESSAGES`] in all and a hint if some are left out.
+    fn notes(
+        &mut self,
+        path: &Path,
+        diagnostics: Vec<Diagnostic>,
+        notes: Vec<(&'static str, String)>,
+    ) {
+        let room = MAX_MESSAGES.saturating_sub(diagnostics.len());
+        // A full list of diagnostics says itself that something is left out.
+        let left_out = notes.len() > room && diagnostics.len() <= MAX_MESSAGES;
+        self.diagnostics(path, diagnostics);
+        for (field, reason) in notes.into_iter().take(room) {
+            self.messages.push(Message {
+                path: path.to_owned(),
+                severity: Severity::Hint,
+                line: None,
+                column: None,
+                message: format!("Feld `{field}`: {reason}"),
+                field: Some(field.to_owned()),
+            });
+        }
+        if left_out {
+            self.hint(path, OMITTED);
+        }
+    }
+
     fn chapters(&mut self, manuscript: &Path) -> Vec<ChapterFile> {
         let mut chapters = Vec::new();
         for child in self.markdown_files(manuscript) {
             let path = manuscript.join(&child.name);
+            if let Some(original) = conflict_copy_of(&child.name) {
+                // Stays a chapter: it holds text of the author.
+                self.hint(
+                    &path,
+                    format!(
+                        "Konfliktkopie von „{original}“ aus der Synchronisierung. Inhalt mit dem Original vergleichen und eine der beiden Dateien entfernen."
+                    ),
+                );
+            }
             // A chapter stays in the list even if its file is not read.
-            let chapter = match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
-                Some(text) => {
-                    let read = read_chapter(&text);
-                    self.diagnostics(&path, read.diagnostics);
-                    read.value.unwrap_or_default()
-                }
-                None => Chapter::default(),
-            };
+            let (chapter, scenes, byte_order_mark, words) =
+                match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
+                    Some(text) => {
+                        let read = read_chapter(&text);
+                        self.chapter_links.push(FileLinks {
+                            path: path.clone(),
+                            from: chapter_source(&path),
+                            found: links_in(&text),
+                            diagnostics: read.diagnostics,
+                            named: Vec::new(),
+                            notes: Vec::new(),
+                        });
+                        let mark = text.starts_with('\u{feff}');
+                        (
+                            read.value.unwrap_or_default(),
+                            read_scenes(&text),
+                            mark,
+                            manuscript_words(&text),
+                        )
+                    }
+                    None => (Chapter::default(), Vec::new(), false, 0),
+                };
             chapters.push(ChapterFile {
                 file: child.name,
                 chapter,
+                scenes,
+                byte_order_mark,
+                words,
             });
         }
         chapters
     }
 
-    fn entries(&mut self) -> Vec<Entry> {
+    /// The entries of the almanac, with the messages about sources of events that lead to
+    /// none of `books`. With a calendar also the messages about their history and the
+    /// dates of events.
+    fn entries(
+        &mut self,
+        books: &[BookFolder],
+        dates: Option<(&Calendar, &Anchors)>,
+    ) -> Vec<Entry> {
         let almanac = Path::new(ALMANAC);
         let mut entries = Vec::new();
+        let books = BookIndex::new(books);
         if !self.folder(almanac) {
             return entries;
         }
@@ -484,8 +1013,41 @@ impl Loader<'_> {
                     continue;
                 };
                 let read = read_entry(kind, id, &text);
-                self.diagnostics(&path, read.diagnostics);
-                entries.extend(read.value.filter(|e| self.new_id(&mut ids, &path, e)));
+                let mut diagnostics = read.diagnostics;
+                let entry = read
+                    .value
+                    .map(|e| Entry {
+                        file: child.name.clone(),
+                        ..e
+                    })
+                    .filter(|e| self.new_id(&mut ids, &path, e));
+                let history = entry
+                    .iter()
+                    .flat_map(|e| &e.sections)
+                    .find(|s| s.title == HISTORY_SECTION);
+                if let (Some(section), Some((calendar, anchors))) = (history, dates) {
+                    for d in read_history(section, calendar, anchors).diagnostics {
+                        push(&mut diagnostics, d);
+                    }
+                }
+                match &entry {
+                    Some(e) => {
+                        let (named, notes) = event_fields(e, &books, dates);
+                        self.entry_links.push(FileLinks {
+                            path: path.clone(),
+                            from: LinkSource::Entry {
+                                kind,
+                                id: e.id.clone(),
+                            },
+                            found: links_in(&text),
+                            diagnostics,
+                            named,
+                            notes,
+                        });
+                    }
+                    None => self.diagnostics(&path, diagnostics),
+                }
+                entries.extend(entry);
             }
         }
         entries
@@ -505,15 +1067,115 @@ impl Loader<'_> {
     }
 }
 
+/// A field and a text about it: a name in it or a reason.
+type FieldTexts = Vec<(&'static str, String)>;
+
+/// For an event the names in its fields that lead to entries and the hints about its dates
+/// and sources; nothing for other entries.
+fn event_fields(
+    entry: &Entry,
+    books: &BookIndex<'_>,
+    dates: Option<(&Calendar, &Anchors)>,
+) -> (FieldTexts, FieldTexts) {
+    let EntryDetails::Event(event) = &entry.details else {
+        return (Vec::new(), Vec::new());
+    };
+    let named = event
+        .place
+        .iter()
+        .map(|name| ("ort", name.clone()))
+        .chain(
+            event
+                .participants
+                .iter()
+                .map(|name| ("beteiligte", name.clone())),
+        )
+        // An empty name is none, as in `SeriesFolder::events`.
+        .filter(|(_, name)| !name.trim().is_empty())
+        .collect();
+    let mut notes = match dates {
+        Some((calendar, anchors)) => event_dates(event, calendar, anchors).2,
+        None => Vec::new(),
+    };
+    let lost = entry
+        .sources
+        .iter()
+        .filter(|s| names_book(s) && books.place(s).is_none())
+        // One more than is shown tells that some are left out; the notes of all files are
+        // held until the links are resolved.
+        .take(MAX_MESSAGES + 1);
+    notes.extend(lost.map(|s| {
+        let reason = format!(
+            "`{}` führt zu keinem Band oder Kapitel der Reihe.",
+            shown(s)
+        );
+        ("quelle", reason)
+    }));
+    (named, notes)
+}
+
+/// Entries an ambiguous link names in its hint; the hint says how many more there are.
+const SHOWN_MATCHES: usize = 5;
+
+/// `matches` as `<typ-ordner>/<kennung>`, at most [`SHOWN_MATCHES`] and how many more.
+fn match_list(matches: &[(EntryKind, String)]) -> String {
+    let names: Vec<_> = matches
+        .iter()
+        .take(SHOWN_MATCHES)
+        .map(|(kind, id)| format!("{}/{}", kind.folder(), shown(id)))
+        .collect();
+    let more = matches.len().saturating_sub(SHOWN_MATCHES);
+    let list = names.join(", ");
+    if more > 0 {
+        format!("{list} und {more} weitere")
+    } else {
+        list
+    }
+}
+
+/// The hint about a link to `target` that resolved to `resolved`, if it is ambiguous.
+fn ambiguous(target: &str, resolved: &Resolution) -> Option<String> {
+    let Resolution::Ambiguous(matches) = resolved else {
+        return None;
+    };
+    Some(format!(
+        "Der Verweis [[{}]] passt zu mehreren Einträgen: {}. Writer zählt ihn bei keinem.",
+        shown(target),
+        match_list(matches)
+    ))
+}
+
+/// The source of the links of the chapter at `path` (`baende/<band>/manuskript/<file>`).
+fn chapter_source(path: &Path) -> LinkSource {
+    let name = |p: Option<&Path>| {
+        p.and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    LinkSource::Chapter {
+        book: name(path.parent().and_then(Path::parent)),
+        file: name(Some(path)),
+    }
+}
+
 /// Whether the extension of `path` is `md` in any case.
 fn is_markdown(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
 }
 
-/// The text of the file if it is at most `limit` bytes of UTF-8; else the message.
-fn read_text(path: &Path, limit: u64) -> Result<String, String> {
-    let unreadable = |e: io::Error| format!("Die Datei ist nicht lesbar: {}.", reason(&e));
+/// Why [`read_text`] gives no text.
+enum Refused {
+    /// The file has more bytes than allowed.
+    TooLarge,
+    /// Any other reason, as the message.
+    Other(String),
+}
+
+/// The text of the file if it is at most `limit` bytes of UTF-8.
+fn read_text(path: &Path, limit: u64) -> Result<String, Refused> {
+    let unreadable =
+        |e: io::Error| Refused::Other(format!("Die Datei ist nicht lesbar: {}.", reason(&e)));
     let mut bytes = Vec::new();
     // Reads one byte more than allowed, so that the size cannot change between check and
     // read.
@@ -523,13 +1185,11 @@ fn read_text(path: &Path, limit: u64) -> Result<String, String> {
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
     if bytes.len() as u64 > limit {
-        return Err(format!(
-            "Die Datei ist größer als {}, Writer liest sie nicht.",
-            size(limit)
-        ));
+        return Err(Refused::TooLarge);
     }
-    String::from_utf8(bytes)
-        .map_err(|_| "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.".to_owned())
+    String::from_utf8(bytes).map_err(|_| {
+        Refused::Other("Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.".to_owned())
+    })
 }
 
 /// A limit as shown in a message.
@@ -563,7 +1223,7 @@ fn reason(e: &io::Error) -> String {
 /// before `10-a`). Names that are equal that way (`01` and `1`, `A` and `a`) are ordered
 /// by their bytes. The same rule orders the file tree (`natural_cmp` in
 /// `writer-workspace`).
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let (mut x, mut y) = (a, b);
     loop {
         let (Some(c), Some(d)) = (x.chars().next(), y.chars().next()) else {
@@ -605,12 +1265,16 @@ mod tests {
 
     use tempfile::TempDir;
 
+    use super::SHOWN_MATCHES;
     use super::{
-        LoadError, Loader, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, natural,
+        LoadError, Loader, MAX_MARKDOWN_BYTES, Message, SeriesFolder, load_series, load_within,
+        natural,
     };
     use crate::chapter::Chapter;
     use crate::diagnostic::Severity;
+    use crate::diagnostic::{MAX_MESSAGES, OMITTED};
     use crate::entry::{EntryKind, read_entry};
+    use crate::wiki::{LinkSource, Resolution};
     use crate::yaml::MAX_YAML_BYTES;
 
     fn write(root: &Path, path: &str, content: impl AsRef<[u8]>) {
@@ -675,7 +1339,7 @@ mod tests {
                 write(
                     root,
                     &format!("almanach/{}/{id}.md", kind.folder()),
-                    format!("---\nname: {id}\nart: x\nberuf: x\ngeburt: 1\n---\n"),
+                    format!("---\nname: {id}\nart: x\nberuf: x\ngeburt: 1\ndatum: 1\n---\n"),
                 );
             }
         }
@@ -728,6 +1392,34 @@ mod tests {
         assert!(folder.messages.is_empty());
     }
 
+    #[test]
+    fn an_entry_knows_its_file_as_the_folder_spells_it() {
+        let dir = series();
+        write(
+            dir.path(),
+            "almanach/orte/Mole.MD",
+            "---\nname: Mole\n---\n",
+        );
+        write(
+            dir.path(),
+            "almanach/ereignisse/Fest.Md",
+            "---\nname: Fest\n---\n",
+        );
+        let folder = load(&dir);
+        let place = folder
+            .entries
+            .iter()
+            .find(|e| e.kind == EntryKind::Place)
+            .expect("place");
+        assert_eq!(place.id, "Mole");
+        assert_eq!(place.file, "Mole.MD");
+        assert_eq!(place.path(), Path::new("almanach/orte/Mole.MD"));
+        let events = folder.events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "Fest");
+        assert_eq!(events[0].path, Path::new("almanach/ereignisse/Fest.Md"));
+    }
+
     /// Not every file system can hold `mole.md` and `mole.MD` side by side, so the
     /// check is tested on its own.
     #[test]
@@ -738,6 +1430,9 @@ mod tests {
         let mut loader = Loader {
             root: Path::new("."),
             messages: Vec::new(),
+            budget: 0,
+            chapter_links: Vec::new(),
+            entry_links: Vec::new(),
         };
         let mut ids = HashSet::new();
         assert!(loader.new_id(&mut ids, Path::new("almanach/orte/mole.MD"), &entry));
@@ -748,6 +1443,287 @@ mod tests {
             "almanach/orte/mole.md: Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen."
         );
         assert_eq!(loader.messages[0].severity, Severity::Error);
+    }
+
+    /// A series with a calendar, two books and an almanac to name in events.
+    fn series_with_events() -> TempDir {
+        let dir = series();
+        let root = dir.path();
+        for (folder, number, start) in [("01-flut", 1, "1488-04"), ("02-ebbe", 2, "1489-04")] {
+            write(
+                root,
+                &format!("baende/{folder}/band.yml"),
+                format!("band: {number}\ntitel: {folder}\nerzaehlzeit:\n  beginn: {start}\n"),
+            );
+        }
+        for (file, number) in [("00-prolog.md", "Prolog"), ("01-mole.md", "1")] {
+            write(
+                root,
+                &format!("baende/01-flut/manuskript/{file}"),
+                format!("---\nkapitel: {number}\n---\nText.\n"),
+            );
+        }
+        write(
+            root,
+            "almanach/orte/mole.md",
+            "---\nname: Mole\nart: x\n---\n",
+        );
+        for (path, name) in [("figuren/konrad", "Konrad"), ("lexikon/konrad", "Konrad")] {
+            write(
+                root,
+                &format!("almanach/{path}.md"),
+                format!("---\nname: {name}\nart: x\nberuf: x\ngeburt: 1\n---\n"),
+            );
+        }
+        dir
+    }
+
+    /// Path, field and text of every hint without a line; gaps have one and are left out.
+    fn texts(folder: &SeriesFolder) -> Vec<(String, Option<&str>, &str)> {
+        folder
+            .messages
+            .iter()
+            .filter(|m| m.line.is_none())
+            .map(|m| {
+                assert_eq!(m.severity, Severity::Hint, "{m}");
+                let path = m.path.to_str().expect("utf-8").replace('\\', "/");
+                (path, m.field.as_deref(), m.message.as_str())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn events_have_dates_entries_and_places_in_the_books() {
+        let dir = series_with_events();
+        write(
+            dir.path(),
+            "almanach/ereignisse/flut.md",
+            "---\nname: Flut\ndatum: Band 1\nende: um 1488-05-02\nort: ' Mole '\n\
+             beteiligte: [figuren/konrad, Niemand, '']\n\
+             quelle: ['Band 1, Prolog', 'Band 1, Kapitel 1', Band 2, Hafenbuch]\n---\n",
+        );
+        let folder = load(&dir);
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+
+        let events = folder.events();
+        let [event] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        assert_eq!((event.id.as_str(), event.name.as_str()), ("flut", "Flut"));
+        assert_eq!(event.date, folder.date("Band 1").ok());
+        assert_eq!(event.end, folder.date("um 1488-05-02").ok());
+        assert!(event.date.is_some() && event.end.is_some());
+        let named = |n: &crate::event::Named| (n.text.clone(), n.resolved.clone());
+        let to = |kind, id: &str| Resolution::Entry {
+            kind,
+            id: id.to_owned(),
+        };
+        assert_eq!(
+            event.place.as_ref().map(named),
+            Some(("Mole".to_owned(), to(EntryKind::Place, "mole")))
+        );
+        assert_eq!(
+            event.participants.iter().map(named).collect::<Vec<_>>(),
+            [
+                ("figuren/konrad".to_owned(), to(EntryKind::Figure, "konrad")),
+                ("Niemand".to_owned(), Resolution::Missing),
+            ]
+        );
+        let places: Vec<_> = event
+            .sources
+            .iter()
+            .map(|(text, place)| {
+                let place = place.as_ref();
+                (
+                    text.as_str(),
+                    place.map(|p| (p.book.as_str(), p.chapter.as_deref())),
+                )
+            })
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ("Band 1, Prolog", Some(("01-flut", Some("00-prolog.md")))),
+                ("Band 1, Kapitel 1", Some(("01-flut", Some("01-mole.md")))),
+                ("Band 2", Some(("02-ebbe", None))),
+                ("Hafenbuch", None),
+            ]
+        );
+        for (text, place) in &event.sources {
+            assert_eq!(folder.source(text), *place, "{text}");
+        }
+        let prologue = folder.source("Band 1, Prolog").expect("place");
+        assert_eq!(prologue.chapter.as_deref(), Some("00-prolog.md"));
+        assert_eq!(folder.source("Band 9"), None);
+        // Many at once give the same, in their order.
+        let texts = ["Band 2", "Hafenbuch", "Band 1, Prolog", "Band 9"];
+        let singly: Vec<_> = texts.iter().map(|text| folder.source(text)).collect();
+        assert_eq!(folder.sources(texts), singly);
+        assert_eq!(singly[0].as_ref().map(|p| p.chapter.is_none()), Some(true));
+        assert!(folder.sources([]).is_empty());
+        // Names in fields are no wiki-links.
+        assert!(folder.links.is_empty());
+    }
+
+    #[test]
+    fn hints_about_events_name_file_and_field() {
+        let dir = series_with_events();
+        let root = dir.path();
+        for (id, fields) in [
+            ("a-unlesbar", "datum: bald"),
+            ("b-verkehrt", "datum: 1488-05-02\nende: 1488-05-01"),
+            ("c-ende", "datum:\nende: 1488-05-01"),
+            (
+                "d-namen",
+                "datum: 1488\nort: Nirgends\nbeteiligte: [Konrad]\n\
+                 quelle: ['Band 1, Kapitel 9', Band 3, Brief]",
+            ),
+        ] {
+            write(
+                root,
+                &format!("almanach/ereignisse/{id}.md"),
+                format!("---\nname: {id}\n{fields}\n---\n"),
+            );
+        }
+        // Sources of other kinds stay free.
+        write(
+            root,
+            "almanach/straenge/s.md",
+            "---\nname: S\nquelle: Band 3\n---\n",
+        );
+
+        let folder = load(&dir);
+        let file = |id: &str| format!("almanach/ereignisse/{id}.md");
+        let found = texts(&folder);
+        let fields: Vec<_> = found.iter().map(|(p, f, _)| (p.clone(), *f)).collect();
+        assert_eq!(
+            fields,
+            [
+                (file("a-unlesbar"), Some("datum")),
+                (file("b-verkehrt"), Some("ende")),
+                (file("c-ende"), Some("ende")),
+                (file("d-namen"), Some("quelle")),
+                (file("d-namen"), Some("quelle")),
+                (file("d-namen"), Some("beteiligte")),
+            ],
+            "{found:?}"
+        );
+        assert!(found[0].2.starts_with("Feld `datum`: "), "{}", found[0].2);
+        assert_eq!(found[1].2, "Feld `ende`: Das Ende liegt vor dem Datum.");
+        assert_eq!(
+            found[2].2,
+            "Feld `ende`: Ohne `datum` zählt das Ende nicht."
+        );
+        assert_eq!(
+            found[3].2,
+            "Feld `quelle`: `Band 1, Kapitel 9` führt zu keinem Band oder Kapitel der Reihe."
+        );
+        assert_eq!(
+            found[5].2,
+            "Feld `beteiligte`: `Konrad` passt zu mehreren Einträgen: figuren/konrad, \
+             lexikon/konrad. Writer ordnet keinen zu."
+        );
+        // Every event loads, without the dates that cannot be used.
+        let events = folder.events();
+        let dated: Vec<_> = events
+            .iter()
+            .map(|e| (e.id.as_str(), e.date.is_some(), e.end.is_some()))
+            .collect();
+        assert_eq!(
+            dated,
+            [
+                ("a-unlesbar", false, false),
+                ("b-verkehrt", true, false),
+                ("c-ende", false, false),
+                ("d-namen", true, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn without_a_calendar_events_have_no_dates_and_no_hints_about_them() {
+        let dir = series_with_events();
+        write(
+            dir.path(),
+            "reihe.yml",
+            "titel: Muschelhafen\nkalender: fehlt.md\n",
+        );
+        write(
+            dir.path(),
+            "almanach/ereignisse/flut.md",
+            "---\nname: Flut\ndatum: bald\nort: konrad\nquelle: Band 3\n---\n",
+        );
+        let folder = load(&dir);
+        let fields: Vec<_> = folder
+            .messages
+            .iter()
+            .filter(|m| m.path.ends_with("flut.md"))
+            .map(|m| m.field.as_deref())
+            .collect();
+        assert_eq!(fields, [Some("quelle"), Some("ort")]);
+        let events = folder.events();
+        assert_eq!((&events[0].date, &events[0].end), (&None, &None));
+    }
+
+    #[test]
+    fn hints_about_links_and_fields_share_the_limit_of_messages() {
+        let load_with = |links: usize, sources: usize| {
+            let dir = series_with_events();
+            let sources = vec!["Band 9"; sources].join(", ");
+            let links = "[[Konrad]]\n".repeat(links);
+            write(
+                dir.path(),
+                "almanach/ereignisse/viele.md",
+                format!("---\nname: Viele\ndatum: 1\nquelle: [{sources}]\n---\n{links}"),
+            );
+            let messages = load(&dir).messages;
+            let with_line = messages.iter().filter(|m| m.line.is_some()).count();
+            let omitted = messages.iter().filter(|m| m.message == OMITTED).count();
+            assert_eq!(messages.last().expect("messages").message, OMITTED);
+            (messages.len(), with_line, omitted)
+        };
+        // The links leave room for some of the fields.
+        assert_eq!(load_with(60, 60), (MAX_MESSAGES + 1, 60, 1));
+        // The links alone are too many; the hint on that stands for the fields as well.
+        // It has the line of the first link left out.
+        assert_eq!(
+            load_with(MAX_MESSAGES + 5, 3),
+            (MAX_MESSAGES + 1, MAX_MESSAGES + 1, 1)
+        );
+    }
+
+    #[test]
+    fn an_empty_name_in_an_event_leads_nowhere() {
+        let dir = series();
+        for id in ["a", "b"] {
+            write(
+                dir.path(),
+                &format!("almanach/lexikon/{id}.md"),
+                format!("---\nname: {id}\naliase: ''\n---\n"),
+            );
+        }
+        write(
+            dir.path(),
+            "almanach/ereignisse/leer.md",
+            "---\nname: Leer\ndatum: 1\nbeteiligte: [' ', '']\n---\n",
+        );
+        let folder = load(&dir);
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        assert!(folder.events()[0].participants.is_empty());
+    }
+
+    #[test]
+    fn hints_about_fields_keep_to_the_limit_of_messages() {
+        let dir = series();
+        let sources = vec!["Band 9"; MAX_MESSAGES + 5].join(", ");
+        write(
+            dir.path(),
+            "almanach/ereignisse/viele.md",
+            format!("---\nname: Viele\ndatum: 1\nquelle: [{sources}]\n---\n"),
+        );
+        let folder = load(&dir);
+        assert_eq!(folder.messages.len(), MAX_MESSAGES + 1);
+        assert_eq!(folder.messages[MAX_MESSAGES].message, OMITTED);
     }
 
     #[test]
@@ -765,7 +1741,7 @@ mod tests {
         write(
             root,
             "almanach/orte/hafen.md",
-            "---\nname: H\ntyp: figur\n---\n",
+            "---\nname: H\ntyp: figur\nart: Kai\n---\n",
         );
 
         let folder = load(&dir);
@@ -824,10 +1800,100 @@ mod tests {
     }
 
     #[test]
+    fn the_error_on_left_out_messages_comes_last_for_its_file() {
+        let dir = series();
+        // The unknown keys of `erzaehlzeit` are read before `ziel_woerter`, the doubled
+        // `titel` while the YAML is built.
+        let unknown: String = (0..150).map(|i| format!("  feld{i}: 1\n")).collect();
+        write(
+            dir.path(),
+            "baende/01/band.yml",
+            format!("titel: B\nerzaehlzeit:\n{unknown}ziel_woerter: viele\ntitel: C\n"),
+        );
+        write(dir.path(), "reihe.yml", "titel: M\nfeld: 1\n");
+        let messages: Vec<_> = load(&dir)
+            .messages
+            .into_iter()
+            .filter(|m| m.path == Path::new("baende/01/band.yml"))
+            .collect();
+        assert_eq!(messages.len(), 101);
+        let last = &messages[100];
+        assert_eq!(last.severity, Severity::Error);
+        assert_eq!(last.message, crate::diagnostic::OMITTED_ERRORS);
+        // The doubled `titel` in the last line was read first and still sorts before it.
+        assert_eq!(messages[99].line, Some(154));
+        assert_eq!(messages[99].severity, Severity::Error);
+        assert!(last.line < messages[99].line);
+    }
+
+    #[test]
+    fn conflict_copies_of_a_sync_service_are_hinted_and_stay_chapters() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/band.yml", "band: 1\ntitel: Eins\n");
+        write(root, "baende/01/manuskript/03-markt.md", "Text.\n");
+        write(
+            root,
+            "baende/01/manuskript/03-markt (conflicted copy 2026-12-07 101500).md",
+            "Anderer Text.\n",
+        );
+        write(
+            root,
+            "baende/01/manuskript/04-hafen (Konflikt mit Laptop).MD",
+            "Text.\n",
+        );
+        write(root, "baende/01/manuskript/07-der-konflikt.md", "Text.\n");
+        write(root, "baende/01/manuskript/08 (entwurf).md", "Text.\n");
+        let folder = load(&dir);
+        assert_eq!(folder.books[0].chapters.len(), 5);
+        let hints: Vec<_> = folder
+            .messages
+            .iter()
+            .map(|m| {
+                (
+                    m.path.to_string_lossy().into_owned(),
+                    m.severity,
+                    m.message.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            hints,
+            vec![
+                (
+                    "baende/01/manuskript/03-markt (conflicted copy 2026-12-07 101500).md".into(),
+                    Severity::Hint,
+                    "Konfliktkopie von „03-markt.md“ aus der Synchronisierung. Inhalt mit dem Original vergleichen und eine der beiden Dateien entfernen.".into()
+                ),
+                (
+                    "baende/01/manuskript/04-hafen (Konflikt mit Laptop).MD".into(),
+                    Severity::Hint,
+                    "Konfliktkopie von „04-hafen.MD“ aus der Synchronisierung. Inhalt mit dem Original vergleichen und eine der beiden Dateien entfernen.".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn conflict_copy_names() {
+        use super::conflict_copy_of;
+        assert_eq!(
+            conflict_copy_of("ä-ü (CONFLICTED COPY 1).md").as_deref(),
+            Some("ä-ü.md")
+        );
+        assert_eq!(conflict_copy_of("07-der-konflikt.md"), None);
+        assert_eq!(conflict_copy_of("a.md"), None);
+    }
+
+    #[test]
     fn series_with_errors_is_still_loaded() {
         let dir = series();
         write(dir.path(), "reihe.yml", "sprache: de\n");
-        write(dir.path(), "almanach/orte/a.md", "---\nname: A\n---\n");
+        write(
+            dir.path(),
+            "almanach/orte/a.md",
+            "---\nname: A\nart: x\n---\n",
+        );
         let folder = load(&dir);
         assert_eq!(folder.series, None);
         assert_eq!(folder.entries.len(), 1);
@@ -954,7 +2020,7 @@ mod tests {
         let dir = series();
         let root = dir.path();
         let filled = |length: u64| {
-            let start = "---\nname: N\ntitel: T\n---\n";
+            let start = "---\nname: N\ntitel: T\nart: x\n---\n";
             let length = usize::try_from(length).expect("length");
             format!(
                 "{start}{}",
@@ -998,6 +2064,189 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_series_larger_than_the_budget_is_read_up_to_it() {
+        let dir = series();
+        let root = dir.path();
+        let reihe = "titel: Muschelhafen\n".len() as u64;
+        let entry = "---\nname: Mole\nart: Hafen\n---\n";
+        let chapter = "# Ankunft\n";
+        let band = "titel: B\n";
+        write(root, "baende/01/band.yml", band);
+        write(root, "baende/01/manuskript/01.md", chapter);
+        write(root, "baende/01/manuskript/02.md", chapter);
+        write(root, "almanach/orte/mole.md", entry);
+        let all = reihe + band.len() as u64 + 2 * chapter.len() as u64 + entry.len() as u64;
+
+        let folder = load_within(root, all).expect("series");
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        assert_eq!(folder.entries.len(), 1);
+
+        // One byte short: the entry, read last, is left out with a message.
+        let folder = load_within(root, all - 1).expect("series");
+        assert!(folder.entries.is_empty());
+        assert_eq!(folder.books[0].chapters.len(), 2);
+        assert_eq!(found(&folder), vec![error("almanach/orte/mole.md")]);
+        assert_eq!(
+            folder.messages[0].message,
+            "Die Reihe ist zusammen größer als 256 MB, Writer liest diese Datei nicht mehr."
+        );
+
+        // A file that does not fit the rest is left out, a smaller one after it is read.
+        let long = "# Ankunft am Hafen\n";
+        let short = "# A\n";
+        write(root, "baende/01/manuskript/02.md", long);
+        write(root, "baende/01/manuskript/03.md", short);
+        let rest = (short.len() + 1) as u64;
+        let budget = reihe + band.len() as u64 + chapter.len() as u64 + rest;
+        let folder = load_within(root, budget).expect("series");
+        assert_eq!(
+            found(&folder),
+            vec![
+                error("almanach/orte/mole.md"),
+                error("baende/01/manuskript/02.md")
+            ]
+        );
+        let chapters = &folder.books[0].chapters;
+        assert_eq!(chapters[1].chapter, Chapter::default());
+        assert_eq!(chapters.len(), 3);
+        assert!(long.len() as u64 > rest && (entry.len() as u64) > 1);
+    }
+
+    #[test]
+    fn chapters_without_links_give_no_links() {
+        let dir = series();
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            "Text ohne Verweis.\n",
+        );
+        write(
+            dir.path(),
+            "almanach/orte/a.md",
+            "---\nname: A\nart: x\n---\nOrt.\n",
+        );
+        let folder = load(&dir);
+        assert!(folder.links.is_empty(), "{:?}", folder.links);
+        assert!(folder.backlinks(&folder.entries[0]).is_empty());
+    }
+
+    #[test]
+    fn backlinks_leave_out_the_entry_itself_and_ambiguous_links() {
+        let dir = series();
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            "---\ntitel: A\n---\n[[Mole]] und [[Hafen]].\n\n[[Mole|die Mole]]\n",
+        );
+        write(
+            dir.path(),
+            "almanach/orte/mole.md",
+            "---\nname: Die Mole\nart: x\n---\nDie [[mole]] liegt am [[Hafen]].\n",
+        );
+        for kind in ["orte", "lexikon"] {
+            write(
+                dir.path(),
+                &format!("almanach/{kind}/hafen.md"),
+                "---\nname: Hafen\nart: x\n---\n",
+            );
+        }
+        let folder = load(&dir);
+        let mole = folder
+            .entries
+            .iter()
+            .find(|e| e.id == "mole")
+            .expect("mole");
+        let lines: Vec<_> = folder
+            .backlinks(mole)
+            .iter()
+            .map(|l| (l.from.clone(), l.line))
+            .collect();
+        let chapter = LinkSource::Chapter {
+            book: "01".to_owned(),
+            file: "a.md".to_owned(),
+        };
+        assert_eq!(lines, [(chapter.clone(), 4), (chapter, 6)]);
+        assert!(
+            folder
+                .entries
+                .iter()
+                .filter(|e| e.id == "hafen")
+                .all(|e| folder.backlinks(e).is_empty())
+        );
+        let hints: Vec<_> = folder
+            .messages
+            .iter()
+            .map(|m| (m.path.to_str().expect("utf-8").replace('\\', "/"), m.line))
+            .collect();
+        assert_eq!(
+            hints,
+            [
+                ("almanach/orte/mole.md".to_owned(), Some(5)),
+                ("baende/01/manuskript/a.md".to_owned(), Some(4)),
+            ]
+        );
+        assert!(folder.messages.iter().all(|m| {
+            m.severity == Severity::Hint
+                && m.message
+                    .ends_with("orte/hafen, lexikon/hafen. Writer zählt ihn bei keinem.")
+        }));
+    }
+
+    #[test]
+    fn hints_about_ambiguous_links_keep_to_the_limit_of_a_file() {
+        let dir = series();
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            "[[Hafen]]\n".repeat(MAX_MESSAGES + 50),
+        );
+        for i in 0..SHOWN_MATCHES + 2 {
+            write(
+                dir.path(),
+                &format!("almanach/lexikon/hafen-{i}.md"),
+                "---\nname: Hafen\n---\n",
+            );
+        }
+        let folder = load(&dir);
+        assert_eq!(folder.links.len(), MAX_MESSAGES + 50);
+        assert_eq!(folder.messages.len(), MAX_MESSAGES + 1);
+        assert_eq!(
+            folder.messages[0].message,
+            "Der Verweis [[Hafen]] passt zu mehreren Einträgen: lexikon/hafen-0, lexikon/hafen-1, lexikon/hafen-2, lexikon/hafen-3, lexikon/hafen-4 und 2 weitere. Writer zählt ihn bei keinem."
+        );
+        assert_eq!(folder.messages[MAX_MESSAGES].message, OMITTED);
+    }
+
+    #[test]
+    fn the_hint_about_an_ambiguous_link_shortens_the_name() {
+        let dir = series();
+        let name = format!("{}\u{202e}", "x".repeat(60));
+        write(dir.path(), "baende/01/band.yml", "titel: B\n");
+        write(
+            dir.path(),
+            "baende/01/manuskript/a.md",
+            format!("[[{name}]]\n"),
+        );
+        for kind in ["orte", "lexikon"] {
+            write(
+                dir.path(),
+                &format!("almanach/{kind}/x.md"),
+                format!("---\nname: {name}\nart: y\n---\n"),
+            );
+        }
+        let folder = load(&dir);
+        let hint = &folder.messages[0].message;
+        assert!(
+            hint.starts_with(&format!("Der Verweis [[{}…]]", "x".repeat(40))),
+            "{hint}"
+        );
+        assert!(!hint.contains('\u{202e}'), "{hint}");
+    }
+
     /// The Markdown parser would need many minutes for such a line.
     #[test]
     fn a_long_line_of_links_does_not_slow_down_loading() {
@@ -1008,7 +2257,7 @@ mod tests {
         write(
             dir.path(),
             "almanach/orte/a.md",
-            format!("---\nname: A\n---\n{line}"),
+            format!("---\nname: A\nart: x\n---\n{line}"),
         );
         let start = std::time::Instant::now();
         let folder = load(&dir);
@@ -1094,12 +2343,16 @@ mod tests {
         let root = dir.path();
         write(root, "baende/01/band.yml", "titel: B\n");
         write(root, "baende/01/notizen.md", "---\ntitel: [a]\n---\n");
-        write(root, "baende/01/manuskript/a.md", "---\ntitel: A\n---\n");
+        write(
+            root,
+            "baende/01/manuskript/a.md",
+            "---\ntitel: A\n---\n[[A]], [[orte/a|A]] und [[Notiz]].\n",
+        );
         write(root, "baende/01/manuskript/karte.png", b"\x89PNG");
         write(root, "baende/01/manuskript/.entwurf.md", b"\xff");
         write(root, "baende/.papierkorb/band.yml", "x: [\n");
         write(root, "almanach/.trash/a.md", b"\xff");
-        write(root, "almanach/orte/a.md", "---\nname: A\n---\n");
+        write(root, "almanach/orte/a.md", "---\nname: A\nart: x\n---\n");
         write(root, "almanach/orte/._a.md", b"\xff");
         write(root, "almanach/orte/bild.jpg", b"\xff");
         write(root, "almanach/titel.png", b"\xff");
@@ -1114,7 +2367,48 @@ mod tests {
         assert_eq!(folder.books.len(), 1);
         assert_eq!(folder.books[0].chapters.len(), 1);
         assert_eq!(folder.entries.len(), 1);
+        let targets: Vec<_> = folder
+            .links
+            .iter()
+            .map(|l| (l.target.as_str(), l.resolved.clone()))
+            .collect();
+        let a = Resolution::Entry {
+            kind: EntryKind::Place,
+            id: "a".to_owned(),
+        };
+        assert_eq!(
+            targets,
+            [
+                ("A", a.clone()),
+                ("orte/a", a),
+                ("Notiz", Resolution::Missing)
+            ]
+        );
+        assert_eq!(folder.backlinks(&folder.entries[0]).len(), 2);
         assert_eq!(snapshot(root), before);
+    }
+
+    #[test]
+    fn an_entry_that_is_not_loaded_brings_no_links() {
+        let dir = series();
+        write(
+            dir.path(),
+            "almanach/orte/x.md",
+            "---\nname: X\nart: y\n---\n",
+        );
+        // Without `name` the entry is not loaded.
+        write(
+            dir.path(),
+            "almanach/orte/kaputt.md",
+            "---\nart: y\n---\n[[X]]\n",
+        );
+        let folder = load(&dir);
+        assert_eq!(folder.entries.len(), 1);
+        assert!(folder.links.is_empty(), "{:?}", folder.links);
+        assert!(folder.backlinks(&folder.entries[0]).is_empty());
+        assert!(folder.messages.iter().any(
+            |m| m.path == Path::new("almanach/orte/kaputt.md") && m.severity == Severity::Error
+        ));
     }
 
     #[cfg(unix)]

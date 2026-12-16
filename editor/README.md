@@ -6,12 +6,16 @@ Die Markdown-Zeichen bleiben sichtbar. Die Schrift hat Serifen, der Text steht i
 
 ## Schreiben
 
-Absatzsatz und Zitate sind nur Klassen an den Zeilen (`src/absatz.ts`) und ändern den Text nicht. Kursiv, Fett und Typografie schreiben dagegen Markdown-Zeichen bzw. Anführungszeichen und Striche in den Text, der Text bleibt dabei reines Markdown.
+Absatzsatz, Zitate und Fußnotendefinitionen sind nur Klassen an den Zeilen (`src/absatz.ts`) und ändern den Text nicht. Kursiv, Fett und Typografie schreiben dagegen Markdown-Zeichen bzw. Anführungszeichen und Striche in den Text, der Text bleibt dabei reines Markdown.
 
 - **Absatzsatz:** Ab dem zweiten von aufeinanderfolgenden Absätzen ist die erste Zeile eingezogen, die Leerzeile dazwischen wird schmal gezeichnet. Nach Überschrift, Zitat, Trenner, Liste und Front Matter gibt es keinen Einzug. Flattersatz ohne Silbentrennung, damit beim Tippen nichts springt.
+- **Szenenwechsel:** Ein Trenner (`---`, `***`, `___`) im Text steht gedämpft in der Mitte, mit Abstand davor und danach; die Zeichen bleiben sichtbar. Trenner in Zitaten, Listen und im Front Matter bleiben ohne diese Klasse.
 - **Zitate:** Blockzitate stehen links und rechts eingerückt und etwas kleiner, das `>` bleibt sichtbar.
+- **Fußnoten** (`src/fussnoten.ts`): Verweise `[^1]` stehen kleiner und erhöht, Definitionen `[^1]: Text` kleiner und ohne Einzug; die Zeichen bleiben sichtbar. Folgezeilen und weitere Absätze einer Definition sind um vier Spalten eingerückt, eine Folgezeile direkt nach Text auch ohne. Ein Absatz nach einer Definition wird eingezogen, als stünde sie nicht da. ⌘⌥J springt vom Verweis an den Anfang des Fußnotentexts und aus der Definition zurück hinter ihren ersten Verweis; ohne Gegenstück passiert nichts. ⌘⌥N setzt einen Verweis mit der nächsten Nummer an den Cursor (größte Zahl unter den Labels plus 1, Labels mit Buchstaben zählen nicht) und legt die Definition direkt unter dem aktuellen Absatz an, hinter dort schon stehende Definitionen; der Cursor steht danach im Text der Definition, ein Schritt Rückgängig nimmt beides zurück. Steht direkt unter der Einfügestelle Text, etwa ein Absatz unter einer Überschrift, trennt ihn eine Leerzeile von der Definition. In Code, Front Matter, HTML-Blöcken, Kommentaren, Link-Adressen und -Titeln, Referenzdefinitionen, Definitionen, Trennern, direkt vor oder hinter `#` und `-` am Zeilenanfang, vor `>` und auf Leerzeilen (auch `>` allein im Zitat) tut ⌘⌥N nichts, ebenso in einem Absatz, auf den eingerückter Code folgt: Die neue Definition läse ihn sonst als ihren Text.
 - **Kursiv und Fett** (`src/auszeichnung.ts`): ⌘I schaltet `*` um die Auswahl um, ⌘B `**`; Leerraum am Rand der Auswahl bleibt außerhalb. Ohne Auswahl fügen sie das Paar ein und setzen den Cursor dazwischen. `*` oder `_` bei markiertem Text umschließen die Auswahl.
-- **Typografie beim Tippen** (`src/typografie.ts`): Nach den Regeln der Reihe (Nachricht `settings`) werden gerade getippte `"`, `'` und Striche umgewandelt: `"` je nach Stil in „“, »« oder «», `'` in das einfache Zeichen des Stils oder den Apostroph ’, ` - ` und `--` nach Text in den Halbgeviert- oder Geviertstrich. Folgt auf ein gerade zum Schlusszeichen gewordenes einfaches Zeichen direkt ein Buchstabe, wird es zum Apostroph (`geht's` in einem Zitat). Die Rücktaste direkt nach einer Umwandlung stellt das Getippte wieder her. Vorhandener und eingefügter Text, Text von der Hülle (`load`, `replace`), Code, Front Matter, Links, Bilder, HTML, Kommentare, Adressen, Listenzeichen und Trenner bleiben unverändert, auch während sie noch getippt werden: Steht im Absatz vor dem Cursor ein Backtick, ein `<` vor einem Tag oder Kommentar, ein `](` oder `![`, das der Parser noch keinem geschlossenen Knoten zuordnet, wird nichts umgewandelt. Front Matter ohne Schlusszeile gilt bis zur ersten Leerzeile. Ohne `settings` wird nichts umgewandelt.
+- **Typografie beim Tippen** (`src/typografie.ts`): Nach den Regeln der Reihe (Nachricht `settings`) werden gerade getippte `"`, `'` und Striche umgewandelt: `"` je nach Stil in „“, »« oder «», `'` in das einfache Zeichen des Stils oder den Apostroph ’, ` - ` und `--` nach Text in den Halbgeviert- oder Geviertstrich. Folgt auf ein gerade zum Schlusszeichen gewordenes einfaches Zeichen direkt ein Buchstabe, wird es zum Apostroph (`geht's` in einem Zitat). Die Rücktaste direkt nach einer Umwandlung stellt das Getippte wieder her. Vorhandener und eingefügter Text, Text von der Hülle (`load`, `replace`), Code, Front Matter, Links, Bilder, HTML, Kommentare, Adressen, Listenzeichen und Trenner bleiben unverändert, auch während sie noch getippt werden: Steht im Absatz vor dem Cursor ein Backtick, ein `<` vor einem Tag oder Kommentar, ein `](` oder `![`, das der Parser noch keinem geschlossenen Knoten zuordnet, wird nichts umgewandelt. Fußnoten sind Prosa, Code, Kommentare und Links darin bleiben aber unverändert, auch in eingerückten Folgezeilen; eingerückter Code in einer Fußnote beginnt erst bei acht Spalten. Referenzdefinitionen `[k]: ziel "Titel"` bleiben auch, wenn Ziel oder Titel auf der Folgezeile stehen oder der Titel über mehrere Zeilen geht. Front Matter ohne Schlusszeile gilt bis zur ersten Leerzeile. Ohne `settings` wird nichts umgewandelt.
+- **Schreibmodi** (`src/schreibmodus.ts`): Die Hülle schaltet sie mit `schreibmodus` in `settings`, beide ändern nur Klassen und die Rollposition, nie den Text. Der **Fokus** nimmt alles außer dem Absatz mit dem Cursor zurück (geringere Deckkraft, lesbar und bearbeitbar), in der Stufe `satz` auch den Rest dieses Absatzes. Ein Absatz reicht von Leerzeile zu Leerzeile; ein Satz endet an `.`, `!`, `?` oder `…` samt schließenden Anführungszeichen, Klammern, Auszeichnung und Fußnotenverweisen `[^1]`, wenn Leerraum oder das Absatzende folgt (Abkürzungen kennt die Regel nicht). Im Leerraum zwischen zwei Sätzen gilt der Satz davor, eine Auswahl bleibt von ihrem Anfang bis zu ihrem Ende hervorgehoben. Die **Schreibmaschine** rollt nach jeder Änderung von Text oder Auswahl so, dass die Zeile mit dem Cursor in der Mitte steht; der Text beginnt und endet dafür in der Fenstermitte. Klick, Ziehen und Ablegen mit der Maus und `replace` rollen nicht, die Suche rollt wie sonst selbst zu ihrem Treffer (Ersetzen in der Suchleiste zentriert), `load` und `select` rollen ihre Stelle in die Mitte statt nach oben.
+- **Funde** (`src/funde.ts`): Die Hülle nennt mit `findings` die Zeilen, an denen eine Prüfung etwas gefunden hat. Jede dieser Zeilen trägt links einen Strich und einen zurückhaltenden Grund, der Text des Funds steht als Hinweis an der Zeile (mehrere Funde einer Zeile untereinander). Das ist nur eine Klasse an der Zeile, der Text ändert sich nie, auch nicht bei Schreibschutz. Beim Tippen wandert die Markierung mit ihrer Zeile mit; wird die Zeile gelöscht oder ihr ganzer Text ersetzt, fällt sie weg und kommt auch mit Rückgängig erst mit der nächsten Liste der Hülle wieder. Die Zeilennummern der Hülle gelten nur für den Text, zu dem sie kamen, danach kennt allein die Fläche die Stellen: Ist ein Fund erledigt oder wieder offen, schickt die Hülle die Liste mit `behalten`, und die Fläche blendet ihn an seiner gewanderten Stelle aus oder ein. Die Funde gehören zum geladenen Text: `load` nimmt sie weg, `replace` lässt sie mitwandern.
 
 ## Entwickeln
 
@@ -19,7 +23,7 @@ Absatzsatz und Zitate sind nur Klassen an den Zeilen (`src/absatz.ts`) und ände
 npm ci            # Abhängigkeiten laut package-lock.json
 npm run dev       # Entwicklungsserver, die ausgegebene Adresse im Browser öffnen
 npm run build     # Typprüfung und Bau nach dist/
-npm test          # Tests von Protokoll, Brücke, Editor, Start, Typografie, Absatzsatz und Auszeichnung
+npm test          # Tests von Protokoll, Brücke, Editor, Start, Typografie, Absatzsatz, Auszeichnung, Fußnoten, Werkstatt, Schreibmodi und Funden
 ```
 
 Gebraucht wird Node 22 ab 22.12, Node 24 oder Node ab 26 (genau: `engines` in `package.json`). Der Bau legt die Seite mit relativen Pfaden in `dist/` ab (`index.html` und `assets/`), `dist/` wird nicht eingecheckt.
@@ -31,6 +35,8 @@ amiscaraEditor.receive({ type: "load", text: "# Test\n\nÄrger über „Zitate�
 amiscaraEditor.receive({ type: "getText" });
 // Typografie einschalten, danach "Ja" - geht's tippen:
 amiscaraEditor.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch", gedankenstrich: "halbgeviert" } });
+// Fokus auf den Satz und Schreibmaschine:
+amiscaraEditor.receive({ type: "settings", schreibmodus: { fokus: "satz", schreibmaschine: true } });
 ```
 
 ## Einbinden in eine Hülle
@@ -53,11 +59,14 @@ Stellen im Text (`cursor`, `anchor`) zählen in UTF-16-Einheiten. Die Fläche re
 
 | `type` | Felder | Wirkung |
 |---|---|---|
-| `load` | `text` (String), optional `cursor` (ganze Zahl) | Ersetzt den Inhalt, leert den Verlauf (kein Rückgängig auf den alten Text) und setzt `version` auf 0. Der Cursor kommt an `cursor`, auf 0 bis zur Länge des Textes begrenzt, ohne das Feld an den Anfang. Keine Meldung; eine noch ausstehende `text`-Meldung zum alten Text entfällt. |
+| `load` | `text` (String), optional `cursor` (ganze Zahl) | Ersetzt den Inhalt, leert den Verlauf (kein Rückgängig auf den alten Text) und setzt `version` auf 0. Der Cursor kommt an `cursor`, auf 0 bis zur Länge des Textes begrenzt, ohne das Feld an den Anfang; liegt er nach dem Begrenzen hinter dem Anfang, rollt seine Zeile an den oberen Rand. Keine Meldung; eine noch ausstehende `text`-Meldung zum alten Text entfällt. |
+| `select` | `cursor` (ganze Zahl) | Setzt den Cursor an `cursor`, auf 0 bis zur Länge des Textes begrenzt, und rollt seine Zeile an den oberen Rand (Sprung zu einer Szene). Text, Verlauf und `version` bleiben, eine ausstehende `text`-Meldung auch. Keine Antwort. |
 | `replace` | `text` (String), `version` (ganze Zahl) | Ersetzt den Inhalt als ein Schritt für Rückgängig, geändert wird nur der Teil zwischen gleichem Anfang und gleichem Ende. Nur wenn `version` die aktuelle ist; sonst wurde inzwischen getippt, und der Text bleibt. Bei geändertem Text kommt `changed`, danach in beiden Fällen sofort `text`. |
 | `getText` | - | Antwortet sofort mit `text`; eine ausstehende Meldung ist damit erledigt. |
 | `focus` | - | Gibt dem Editor den Fokus. Keine Antwort. |
-| `settings` | optional `typografie` (Objekt) mit optional `anfuehrungszeichen` (`aus`, `deutsch`, `franzoesisch`, `schweizerisch`) und `gedankenstrich` (`aus`, `halbgeviert`, `geviert`) | Setzt die Regeln der Reihe für das Tippen. Vorhandene Felder ersetzen den bisherigen Stand, fehlende behalten ihn; der Anfangsstand ist bei beiden `aus`. Der Stand gilt über `load` hinweg, bis zum Neuladen der Seite. Ändert keinen Text. Keine Antwort. |
+| `findings` | `funde` (Liste, höchstens 1000 Einträge) mit je `zeile` (ganze Zahl ab 1, gezählt im ganzen Text samt Front Matter), `text` (String) und optional `verborgen` (Boolean); optional `behalten` (Boolean) | Markiert die genannten Zeilen als Funde (siehe „Schreiben“). Ein Fund mit `verborgen: true` ist nicht ausgezeichnet, seine Stelle bleibt aber gemerkt. Ohne `behalten` ersetzt die Liste alle bisherigen Funde, jeder steht an seiner Zeile; Zeilen hinter dem Textende entfallen, eine leere Liste nimmt alles weg. Mit `behalten: true` gelten die Zeilennummern nicht neu: Von den bisherigen Funden bleibt an seiner gewanderten Stelle, was die Liste mit gleicher `zeile` und gleichem `text` nennt, mit deren `verborgen`; alles andere entfällt, Unbekanntes kommt nicht dazu. Text, Verlauf, `version` und Cursor bleiben. `load` nimmt die Funde weg, die Hülle schickt sie danach neu. Keine Antwort. |
+| `selectLine` | `zeile` (ganze Zahl) | Setzt den Cursor an den Anfang der Zeile und rollt sie wie `select`. Kam die Zeile mit `findings` (auch verborgen), zählt die Stelle, an der ihr Fund heute steht, sonst die Zeile selbst, begrenzt auf 1 bis zur letzten Zeile. Text, Verlauf und `version` bleiben. Keine Antwort. |
+| `settings` | optional `typografie` (Objekt) mit optional `anfuehrungszeichen` (`aus`, `deutsch`, `franzoesisch`, `schweizerisch`) und `gedankenstrich` (`aus`, `halbgeviert`, `geviert`); optional `schreibgeschuetzt` (Boolean); optional `schreibmodus` (Objekt) mit optional `fokus` (`aus`, `absatz`, `satz`) und `schreibmaschine` (Boolean) | Setzt die Regeln der Reihe für das Tippen. Vorhandene Felder ersetzen den bisherigen Stand, fehlende behalten ihn; der Anfangsstand ist bei beiden `aus`. `schreibgeschuetzt: true` sperrt den Text gegen Eingaben des Nutzers (Tippen, Einfügen, Enter und Rücktaste in Listen und Zitaten, ⌘I, ⌘B, ⌘⌥N, Rückgängig, Typografie); Suche, Auswahl, Kopieren und ⌘⌥J bleiben, `load` und `replace` wirken weiter. Anfangsstand ist `false`. `schreibmodus` schaltet Fokus und Schreibmaschine (siehe „Schreiben“), auch bei Schreibschutz; fehlende Felder behalten ihren Stand, der Anfangsstand ist `aus` und `false`. Der Stand gilt über `load` hinweg, bis zum Neuladen der Seite. Ändert keinen Text. Keine Antwort. |
 
 Fehlt ein Feld oder hat es den falschen Typ oder einen unbekannten Wert, ist `type` unbekannt oder die Nachricht kein Objekt bzw. kein gültiges JSON, antwortet die Fläche mit `error`. Es ändert sich dann nichts. Weitere Felder werden ignoriert.
 
@@ -76,7 +85,7 @@ Fehlt ein Feld oder hat es den falschen Typ oder einen unbekannten Wert, ist `ty
 
 ## Ablauf
 
-1. **Bereit:** Die Hülle lädt die Seite, wartet auf `ready`, prüft `protocol` und schickt `settings` mit den Regeln der Reihe.
+1. **Bereit:** Die Hülle lädt die Seite, wartet auf `ready`, prüft `protocol` und schickt `settings` mit den Regeln der Reihe, bei Bedarf mit `schreibgeschuetzt` und `schreibmodus`.
 2. **Laden:** Sie schickt `load`. Was an `changed` und `text` eintrifft, bevor dieser Aufruf von `receive` zurückgekehrt ist (in der Webansicht: bis zum Abschluss des Aufrufs), gehört noch zum alten Text.
 3. **Änderungen:** `changed` zeigt sofort, dass etwas ungespeichert ist; `text` liefert nach der Tipp-Pause den Stand.
 4. **Speichern:** Die Hülle schickt `getText` und speichert den Text der Antwort. Die Antwort ist gesendet, bevor `receive` zurückkehrt; maßgeblich ist also das letzte `text` bis dahin, nicht das erste nach dem Senden.
@@ -87,9 +96,13 @@ Lädt die Webansicht die Seite neu (etwa nach einem Absturz ihres Prozesses), ko
 
 ## Protokollversionen
 
-`PROTOCOL_VERSION` (`src/protocol.ts`) ist `2` (#14) und zählt unabhängig von anderen Brücken. Jede Änderung an den Nachrichten erhöht die Zahl und ergänzt diesen Abschnitt und die Tabellen.
+`PROTOCOL_VERSION` (`src/protocol.ts`) ist `6` (#48) und zählt unabhängig von anderen Brücken. Jede Änderung an den Nachrichten erhöht die Zahl und ergänzt diesen Abschnitt und die Tabellen.
 
 | Version | Inhalt |
 |---|---|
 | 1 | `load`, `replace`, `getText`, `focus`; `ready`, `changed`, `text`, `error` |
 | 2 | dazu `settings` mit `typografie` |
+| 3 | dazu `schreibgeschuetzt` in `settings` |
+| 4 | dazu `select`; `load` mit `cursor` rollt dessen Zeile nach oben |
+| 5 | dazu `schreibmodus` in `settings` |
+| 6 | dazu `findings` (Funde an Zeilen, mit `verborgen` und `behalten`) und `selectLine` |

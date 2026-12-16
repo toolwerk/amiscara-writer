@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/uniffi-bindgen",
     "crates/writer-ai",
     "crates/writer-annotate",
     "crates/writer-check",
@@ -13,6 +14,7 @@ members = [
     "crates/writer-mcp",
     "crates/writer-model",
     "crates/writer-suggest",
+    "crates/writer-versions",
     "crates/writer-workspace",
 ]
 
@@ -31,3 +33,12 @@ unsafe_code = "forbid"
 unwrap_used = "deny"
 dbg_macro = "deny"
 todo = "deny"
+
+# Loading a series parses every chapter and entry with the Markdown parser to find its
+# wiki-links. Unoptimized, the test with 600 000 links on one line takes several times
+# as long and comes close to its limit when the machine is busy.
+[profile.dev.package.comrak]
+opt-level = 3
+
+[profile.dev.package.writer-markdown]
+opt-level = 3

@@ -22,8 +22,15 @@ function fakeEditor() {
     setCursor: vi.fn((position: number) => {
       selection = { cursor: position, anchor: position };
     }),
+    springeZu: vi.fn((position: number) => {
+      selection = { cursor: position, anchor: position };
+    }),
+    springeZuZeile: vi.fn(),
+    setFunde: vi.fn(),
     focus: vi.fn(),
     setTypografie: vi.fn(),
+    setSchreibschutz: vi.fn(),
+    setSchreibmodus: vi.fn(),
     onChange: (next: () => void) => {
       listener = next;
     },
@@ -118,14 +125,70 @@ describe("load", () => {
   test.each([
     [undefined, 0],
     [0, 0],
-    [3, 3],
-    [7, 7],
-    [8, 7],
     [-1, 0],
-  ])("begrenzt cursor %s auf %i", (cursor, expected) => {
+  ])("setzt cursor %s an den Anfang, ohne zu rollen", (cursor, expected) => {
     const { editor, bridge } = setup();
     bridge.receive({ type: "load", text: "Kapitel", cursor });
     expect(editor.setCursor).toHaveBeenLastCalledWith(expected);
+    expect(editor.springeZu).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [3, 3],
+    [7, 7],
+    [8, 7],
+  ])("springt zu cursor %s, begrenzt auf %i", (cursor, expected) => {
+    const { editor, bridge } = setup();
+    bridge.receive({ type: "load", text: "Kapitel", cursor });
+    expect(editor.springeZu).toHaveBeenLastCalledWith(expected);
+    expect(editor.setCursor).not.toHaveBeenCalled();
+  });
+});
+
+describe("findings und selectLine", () => {
+  test("reicht die Funde an den Editor und meldet nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "load", text: "a\nb" });
+    bridge.receive({ type: "findings", funde: [{ zeile: 2, text: "Fund" }] });
+    expect(editor.setFunde).toHaveBeenCalledWith([{ zeile: 2, text: "Fund" }], false);
+    bridge.receive({ type: "findings", funde: [{ zeile: 2, text: "Fund", verborgen: true }], behalten: true });
+    expect(editor.setFunde).toHaveBeenLastCalledWith([{ zeile: 2, text: "Fund", verborgen: true }], true);
+    bridge.receive({ type: "selectLine", zeile: 2 });
+    expect(editor.springeZuZeile).toHaveBeenCalledWith(2);
+    expect(sent).toEqual([]);
+    expect(editor.getText()).toBe("a\nb");
+  });
+
+  test("meldet eine falsche Liste als Fehler und ändert nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "findings", funde: [{ zeile: 0, text: "Fund" }] });
+    expect(editor.setFunde).not.toHaveBeenCalled();
+    expect(sent).toEqual([{ type: "error", message: "findings braucht zeile als ganze Zahl ab 1" }]);
+  });
+});
+
+describe("select", () => {
+  test.each([
+    [4, 4],
+    [0, 0],
+    [99, 7],
+    [-2, 0],
+  ])("springt zu cursor %s, begrenzt auf %i, ohne den Text zu ändern", (cursor, expected) => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "load", text: "Kapitel" });
+    bridge.receive({ type: "select", cursor });
+    expect(editor.springeZu).toHaveBeenLastCalledWith(expected);
+    expect(editor.setText).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
+  test("behält die Version, Getipptes bleibt", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "load", text: "Kapitel" });
+    editor.type("!");
+    bridge.receive({ type: "select", cursor: 2 });
+    bridge.receive({ type: "getText" });
+    expect(sent.at(-1)).toEqual({ type: "text", version: 1, text: "Kapitel!", cursor: 2, anchor: 2 });
   });
 });
 
@@ -204,6 +267,54 @@ describe("settings", () => {
       anfuehrungszeichen: "franzoesisch",
       gedankenstrich: "halbgeviert",
     });
+  });
+
+  test("schaltet den Schreibschutz nur mit vorhandenem Feld", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" } });
+    expect(editor.setSchreibschutz).not.toHaveBeenCalled();
+    bridge.receive({ type: "settings", schreibgeschuetzt: true });
+    expect(editor.setSchreibschutz).toHaveBeenLastCalledWith(true);
+    bridge.receive({ type: "load", text: "Neu" });
+    expect(editor.setSchreibschutz).toHaveBeenCalledOnce();
+    bridge.receive({ type: "settings", schreibgeschuetzt: false });
+    expect(editor.setSchreibschutz).toHaveBeenLastCalledWith(false);
+    vi.runAllTimers();
+    expect(sent).toEqual([]);
+  });
+
+  test("ungültiger Schreibschutz ändert nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" }, schreibgeschuetzt: "ja" });
+    expect(editor.setSchreibschutz).not.toHaveBeenCalled();
+    expect(editor.setTypografie).not.toHaveBeenCalled();
+    expect(sent.map((m) => m.type)).toEqual(["error"]);
+  });
+
+  test("setzt die Schreibmodi nur mit vorhandenem Feld und mischt fehlende Felder aus dem Stand", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" }, schreibgeschuetzt: true });
+    expect(editor.setSchreibmodus).not.toHaveBeenCalled();
+    bridge.receive({ type: "settings", schreibmodus: { fokus: "satz" } });
+    expect(editor.setSchreibmodus).toHaveBeenLastCalledWith({ fokus: "satz", schreibmaschine: false });
+    // Die anderen Einstellungen bleiben, wie sie sind.
+    expect(editor.setTypografie).toHaveBeenLastCalledWith({ anfuehrungszeichen: "deutsch", gedankenstrich: "aus" });
+    expect(editor.setSchreibschutz).toHaveBeenCalledOnce();
+    bridge.receive({ type: "load", text: "Neu" });
+    bridge.receive({ type: "settings", schreibmodus: { schreibmaschine: true } });
+    expect(editor.setSchreibmodus).toHaveBeenLastCalledWith({ fokus: "satz", schreibmaschine: true });
+    bridge.receive({ type: "settings", schreibmodus: {} });
+    expect(editor.setSchreibmodus).toHaveBeenLastCalledWith({ fokus: "satz", schreibmaschine: true });
+    vi.runAllTimers();
+    expect(sent).toEqual([]);
+  });
+
+  test("ungültige Schreibmodi ändern nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "settings", typografie: { anfuehrungszeichen: "deutsch" }, schreibmodus: { fokus: "wort" } });
+    expect(editor.setSchreibmodus).not.toHaveBeenCalled();
+    expect(editor.setTypografie).not.toHaveBeenCalled();
+    expect(sent.map((m) => m.type)).toEqual(["error"]);
   });
 
   test("ungültige settings ändern den Stand nicht", () => {

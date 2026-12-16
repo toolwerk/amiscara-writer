@@ -118,6 +118,23 @@ fn footnote_with_several_references_and_a_long_definition() {
 }
 
 #[test]
+fn of_two_definitions_with_one_label_the_first_takes_the_references() {
+    let text = "Text[^a] und[^a].\n\n[^a]: Erste.\n\n[^a]: Zweite.\n";
+    let m = parse(text);
+    let first = m
+        .footnotes
+        .iter()
+        .position(|f| bytes(text, f.definition) == "[^a]: Erste.");
+    let first = first.expect("erste Definition");
+    assert_eq!(m.footnotes[first].references.len(), 2);
+    for (i, f) in m.footnotes.iter().enumerate() {
+        if i != first {
+            assert!(f.references.is_empty(), "{:?}", bytes(text, f.definition));
+        }
+    }
+}
+
+#[test]
 fn footnote_without_reference_is_not_seen() {
     let m = parse("Text.\n\n[^lose]: Niemand verweist darauf.\n");
     assert!(m.footnotes.is_empty());
@@ -231,4 +248,43 @@ fn section_ends_at_the_line_of_a_quoted_heading() {
     let text = "# A\n> # B\n";
     let m = parse(text);
     assert_eq!(cut(text, m.headings[0].section.bytes), "# A\n");
+}
+
+/// Both arrangements in a chapter: definitions right under their paragraph
+/// and as a block before the rule and the notes, which name a footnote of
+/// another chapter without defining it.
+const FOOTNOTES_IN_A_CHAPTER: &str = "# Kapitel\n\nDer Wagen hielt.[^1] Niemand stieg aus.\n\n[^1]: Am Rand des Weges.\n\nDie Tür blieb zu.[^k3a] Dann ging sie auf.[^2]\n\nSpäter regnete es.\n\n[^k3a]: Eine Notiz\n    mit eingerückter Folgezeile.\n\n[^2]: Zweite Fußnote.\n\n---\n\n## Anmerkungen\n\nSiehe auch [^9] im ersten Kapitel.\n";
+
+#[test]
+fn footnotes_in_both_arrangements_of_a_chapter() {
+    let text = FOOTNOTES_IN_A_CHAPTER;
+    let m = parse(text);
+    let labels: Vec<_> = m.footnotes.iter().map(|f| f.label.as_str()).collect();
+    assert_eq!(labels, ["1", "k3a", "2"]);
+    let definitions: Vec<_> = m
+        .footnotes
+        .iter()
+        .map(|f| bytes(text, f.definition))
+        .collect();
+    assert_eq!(
+        definitions,
+        [
+            "[^1]: Am Rand des Weges.",
+            "[^k3a]: Eine Notiz\n    mit eingerückter Folgezeile.",
+            "[^2]: Zweite Fußnote.",
+        ]
+    );
+    for f in &m.footnotes {
+        let refs: Vec<_> = f.references.iter().map(|r| bytes(text, *r)).collect();
+        assert_eq!(refs, [format!("[^{}]", f.label)]);
+    }
+}
+
+#[test]
+fn formatting_keeps_the_footnote_lines() {
+    let text = FOOTNOTES_IN_A_CHAPTER;
+    let out = writer_markdown::format(text, &writer_markdown::FormatRules::default());
+    assert!(out.skipped.is_empty());
+    assert!(!out.changed);
+    assert_eq!(out.text, text);
 }

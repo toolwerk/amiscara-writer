@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Lokale Prüfung vor jedem PR: Workflows, Rust-Kern und Editor-Fläche.
+# Lokale Prüfung vor jedem PR: Workflows, Rust-Kern, Proben der Prüfskripte,
+# auf Macs mit Apple Silicon die Swift-Anbindung, die Regeln und den Bau der
+# Mac-App, dazu die Editor-Fläche.
 # Bricht beim ersten Fehler ab.
 set -euo pipefail
 
@@ -10,6 +12,7 @@ fi
 
 CDPATH='' cd -- "$(dirname -- "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
+. scripts/node-pruefung.sh
 
 abbruch() {
     echo "check.sh: $1" >&2
@@ -138,15 +141,19 @@ cargo fmt --version >/dev/null 2>&1 ||
     abbruch "cargo fmt fehlt. Installieren: rustup component add rustfmt (ohne rustup: https://rustup.rs)"
 cargo clippy --version >/dev/null 2>&1 ||
     abbruch "cargo clippy fehlt. Installieren: rustup component add clippy (ohne rustup: https://rustup.rs)"
-if [ -f editor/package.json ]; then
-    command -v npm >/dev/null 2>&1 ||
-        abbruch "npm fehlt. Node installieren (22 ab 22.12, 24 oder ab 26): https://nodejs.org"
-fi
+[ -f editor/package.json ] ||
+    abbruch "editor/package.json fehlt, der Checkout ist unvollständig. Wiederherstellen: git restore editor/package.json"
+command -v npm >/dev/null 2>&1 ||
+    abbruch "npm fehlt. $node_hinweis"
 
 schritt "Workflows" pruefe_workflows
 
 # spikes/ hat eigene Cargo-Workspaces und wird hier nicht geprüft.
 schritt "Kern: Format" cargo fmt --all --check
+# Muss nach "Kern: Format" stehen: Dort halten die Proben ihre Kopie dieses
+# Skripts an. Stünde der Schritt davor, scheiterte die Kopie an ihm, weil ihr
+# das Probenskript fehlt.
+schritt "Prüfskripte: Proben" scripts/pruefskript-proben.sh
 schritt "Kern: Clippy" \
     cargo clippy --workspace --all-targets --locked -- -D warnings
 schritt "Kern: Clippy (alle Features)" \
@@ -154,14 +161,30 @@ schritt "Kern: Clippy (alle Features)" \
 schritt "Kern: Tests" cargo test --workspace --locked
 schritt "Kern: Tests (alle Features)" cargo test --workspace --all-features --locked
 
-if [ -f editor/package.json ]; then
-    if [ ! -d editor/node_modules ]; then
-        schritt "Editor-Fläche: Abhängigkeiten" npm --prefix editor ci
-    fi
-    schritt "Editor-Fläche: Build" npm --prefix editor run build
-    schritt "Editor-Fläche: Tests" npm --prefix editor test
+# Die Mac-App gibt es nur für Apple Silicon, gebaut wird die Hülle nur dort.
+if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+    command -v swiftc >/dev/null 2>&1 ||
+        abbruch "swiftc fehlt. Xcode aus dem App Store installieren."
+    xcodebuild -version >/dev/null 2>&1 ||
+        abbruch "Das volle Xcode fehlt oder ist nicht aktiv, die Command Line Tools reichen nicht. Nach der Installation: sudo xcode-select -s /Applications/Xcode.app"
+    command -v xcodegen >/dev/null 2>&1 ||
+        abbruch "xcodegen fehlt. Installieren: brew install xcodegen"
+    schritt "Mac: Kern als XCFramework" scripts/build-ffi.sh debug
+    schritt "Mac: Probelauf Swift-Anbindung" scripts/ffi-smoke.sh
+    schritt "Mac: Regeln der App" scripts/app-logic-test.sh
+    schritt "Mac: Xcode-Projekt erzeugen" \
+        bash -c 'cd apps/AmiscaraWriter && xcodegen generate --quiet'
+    schritt "Mac: App bauen" \
+        xcodebuild -project apps/AmiscaraWriter/AmiscaraWriter.xcodeproj \
+        -scheme AmiscaraWriter -derivedDataPath target/xcode -quiet build
 else
-    echo "==> Editor-Fläche: übersprungen (kommt mit #12)"
+    echo "==> Swift-Anbindung und Mac-App: übersprungen (nur auf einem Mac mit Apple Silicon)"
 fi
+
+if [ ! -d editor/node_modules ]; then
+    schritt "Editor-Fläche: Abhängigkeiten" npm --prefix editor ci
+fi
+schritt "Editor-Fläche: Build" npm --prefix editor run build
+schritt "Editor-Fläche: Tests" npm --prefix editor test
 
 echo "Alle Prüfungen bestanden."

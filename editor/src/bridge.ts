@@ -1,4 +1,12 @@
-import { type EditorMessage, parseHostMessage, type Typografie, TYPOGRAFIE_AUS } from "./protocol";
+import {
+  type EditorMessage,
+  type Fund,
+  parseHostMessage,
+  type Schreibmodus,
+  SCHREIBMODUS_AUS,
+  type Typografie,
+  TYPOGRAFIE_AUS,
+} from "./protocol";
 
 /** Teil des Editors, den die Brücke braucht. Stellen zählen in UTF-16-Einheiten. */
 export interface BridgeEditor {
@@ -11,9 +19,22 @@ export interface BridgeEditor {
   getSelection(): { cursor: number; anchor: number };
   /** Setzt den Cursor; `position` liegt zwischen 0 und der Länge des Textes. */
   setCursor(position: number): void;
+  /** Setzt den Cursor und rollt seine Zeile an den oberen Rand; `position` wie bei `setCursor`. */
+  springeZu(position: number): void;
+  /** Setzt den Cursor an den Anfang der Zeile `zeile` (ab 1, auf den Text begrenzt) und rollt sie wie `springeZu`. */
+  springeZuZeile(zeile: number): void;
+  /**
+   * Markiert die Zeilen mit Funden; `setText` nimmt sie weg. Ohne `behalten` ersetzt die Liste die
+   * bisherigen, mit `behalten` bleiben deren Stellen (siehe `findings`). Ändert keinen Text.
+   */
+  setFunde(funde: readonly Fund[], behalten: boolean): void;
   focus(): void;
   /** Setzt die Typografie-Regeln; sie gelten auch nach `setText`. */
   setTypografie(typografie: Typografie): void;
+  /** Schaltet den Schreibschutz; er gilt auch nach `setText`, `setText` und `replaceText` wirken trotzdem. */
+  setSchreibschutz(an: boolean): void;
+  /** Setzt Fokus und Schreibmaschine; der Stand gilt auch nach `setText`. Ändert keinen Text. */
+  setSchreibmodus(modus: Schreibmodus): void;
   /** Ruft `listener` nach jeder Änderung des Textes auf, außer durch `setText`. */
   onChange(listener: () => void): void;
 }
@@ -35,12 +56,16 @@ export function createBridge(
 ): Bridge {
   let version = 0;
   let typografie: Typografie = TYPOGRAFIE_AUS;
+  let schreibmodus: Schreibmodus = SCHREIBMODUS_AUS;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const cancelTimer = () => {
     clearTimeout(timer);
     timer = undefined;
   };
+
+  /** Begrenzt eine Stelle auf den Text. */
+  const begrenzt = (position: number) => Math.min(Math.max(position, 0), editor.getText().length);
 
   /** Meldet den ganzen Text; eine ausstehende Meldung ist damit erledigt. */
   const sendText = () => {
@@ -70,10 +95,15 @@ export function createBridge(
           cancelTimer();
           editor.setText(message.text);
           version = 0;
-          const length = editor.getText().length;
-          editor.setCursor(Math.min(Math.max(message.cursor ?? 0, 0), length));
+          const position = begrenzt(message.cursor ?? 0);
+          // Eine Stelle mitten im Text (z. B. eine Szene) steht oben im Fenster.
+          if (position > 0) editor.springeZu(position);
+          else editor.setCursor(position);
           break;
         }
+        case "select":
+          editor.springeZu(begrenzt(message.cursor));
+          break;
         case "replace":
           // Wurde inzwischen getippt, bleibt der Text. Die Antwort zeigt der Hülle den Stand.
           if (message.version === version) editor.replaceText(message.text);
@@ -85,10 +115,21 @@ export function createBridge(
         case "focus":
           editor.focus();
           break;
+        case "findings":
+          editor.setFunde(message.funde, message.behalten === true);
+          break;
+        case "selectLine":
+          editor.springeZuZeile(message.zeile);
+          break;
         case "settings":
           // Fehlende Felder behalten ihren Stand, auch über `load` hinweg.
           typografie = { ...typografie, ...message.typografie };
           editor.setTypografie(typografie);
+          if (message.schreibgeschuetzt !== undefined) editor.setSchreibschutz(message.schreibgeschuetzt);
+          if (message.schreibmodus !== undefined) {
+            schreibmodus = { ...schreibmodus, ...message.schreibmodus };
+            editor.setSchreibmodus(schreibmodus);
+          }
           break;
       }
     },

@@ -1,7 +1,12 @@
-//! `reihe.yml`: title, language, calendar and typography of a series.
+//! `reihe.yml`: title, language, calendar, typography, style rules and daily word goal of a
+//! series.
 
 use crate::diagnostic::{Diagnostic, Read, push};
+use crate::style::{StyleRules, read_style};
 use crate::yaml::{self, Fields};
+
+/// `tagesziel_woerter`, the key of the daily word goal.
+pub const DAILY_GOAL_KEY: &str = "tagesziel_woerter";
 
 /// The series as `reihe.yml` describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +21,10 @@ pub struct Series {
     pub calendar: Option<String>,
     /// `typografie`.
     pub typography: Typography,
+    /// `stil`.
+    pub style: StyleRules,
+    /// `tagesziel_woerter`: the words the author wants to write a day.
+    pub daily_word_goal: Option<u64>,
 }
 
 /// Typography rules of the editor; everything is off unless set.
@@ -53,7 +62,14 @@ pub enum Dash {
     EmDash,
 }
 
-const KEYS: &[&str] = &["titel", "sprache", "kalender", "typografie"];
+const KEYS: &[&str] = &[
+    "titel",
+    "sprache",
+    "kalender",
+    "typografie",
+    "stil",
+    DAILY_GOAL_KEY,
+];
 const TYPOGRAPHY_KEYS: &[&str] = &["anfuehrungszeichen", "gedankenstrich"];
 
 /// Reads the text of a `reihe.yml`.
@@ -81,6 +97,11 @@ pub fn read_series(text: &str) -> Read<Series> {
         .table("typografie", &mut d)
         .map(|t| typography(&t, &mut d))
         .unwrap_or_default();
+    let style = f
+        .table("stil", &mut d)
+        .map(|t| read_style(&t, &mut d))
+        .unwrap_or_default();
+    let daily_word_goal = f.count(DAILY_GOAL_KEY, &mut d);
     f.unknown(KEYS, &mut d);
     Read {
         value: title.map(|title| Series {
@@ -88,6 +109,8 @@ pub fn read_series(text: &str) -> Read<Series> {
             language,
             calendar,
             typography,
+            style,
+            daily_word_goal,
         }),
         diagnostics: d,
     }
@@ -250,6 +273,7 @@ mod tests {
         let s = read.value.as_ref().expect("series");
         assert_eq!(s.language, "de");
         assert_eq!(s.typography, Typography::default());
+        assert!(s.style.is_empty());
         let lines: Vec<_> = read
             .diagnostics
             .iter()
@@ -260,7 +284,7 @@ mod tests {
             vec![
                 (Severity::Error, 2),
                 (Severity::Error, 3),
-                (Severity::Hint, 4)
+                (Severity::Error, 4)
             ]
         );
 
@@ -342,5 +366,28 @@ mod tests {
         let m = &read.diagnostics[0].message;
         assert!(m.contains(&format!("`{}…`", "w".repeat(40))), "{m}");
         assert!(!m.contains(&value), "{m}");
+    }
+
+    #[test]
+    fn long_keys_are_cut_in_field_paths() {
+        let key = "k".repeat(60);
+        let cut = format!("{}…", "k".repeat(40));
+        let read = read_series(&format!(
+            "titel: Reihe\n{key}: 1\ntypografie:\n  {key}: 1\n  {key}: 2\n"
+        ));
+        let fields: Vec<_> = read
+            .diagnostics
+            .iter()
+            .map(|d| (d.severity, d.line, d.field.clone().unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                (Severity::Error, 5, format!("typografie.{cut}")),
+                (Severity::Hint, 4, format!("typografie.{cut}")),
+                (Severity::Hint, 2, cut.clone()),
+            ]
+        );
+        assert!(read.diagnostics.iter().all(|d| !d.message.contains(&key)));
     }
 }

@@ -1,0 +1,764 @@
+//! A chapter file open in the editor: read, save, watch for changes from outside and
+//! settle a conflict without losing either version.
+//!
+//! Wraps `writer_core::Document`. Every way that would replace a version on disk or in
+//! the editor first puts the other one as a conflict copy under
+//! `<band>/werkstatt/konflikte/`, where the author finds it.
+
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use chrono::{Local, NaiveDateTime};
+use writer_core::{DiskChange, Document, DocumentError, Watch};
+
+/// Folder of the chapters in a book folder.
+const MANUSCRIPT: &str = "manuskript";
+/// Folder of the conflict copies, relative to the book folder.
+const CONFLICTS: [&str; 2] = ["werkstatt", "konflikte"];
+
+/// How the file on disk changed, mirrors `writer_core::DiskChange`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DiskChangeKind {
+    /// The content differs from the state last read or saved.
+    Modified,
+    /// The file is gone (deleted or moved).
+    Removed,
+}
+
+impl From<DiskChange> for DiskChangeKind {
+    fn from(change: DiskChange) -> Self {
+        match change {
+            DiskChange::Modified => Self::Modified,
+            DiskChange::Removed => Self::Removed,
+        }
+    }
+}
+
+/// Why reading, saving or watching a chapter failed, mirrors `writer_core::DocumentError`.
+///
+/// Flat: in Swift every case carries `message`, the German text of the core.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum DocumentFailure {
+    /// The file changed on disk since it was last read or saved; nothing was written.
+    ChangedOnDisk,
+    /// The file cannot be read.
+    Read { reason: String },
+    /// The file cannot be written.
+    Write { reason: String },
+    /// The file is no text in a known encoding.
+    NotText,
+    /// A character does not exist in the encoding of the file; nothing was written.
+    Unencodable { encoding: String, character: String },
+    /// The file cannot be watched.
+    Watch { reason: String },
+}
+
+impl DocumentFailure {
+    fn to_core(&self) -> DocumentError {
+        match self {
+            Self::ChangedOnDisk => DocumentError::ChangedOnDisk,
+            Self::Read { reason } => DocumentError::Read(reason.clone()),
+            Self::Write { reason } => DocumentError::Write(reason.clone()),
+            Self::NotText => DocumentError::NotText,
+            Self::Unencodable {
+                encoding,
+                character,
+            } => DocumentError::Unencodable {
+                encoding: encoding.clone(),
+                character: character.clone(),
+            },
+            Self::Watch { reason } => DocumentError::Watch(reason.clone()),
+        }
+    }
+
+    fn write(e: &io::Error) -> Self {
+        Self::Write {
+            reason: e.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for DocumentFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.to_core().fmt(f)
+    }
+}
+
+impl std::error::Error for DocumentFailure {}
+
+impl From<DocumentError> for DocumentFailure {
+    fn from(err: DocumentError) -> Self {
+        match err {
+            DocumentError::ChangedOnDisk => Self::ChangedOnDisk,
+            DocumentError::Read(reason) => Self::Read { reason },
+            DocumentError::Write(reason) => Self::Write { reason },
+            DocumentError::NotText => Self::NotText,
+            DocumentError::Unencodable {
+                encoding,
+                character,
+            } => Self::Unencodable {
+                encoding,
+                character,
+            },
+            DocumentError::Watch(reason) => Self::Watch { reason },
+            // Only `Document::create` gives it; a file in the way is a change from outside.
+            DocumentError::Exists => Self::ChangedOnDisk,
+        }
+    }
+}
+
+/// Told when the chapter file changes from outside or disappears. Runs on a background
+/// thread.
+#[uniffi::export(with_foreign)]
+pub trait DiskListener: Send + Sync {
+    fn changed(&self, change: DiskChangeKind);
+}
+
+/// A chapter file with the text last read or saved.
+#[derive(uniffi::Object)]
+pub struct ChapterDocument {
+    document: Document,
+    watch: Mutex<Option<Watch>>,
+}
+
+impl ChapterDocument {
+    fn watch_slot(&self) -> MutexGuard<'_, Option<Watch>> {
+        self.watch.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[uniffi::export]
+impl ChapterDocument {
+    /// Reads the chapter file at `path`, in any encoding the core knows.
+    ///
+    /// # Errors
+    ///
+    /// `Read` if the file cannot be read, `NotText` if it is no text.
+    #[uniffi::constructor]
+    pub fn open(path: String) -> Result<Arc<Self>, DocumentFailure> {
+        refuse_link(Path::new(&path), read_link_failure)?;
+        Ok(Arc::new(Self {
+            document: Document::open(path)?,
+            watch: Mutex::new(None),
+        }))
+    }
+
+    /// Path of the file.
+    #[must_use]
+    pub fn path(&self) -> String {
+        self.document.path().to_string_lossy().into_owned()
+    }
+
+    /// Text as last read or saved, with `\n`, without byte order mark.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.document.text()
+    }
+
+    /// Writes `text` in the format of the file. Without `overwrite` a file changed from
+    /// outside since it was last read or saved stays untouched.
+    ///
+    /// # Errors
+    ///
+    /// `ChangedOnDisk` without `overwrite` if the file changed, `Unencodable` or `Write`;
+    /// the file stays unchanged then.
+    pub fn save(&self, text: String, overwrite: bool) -> Result<(), DocumentFailure> {
+        refuse_link(&self.document.path(), write_link_failure)?;
+        Ok(self.document.save(&text, overwrite)?)
+    }
+
+    /// Compares the file with the state last read or saved.
+    ///
+    /// # Errors
+    ///
+    /// `Read` if the file exists but cannot be read.
+    pub fn check_disk(&self) -> Result<Option<DiskChangeKind>, DocumentFailure> {
+        Ok(self.document.check_disk()?.map(Into::into))
+    }
+
+    /// Reads the file again; the document keeps its state if that fails.
+    ///
+    /// # Errors
+    ///
+    /// Like `open`.
+    pub fn reload(&self) -> Result<(), DocumentFailure> {
+        refuse_link(&self.document.path(), read_link_failure)?;
+        Ok(self.document.reload()?)
+    }
+
+    /// Takes the state on disk that was reported last as known, without reading it.
+    ///
+    /// # Errors
+    ///
+    /// `Read` if the file cannot be read.
+    pub fn acknowledge_disk(&self) -> Result<(), DocumentFailure> {
+        Ok(self.document.acknowledge_disk()?)
+    }
+
+    /// Tells `listener` about changes from outside until `stop_watching` or the end of
+    /// the document; a running watch is replaced.
+    ///
+    /// # Errors
+    ///
+    /// `Watch` if the folder cannot be watched.
+    pub fn watch(&self, listener: Arc<dyn DiskListener>) -> Result<(), DocumentFailure> {
+        let watch = self
+            .document
+            .watch(move |change| listener.changed(change.into()))?;
+        *self.watch_slot() = Some(watch);
+        Ok(())
+    }
+
+    /// Ends watching.
+    pub fn stop_watching(&self) {
+        *self.watch_slot() = None;
+    }
+
+    /// Keeps `text` (the version in the editor) after a change from outside: the version
+    /// on disk goes to a conflict copy first, then `text` replaces it. Returns the path
+    /// of the copy.
+    ///
+    /// # Errors
+    ///
+    /// If the copy cannot be written, nothing else happens. `ChangedOnDisk` if the file
+    /// changed again after it was copied; the file then keeps that newer version and
+    /// the question has to be asked again.
+    pub fn keep_mine(&self, text: String) -> Result<String, DocumentFailure> {
+        let path = self.document.path();
+        // A second document of the same file: it knows exactly the version copied, so
+        // its save without `overwrite` fails if yet another one arrives meanwhile.
+        refuse_link(&path, read_link_failure)?;
+        let theirs = Document::open(&path)?;
+        let copy = write_conflict_copy_at(&path, &theirs.text(), Local::now().naive_local())?;
+        theirs.save(&text, false)?;
+        self.settle_on(&theirs)?;
+        Ok(copy)
+    }
+
+    /// Takes the version on disk after a change from outside: `text` (the version in the
+    /// editor) goes to a conflict copy first, then the file is read again. Returns the
+    /// path of the copy; the new text is `text()`.
+    ///
+    /// # Errors
+    ///
+    /// If the copy cannot be written, nothing else happens. `Read` or `NotText` if the
+    /// file cannot be read again; the copy stays.
+    pub fn take_theirs(&self, text: String) -> Result<String, DocumentFailure> {
+        let path = self.document.path();
+        refuse_link(&path, read_link_failure)?;
+        let copy = write_conflict_copy_at(&path, &text, Local::now().naive_local())?;
+        self.document.reload()?;
+        Ok(copy)
+    }
+
+    /// Writes `text` to the file again after it disappeared and watches it anew with
+    /// `listener`.
+    ///
+    /// # Errors
+    ///
+    /// `ChangedOnDisk` if a file is back at the path meanwhile, which stays untouched;
+    /// `Write` if writing fails.
+    pub fn recreate(
+        &self,
+        text: String,
+        listener: Arc<dyn DiskListener>,
+    ) -> Result<(), DocumentFailure> {
+        let path = self.document.path();
+        // Claims the path at once: a file that came back meanwhile stays untouched.
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(DocumentFailure::ChangedOnDisk);
+            }
+            Err(e) => return Err(DocumentFailure::write(&e)),
+        }
+        if let Err(e) = self.document.save(&text, true) {
+            // Leave no empty chapter behind; the text is still in the editor.
+            if fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+                let _ = fs::remove_file(&path);
+            }
+            return Err(e.into());
+        }
+        self.watch(listener)
+    }
+}
+
+/// A chapter file that is a link: the loader does not take it as a chapter, and Writer
+/// neither reads nor writes through it, so text never lands outside the series.
+fn refuse_link(path: &Path, failure: fn() -> DocumentFailure) -> Result<(), DocumentFailure> {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(failure());
+    }
+    Ok(())
+}
+
+fn read_link_failure() -> DocumentFailure {
+    DocumentFailure::Read {
+        reason: "Die Kapiteldatei ist eine Verknüpfung, Writer folgt ihr nicht.".into(),
+    }
+}
+
+fn write_link_failure() -> DocumentFailure {
+    DocumentFailure::Write {
+        reason: "Die Kapiteldatei ist eine Verknüpfung, Writer schreibt nicht hinein.".into(),
+    }
+}
+
+impl ChapterDocument {
+    /// After `other`, a second document of the same file, saved it: takes the file as
+    /// the known state. Fails with `ChangedOnDisk` if the file no longer holds what
+    /// `other` wrote, so a version written in between is not overwritten later.
+    fn settle_on(&self, other: &Document) -> Result<(), DocumentFailure> {
+        self.document.reload()?;
+        if self.document.text() == other.text() {
+            Ok(())
+        } else {
+            Err(DocumentFailure::ChangedOnDisk)
+        }
+    }
+}
+
+/// Puts `text` as a conflict copy of the chapter at `chapter_path` into
+/// `<band>/werkstatt/konflikte/`, named `<stem>-<JJJJ-MM-TT-HHMMSS>.md` in local time,
+/// with `-2`, `-3` … if that exists. Never overwrites a file. Returns the path of the
+/// copy.
+///
+/// # Errors
+///
+/// `Write` if the chapter does not lie in a `manuskript` folder or the copy cannot be
+/// written.
+#[uniffi::export]
+pub fn write_conflict_copy(chapter_path: String, text: String) -> Result<String, DocumentFailure> {
+    write_conflict_copy_at(Path::new(&chapter_path), &text, Local::now().naive_local())
+}
+
+fn write_conflict_copy_at(
+    chapter: &Path,
+    text: &str,
+    now: NaiveDateTime,
+) -> Result<String, DocumentFailure> {
+    let not_in_book = || DocumentFailure::Write {
+        reason: "Das Kapitel liegt in keinem Ordner „manuskript“ eines Bandes.".into(),
+    };
+    let manuscript = chapter.parent().ok_or_else(not_in_book)?;
+    if manuscript.file_name().and_then(|n| n.to_str()) != Some(MANUSCRIPT) {
+        return Err(not_in_book());
+    }
+    let book = manuscript.parent().ok_or_else(not_in_book)?;
+    let stem = chapter
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .ok_or_else(not_in_book)?;
+    // A book folder gone elsewhere is not brought back by a copy.
+    if !fs::metadata(book).is_ok_and(|m| m.is_dir()) {
+        return Err(DocumentFailure::Write {
+            reason: "Der Ordner des Bandes ist nicht mehr da.".into(),
+        });
+    }
+    let mut folder: PathBuf = book.to_path_buf();
+    for part in CONFLICTS {
+        folder.push(part);
+        // Never follow a link out of the series, as the loader does not either.
+        if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(DocumentFailure::Write {
+                reason: format!("„{part}“ ist eine Verknüpfung, Writer legt dort nichts ab."),
+            });
+        }
+    }
+    fs::create_dir_all(&folder).map_err(|e| DocumentFailure::write(&e))?;
+    // A link put in place while the folders were made would lead out of the book.
+    let inside = match (fs::canonicalize(&folder), fs::canonicalize(book)) {
+        (Ok(folder), Ok(book)) => folder.starts_with(book),
+        _ => false,
+    };
+    if !inside {
+        return Err(DocumentFailure::Write {
+            reason: "„werkstatt/konflikte“ führt aus dem Band hinaus, Writer legt dort nichts ab."
+                .into(),
+        });
+    }
+    let base = format!("{stem}-{}", now.format("%Y-%m-%d-%H%M%S"));
+    for n in 1u32.. {
+        let name = if n == 1 {
+            format!("{base}.md")
+        } else {
+            format!("{base}-{n}.md")
+        };
+        let path = folder.join(name);
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(DocumentFailure::write(&e)),
+        };
+        let written = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all());
+        if let Err(e) = written {
+            // A cut-off copy would look like a whole version; the text is still in the
+            // caller's hands.
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(DocumentFailure::write(&e));
+        }
+        return Ok(path.to_string_lossy().into_owned());
+    }
+    unreachable!("u32 names run out")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ChapterDocument, DiskChangeKind, DiskListener, DocumentFailure, write_conflict_copy_at,
+    };
+    use chrono::NaiveDate;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+    use tempfile::TempDir;
+
+    fn now() -> chrono::NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, 7)
+            .and_then(|d| d.and_hms_opt(9, 5, 3))
+            .expect("date")
+    }
+
+    /// A book folder with one chapter, returns the folder and the chapter path.
+    fn chapter(text: &[u8]) -> (TempDir, PathBuf) {
+        let dir = TempDir::new().expect("temp");
+        let manuscript = dir.path().join("baende/01-eins/manuskript");
+        fs::create_dir_all(&manuscript).expect("folder");
+        let path = manuscript.join("03-markt.md");
+        fs::write(&path, text).expect("chapter");
+        (dir, path)
+    }
+
+    fn conflicts(dir: &TempDir) -> PathBuf {
+        dir.path().join("baende/01-eins/werkstatt/konflikte")
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(folder)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    fn open(path: &Path) -> Arc<ChapterDocument> {
+        ChapterDocument::open(path.to_string_lossy().into_owned()).expect("open")
+    }
+
+    struct Channel(mpsc::Sender<DiskChangeKind>);
+
+    impl DiskListener for Channel {
+        fn changed(&self, change: DiskChangeKind) {
+            let _ = self.0.send(change);
+        }
+    }
+
+    #[test]
+    fn conflict_copy_goes_to_the_workshop_of_the_book() {
+        let (dir, path) = chapter(b"Kapitel\n");
+        let copy = write_conflict_copy_at(&path, "Fassung „A“\r\nZeile\n", now()).expect("copy");
+        let expected = conflicts(&dir).join("03-markt-2026-12-07-090503.md");
+        assert_eq!(copy, expected.to_string_lossy());
+        assert_eq!(
+            fs::read_to_string(&expected).expect("read"),
+            "Fassung „A“\r\nZeile\n"
+        );
+        assert_eq!(fs::read(&path).expect("chapter"), b"Kapitel\n");
+    }
+
+    #[test]
+    fn conflict_copy_never_overwrites() {
+        let (dir, path) = chapter(b"x\n");
+        let first = write_conflict_copy_at(&path, "eins", now()).expect("first");
+        let second = write_conflict_copy_at(&path, "zwei", now()).expect("second");
+        let third = write_conflict_copy_at(&path, "drei", now()).expect("third");
+        assert_ne!(first, second);
+        assert_eq!(
+            names(&conflicts(&dir)),
+            vec![
+                "03-markt-2026-12-07-090503-2.md",
+                "03-markt-2026-12-07-090503-3.md",
+                "03-markt-2026-12-07-090503.md",
+            ]
+        );
+        assert_eq!(fs::read_to_string(&first).expect("1"), "eins");
+        assert_eq!(fs::read_to_string(&second).expect("2"), "zwei");
+        assert_eq!(fs::read_to_string(&third).expect("3"), "drei");
+    }
+
+    #[test]
+    fn conflict_copy_needs_a_manuscript_folder() {
+        let dir = TempDir::new().expect("temp");
+        let path = dir.path().join("lose.md");
+        fs::write(&path, b"x").expect("write");
+        assert!(matches!(
+            write_conflict_copy_at(&path, "x", now()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert_eq!(names(dir.path()), vec!["lose.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_conflict_copy_reports_write() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (dir, path) = chapter(b"x\n");
+        let workshop = dir.path().join("baende/01-eins/werkstatt");
+        fs::create_dir_all(&workshop).expect("workshop");
+        fs::set_permissions(&workshop, fs::Permissions::from_mode(0o555)).expect("chmod");
+        let result = write_conflict_copy_at(&path, "x", now());
+        fs::set_permissions(&workshop, fs::Permissions::from_mode(0o755)).expect("chmod back");
+        assert!(
+            matches!(result, Err(DocumentFailure::Write { .. })),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn conflict_copy_does_not_bring_back_a_book_folder() {
+        let (dir, path) = chapter(b"x\n");
+        fs::remove_dir_all(dir.path().join("baende/01-eins")).expect("remove book");
+        assert!(matches!(
+            write_conflict_copy_at(&path, "x", now()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert!(!dir.path().join("baende/01-eins").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn conflict_copy_does_not_follow_a_link() {
+        let (dir, path) = chapter(b"x\n");
+        let elsewhere = TempDir::new().expect("elsewhere");
+        std::os::unix::fs::symlink(
+            elsewhere.path(),
+            dir.path().join("baende/01-eins/werkstatt"),
+        )
+        .expect("link");
+        assert!(matches!(
+            write_conflict_copy_at(&path, "x", now()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert!(names(elsewhere.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chapter_that_turned_into_a_link_is_neither_read_nor_written() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let outside = dir.path().join("fremd.txt");
+        fs::write(&outside, b"fremd\n").expect("outside");
+        fs::remove_file(&path).expect("remove");
+        std::os::unix::fs::symlink(&outside, &path).expect("link");
+        assert!(matches!(
+            doc.save("meins\n".into(), true),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert!(matches!(doc.reload(), Err(DocumentFailure::Read { .. })));
+        assert!(matches!(
+            doc.keep_mine("meins\n".into()),
+            Err(DocumentFailure::Read { .. })
+        ));
+        assert!(matches!(
+            doc.take_theirs("meins\n".into()),
+            Err(DocumentFailure::Read { .. })
+        ));
+        assert!(ChapterDocument::open(path.to_string_lossy().into_owned()).is_err());
+        assert_eq!(fs::read(&outside).expect("outside"), b"fremd\n");
+        assert_eq!(doc.text(), "alt\n");
+        assert!(names(&conflicts(&dir)).is_empty());
+    }
+
+    #[test]
+    fn settling_finds_a_version_written_after_the_own_save() {
+        let (_dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let theirs = writer_core::Document::open(&path).expect("second document");
+        theirs.save("meins\n", false).expect("save");
+        // A third version lands between the own save and settling.
+        fs::write(&path, b"dritte\n").expect("third");
+        assert_eq!(doc.settle_on(&theirs), Err(DocumentFailure::ChangedOnDisk));
+        assert_eq!(fs::read(&path).expect("read"), b"dritte\n");
+        // The document knows the third version now: nothing overwrites it silently.
+        assert_eq!(doc.text(), "dritte\n");
+    }
+
+    #[test]
+    fn failed_recreate_leaves_no_empty_chapter() {
+        let (_dir, path) = chapter(b"Gr\xfc\xdfe\n");
+        let doc = open(&path);
+        let (tx, _rx) = mpsc::channel();
+        fs::remove_file(&path).expect("remove");
+        // windows-1252 has no emoji: the save after claiming the path fails.
+        assert!(matches!(
+            doc.recreate("Grüße 😀\n".into(), Arc::new(Channel(tx))),
+            Err(DocumentFailure::Unencodable { .. })
+        ));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn save_refuses_a_file_changed_from_outside() {
+        let (_dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        fs::write(&path, b"von aussen\n").expect("write");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChangeKind::Modified)));
+        assert_eq!(
+            doc.save("meins\n".into(), false),
+            Err(DocumentFailure::ChangedOnDisk)
+        );
+        assert_eq!(fs::read(&path).expect("read"), b"von aussen\n");
+        assert_eq!(
+            DocumentFailure::ChangedOnDisk.to_string(),
+            "Die Datei wurde inzwischen von außen geändert."
+        );
+    }
+
+    #[test]
+    fn save_keeps_format_of_the_file() {
+        let (_dir, path) = chapter(b"\xEF\xBB\xBFalt\r\n");
+        let doc = open(&path);
+        assert_eq!(doc.text(), "alt\n");
+        doc.save("neu\nzwei\n".into(), false).expect("save");
+        assert_eq!(
+            fs::read(&path).expect("read"),
+            b"\xEF\xBB\xBFneu\r\nzwei\r\n"
+        );
+        assert_eq!(doc.check_disk(), Ok(None));
+    }
+
+    #[test]
+    fn keep_mine_copies_theirs_then_writes_mine() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        fs::write(&path, b"von aussen\n").expect("write");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChangeKind::Modified)));
+        let copy = doc.keep_mine("meins\n".into()).expect("keep");
+        assert_eq!(fs::read_to_string(&copy).expect("copy"), "von aussen\n");
+        assert_eq!(fs::read(&path).expect("chapter"), b"meins\n");
+        assert_eq!(names(&conflicts(&dir)).len(), 1);
+        // Settled: the next save needs no overwrite.
+        assert_eq!(doc.check_disk(), Ok(None));
+        doc.save("meins, weiter\n".into(), false).expect("save");
+    }
+
+    #[test]
+    fn keep_mine_without_copy_changes_nothing() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        fs::write(&path, b"von aussen\n").expect("write");
+        // The copy cannot be written: a file stands where the folder would be.
+        fs::write(dir.path().join("baende/01-eins/werkstatt"), b"").expect("block");
+        assert!(matches!(
+            doc.keep_mine("meins\n".into()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert_eq!(fs::read(&path).expect("chapter"), b"von aussen\n");
+        assert_eq!(
+            doc.save("meins\n".into(), false),
+            Err(DocumentFailure::ChangedOnDisk)
+        );
+    }
+
+    #[test]
+    fn keep_mine_of_a_missing_file_writes_nothing() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        fs::remove_file(&path).expect("remove");
+        assert!(matches!(
+            doc.keep_mine("meins\n".into()),
+            Err(DocumentFailure::Read { .. })
+        ));
+        assert!(!path.exists());
+        assert!(names(&conflicts(&dir)).is_empty());
+    }
+
+    #[test]
+    fn take_theirs_copies_mine_then_reads_theirs() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        fs::write(&path, b"von aussen\n").expect("write");
+        let copy = doc.take_theirs("meins\n".into()).expect("take");
+        assert_eq!(fs::read_to_string(&copy).expect("copy"), "meins\n");
+        assert_eq!(doc.text(), "von aussen\n");
+        assert_eq!(fs::read(&path).expect("chapter"), b"von aussen\n");
+        assert_eq!(names(&conflicts(&dir)).len(), 1);
+        assert_eq!(doc.check_disk(), Ok(None));
+    }
+
+    #[test]
+    fn take_theirs_without_copy_keeps_the_document() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        fs::write(&path, b"von aussen\n").expect("write");
+        fs::write(dir.path().join("baende/01-eins/werkstatt"), b"").expect("block");
+        assert!(matches!(
+            doc.take_theirs("meins\n".into()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert_eq!(doc.text(), "alt\n");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChangeKind::Modified)));
+    }
+
+    #[test]
+    fn recreate_writes_a_missing_file_only() {
+        let (_dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let (tx, _rx) = mpsc::channel();
+        fs::remove_file(&path).expect("remove");
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChangeKind::Removed)));
+        doc.recreate("meins\n".into(), Arc::new(Channel(tx.clone())))
+            .expect("recreate");
+        assert_eq!(fs::read(&path).expect("read"), b"meins\n");
+        assert_eq!(doc.check_disk(), Ok(None));
+
+        // Back from elsewhere meanwhile: stays untouched.
+        fs::remove_file(&path).expect("remove");
+        fs::write(&path, b"zurueck\n").expect("back");
+        assert_eq!(
+            doc.recreate("meins\n".into(), Arc::new(Channel(tx))),
+            Err(DocumentFailure::ChangedOnDisk)
+        );
+        assert_eq!(fs::read(&path).expect("read"), b"zurueck\n");
+    }
+
+    #[test]
+    fn watch_reports_changes_from_outside_until_stopped() {
+        let (_dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let (tx, rx) = mpsc::channel();
+        doc.watch(Arc::new(Channel(tx))).expect("watch");
+        std::thread::sleep(Duration::from_millis(300));
+        doc.save("eigenes\n".into(), false).expect("save");
+        assert!(rx.recv_timeout(Duration::from_millis(800)).is_err());
+        fs::write(&path, b"von aussen\n").expect("write");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok(DiskChangeKind::Modified)
+        );
+        doc.stop_watching();
+        fs::remove_file(&path).expect("remove");
+        assert!(rx.recv_timeout(Duration::from_millis(800)).is_err());
+    }
+}

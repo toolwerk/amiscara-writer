@@ -145,8 +145,9 @@ final class SeriesSession {
     /// The chapter this window keeps a copy of there, until it is saved.
     @ObservationIgnored private var keptRecoveryFor: ChapterRef?
     /// What this window last asked of the store; the next waits for it, so
-    /// a copy is never removed before it is written.
-    @ObservationIgnored private var recoveryWork: Task<Void, Never>?
+    /// a copy is never removed before it is written. Quitting waits for it
+    /// (`SeriesLibrary.finishRecoveryWork`).
+    @ObservationIgnored var recoveryWork: Task<Void, Never>?
     /// The unsaved text was put to `werkstatt/konflikte` before closing or
     /// quitting; until the author types again, nothing new is kept.
     @ObservationIgnored private var rescued = false

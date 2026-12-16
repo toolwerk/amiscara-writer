@@ -141,7 +141,13 @@ final class SeriesLibrary {
 
     func unregister(_ session: SeriesSession) {
         sessions.removeAll { $0.session == nil || $0.session === session }
+        // A closed window may still be writing or removing a copy for
+        // recovery; quitting waits for it too.
+        if let work = session.recoveryWork { closedRecoveryWork.append(work) }
     }
+
+    /// Work on the copies for recovery of windows already closed.
+    private var closedRecoveryWork: [Task<Void, Never>] = []
 
     private var liveSessions: [SeriesSession] {
         sessions.compactMap(\.session)
@@ -161,9 +167,13 @@ final class SeriesLibrary {
         return failed
     }
 
-    /// Waits until every window has finished its work on the copies for
-    /// recovery (`SeriesSession.finishRecoveryWork`).
+    /// Waits until every window, open or closed in this run, has finished
+    /// its work on the copies for recovery (`SeriesSession.finishRecoveryWork`).
     func finishRecoveryWork() async {
+        for work in closedRecoveryWork {
+            await work.value
+        }
+        closedRecoveryWork = []
         for session in liveSessions {
             await session.finishRecoveryWork()
         }

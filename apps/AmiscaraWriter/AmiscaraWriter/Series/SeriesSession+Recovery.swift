@@ -50,8 +50,10 @@ extension SeriesSession {
         let store = recoveryStore
         let path = path
         let chapterPath = Self.chapterFile(of: find, seriesPath: path).path
-        let result = await Task.detached {
-            Result { () throws -> String in
+        // In line with the other work on the store, so quitting waits for it.
+        let task = Task.detached { [previous = recoveryWork] in
+            await previous?.value
+            return Result { () throws -> String in
                 // The book of a find is data from disk: never follow it out of the series.
                 guard RecoveryStore.bookLiesInSeries(find.entry.bookFolder, seriesPath: path) else {
                     throw DocumentFailure.Write(
@@ -61,7 +63,9 @@ extension SeriesSession {
                 store.drop(find)
                 return copy
             }
-        }.value
+        }
+        recoveryWork = Task { _ = await task.value }
+        let result = await task.value
         switch result {
         case .success(let copy):
             recovered.removeAll { $0.id == find.id }
@@ -78,7 +82,12 @@ extension SeriesSession {
         defer { isRecovering = false }
         recoveryError = nil
         let store = recoveryStore
-        await Task.detached { store.drop(find) }.value
+        let task = Task.detached { [previous = recoveryWork] in
+            await previous?.value
+            store.drop(find)
+        }
+        recoveryWork = task
+        await task.value
         recovered.removeAll { $0.id == find.id }
     }
 

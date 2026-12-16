@@ -43,6 +43,15 @@ struct ChapterPane: View {
         .onChange(of: session.jumpRevision) {
             editor.select(cursor: session.cursor)
         }
+        .onChange(of: session.review.runRevision) {
+            Self.sendFindings(to: editor, from: session, keepingPlaces: false)
+        }
+        .onChange(of: session.review.decisionRevision) {
+            Self.sendFindings(to: editor, from: session, keepingPlaces: true)
+        }
+        .onChange(of: session.lineJumpRevision) {
+            Self.selectPendingLine(in: editor, of: session)
+        }
         .onChange(of: WritingMode(focusRaw: focusRaw, typewriter: typewriter)) { _, mode in
             editor.setWritingMode(mode)
         }
@@ -212,6 +221,31 @@ struct ChapterPane: View {
         guard let text else { return }
         editor.load(text: text, cursor: session.cursor)
         editor.setReadOnly(!session.isWritable)
+        // The surface drops the marks with the text before.
+        sendFindings(to: editor, from: session, keepingPlaces: false)
+        selectPendingLine(in: editor, of: session)
+    }
+
+    /// Sends the findings of the chapter shown. The lines of the list are
+    /// those of the file the check read: they place the marks only in a text
+    /// loaded from that file (`keepingPlaces: false`, nothing for a chapter
+    /// changed since). After a decision the surface keeps the places, which
+    /// moved with the typing, and only hides or shows the lines.
+    private static func sendFindings(
+        to editor: EditorController, from session: SeriesSession, keepingPlaces: Bool
+    ) {
+        guard let chapter = session.shownChapter else { return }
+        // Unsaved text (a surface that loaded again shows it) is not the file either.
+        let lines = session.review.list.lines(
+            for: chapter, keepingPlaces: keepingPlaces, unsavedInput: session.hasUnsavedInput)
+        editor.setFindings(lines, keepingPlaces: keepingPlaces)
+    }
+
+    /// Puts the cursor in the line of the finding the author chose.
+    private static func selectPendingLine(in editor: EditorController, of session: SeriesSession) {
+        // Not ready: the line waits for the text the surface loads then.
+        guard editor.status == .ready, let line = session.takePendingLine() else { return }
+        editor.selectLine(line)
     }
 }
 

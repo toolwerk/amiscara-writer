@@ -10,7 +10,7 @@ import WebKit
 @Observable
 final class EditorController {
     /// Protocol version of the surface this app speaks.
-    static let expectedProtocol = 5
+    static let expectedProtocol = 6
 
     enum Status: Equatable {
         case loading
@@ -101,6 +101,24 @@ final class EditorController {
     /// Puts the cursor at `cursor` and rolls its line to the top; the text stays.
     func select(cursor: UInt64) {
         send(["type": "select", "cursor": cursor])
+    }
+
+    /// Marks the lines with findings, hidden ones only remembered. Without
+    /// `keepingPlaces` the list replaces the findings before, each at its
+    /// line; with it the surface keeps the places it knows and only takes
+    /// over which of them are hidden. The text stays.
+    func setFindings(_ lines: [FindingLine], keepingPlaces: Bool) {
+        send([
+            "type": "findings",
+            "funde": lines.map { ["zeile": $0.line, "text": $0.text, "verborgen": $0.hidden] as [String: Any] },
+            "behalten": keepingPlaces,
+        ])
+    }
+
+    /// Puts the cursor in `line` (1-based) and rolls it to the top; a line
+    /// marked as a finding counts where its mark stands now.
+    func selectLine(_ line: UInt64) {
+        send(["type": "selectLine", "zeile": line])
     }
 
     /// `done` runs once the surface handled the message (also if it failed).

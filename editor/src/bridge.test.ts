@@ -25,6 +25,8 @@ function fakeEditor() {
     springeZu: vi.fn((position: number) => {
       selection = { cursor: position, anchor: position };
     }),
+    springeZuZeile: vi.fn(),
+    setFunde: vi.fn(),
     focus: vi.fn(),
     setTypografie: vi.fn(),
     setSchreibschutz: vi.fn(),
@@ -140,6 +142,28 @@ describe("load", () => {
     bridge.receive({ type: "load", text: "Kapitel", cursor });
     expect(editor.springeZu).toHaveBeenLastCalledWith(expected);
     expect(editor.setCursor).not.toHaveBeenCalled();
+  });
+});
+
+describe("findings und selectLine", () => {
+  test("reicht die Funde an den Editor und meldet nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "load", text: "a\nb" });
+    bridge.receive({ type: "findings", funde: [{ zeile: 2, text: "Fund" }] });
+    expect(editor.setFunde).toHaveBeenCalledWith([{ zeile: 2, text: "Fund" }], false);
+    bridge.receive({ type: "findings", funde: [{ zeile: 2, text: "Fund", verborgen: true }], behalten: true });
+    expect(editor.setFunde).toHaveBeenLastCalledWith([{ zeile: 2, text: "Fund", verborgen: true }], true);
+    bridge.receive({ type: "selectLine", zeile: 2 });
+    expect(editor.springeZuZeile).toHaveBeenCalledWith(2);
+    expect(sent).toEqual([]);
+    expect(editor.getText()).toBe("a\nb");
+  });
+
+  test("meldet eine falsche Liste als Fehler und ändert nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "findings", funde: [{ zeile: 0, text: "Fund" }] });
+    expect(editor.setFunde).not.toHaveBeenCalled();
+    expect(sent).toEqual([{ type: "error", message: "findings braucht zeile als ganze Zahl ab 1" }]);
   });
 });
 

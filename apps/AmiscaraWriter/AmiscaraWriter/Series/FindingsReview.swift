@@ -1,0 +1,248 @@
+import Foundation
+import Observation
+
+/// The list of findings of one series window: runs the checks of the core
+/// in the background and carries out what the author decides about a
+/// finding. The rules of the list are in `FindingList.swift`.
+///
+/// A check reads the files, so the open chapter is saved first. "Gewollt"
+/// is kept by the core in `pruefung/gewollt.yml` of the series, setting
+/// aside only here, as long as the window is open.
+@MainActor
+@Observable
+final class FindingsReview {
+    enum Phase: Equatable {
+        /// No check ran in this window yet.
+        case never
+        case running
+        case done
+        /// The series could not be checked; the reason for the author.
+        case failed(String)
+    }
+
+    let path: String
+    private(set) var phase: Phase = .never
+    private(set) var list = FindingList()
+    /// Why the intended findings could not be read; all count as open then.
+    private(set) var note: String?
+    /// Whether the entry open in the almanac could not be saved before the
+    /// last check: its findings are those of the file, not of the form.
+    private(set) var unsavedEntry = false
+    /// Why the last decision was not carried out.
+    private(set) var actionError: String?
+    /// Whether a decision that writes is under way.
+    private(set) var isActing = false
+    /// Counts every new list of findings: the editor marks their lines anew.
+    private(set) var runRevision = 0
+    /// Counts every decision about a finding: the editor keeps the places
+    /// and hides or shows the lines.
+    private(set) var decisionRevision = 0
+    /// Whether the window shows the list.
+    var isShown = false
+    /// The check whose findings are shown, `nil` for all.
+    var origin: String?
+    /// Whether intended findings and those set aside are shown too.
+    var showsDone = false
+
+    /// The window of the series: saves before a check and loads again after
+    /// a proposal changed a file.
+    @ObservationIgnored weak var session: SeriesSession?
+    @ObservationIgnored private var runs = 0
+    /// The chapters whose file changed since the run under way began to read.
+    @ObservationIgnored private var changedDuringRun: Set<ChapterRef> = []
+    /// Whether chapter files got new names since the run under way began to read.
+    @ObservationIgnored private var renamedDuringRun = false
+
+    init(path: String) {
+        self.path = path
+    }
+
+    var isRunning: Bool { phase == .running }
+
+    /// The findings to show now.
+    var visible: [FindingItem] {
+        list.visible(origin: origin, showDone: showsDone)
+    }
+
+    /// Checks the whole series. Only the result of the latest run counts;
+    /// while a decision is written, no check starts.
+    func run() async {
+        guard !isActing else { return }
+        await check()
+    }
+
+    private func check() async {
+        runs += 1
+        let run = runs
+        phase = .running
+        actionError = nil
+        // The checks read the files; what is typed must be in them first.
+        // An entry open in the form of the almanac as well.
+        let entrySaved = await session?.almanac.flush() ?? true
+        let saved = await session?.flush() ?? true
+        changedDuringRun = []
+        renamedDuringRun = false
+        let path = path
+        let result = await Task.detached { Result { try reviewSeries(path: path) } }.value
+        guard run == runs else { return }
+        // Reordering renames files: a result read meanwhile may hold old or
+        // new names, and the list is told the new ones only at its end.
+        var reordered = renamedDuringRun
+        while session?.isReordering == true {
+            reordered = true
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        guard run == runs else { return }
+        if reordered || renamedDuringRun {
+            await check()
+            return
+        }
+        switch result {
+        case .success(let review):
+            var stale = changedDuringRun
+            // Not saved, or typed since: the lines of the file are not those of the editor.
+            if !saved || session?.hasUnsavedInput == true, let shown = session?.shownChapter {
+                stale.insert(shown)
+            }
+            list.replace(
+                with: review.findings.enumerated().map { FindingItem(id: $0.offset, finding: $0.element) },
+                stale: stale)
+            note = review.note
+            unsavedEntry = !entrySaved
+            if let origin, !list.origins.contains(origin) { self.origin = nil }
+            phase = .done
+        case .failure(let error):
+            phase = .failed(seriesErrorText(error))
+        }
+        runRevision += 1
+    }
+
+    /// The file of `chapter` changed (saved here or taken from outside):
+    /// the lines of its findings may have moved.
+    func chapterChanged(_ chapter: ChapterRef) {
+        changedDuringRun.insert(chapter)
+        list.markStale(chapter)
+    }
+
+    /// Chapter files of a book got new names while their text stayed.
+    func chaptersRenamed(inBook bookFolder: String, _ names: [String: String]) {
+        list.renameChapters(inBook: bookFolder, names)
+        changedDuringRun = Set(
+            changedDuringRun.map { chapter in
+                guard chapter.bookFolder == bookFolder, let file = names[chapter.file] else { return chapter }
+                return ChapterRef(bookFolder: bookFolder, file: file)
+            })
+        // A run under way read the old names: its findings would point at other files.
+        if isRunning { renamedDuringRun = true }
+    }
+
+    /// Reordering the book in `bookFolder` failed half way: some of `files`
+    /// may have new names. Their findings count as changed until the next check.
+    func chaptersUncertain(inBook bookFolder: String, files: [String]) {
+        for file in files {
+            chapterChanged(ChapterRef(bookFolder: bookFolder, file: file))
+        }
+    }
+
+    /// Carries out the proposal of `item`, then loads and checks again.
+    func accept(_ item: FindingItem) async {
+        guard let proposal = item.proposal, !isActing else { return }
+        isActing = true
+        defer { isActing = false }
+        let path = path
+        let file = item.path
+        let suggestion = FindingSuggestion(text: proposal.text, line: proposal.line, old: proposal.old, new: proposal.new)
+        let done = await act {
+            try applyFindingSuggestion(path: path, file: file, suggestion: suggestion)
+        }
+        guard done else { return }
+        // The outline shows messages about the changed file.
+        await session?.reload()
+        await check()
+    }
+
+    /// Remembers `item` as intended in the series folder, or forgets it.
+    func setIntended(_ item: FindingItem, _ intended: Bool) async {
+        guard !isActing, !isRunning else { return }
+        isActing = true
+        defer { isActing = false }
+        let path = path
+        let key = item.key
+        let mark = FindingMark(kind: key.kind, path: key.path, message: key.message, place: key.place)
+        let done = await act {
+            try setFindingIntended(path: path, mark: mark, intended: intended)
+        }
+        guard done else { return }
+        list.setIntended(key, intended)
+        decisionRevision += 1
+    }
+
+    /// Sets `item` aside as long as the window is open.
+    func dismiss(_ item: FindingItem) {
+        list.dismiss(item.key)
+        decisionRevision += 1
+    }
+
+    /// Takes back setting `item` aside.
+    func restore(_ item: FindingItem) {
+        list.restore(item.key)
+        decisionRevision += 1
+    }
+
+    /// Runs `work` in the background; `false` if it failed. The caller holds
+    /// `isActing`, so one decision is written at a time.
+    private func act(_ work: @escaping @Sendable () throws -> Void) async -> Bool {
+        actionError = nil
+        // A proposal changes a file; what is typed must be in the files first,
+        // also an entry open in the form of the almanac, which the proposal may be about.
+        guard await session?.almanac.flush() ?? true else {
+            actionError = String(localized: "Der Eintrag im Almanach ist nicht gesichert. Kläre das erst dort, dann lässt sich der Fund entscheiden.")
+            return false
+        }
+        _ = await session?.flush()
+        let result = await Task.detached { Result { try work() } }.value
+        if case .failure(let error) = result {
+            actionError = reviewFailureText(error)
+            return false
+        }
+        return true
+    }
+}
+
+extension FindingItem {
+    /// A finding of the core at place `id` of its list.
+    init(id: Int, finding: ReviewFinding) {
+        self.init(
+            id: id,
+            key: FindingKey(
+                kind: finding.mark.kind, path: finding.mark.path, message: finding.mark.message,
+                place: finding.mark.place),
+            origin: finding.origin,
+            path: finding.path,
+            chapter: finding.chapter.map { ChapterRef(bookFolder: $0.bookFolder, file: $0.file) },
+            line: finding.line,
+            excerpt: finding.excerpt,
+            message: finding.message,
+            proposal: finding.suggestion.map {
+                FindingProposal(text: $0.text, line: $0.line, old: $0.old, new: $0.new)
+            },
+            intended: finding.intended)
+    }
+}
+
+/// The German text of the core for a `ReviewFailure`; never the
+/// `localizedDescription`, which shows the Swift case.
+func reviewFailureText(_ error: Error) -> String {
+    switch error {
+    case ReviewFailure.Store(let message),
+         ReviewFailure.Full(let message),
+         ReviewFailure.Path(let message),
+         ReviewFailure.Changed(let message),
+         ReviewFailure.Suggestion(let message),
+         ReviewFailure.Read(let message),
+         ReviewFailure.Write(let message):
+        return message
+    default:
+        return String(localized: "Unerwarteter Fehler im Kern.")
+    }
+}

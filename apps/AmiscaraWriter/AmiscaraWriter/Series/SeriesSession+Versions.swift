@@ -137,12 +137,14 @@ extension SeriesSession {
     }
 
     private func restoredText(_ done: VersionRestored) -> String {
-        guard done.restored > 0 else {
-            return String(localized: "Die Dateien entsprechen schon der Fassung, es wurde nichts geändert.")
+        var text: String
+        if done.restored == 0 {
+            text = String(localized: "Die Dateien entsprechen schon der Fassung, es wurde nichts geändert.")
+        } else {
+            text = done.restored == 1
+                ? String(localized: "1 Datei wiederhergestellt.")
+                : String(localized: "\(done.restored) Dateien wiederhergestellt.")
         }
-        var text = done.restored == 1
-            ? String(localized: "1 Datei wiederhergestellt.")
-            : String(localized: "\(done.restored) Dateien wiederhergestellt.")
         if let backup = done.backup {
             text += " " + String(localized: "Der Stand davor liegt unter fassungen/\(backup.id).")
         }

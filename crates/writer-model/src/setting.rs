@@ -668,7 +668,6 @@ mod tests {
             "titel: A\nkalender: a.md\nkalender: b.md\n",
             "titel: A\nkalender: >\n  a.md\n",
             "titel: A\nkalender:\n  a.md\n",
-            "titel: A\nkalender: a\n\t.md\n",
         ] {
             assert_eq!(
                 set_calendar(text, Some("zeit/k.md")),

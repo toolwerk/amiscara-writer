@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use writer_model::SERIES_FILE;
 
 use crate::goals::{GoalFailure, set_goal};
-use crate::{DashStyle, QuoteStyle, SeriesTypography};
+use crate::{DashStyle, QuoteStyle};
 
 /// Why a setting of a series was not changed. Nothing was written then.
 ///
@@ -63,26 +63,30 @@ impl From<GoalFailure> for SettingFailure {
     }
 }
 
-impl From<SeriesTypography> for writer_model::Typography {
-    fn from(typography: SeriesTypography) -> Self {
-        Self {
-            quotes: match typography.quotes {
-                QuoteStyle::Off => writer_model::Quotes::Off,
-                QuoteStyle::German => writer_model::Quotes::German,
-                QuoteStyle::French => writer_model::Quotes::French,
-                QuoteStyle::Swiss => writer_model::Quotes::Swiss,
-            },
-            dash: match typography.dash {
-                DashStyle::Off => writer_model::Dash::Off,
-                DashStyle::EnDash => writer_model::Dash::EnDash,
-                DashStyle::EmDash => writer_model::Dash::EmDash,
-            },
+impl From<QuoteStyle> for writer_model::Quotes {
+    fn from(quotes: QuoteStyle) -> Self {
+        match quotes {
+            QuoteStyle::Off => Self::Off,
+            QuoteStyle::German => Self::German,
+            QuoteStyle::French => Self::French,
+            QuoteStyle::Swiss => Self::Swiss,
         }
     }
 }
 
-/// Sets `typografie` in the `reihe.yml` of the series folder at `series_path`. Changes
-/// only the lines of the two rules.
+impl From<DashStyle> for writer_model::Dash {
+    fn from(dash: DashStyle) -> Self {
+        match dash {
+            DashStyle::Off => Self::Off,
+            DashStyle::EnDash => Self::EnDash,
+            DashStyle::EmDash => Self::EmDash,
+        }
+    }
+}
+
+/// Sets rules of `typografie` in the `reihe.yml` of the series folder at `series_path`.
+/// A rule given as `None` keeps its line as the file has it at this moment, so a change
+/// made outside meanwhile is not written back. Changes only the lines of the rules set.
 ///
 /// # Errors
 ///
@@ -90,12 +94,14 @@ impl From<SeriesTypography> for writer_model::Typography {
 #[uniffi::export]
 pub fn set_series_typography(
     series_path: String,
-    typography: SeriesTypography,
+    quotes: Option<QuoteStyle>,
+    dash: Option<DashStyle>,
 ) -> Result<(), SettingFailure> {
     let root = PathBuf::from(series_path);
-    let typography = writer_model::Typography::from(typography);
+    let quotes = quotes.map(writer_model::Quotes::from);
+    let dash = dash.map(writer_model::Dash::from);
     set_goal(&root, &[SERIES_FILE], |text| {
-        writer_model::set_typography(text, typography)
+        writer_model::set_typography_rules(text, quotes, dash)
     })?;
     Ok(())
 }

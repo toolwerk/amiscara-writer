@@ -62,25 +62,57 @@ impl fmt::Display for SettingError {
 
 impl std::error::Error for SettingError {}
 
-/// Sets `typografie` in the text of a `reihe.yml`. Returns the new text; with the rules
-/// the file already has, `text` unchanged.
-///
-/// A rule the file names gets its new value on its line, also `aus`. A rule the file
-/// does not name gets a line only if it is not `aus`.
+/// Sets both rules of `typografie` in the text of a `reihe.yml`, see
+/// [`set_typography_rules`].
 ///
 /// # Errors
 ///
 /// See [`SettingError`].
 pub fn set_typography(text: &str, typography: Typography) -> Result<String, SettingError> {
+    set_typography_rules(text, Some(typography.quotes), Some(typography.dash))
+}
+
+/// Sets rules of `typografie` in the text of a `reihe.yml`; a rule given as `None` keeps
+/// its line as it is, whatever it says. Returns the new text; with the values the file
+/// already has, `text` unchanged.
+///
+/// A rule whose value changes gets its new value on its line, also `aus`; a rule that
+/// keeps its value keeps its line character by character, unless the line has a message
+/// (an unknown value). A rule the file does not name gets a line only if it is not `aus`.
+///
+/// # Errors
+///
+/// See [`SettingError`].
+pub fn set_typography_rules(
+    text: &str,
+    quotes: Option<Quotes>,
+    dash: Option<Dash>,
+) -> Result<String, SettingError> {
     let before = read_series(text);
     let series = readable(&before)?;
-    if series.typography == typography && !about(TYPOGRAPHY_KEY, &before.diagnostics) {
+    let typography = Typography {
+        quotes: quotes.unwrap_or(series.typography.quotes),
+        dash: dash.unwrap_or(series.typography.dash),
+    };
+    // A rule keeps its line as written unless it is set and its value changes or the
+    // line has a message.
+    let quotes_stay = quotes.is_none()
+        || (series.typography.quotes == typography.quotes
+            && !about_rule(QUOTES_KEY, &before.diagnostics));
+    let dash_stays = dash.is_none()
+        || (series.typography.dash == typography.dash
+            && !about_rule(DASH_KEY, &before.diagnostics));
+    if quotes_stay && dash_stays {
         return Ok(text.to_owned());
     }
-    let changed = write_typography(text, typography)?;
+    let changed = write_typography(text, typography, quotes_stay, dash_stays)?;
     let mut wanted = series.clone();
     wanted.typography = typography;
-    kept(TYPOGRAPHY_KEY, &before, &read_series(&changed), &wanted)?;
+    // Messages about a rule that was set have to go, all others have to stay.
+    let own = |d: &Diagnostic| {
+        (!quotes_stay && is_rule(QUOTES_KEY, d)) || (!dash_stays && is_rule(DASH_KEY, d))
+    };
+    kept(&own, &before, &read_series(&changed), &wanted)?;
     Ok(changed)
 }
 
@@ -96,7 +128,8 @@ pub fn set_calendar(text: &str, path: Option<&str>) -> Result<String, SettingErr
     let path = path.map(str::trim).filter(|p| !p.is_empty());
     let before = read_series(text);
     let series = readable(&before)?;
-    if series.calendar.as_deref() == path && !about(CALENDAR_KEY, &before.diagnostics) {
+    let own = |d: &Diagnostic| d.field.as_deref() == Some(CALENDAR_KEY);
+    if series.calendar.as_deref() == path && !before.diagnostics.iter().any(own) {
         return Ok(text.to_owned());
     }
     // A line break would start a new line of the file.
@@ -105,12 +138,12 @@ pub fn set_calendar(text: &str, path: Option<&str>) -> Result<String, SettingErr
     }
     let changed = write_scalar(text, CALENDAR_KEY, path.map(scalar).as_deref())?;
     let after = read_series(&changed);
-    if about(CALENDAR_KEY, &after.diagnostics) {
+    if after.diagnostics.iter().any(own) {
         return Err(SettingError::CalendarOutside);
     }
     let mut wanted = series.clone();
     wanted.calendar = path.map(str::to_owned);
-    kept(CALENDAR_KEY, &before, &after, &wanted)?;
+    kept(&own, &before, &after, &wanted)?;
     Ok(changed)
 }
 
@@ -122,24 +155,57 @@ fn readable(read: &Read<Series>) -> Result<&Series, SettingError> {
     read.value.as_ref().ok_or(SettingError::Incomplete)
 }
 
-/// Whether the field of a message is `key` or lies in it.
-fn in_field(key: &str, diagnostic: &Diagnostic) -> bool {
-    diagnostic.field.as_deref().is_some_and(|field| {
-        field
-            .strip_prefix(key)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-    })
+/// Whether a message is about the rule `rule` of the typography.
+fn is_rule(rule: &str, diagnostic: &Diagnostic) -> bool {
+    diagnostic
+        .field
+        .as_deref()
+        .and_then(|field| field.strip_prefix(TYPOGRAPHY_KEY))
+        .and_then(|rest| rest.strip_prefix('.'))
+        == Some(rule)
 }
 
-/// Whether a message is about the field `key`.
-fn about(key: &str, diagnostics: &[Diagnostic]) -> bool {
-    diagnostics.iter().any(|d| in_field(key, d))
+/// Whether a message is about the rule `rule` of the typography.
+fn about_rule(rule: &str, diagnostics: &[Diagnostic]) -> bool {
+    diagnostics.iter().any(|d| is_rule(rule, d))
 }
 
-/// Whether the file reads after the change as `wanted`, with the messages from before
-/// but for those about `key`.
+/// The value behind a key and the comment behind the value, both trimmed. A `#` inside
+/// quotes belongs to the value. `None` if a quoted value does not end on the line or
+/// something else than a comment follows it.
+fn value_and_comment(rest: &str) -> Option<(&str, &str)> {
+    let rest = rest.trim();
+    let Some(quote) = rest.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
+        return Some(split_comment(rest));
+    };
+    let mut chars = rest.char_indices().skip(1).peekable();
+    let mut end = None;
+    while let Some((at, c)) = chars.next() {
+        if quote == '"' && c == '\\' {
+            chars.next();
+        } else if c == quote {
+            // Two single quotes in a row are one quote of the value.
+            if quote == '\'' && chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                chars.next();
+            } else {
+                end = Some(at + c.len_utf8());
+                break;
+            }
+        }
+    }
+    let end = end?;
+    let after = &rest[end..];
+    let comment = after.trim_start();
+    if !comment.is_empty() && (comment.len() == after.len() || !comment.starts_with('#')) {
+        return None;
+    }
+    Some((&rest[..end], comment))
+}
+
+/// Whether the file reads after the change as `wanted`, without a message about what was
+/// set (`own`) and with every other message from before.
 fn kept(
-    key: &str,
+    own: &dyn Fn(&Diagnostic) -> bool,
     before: &Read<Series>,
     after: &Read<Series>,
     wanted: &Series,
@@ -148,11 +214,11 @@ fn kept(
     let others = |read: &Read<Series>| -> Vec<(Severity, Option<String>, String)> {
         read.diagnostics
             .iter()
-            .filter(|d| !in_field(key, d))
+            .filter(|d| !own(d))
             .map(|d| (d.severity, d.field.clone(), d.message.clone()))
             .collect()
     };
-    if about(key, &after.diagnostics)
+    if after.diagnostics.iter().any(own)
         || others(before) != others(after)
         || after.value.as_ref() != Some(wanted)
     {
@@ -219,7 +285,9 @@ fn write_scalar(
         out.push_str(&format!("{key}: {value}\n"));
         return Ok(out);
     };
-    let (written, comment) = split_comment(rest);
+    let Some((written, comment)) = value_and_comment(rest) else {
+        return Err(SettingError::Unusual(key));
+    };
     if continued(&lines, index, 0) || unusual_start(written) {
         return Err(SettingError::Unusual(key));
     }
@@ -280,17 +348,25 @@ fn dash_name(dash: Dash) -> &'static str {
 }
 
 /// Sets the two rules in the block `typografie:` of `text`, or appends the block.
-fn write_typography(text: &str, typography: Typography) -> Result<String, SettingError> {
+fn write_typography(
+    text: &str,
+    typography: Typography,
+    quotes_stay: bool,
+    dash_stays: bool,
+) -> Result<String, SettingError> {
+    // Key, name of the value, whether it is `aus`, whether its line stays as written.
     let rules = [
         (
             QUOTES_KEY,
             quotes_name(typography.quotes),
             typography.quotes == Quotes::Off,
+            quotes_stay,
         ),
         (
             DASH_KEY,
             dash_name(typography.dash),
             typography.dash == Dash::Off,
+            dash_stays,
         ),
     ];
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -305,7 +381,7 @@ fn write_typography(text: &str, typography: Typography) -> Result<String, Settin
     let Some((head, rest)) = first else {
         let mut out = with_line_end(text);
         out.push_str(&format!("{TYPOGRAPHY_KEY}:\n"));
-        for (key, name, off) in rules {
+        for (key, name, off, _) in rules {
             if !off {
                 out.push_str(&format!("  {key}: {name}\n"));
             }
@@ -331,7 +407,7 @@ fn write_typography(text: &str, typography: Typography) -> Result<String, Settin
     let indent_text = " ".repeat(indent);
     let mut replaced: Vec<(usize, String)> = Vec::new();
     let mut added: Vec<String> = Vec::new();
-    for (key, name, off) in rules {
+    for (key, name, off, stays) in rules {
         let mut places = fields.iter().filter_map(|&i| {
             let line = lines[i];
             (indent_of(line) == indent)
@@ -344,8 +420,11 @@ fn write_typography(text: &str, typography: Typography) -> Result<String, Settin
             return Err(SettingError::Unusual(TYPOGRAPHY_KEY));
         }
         match place {
+            Some(_) if stays => {}
             Some((i, rest)) => {
-                let (written, comment) = split_comment(rest);
+                let Some((written, comment)) = value_and_comment(rest) else {
+                    return Err(SettingError::Unusual(TYPOGRAPHY_KEY));
+                };
                 if continued(&lines, i, indent) || unusual_start(written) {
                     return Err(SettingError::Unusual(TYPOGRAPHY_KEY));
                 }
@@ -354,7 +433,7 @@ fn write_typography(text: &str, typography: Typography) -> Result<String, Settin
                     line_of(&indent_text, key, name, comment, lines[i].ends_with('\n')),
                 ));
             }
-            None if !off => added.push(format!("{indent_text}{key}: {name}\n")),
+            None if !off && !stays => added.push(format!("{indent_text}{key}: {name}\n")),
             None => {}
         }
     }
@@ -378,7 +457,7 @@ fn write_typography(text: &str, typography: Typography) -> Result<String, Settin
 
 #[cfg(test)]
 mod tests {
-    use super::{SettingError, set_calendar, set_typography};
+    use super::{SettingError, set_calendar, set_typography, set_typography_rules};
     use crate::series::{Dash, Quotes, Typography, read_series};
 
     const FULL: &str = "# Reihe\ntitel: Muschelhafen\nkalender: almanach/zeit/kalender.md # eigener\ntypografie:\n  # wie im Verlag\n  anfuehrungszeichen: deutsch # Gänsefüßchen\n  gedankenstrich: halbgeviert\ntagesziel_woerter: 1000\n";
@@ -497,6 +576,76 @@ mod tests {
         assert_eq!(
             changed,
             "titel: A\nfarbe: rot\ntypografie:\n  gedankenstrich: halbgeviert\n"
+        );
+    }
+
+    #[test]
+    fn a_rule_that_keeps_its_value_keeps_its_line() {
+        let text = "titel: A\ntypografie:\n  anfuehrungszeichen: \"deutsch\"\n  gedankenstrich:   geviert     # lang\n";
+        let changed = set_typography(text, typography(Quotes::French, Dash::EmDash)).expect("set");
+        assert_eq!(
+            changed,
+            "titel: A\ntypografie:\n  anfuehrungszeichen: franzoesisch\n  gedankenstrich:   geviert     # lang\n"
+        );
+        let changed = set_typography(text, typography(Quotes::German, Dash::EnDash)).expect("set");
+        assert_eq!(
+            changed,
+            "titel: A\ntypografie:\n  anfuehrungszeichen: \"deutsch\"\n  gedankenstrich: halbgeviert # lang\n"
+        );
+    }
+
+    #[test]
+    fn a_rule_that_is_not_set_keeps_its_line_whatever_it_says() {
+        let text = "titel: A\ntypografie:\n  gedankenstrich: lang\n";
+        let changed = set_typography_rules(text, Some(Quotes::German), None).expect("set");
+        assert_eq!(
+            changed,
+            "titel: A\ntypografie:\n  gedankenstrich: lang\n  anfuehrungszeichen: deutsch\n"
+        );
+        assert_eq!(
+            set_typography_rules(text, None, None).expect("nothing"),
+            text
+        );
+        assert_eq!(
+            set_typography_rules(text, Some(Quotes::Off), None).expect("same"),
+            text
+        );
+        let changed = set_typography_rules(&changed, None, Some(Dash::EmDash)).expect("set");
+        assert_eq!(
+            changed,
+            "titel: A\ntypografie:\n  gedankenstrich: geviert\n  anfuehrungszeichen: deutsch\n"
+        );
+        // Setting both replaces the unknown value, also with `aus`.
+        let changed = set_typography(text, typography(Quotes::German, Dash::Off)).expect("set");
+        assert_eq!(
+            changed,
+            "titel: A\ntypografie:\n  gedankenstrich: aus\n  anfuehrungszeichen: deutsch\n"
+        );
+    }
+
+    #[test]
+    fn other_fields_of_the_block_keep_their_messages() {
+        let text = "titel: A\ntypografie:\n  farbe: rot\n  anfuehrungszeichen: deutsch\n";
+        let changed = set_typography(text, typography(Quotes::French, Dash::Off)).expect("set");
+        assert_eq!(
+            changed,
+            "titel: A\ntypografie:\n  farbe: rot\n  anfuehrungszeichen: franzoesisch\n"
+        );
+    }
+
+    #[test]
+    fn a_hash_in_quotes_is_no_comment() {
+        let text = "titel: A\nkalender: 'zeit/a #b.md' # alt\n";
+        let changed = set_calendar(text, Some("zeit/k.md")).expect("set");
+        assert_eq!(changed, "titel: A\nkalender: zeit/k.md # alt\n");
+        let text = "titel: A\nkalender: \"zeit/a \\\" #b.md\"\n";
+        let changed = set_calendar(text, Some("zeit/k.md")).expect("set");
+        assert_eq!(changed, "titel: A\nkalender: zeit/k.md\n");
+        let text = "titel: A\ntypografie:\n  anfuehrungszeichen: 'deutsch' # so 'ne Sache\n";
+        let changed = set_typography(text, typography(Quotes::Swiss, Dash::Off)).expect("set");
+        assert_eq!(
+            changed,
+            "titel: A\ntypografie:\n  anfuehrungszeichen: schweizerisch # so 'ne Sache\n"
         );
     }
 

@@ -25,6 +25,9 @@ final class SeriesSettingsModel {
         self.library = library
     }
 
+    /// Counts the loads, so an older one that ends late does not win.
+    @ObservationIgnored private var loads = 0
+
     /// Shows the series at `path` and reads its values.
     func show(path: String?) async {
         if self.path != path {
@@ -35,31 +38,40 @@ final class SeriesSettingsModel {
         await load()
     }
 
-    /// Reads the values again, e.g. after the file changed outside.
+    /// Reads the values again, e.g. after the file changed outside. Not
+    /// while a change is being written: that reads the file itself.
     func load() async {
-        guard let path, !isWriting else { return }
+        guard !isWriting else { return }
+        await read()
+    }
+
+    private func read() async {
+        guard let path else { return }
+        loads += 1
+        let load = loads
         let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
-        // Another series was chosen meanwhile.
-        guard self.path == path else { return }
+        // Another series was chosen or a newer load started meanwhile.
+        guard self.path == path, load == loads else { return }
         switch result {
         case .success(let outline):
             typography = outline.typography
             calendar = outline.calendar
             isLoaded = true
+            problem = nil
         case .failure(let error):
             isLoaded = false
             problem = seriesErrorText(error)
         }
     }
 
+    /// Sets only this rule; the other one stays as the file has it.
     func setQuotes(_ quotes: QuoteStyle) async {
-        let wanted = SeriesTypography(quotes: quotes, dash: typography.dash)
-        await write { try setSeriesTypography(seriesPath: $0, typography: wanted) }
+        await write { try setSeriesTypography(seriesPath: $0, quotes: quotes, dash: nil) }
     }
 
+    /// Sets only this rule; the other one stays as the file has it.
     func setDash(_ dash: DashStyle) async {
-        let wanted = SeriesTypography(quotes: typography.quotes, dash: dash)
-        await write { try setSeriesTypography(seriesPath: $0, typography: wanted) }
+        await write { try setSeriesTypography(seriesPath: $0, quotes: nil, dash: dash) }
     }
 
     /// Makes the file at `chosen` the calendar of the series, if it lies in
@@ -86,13 +98,14 @@ final class SeriesSettingsModel {
         isWriting = true
         problem = nil
         let result = await Task.detached { Result { try change(path) } }.value
+        await read()
         isWriting = false
-        if case .failure(let error) = result {
-            problem = settingFailureText(error)
-        }
-        await load()
-        if case .success = result {
+        switch result {
+        case .success:
             await library.reloadSeries(path: path)
+        case .failure(let error):
+            // The failure of one series is not shown under another.
+            if self.path == path { problem = settingFailureText(error) }
         }
     }
 }

@@ -47,7 +47,12 @@ fn typography_changes_only_its_lines() {
         quotes: QuoteStyle::French,
         dash: DashStyle::EnDash,
     };
-    set_series_typography(path_string(dir.path()), wanted).expect("set");
+    set_series_typography(
+        path_string(dir.path()),
+        Some(wanted.quotes),
+        Some(wanted.dash),
+    )
+    .expect("set");
     assert_eq!(
         file(&dir),
         "# Reihe\ntitel: Reihe\nkalender: almanach/zeit/kalender.md # eigener\ntypografie:\n  anfuehrungszeichen: franzoesisch\n  gedankenstrich: halbgeviert\ntagesziel_woerter: 500\n"
@@ -61,14 +66,33 @@ fn typography_changes_only_its_lines() {
 #[test]
 fn typography_keeps_windows_line_endings() {
     let dir = series("titel: Reihe\r\ntypografie:\r\n  gedankenstrich: geviert\r\n");
-    let wanted = SeriesTypography {
-        quotes: QuoteStyle::Swiss,
-        dash: DashStyle::Off,
-    };
-    set_series_typography(path_string(dir.path()), wanted).expect("set");
+    set_series_typography(
+        path_string(dir.path()),
+        Some(QuoteStyle::Swiss),
+        Some(DashStyle::Off),
+    )
+    .expect("set");
     assert_eq!(
         file(&dir),
         "titel: Reihe\r\ntypografie:\r\n  gedankenstrich: aus\r\n  anfuehrungszeichen: schweizerisch\r\n"
+    );
+}
+
+#[test]
+fn one_rule_is_set_without_the_other() {
+    // The other rule was changed outside since the app read the file.
+    let dir = series(
+        "titel: Reihe\ntypografie:\n  anfuehrungszeichen: deutsch\n  gedankenstrich:   halbgeviert # neu\n",
+    );
+    set_series_typography(path_string(dir.path()), Some(QuoteStyle::French), None).expect("set");
+    assert_eq!(
+        file(&dir),
+        "titel: Reihe\ntypografie:\n  anfuehrungszeichen: franzoesisch\n  gedankenstrich:   halbgeviert # neu\n"
+    );
+    set_series_typography(path_string(dir.path()), None, Some(DashStyle::EmDash)).expect("set");
+    assert_eq!(
+        file(&dir),
+        "titel: Reihe\ntypografie:\n  anfuehrungszeichen: franzoesisch\n  gedankenstrich: geviert # neu\n"
     );
 }
 
@@ -109,10 +133,8 @@ fn a_refused_setting_writes_nothing() {
     let braces = series("titel: Reihe\ntypografie: {gedankenstrich: geviert}\n");
     let refused = set_series_typography(
         path_string(braces.path()),
-        SeriesTypography {
-            quotes: QuoteStyle::German,
-            dash: DashStyle::Off,
-        },
+        Some(QuoteStyle::German),
+        Some(DashStyle::Off),
     );
     assert!(
         matches!(refused, Err(SettingFailure::Refused { .. })),

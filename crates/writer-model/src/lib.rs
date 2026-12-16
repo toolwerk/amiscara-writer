@@ -70,7 +70,7 @@ pub use history::{
 pub use reorder::{ExpectedChapter, ReorderError, move_scene, reorder_chapters};
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
-pub use setting::{SettingError, set_calendar, set_typography};
+pub use setting::{SettingError, set_calendar, set_typography, set_typography_rules};
 pub use stats::{count_words, manuscript_words};
 pub use story::StorySpan;
 pub use timeline::{

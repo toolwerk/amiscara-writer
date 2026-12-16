@@ -70,7 +70,26 @@ const KEYS: &[&str] = &[
     "stil",
     DAILY_GOAL_KEY,
 ];
-const TYPOGRAPHY_KEYS: &[&str] = &["anfuehrungszeichen", "gedankenstrich"];
+/// `anfuehrungszeichen`, the rule for quotation marks in `typografie`.
+pub(crate) const QUOTES_KEY: &str = "anfuehrungszeichen";
+/// `gedankenstrich`, the rule for dashes in `typografie`.
+pub(crate) const DASH_KEY: &str = "gedankenstrich";
+const TYPOGRAPHY_KEYS: &[&str] = &[QUOTES_KEY, DASH_KEY];
+
+/// The values of `anfuehrungszeichen`, for reading and for writing (`setting`).
+pub(crate) const QUOTES: &[(&str, Quotes)] = &[
+    ("aus", Quotes::Off),
+    ("deutsch", Quotes::German),
+    ("franzoesisch", Quotes::French),
+    ("schweizerisch", Quotes::Swiss),
+];
+
+/// The values of `gedankenstrich`, for reading and for writing (`setting`).
+pub(crate) const DASHES: &[(&str, Dash)] = &[
+    ("aus", Dash::Off),
+    ("halbgeviert", Dash::EnDash),
+    ("geviert", Dash::EmDash),
+];
 
 /// Reads the text of a `reihe.yml`.
 #[must_use]
@@ -154,27 +173,8 @@ fn choose<T: Clone + Default>(
 }
 
 fn typography(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Typography {
-    let quotes = choose(
-        f,
-        "anfuehrungszeichen",
-        &[
-            ("aus", Quotes::Off),
-            ("deutsch", Quotes::German),
-            ("franzoesisch", Quotes::French),
-            ("schweizerisch", Quotes::Swiss),
-        ],
-        d,
-    );
-    let dash = choose(
-        f,
-        "gedankenstrich",
-        &[
-            ("aus", Dash::Off),
-            ("halbgeviert", Dash::EnDash),
-            ("geviert", Dash::EmDash),
-        ],
-        d,
-    );
+    let quotes = choose(f, QUOTES_KEY, QUOTES, d);
+    let dash = choose(f, DASH_KEY, DASHES, d);
     f.unknown(TYPOGRAPHY_KEYS, d);
     Typography { quotes, dash }
 }

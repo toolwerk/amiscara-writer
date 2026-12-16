@@ -8,17 +8,20 @@
 
 use std::fmt;
 
-use crate::diagnostic::{Diagnostic, Read, Severity};
-use crate::goal::{after_key, split_comment};
-use crate::series::{Dash, Quotes, Series, Typography, read_series};
+use crate::diagnostic::{Diagnostic, Read};
+use crate::goal::{
+    after_key, continued, indent_of, line_of, read_back, set_line, split_comment, unusual_start,
+    value_and_comment, with_line_end,
+};
+use crate::series::{
+    DASH_KEY, DASHES, Dash, QUOTES, QUOTES_KEY, Quotes, Series, Typography, read_series,
+};
+use crate::yaml;
 
 /// `typografie`, the key of the typography rules.
 pub const TYPOGRAPHY_KEY: &str = "typografie";
 /// `kalender`, the key of the calendar file.
 pub const CALENDAR_KEY: &str = "kalender";
-
-const QUOTES_KEY: &str = "anfuehrungszeichen";
-const DASH_KEY: &str = "gedankenstrich";
 
 /// Why a setting was not set. The text stays unchanged then.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +35,9 @@ pub enum SettingError {
     Unusual(&'static str),
     /// The path of the calendar does not stay in the series folder.
     CalendarOutside,
+    /// A name on the path of the calendar has a character `reihe.yml` does not take
+    /// there, or the path starts or ends with a blank.
+    CalendarName,
     /// The change would have changed more than the setting, or not given it the wanted
     /// value.
     NotKept,
@@ -52,6 +58,9 @@ impl fmt::Display for SettingError {
             ),
             Self::CalendarOutside => f.write_str(
                 "Der Kalender muss im Reihenordner liegen. Erlaubt ist ein Pfad relativ zum Reihenordner wie `almanach/zeit/kalender.md`.",
+            ),
+            Self::CalendarName => f.write_str(
+                "Writer nimmt diesen Namen nicht als Kalender an: Datei und Ordner auf dem Weg dürfen kein „:“ und kein „\\“ enthalten und keine unsichtbaren Zeichen, der Pfad darf nicht mit „~“ beginnen und nicht mit einem Leerzeichen beginnen oder enden. Bitte die Datei umbenennen.",
             ),
             Self::NotKept => f.write_str(
                 "Die Änderung ließe sich nicht so speichern, dass die übrige Datei gleich bleibt. Bitte den Wert von Hand in der Datei eintragen.",
@@ -117,34 +126,51 @@ pub fn set_typography_rules(
 }
 
 /// Sets `kalender` in the text of a `reihe.yml` to `path`, relative to the series
-/// folder; `None` or a blank path removes the field, so the Gregorian calendar applies.
+/// folder; `None` or a path of blanks only removes the field, so the Gregorian calendar applies.
 /// Returns the new text; with the path the file already has, `text` unchanged.
 ///
 /// # Errors
 ///
 /// See [`SettingError`]; a path that could leave the series folder gives
-/// [`SettingError::CalendarOutside`].
+/// [`SettingError::CalendarOutside`], a path the reader would refuse or read as another
+/// one [`SettingError::CalendarName`].
 pub fn set_calendar(text: &str, path: Option<&str>) -> Result<String, SettingError> {
-    let path = path.map(str::trim).filter(|p| !p.is_empty());
+    let path = path.filter(|p| !p.trim().is_empty());
+    if let Some(refusal) = path.and_then(calendar_refusal) {
+        return Err(refusal);
+    }
     let before = read_series(text);
     let series = readable(&before)?;
     let own = |d: &Diagnostic| d.field.as_deref() == Some(CALENDAR_KEY);
     if series.calendar.as_deref() == path && !before.diagnostics.iter().any(own) {
         return Ok(text.to_owned());
     }
-    // A line break would start a new line of the file.
-    if path.is_some_and(|p| p.contains(['\n', '\r'])) {
-        return Err(SettingError::CalendarOutside);
-    }
-    let changed = write_scalar(text, CALENDAR_KEY, path.map(scalar).as_deref())?;
+    let changed = set_line(text, CALENDAR_KEY, path.map(scalar).as_deref())
+        .ok_or(SettingError::Unusual(CALENDAR_KEY))?;
+    // A message about `kalender` after the change (the field twice, say) is `NotKept`.
     let after = read_series(&changed);
-    if after.diagnostics.iter().any(own) {
-        return Err(SettingError::CalendarOutside);
-    }
     let mut wanted = series.clone();
     wanted.calendar = path.map(str::to_owned);
     kept(&own, &before, &after, &wanted)?;
     Ok(changed)
+}
+
+/// Why `path` cannot be the calendar, by the rules the reader applies to `kalender`
+/// (`series`), which also trims the path.
+fn calendar_refusal(path: &str) -> Option<SettingError> {
+    if path.starts_with('/')
+        || path == "~"
+        || path.starts_with("~/")
+        || path.split('/').any(|part| part == "..")
+    {
+        return Some(SettingError::CalendarOutside);
+    }
+    // A line break would also start a new line of the file.
+    let refused = path != path.trim()
+        || path.starts_with('~')
+        || path.contains(['\\', ':'])
+        || path.chars().any(yaml::invisible);
+    refused.then_some(SettingError::CalendarName)
 }
 
 /// The series of a file that can be changed.
@@ -165,41 +191,9 @@ fn is_rule(rule: &str, diagnostic: &Diagnostic) -> bool {
         == Some(rule)
 }
 
-/// Whether a message is about the rule `rule` of the typography.
+/// Whether one of the messages is about the rule `rule` of the typography.
 fn about_rule(rule: &str, diagnostics: &[Diagnostic]) -> bool {
     diagnostics.iter().any(|d| is_rule(rule, d))
-}
-
-/// The value behind a key and the comment behind the value, both trimmed. A `#` inside
-/// quotes belongs to the value. `None` if a quoted value does not end on the line or
-/// something else than a comment follows it.
-fn value_and_comment(rest: &str) -> Option<(&str, &str)> {
-    let rest = rest.trim();
-    let Some(quote) = rest.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
-        return Some(split_comment(rest));
-    };
-    let mut chars = rest.char_indices().skip(1).peekable();
-    let mut end = None;
-    while let Some((at, c)) = chars.next() {
-        if quote == '"' && c == '\\' {
-            chars.next();
-        } else if c == quote {
-            // Two single quotes in a row are one quote of the value.
-            if quote == '\'' && chars.peek().is_some_and(|(_, next)| *next == '\'') {
-                chars.next();
-            } else {
-                end = Some(at + c.len_utf8());
-                break;
-            }
-        }
-    }
-    let end = end?;
-    let after = &rest[end..];
-    let comment = after.trim_start();
-    if !comment.is_empty() && (comment.len() == after.len() || !comment.starts_with('#')) {
-        return None;
-    }
-    Some((&rest[..end], comment))
 }
 
 /// Whether the file reads after the change as `wanted`, without a message about what was
@@ -210,21 +204,11 @@ fn kept(
     after: &Read<Series>,
     wanted: &Series,
 ) -> Result<(), SettingError> {
-    // Lines move when a line comes or goes, so they are not compared.
-    let others = |read: &Read<Series>| -> Vec<(Severity, Option<String>, String)> {
-        read.diagnostics
-            .iter()
-            .filter(|d| !own(d))
-            .map(|d| (d.severity, d.field.clone(), d.message.clone()))
-            .collect()
-    };
-    if after.diagnostics.iter().any(own)
-        || others(before) != others(after)
-        || after.value.as_ref() != Some(wanted)
-    {
-        return Err(SettingError::NotKept);
+    if read_back(own, before, after, Some(wanted)) {
+        Ok(())
+    } else {
+        Err(SettingError::NotKept)
     }
-    Ok(())
 }
 
 /// A path as a YAML value: plain where that reads as the same text, else in single
@@ -243,108 +227,12 @@ fn scalar(path: &str) -> String {
     }
 }
 
-/// Whether a value starts in a way that goes on over lines or is no plain scalar.
-fn unusual_start(written: &str) -> bool {
-    written.starts_with(['|', '>', '[', '{', '&', '*', '!'])
-}
-
-/// Whether the line after `index` continues the value of the line at `index`, which is
-/// indented by `indent` characters.
-fn continued(lines: &[&str], index: usize, indent: usize) -> bool {
-    lines.get(index + 1).is_some_and(|next| {
-        !next.trim().is_empty() && !next.trim_start().starts_with('#') && indent_of(next) > indent
-    })
-}
-
-/// How many blanks a line starts with.
-fn indent_of(line: &str) -> usize {
-    line.len() - line.trim_start_matches(' ').len()
-}
-
-/// Sets the line `key: value` at the left edge of `text`, removes it with `None`, or
-/// appends it if there is none.
-fn write_scalar(
-    text: &str,
-    key: &'static str,
-    value: Option<&str>,
-) -> Result<String, SettingError> {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let mut found = lines
+/// The name of a value in the table the reader uses (`series`).
+fn name_of<T: PartialEq>(table: &[(&'static str, T)], value: &T) -> &'static str {
+    table
         .iter()
-        .enumerate()
-        .filter_map(|(i, line)| Some((i, after_key(line, key)?)));
-    let first = found.next();
-    if found.next().is_some() {
-        return Err(SettingError::Unusual(key));
-    }
-    let Some((index, rest)) = first else {
-        let Some(value) = value else {
-            return Ok(text.to_owned());
-        };
-        let mut out = with_line_end(text);
-        out.push_str(&format!("{key}: {value}\n"));
-        return Ok(out);
-    };
-    let Some((written, comment)) = value_and_comment(rest) else {
-        return Err(SettingError::Unusual(key));
-    };
-    if continued(&lines, index, 0) || unusual_start(written) {
-        return Err(SettingError::Unusual(key));
-    }
-    let mut out = String::with_capacity(text.len() + 64);
-    lines[..index].iter().for_each(|line| out.push_str(line));
-    if let Some(value) = value {
-        out.push_str(&line_of(
-            "",
-            key,
-            value,
-            comment,
-            lines[index].ends_with('\n'),
-        ));
-    }
-    lines[index + 1..]
-        .iter()
-        .for_each(|line| out.push_str(line));
-    Ok(out)
-}
-
-/// `text` with a line end after its last line.
-fn with_line_end(text: &str) -> String {
-    let mut out = text.to_owned();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out
-}
-
-/// One line `key: value`, with the comment that stood behind the old value.
-fn line_of(indent: &str, key: &str, value: &str, comment: &str, line_end: bool) -> String {
-    let mut line = format!("{indent}{key}: {value}");
-    if !comment.is_empty() {
-        line.push(' ');
-        line.push_str(comment);
-    }
-    if line_end {
-        line.push('\n');
-    }
-    line
-}
-
-fn quotes_name(quotes: Quotes) -> &'static str {
-    match quotes {
-        Quotes::Off => "aus",
-        Quotes::German => "deutsch",
-        Quotes::French => "franzoesisch",
-        Quotes::Swiss => "schweizerisch",
-    }
-}
-
-fn dash_name(dash: Dash) -> &'static str {
-    match dash {
-        Dash::Off => "aus",
-        Dash::EnDash => "halbgeviert",
-        Dash::EmDash => "geviert",
-    }
+        .find(|(_, v)| v == value)
+        .map_or("aus", |(name, _)| name)
 }
 
 /// Sets the two rules in the block `typografie:` of `text`, or appends the block.
@@ -358,13 +246,13 @@ fn write_typography(
     let rules = [
         (
             QUOTES_KEY,
-            quotes_name(typography.quotes),
+            name_of(QUOTES, &typography.quotes),
             typography.quotes == Quotes::Off,
             quotes_stay,
         ),
         (
             DASH_KEY,
-            dash_name(typography.dash),
+            name_of(DASHES, &typography.dash),
             typography.dash == Dash::Off,
             dash_stays,
         ),
@@ -651,7 +539,7 @@ mod tests {
 
     #[test]
     fn sets_replaces_and_removes_the_calendar() {
-        let changed = set_calendar(FULL, Some(" almanach/zeit/neu.md ")).expect("set");
+        let changed = set_calendar(FULL, Some("almanach/zeit/neu.md")).expect("set");
         assert_eq!(changed, FULL.replace("kalender.md", "neu.md"));
         let removed = set_calendar(FULL, None).expect("remove");
         assert_eq!(
@@ -701,13 +589,63 @@ mod tests {
             "/etc/kalender.md",
             "../kalender.md",
             "~/kalender.md",
-            "a\\b.md",
-            "a\nb: c",
+            "zeit/../../kalender.md",
         ] {
             assert_eq!(
                 set_calendar("titel: A\n", Some(path)),
                 Err(SettingError::CalendarOutside),
                 "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_calendar_name_the_reader_would_not_take() {
+        // The reader trims the path, refuses these characters and would read
+        // " k.md" as another file than the one chosen.
+        for path in [
+            "a\\b.md",
+            "a:b.md",
+            "a\nb: c",
+            "~kalender.md",
+            " k.md",
+            "zeit/k.md ",
+            "ka\u{200b}lender.md",
+            "\u{202e}dm.k.md",
+            "k\u{00ad}.md",
+        ] {
+            assert_eq!(
+                set_calendar("titel: A\n", Some(path)),
+                Err(SettingError::CalendarName),
+                "{path:?}"
+            );
+        }
+        for path in ["zeit/~kalender.md", "zeit/ k.md", "zeit/Jahr 1488.md"] {
+            let changed = set_calendar("titel: A\n", Some(path)).expect("set");
+            let read = read_series(&changed);
+            assert_eq!(read.value.expect("series").calendar.as_deref(), Some(path));
+        }
+    }
+
+    #[test]
+    fn refuses_a_change_that_would_not_read_back() {
+        // The key in quotes is not found in its line, so the new line would be a second
+        // `kalender`; text behind the end of the document is not read at all.
+        for text in ["titel: A\n\"kalender\": a.md\n", "titel: A\n...\n"] {
+            assert_eq!(
+                set_calendar(text, Some("zeit/k.md")),
+                Err(SettingError::NotKept),
+                "{text:?}"
+            );
+        }
+        for text in [
+            "titel: A\n\"typografie\":\n  gedankenstrich: geviert\n",
+            "titel: A\n...\n",
+        ] {
+            assert_eq!(
+                set_typography(text, typography(Quotes::German, Dash::EnDash)),
+                Err(SettingError::NotKept),
+                "{text:?}"
             );
         }
     }
@@ -730,6 +668,7 @@ mod tests {
             "titel: A\nkalender: a.md\nkalender: b.md\n",
             "titel: A\nkalender: >\n  a.md\n",
             "titel: A\nkalender:\n  a.md\n",
+            "titel: A\nkalender: a\n\t.md\n",
         ] {
             assert_eq!(
                 set_calendar(text, Some("zeit/k.md")),

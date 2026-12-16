@@ -395,6 +395,9 @@ final class SeriesSession {
             countSaved(text.text)
             perform(saving.saved(version: text.version, generation: generation))
             if !saving.hasUnsavedInput { firstUnsaved = nil }
+            // The file now holds more than the copy kept before, even if the
+            // author typed on meanwhile: the copy goes.
+            if RecoveryRule.isSuperseded(phase: saving.phase) { dropRecovery() }
             return !saving.hasUnsavedInput
         case .failure(DocumentFailure.ChangedOnDisk):
             perform(saving.saveRefused())

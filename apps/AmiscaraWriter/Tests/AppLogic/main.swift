@@ -1262,6 +1262,11 @@ do {
     check(RecoveryRule.isSettled(phase: .clean, hasUnsavedInput: false), "gesichert heißt erledigt")
     check(!RecoveryRule.isSettled(phase: .clean, hasUnsavedInput: true), "ungesicherte Eingabe hält die Notkopie")
     check(!RecoveryRule.isSettled(phase: .conflict, hasUnsavedInput: false), "ein offener Konflikt hält die Notkopie")
+    check(RecoveryRule.isSuperseded(phase: .dirty), "gesichert und weiter getippt: die alte Notkopie geht")
+    check(RecoveryRule.isSuperseded(phase: .clean), "gesichert: die Notkopie geht")
+    check(!RecoveryRule.isSuperseded(phase: .conflict), "Konflikt nach dem Sichern hält die Notkopie")
+    check(!RecoveryRule.isSuperseded(phase: .missing), "fehlende Datei nach dem Sichern hält die Notkopie")
+    check(!RecoveryRule.isSuperseded(phase: .failed("x")), "gescheitertes Sichern hält die Notkopie")
     check(!RecoveryRule.isSettled(phase: .failed("voll"), hasUnsavedInput: false), "gescheitertes Sichern hält die Notkopie")
 
     let entry = RecoveryEntry(series: "/reihe/a", bookFolder: "01-band", file: "01.md", text: "Text", savedAt: Date())

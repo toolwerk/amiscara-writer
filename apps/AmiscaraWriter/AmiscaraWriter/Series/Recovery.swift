@@ -187,6 +187,16 @@ enum RecoveryRule {
         phase == .clean && !hasUnsavedInput
     }
 
+    /// Whether a save that went through leaves the copy of the open chapter
+    /// without use: the file holds the saved text, which is newer than the
+    /// copy, unless saving stopped again meanwhile.
+    static func isSuperseded(phase: ChapterSavePhase) -> Bool {
+        switch phase {
+        case .clean, .dirty, .saving, .replacing: true
+        case .conflict, .missing, .failed: false
+        }
+    }
+
     /// Whether an entry found at the start says nothing new: the chapter
     /// file holds the same text. `fileText` is `nil` if the file is not
     /// there or not readable; the entry is then all that is left.

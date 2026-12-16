@@ -1,0 +1,67 @@
+# Spike: erwaehnungen
+
+Misst an einem Band des Heiligen Formularischen Reichs, wie gut eine Erkennung aus Namen und Aliasen der Almanach-Einträge die Erwähnungen im Manuskript findet, in vier Stufen und je Eintragstyp (Issue #2). Ergebnis: `docs/spikes/erwaehnungen.md`. Wegwerfcode, kein Teil des späteren Kerns.
+
+## Stufen
+
+Die Stufen bauen aufeinander auf und achten auf Groß- und Kleinschreibung.
+
+| Stufe | findet |
+|---|---|
+| S0 | Name und Alias genau |
+| S1 | dazu die Endungen `s`, `es`, `n`, `en`, `e` und `'` am letzten Wort |
+| S2 | dazu einzelne Namensteile von Figuren (Vorname, Teil nach "von", "zu" usw.) |
+| S3 | dazu Zusammensetzung und Ableitung: ein Name ab vier Buchstaben am Anfang oder Ende eines längeren Worts |
+
+Passt eine Stelle zu mehreren Einträgen, führt die Erkennung alle und zählt die Stelle als mehrdeutig.
+
+## Aufruf
+
+Im Ordner `spikes/erwaehnungen`:
+
+```sh
+cargo run -- kandidaten  --almanach <ordner> --band <ordner> [--aus <ordner>] [--ersetzen]
+cargo run -- stichprobe  --almanach <ordner> --band <ordner> --seed <zahl> [--n 100] [--aus <ordner>] [--ersetzen]
+cargo run -- messen      --almanach <ordner> --band <ordner> [--vorlaeufig] [--aus <ordner>] [--ersetzen]
+cargo run -- pruefe-text --band <ordner> [--band <ordner>]... <datei>...
+```
+
+- `--almanach`: Ordner mit je einem Unterordner pro Eintragstyp (`figuren`, `orte`, ...), wie ihn `spikes/import-reich` schreibt. `begriffe` gilt als Ordner der Begriffe. Unbekannte Ordner werden gemeldet und übersprungen.
+- `--band`: Ordner `manuskript` eines Bands. Das Werkzeug liest die Markdown-Dateien darin nach Dateinamen, überspringt Front Matter und alles ab einer Überschrift `## Anmerkungen` oder `## Werkstatt` bis zum Dateiende. Wörter in Wiki-Links zählt es getrennt und lässt sie aus der Erkennung.
+- `--aus`: Zielordner. Ohne Angabe `~/Library/Application Support/net.staude.amiscara.writer/spikes/erwaehnungen/`. Erlaubt sind dieser Ordner, `ausgabe/` in diesem Spike und Ordner im temporären Ordner des Systems; `..` ist nicht erlaubt. Ziel und Quellen dürfen sich nicht überschneiden.
+- `--ersetzen`: überschreibt Dateien, die der Befehl schreibt. Ohne die Option bricht der Befehl ab, wenn eine davon schon da ist. Ein nicht leerer Ordner, den das Werkzeug nicht selbst angelegt hat (Datei `.erwaehnungen`), wird nie beschrieben.
+- `--vorlaeufig`: `messen` rechnet auch, wenn in der Stichprobe noch Urteile ohne Antwort stehen, und schreibt das in die Auswertung.
+
+Almanach und Band werden nur gelesen.
+
+**Achtung:** Kandidaten, Vergleichsliste, Stichprobe und Auswertung enthalten Wortformen und Textumgebungen aus dem Band. Sie gehören nicht ins Repo. Das Werkzeug legt deshalb in jeden Zielordner eine `.gitignore`, die alles darin ausschließt.
+
+## Ablauf
+
+1. Almanach erzeugen: `spikes/import-reich` mit `--aus` in einen Ordner unter `TMPDIR` laufen lassen.
+2. `kandidaten`: schreibt `kandidaten.tsv` (jede Stelle, die S3 ohne Rücksicht auf Schreibweise findet, mit Umgebung) und `grossschreibung.tsv` (großgeschriebene Wörter ohne Kandidat) und legt einmalig `vergleich-zusatz.tsv` mit Kopfzeile an.
+3. Vergleichsliste: Je Kandidat ein Urteil in `vergleich.tsv` (`id`, Eintrag als `<typ>/<kennung>` oder `keine`, Art `name`, `zusammensetzung`, `ableitung`, `alltagswort`, `anderer-eintrag` oder `innen` für ein Wort innerhalb einer längeren Erwähnung). Erwähnungen ohne Kandidat kommen in `vergleich-zusatz.tsv`. Im Spike hat ein Agent geurteilt.
+4. `stichprobe`: zieht mit festem Seed Urteile für die Prüfung von Hand (`stichprobe.md`, je Urteil `Stimmt: ja` oder `nein`) und ein Kapitel zum Lesen (`uebersehen.tsv`, je übersehene Erwähnung eine Zeile). **Hier anhalten**, bis beide Dateien von Hand ausgefüllt sind.
+5. `messen`: rechnet je Stufe und Typ Treffer, Fehlalarme, Übersehene, Trefferquote und Genauigkeit gegen Vergleichsliste und Zusatz und die Fehlerquote der Vergleichsliste aus Stichprobe und gelesenem Kapitel; schreibt `auswertung.md`. Fehlt eine Eingabe, endet der Befehl mit dem Pfad und Exit 1. `stichprobe` und `messen` brechen ab, wenn `kandidaten.tsv` nicht mehr zu Almanach und Band passt.
+6. `pruefe-text`: endet mit Exit 1 und Datei und Zeile, wenn eine Folge von sechs Wörtern aus dem Band in einer der Dateien steht. Damit wird der Bericht vor dem Commit geprüft.
+
+## Prüfen
+
+`scripts/check.sh` prüft den Spike nicht. Im Ordner des Spikes:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Die Tests verwenden nur erfundene Kurzbeispiele.
+
+## Dateien
+
+| Datei | Inhalt |
+|---|---|
+| `src/main.rs` | Aufruf, Almanach lesen, Schutz des Zielordners, Befehle |
+| `src/text.rs` | Kapiteldateien in Wörter zerlegen, Ausschluss der Anmerkungen, Wortfolgen für `pruefe-text` |
+| `src/erkennung.rs` | Namensformen und die vier Stufen |
+| `src/vergleich.rs` | Kandidaten, Vergleichsliste, Stichprobe, Messung, Auswertung |

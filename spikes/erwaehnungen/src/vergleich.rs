@@ -189,8 +189,14 @@ pub fn lies_tsv(text: &str, name: &str, kopf: &str) -> Result<Vec<(usize, Vec<St
     Ok(rows)
 }
 
-/// Checks that `kandidaten.tsv` belongs to the candidates computed now.
-pub fn pruefe_kandidaten(text: &str, band: &Band, list: &[Treffer]) -> Result<(), String> {
+/// Checks that `kandidaten.tsv` belongs to the candidates computed now, including the
+/// possible entries: a changed almanac makes the judgements stale.
+pub fn pruefe_kandidaten(
+    text: &str,
+    band: &Band,
+    entries: &[Eintrag],
+    list: &[Treffer],
+) -> Result<(), String> {
     let rows = lies_tsv(text, KANDIDATEN, KOPF_KANDIDATEN)?;
     if rows.len() != list.len() {
         return Err(format!(
@@ -207,10 +213,11 @@ pub fn pruefe_kandidaten(text: &str, band: &Band, list: &[Treffer]) -> Result<()
             token.line.to_string(),
             token.col.to_string(),
             wortform(band, t),
+            entries_text(entries, t),
         ];
-        if f[..5] != expected {
+        if f[..6] != expected {
             return Err(format!(
-                "{KANDIDATEN}, Zeile {line}: passt nicht zum Text; erst `kandidaten --ersetzen` laufen lassen"
+                "{KANDIDATEN}, Zeile {line}: passt nicht zu Text oder Almanach; erst `kandidaten --ersetzen` laufen lassen und die Vergleichsliste nachziehen"
             ));
         }
     }
@@ -987,6 +994,20 @@ mod tests {
         let probe = lies_stichprobe(&filled, false).expect("lesen");
         assert_eq!(probe.kapitel, "01.md");
         assert_eq!((probe.urteile.len(), probe.offen), (2, 0));
+    }
+
+    #[test]
+    fn candidate_list_must_match_text_and_almanac() {
+        let (band, entries) = setup("Otto kam nach Mahl. Die Kelle lag da.");
+        let list = kandidaten(&band, &Erkennung::new(&entries));
+        let tsv = kandidaten_tsv(&band, &entries, &list);
+        assert!(pruefe_kandidaten(&tsv, &band, &entries, &list).is_ok());
+        // A new entry with the same name changes the possible entries, not the positions.
+        let mut more = entries.clone();
+        more.push(Eintrag::new(EntryKind::Group, "kelle", "Kelle", &[]));
+        let list2 = kandidaten(&band, &Erkennung::new(&more));
+        assert_eq!(list.len(), list2.len());
+        assert!(pruefe_kandidaten(&tsv, &band, &more, &list2).is_err());
     }
 
     #[test]

@@ -352,7 +352,7 @@ fn stichprobe(a: &Args) -> Result<(), String> {
     let l = lauf(a)?;
     let erkennung = Erkennung::new(&l.entries);
     let list = v::kandidaten(&l.band, &erkennung);
-    v::pruefe_kandidaten(&lies(&l.ziel, v::KANDIDATEN)?, &l.band, &list)?;
+    v::pruefe_kandidaten(&lies(&l.ziel, v::KANDIDATEN)?, &l.band, &l.entries, &list)?;
     let urteile = v::lies_vergleich(&lies(&l.ziel, v::VERGLEICH)?, &l.entries, list.len())?;
     let s = v::stichprobe(&l.band, &l.entries, &list, &urteile, a.n, seed);
     schreibe(
@@ -373,7 +373,7 @@ fn messen(a: &Args) -> Result<(), String> {
     let l = lauf(a)?;
     let erkennung = Erkennung::new(&l.entries);
     let list = v::kandidaten(&l.band, &erkennung);
-    v::pruefe_kandidaten(&lies(&l.ziel, v::KANDIDATEN)?, &l.band, &list)?;
+    v::pruefe_kandidaten(&lies(&l.ziel, v::KANDIDATEN)?, &l.band, &l.entries, &list)?;
     let urteile = v::lies_vergleich(&lies(&l.ziel, v::VERGLEICH)?, &l.entries, list.len())?;
     let zusatz = v::lies_zusatz(&lies(&l.ziel, v::ZUSATZ)?, &l.entries)?;
     let probe = v::lies_stichprobe(&lies(&l.ziel, v::STICHPROBE)?, a.vorlaeufig)?;

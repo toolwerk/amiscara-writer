@@ -362,6 +362,17 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                     };
                     alone_blocks.insert(node_start, (this, before));
                     html[this].marks = other_marks(node, before, body, &byte, &mut written);
+                    // With the other mark the second list starts right behind the first
+                    // one. In a list item a blank line would loosen the list of the item;
+                    // a second list further in than the first needs it, or it would go
+                    // into the last item of the first one.
+                    let column = |n: Option<&AstNode>| n.map(|n| n.data().sourcepos.start.column);
+                    if !html[this].marks.is_empty()
+                        && node.ancestors().any(is_item)
+                        && column(node.next_sibling()) <= column(before)
+                    {
+                        html[this].before_item = true;
+                    }
                 }
             }
             NodeValue::HtmlInline(literal) if literal.starts_with(OPEN) => {
@@ -1266,7 +1277,20 @@ mod tests {
         assert_eq!(cut("> - a\n> <!-- x -->\n> - b\n"), "> - a\n> \n> * b\n");
         assert_eq!(
             cut("- x\n  - a\n\n  <!-- c -->\n  - b\n"),
-            "- x\n  - a\n\n  \n  * b\n"
+            "- x\n  - a\n\n  * b\n"
+        );
+        // In a list item the lines go, so that the list of the item stays tight.
+        assert_eq!(
+            cut("- x\n  1. a\n  <!-- c -->\n  1. b\n- y\n"),
+            "- x\n  1. a\n  1) b\n- y\n"
+        );
+        assert_eq!(
+            cut("- x\n  - a\n  <!-- c -->\n  <!-- d -->\n  - b\n- y\n"),
+            "- x\n  - a\n  * b\n- y\n"
+        );
+        assert_eq!(
+            cut("> - x\n>   - a\n>   <!-- c -->\n>   - b\n"),
+            "> - x\n>   - a\n>   * b\n"
         );
         assert_eq!(
             cut("- [ ] a\n<!-- x -->\n- [x] b\n"),
@@ -1349,6 +1373,11 @@ mod tests {
         assert_eq!(
             cut("- <!-- x -->\n\n  <!-- y -->\n\n  text\n- b\n"),
             "- text\n- b\n"
+        );
+        // A definition before the paragraph stays, and so does the paragraph.
+        assert_eq!(
+            cut("- <!-- x -->\n\n  [r]: /u\n\n  text [r]\n"),
+            "- \n\n  [r]: /u\n\n  text [r]\n"
         );
         // A definition between two comments is no blank line; it stays.
         assert_eq!(
@@ -1454,6 +1483,9 @@ mod tests {
             assert_eq!(lists(chapter), ["ul loose 1,1"], "{chapter:?}");
             assert_eq!(lists(&cut(chapter)), ["ul tight 1,1"], "{chapter:?}");
         }
+        // Two lists in a list item keep the list of the item tight.
+        let chapter = "- x\n  1. a\n  <!-- c -->\n  1. b\n- y\n";
+        assert_eq!(lists(&cut(chapter)), lists(chapter));
         // Several comment blocks keep the lists as one does.
         for chapter in [
             "- <!-- x -->\n  <!-- y -->\n\n  text\n- b\n",

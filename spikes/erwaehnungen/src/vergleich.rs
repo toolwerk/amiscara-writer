@@ -474,9 +474,19 @@ pub struct Uebersehen {
     pub eintrag: String,
 }
 
-pub fn lies_uebersehen(text: &str) -> Result<Vec<Uebersehen>, String> {
+/// Reads `uebersehen.tsv`; every line must name the chapter that was read and a word form.
+pub fn lies_uebersehen(text: &str, kapitel: &str) -> Result<Vec<Uebersehen>, String> {
     let mut out = Vec::new();
     for (line, f) in lies_tsv(text, UEBERSEHEN, KOPF_UEBERSEHEN)? {
+        if f[0] != kapitel {
+            return Err(format!(
+                "{UEBERSEHEN}, Zeile {line}: Datei `{}` ist nicht das gelesene Kapitel `{kapitel}`",
+                f[0]
+            ));
+        }
+        if f[2].is_empty() {
+            return Err(format!("{UEBERSEHEN}, Zeile {line}: Wortform fehlt"));
+        }
         out.push(Uebersehen {
             datei: f[0].clone(),
             zeile: f[1].parse().map_err(|_| {
@@ -977,5 +987,16 @@ mod tests {
         let probe = lies_stichprobe(&filled, false).expect("lesen");
         assert_eq!(probe.kapitel, "01.md");
         assert_eq!((probe.urteile.len(), probe.offen), (2, 0));
+    }
+
+    #[test]
+    fn missed_mentions_must_name_the_chapter_and_a_word() {
+        let kopf = format!("{KOPF_UEBERSEHEN}\n");
+        let ok = format!("{kopf}01.md\t3\tOtto\tfigur/otto-mahl\n");
+        assert_eq!(lies_uebersehen(&ok, "01.md").expect("lesen").len(), 1);
+        let other = format!("{kopf}01\t3\tOtto\tfigur/otto-mahl\n");
+        assert!(lies_uebersehen(&other, "01.md").is_err());
+        let empty = format!("{kopf}01.md\t3\t\tfigur/otto-mahl\n");
+        assert!(lies_uebersehen(&empty, "01.md").is_err());
     }
 }

@@ -377,7 +377,7 @@ fn messen(a: &Args) -> Result<(), String> {
     let urteile = v::lies_vergleich(&lies(&l.ziel, v::VERGLEICH)?, &l.entries, list.len())?;
     let zusatz = v::lies_zusatz(&lies(&l.ziel, v::ZUSATZ)?, &l.entries)?;
     let probe = v::lies_stichprobe(&lies(&l.ziel, v::STICHPROBE)?, a.vorlaeufig)?;
-    let uebersehen = v::lies_uebersehen(&lies(&l.ziel, v::UEBERSEHEN)?)?;
+    let uebersehen = v::lies_uebersehen(&lies(&l.ziel, v::UEBERSEHEN)?, &probe.kapitel)?;
     let gross = v::grossschreibung(&l.band, &list);
     let md = v::auswertung(&v::Eingaben {
         band: &l.band,

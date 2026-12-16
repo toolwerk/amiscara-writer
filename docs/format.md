@@ -26,6 +26,8 @@ meine-reihe/
         00-prolog.md
         01-kapitel.md
   fassungen/       Schnappschüsse und benannte Fassungen, legt Writer an
+  pruefung/
+    gewollt.yml    Funde, die als gewollt markiert sind; legt Writer bei Bedarf an
 ```
 
 Bände liegen nur unter `baende/`, jeder mit einer `band.yml`. Die Reihenfolge der Bände und Kapitel ergibt sich aus den Ordner- und Dateinamen.
@@ -175,6 +177,7 @@ tagesziel_woerter: 1000
 | `sprache` | nein | Sprachkennung, zum Beispiel `de` oder `de-AT` | `de` |
 | `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner und in ihm, zum Beispiel `almanach/zeit/kalender.md`; Leerraum am Rand fällt weg | gregorianischer Kalender |
 | `typografie` | nein | Regeln des Editors, siehe unten | alles `aus` |
+| `stil` | nein | Stilregeln der Reihe, siehe "Stilregeln" | keine Stilprüfung |
 | `tagesziel_woerter` | nein | Tagesziel in Wörtern als ganze Zahl ab 0, siehe "Wortzahl und Ziele" | kein Tagesziel |
 
 `typografie` hat zwei Felder. Ein unbekannter Wert ergibt einen Hinweis, dann gilt `aus`.
@@ -183,6 +186,42 @@ tagesziel_woerter: 1000
 |---|---|---|
 | `anfuehrungszeichen` | `deutsch` („…“ und ‚…‘), `franzoesisch` (»…« und ›…‹), `schweizerisch` («…» und ‹…›), `aus` | `aus` |
 | `gedankenstrich` | `halbgeviert` (Halbgeviertstrich), `geviert` (Geviertstrich), `aus` | `aus` |
+
+### Stilregeln
+
+`stil` ist das Regelwerk der Reihe für die Stilprüfung (siehe "Stil prüfen"). Jede Regel ist aus, solange sie nicht gesetzt ist.
+
+```yaml
+stil:
+  wortwiederholung: 30
+  fuellwoerter: [standard, quasi]
+  satzlaenge: 40
+  dialogquote:
+    min: 10
+    max: 60
+  regeln:
+    - name: Keine Gedankenstriche
+      verboten: ["\u2014", "\u2013"]
+      hinweis: Bindestrich schreiben.
+    - name: Kein Zufall
+      verboten: [plötzlich, auf einmal]
+```
+
+| Feld | Inhalt | Grenzen |
+|---|---|---|
+| `wortwiederholung` | Abstand in Wörtern: Steht dasselbe Wort innerhalb dieses Abstands noch einmal, ist das ein Fund | 1 bis 1000; `0` heißt aus |
+| `fuellwoerter` | Liste einzelner Wörter aus Buchstaben und Ziffern, Groß- und Kleinschreibung egal. Der Eintrag `standard` steht für die mitgelieferte deutsche Liste | höchstens 500 Wörter, die mitgelieferten eingerechnet |
+| `satzlaenge` | Höchstzahl der Wörter eines Satzes | 1 bis 1000; `0` heißt aus |
+| `dialogquote` | `min` und `max`: Anteil der Wörter in Anführungszeichen je Kapitel in Prozent. Eines der beiden genügt | je 0 bis 100, `min` nicht über `max` |
+| `regeln` | Eigene Regeln, jede mit `name` (Pflicht), `verboten` (Pflicht, ein Text oder eine Liste) und `hinweis` (frei, steht im Fund) | höchstens 20 Regeln, je Regel 10 Einträge in `verboten`, je Eintrag 100 Zeichen und 8 Wörter |
+
+- Ein Wert über der Grenze ist ein Fehler, das Feld gilt dann als nicht gesetzt. Liegt `min` über `max`, prüft Writer die Dialogquote nicht. Bei zu vielen Füllwörtern, Regeln oder Einträgen nimmt Writer die ersten und gibt einen Hinweis.
+- Ein Eintrag in `fuellwoerter`, der kein einzelnes Wort ist (etwa `ein bisschen`), zählt nicht und ergibt einen Hinweis. Mehrere Wörter und Zeichen gehören in eine Regel.
+- Eine Regel ohne `name` oder ohne Eintrag in `verboten` ist ein Fehler, Writer wendet sie nicht an. Leere Einträge und doppelte fallen weg, ein Eintrag mit mehr als 100 Zeichen, mit mehr als 8 Wörtern oder mit Steuerzeichen wie Tabulator oder Zeilenumbruch zählt nicht und ergibt einen Hinweis.
+- `verboten` steht wie geschrieben, Leerzeichen am Rand zählen mit. Zeichen, die sich schlecht tippen lassen, schreibt man in doppelten Anführungszeichen mit ihrem Code: `"\u2014"` ist der Geviertstrich, `"\u2013"` der Halbgeviertstrich.
+- Die Stilregeln hängen nicht an `typografie`: Die Typografie ersetzt beim Tippen, die Stilregeln melden, was im Text steht.
+
+Die mitgelieferte Liste der Füllwörter: eigentlich, irgendwie, irgendwo, sozusagen, quasi, gewissermaßen, ziemlich, einigermaßen, durchaus, regelrecht, geradezu, förmlich, letztlich, letztendlich, schlichtweg, nämlich, übrigens, überhaupt, bekanntlich, offenbar, offensichtlich, selbstverständlich, natürlich, sicherlich, wohl, halt, einfach, wirklich, tatsächlich, relativ, vergleichsweise, ungefähr, womöglich, grundsätzlich.
 
 ## band.yml
 
@@ -300,13 +339,16 @@ Diese Passage kürzen?
 - Ein Kommentar ist `<!-- ... -->`, als eigener Block, der mit `<!--` beginnt, oder mitten im Satz. In anderem HTML, etwa zwischen `<div>` und `</div>`, bleibt er Teil dieses HTML. Er reicht bis einschließlich zum nächsten `-->`; Text dahinter auf derselben Zeile ist wieder Manuskript. In Code bleibt `<!--` Text.
 - Fehlt bei einem Kommentar auf eigenen Zeilen das `-->`, reicht er bis zum Ende seines Blocks: bis zum Dateiende oder, in einem Listenpunkt oder Zitat, bis zu dessen Ende. Alles darin, auch Überschriften, ist Kommentar. Mitten im Satz ohne `-->` ist `<!--` dagegen Text.
 - Der Editor zeigt die Werkstatt ab ihrer Überschrift zurückgenommen, mit einer Linie links der Spalte, Kommentare gedämpft. Beides bleibt bearbeitbar.
-- Export und Statistik nehmen nur den Manuskripttext: das Kapitel ohne Front Matter, Werkstatt und Kommentare. Alles andere bleibt Zeichen für Zeichen gleich.
+- Export und Statistik nehmen nur den Manuskripttext: das Kapitel ohne Front Matter, Werkstatt und Kommentare. Alles andere bleibt Zeichen für Zeichen gleich, bis auf die Zeilen der Kommentare (nächster Punkt).
 - Beim Herausschneiden eines Kommentars bleibt der Rest so stehen, dass Markdown ihn liest wie im Kapitel: Absätze, Überschriften, Trenner und Listen bleiben, was sie waren. Dafür gilt für die Zeile des Kommentars:
   - Ein Kommentar auf eigenen Zeilen hinterlässt eine Leerzeile, denn er trennt den Absatz davor vom Text danach. Nur wenn direkt ein Listenpunkt folgt, fallen seine Zeilen ganz weg, damit die Liste eng bleibt: am Ende eines Listenpunkts vor dem nächsten oder vor einer Liste im selben Listenpunkt. Steht er in einem Listenpunkt zwischen zwei Absätzen, bleibt die Leerzeile, und die Liste bekommt Abstände.
   - Text, der hinter dem `-->` eines solchen Kommentars auf derselben Zeile steht, wird ein eigener Block: Vor ihm steht eine Leerzeile, wenn im selben Zitat oder Listenpunkt schon etwas vor dem Kommentar steht, und hinter ihm ebenfalls, außer es folgt direkt ein Listenpunkt. Aus `Letzter Satz.`, `<!-- x --> y` und `---` auf drei Zeilen werden so zwei Absätze und ein Szenentrenner, keine Überschrift.
   - Füllt ein Kommentar mitten in einem Absatz seine Zeilen allein, etwa eingerückt auf einer Folgezeile, fallen diese Zeilen samt Zeilenumbruch weg. Eine leere Zeile würde den Absatz teilen.
   - Steht ein Kommentar mitten im Absatz am Zeilenende, fallen auch die Leerzeichen vor ihm weg. Zwei Leerzeichen am Zeilenende wären sonst ein harter Zeilenumbruch.
   - Sonst fallen nur die Zeichen des Kommentars weg.
+  - Der Rest einer Zeile bleibt Text, wenn er im Kapitel Text war. Sähe er nach dem Schnitt wie der Anfang einer Überschrift, eines Trenners, einer Liste, eines Zitats oder eines Code-Blocks aus, setzt Writer im Manuskripttext einen Rückstrich davor: Aus `--- <!-- x -->` wird `\---`, aus `#<!-- x --> Titel` wird `\# Titel`, aus `1986<!-- x -->. Jahr` wird `1986\. Jahr`. Markdown liest das Zeichen dann als Text, in Druck und Export steht der Rückstrich nicht. Das gilt auch für Text hinter dem `-->` eines Kommentars auf eigenen Zeilen: Aus `<!-- x --> # Titel` wird ein Absatz `# Titel`, keine Überschrift.
+  - Eine Zeile `--- <!-- Szenenwechsel -->` ist deshalb kein Szenentrenner, weder im Kapitel noch im Manuskripttext. Soll an einem Trenner eine Notiz stehen, gehört der Kommentar auf eine eigene Zeile.
+  - Steht auf einer eingerückten Folgezeile eines Absatzes ein `>` als Text vor dem Kommentar, bleibt es stehen.
 - Fußnoten (`[^1]: …`) und Linkziele (`[name]: adresse`), die in der Werkstatt oder dahinter stehen, aber im Text davor benutzt werden, bleiben Teil des Manuskripttexts; ebenso, was eine so behaltene Fußnote benutzt. Sie folgen an seinem Ende: Fußnoten wie geschrieben, ohne Kommentare, Linkziele neu geschrieben als `[name]: <adresse> "Titel"`. Als Linkziel zählt nur, was Markdown als solches liest, nicht etwa eine Zeile `[name]: …` mitten in einem Absatz oder in Code. Steht ein Linkziel schon vor der Werkstatt, gilt dieses. Was nur die Werkstatt benutzt, fällt weg.
 
 ### Manuskript-Export
@@ -561,6 +603,56 @@ Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihre
 | "Feld `geburt`: ... Writer prüft ohne diese Angabe." (ebenso `tod`) | `lebenszeit` | Der Kalender kann das Datum nicht lesen; die Prüfung rechnet ohne es. |
 
 Die Art eines Funds bleibt gleich, auch wenn sich sein Text ändert. Die Hinweise beim Laden, etwa "Widerspruch" im Verlauf, bleiben daneben bestehen. Namen und Daten stehen im Fund wie in den Meldungen beim Laden: Steuerzeichen und Zeilenumbrüche werden zu Leerzeichen, nach 40 Zeichen ist gekürzt. Nach 1000 Funden hört die Prüfung auf.
+
+### Stil prüfen
+
+Die Stilprüfung wendet die Stilregeln aus `reihe.yml` (siehe "Stilregeln") auf die Kapitel an. Sie läuft ohne KI, ändert nichts und liefert Funde mit Datei und Zeile, in derselben Form wie die Prüfung der Konsistenz. Ohne Stilregeln und ohne lesbare `reihe.yml` liefert sie keine Funde.
+
+- **Was geprüft wird.** Nur der Fließtext: die Absätze eines Kapitels bis zur Werkstatt. Front Matter, Überschriften, Zitate, Listen, Tabellen, Code, Kommentare, Fußnotentexte und die Werkstatt prüft Writer nicht. Im Absatz zählen nicht mit: Code in Backticks, das Ziel eines Links (`[Text](ziel)`), HTML-Tags, eingebettete Dateien (`![[bild.png]]`) und Fußnotenmarken wie `[^1]`. Bei einem Verweis mit Anzeigetext (`[[Ziel|Text]]`) zählt nur der Anzeigetext. Code, Linkziel, Tag und Verweis erkennt Writer nur, wenn sie nach höchstens 200 Byte enden.
+- **Wort.** Eine Folge aus Buchstaben und Ziffern. Ein Bindestrich oder Apostroph zwischen zwei Buchstaben gehört dazu (`Robben-Volk` ist ein Wort), ebenso Punkt oder Komma zwischen zwei Ziffern (`2,5`).
+- **Wortwiederholung.** Verglichen wird die Wortform ohne Rücksicht auf Groß- und Kleinschreibung, ab fünf Buchstaben und über Absätze hinweg im selben Kapitel. Gebeugte Formen gelten als verschiedene Wörter (`Haus` und `Häuser`). Die Wörter aus `name` und `aliase` der Almanach-Einträge sind keine Wiederholung, auch nicht mit angehängtem `s`. Der Fund steht an der Wiederholung und nennt Abstand und Zeile des Vorkommens davor.
+- **Füllwörter.** Jedes Vorkommen ist ein Fund.
+- **Satzlänge.** Ein Satz endet an `.`, `!`, `?` oder `…` vor einem Leerraum, auch wenn schließende Anführungszeichen oder Klammern dazwischen stehen, und am Ende des Absatzes. Wörtliche Rede mit Begleitsatz (`„Komm!“, rief sie.`) ist ein Satz. Eine Abkürzung oder Ordnungszahl mit Punkt vor einem Leerraum (`z. B.`, `am 3. Mai`) beendet für Writer den Satz; Sätze werden dadurch nur kürzer gezählt, nie länger. Der Fund steht an der Zeile, in der der Satz beginnt.
+- **Dialogquote.** Als Dialog zählen die Wörter zwischen „ und “, » und «, « und », “ und ” und zwischen zwei geraden `"`. Einfache Anführungszeichen zählen nicht. Ein Zeichen öffnet nur am Wortanfang, also nach Leerraum, Klammer, Strich oder Hervorhebung und nicht vor Leerraum: Das Zollzeichen in `15"` öffnet nichts, und Anführungszeichen mit Abstand zum Wort (`« Text »`) zählen nicht als Dialog. Fehlt das schließende Zeichen, endet der Dialog mit dem Absatz. Geht eine Rede über mehrere Absätze, zählt ein Absatz nur, wenn er selbst mit einem öffnenden Zeichen beginnt. Die Quote wird je Kapitel auf ganze Prozent gerundet; ein Kapitel ohne Fließtext ergibt keinen Fund. Der Fund nennt keine Zeile.
+- **Eigene Regeln.** Jedes Vorkommen eines Eintrags aus `verboten` ist ein Fund. Beginnt und endet der Eintrag mit einem Buchstaben oder einer Ziffer, sucht Writer ihn ohne Rücksicht auf Groß- und Kleinschreibung und nur als ganzes Wort oder ganze Wortfolge: `plötzlich` findet `Plötzlich` und `halb-plötzlich`, nicht `urplötzlich`. Ganzes Wort heißt hier: zwischen Zeichen, die weder Buchstabe noch Ziffer sind; der Eintrag `2` trifft deshalb auch in `2,5`. Bei einer Wortfolge muss zwischen den Wörtern stehen, was im Eintrag steht. Leerraum jeder Länge gilt dabei als ein Leerzeichen, auch ein Zeilenumbruch im Absatz, und die Zeichen einer Hervorhebung (`*`, `_`) und die eckigen Klammern eines Verweises zählen nicht: `auf einmal` findet auch `auf *einmal*` und `auf [[einmal]]`, nicht `auf, einmal`. Über einen Kommentar, Code, ein Verweisziel oder eine Absatzgrenze hinweg findet Writer keine Wortfolge. Nennt eine Regel denselben Eintrag in mehreren Schreibweisen (`Halt`, `halt`), gibt es je Stelle einen Fund. Jeder andere Eintrag, etwa ein Strich oder `...`, wird überall gefunden, genau wie geschrieben. Muster mit Platzhaltern gibt es nicht.
+
+| Fund | Art | Ursache |
+|---|---|---|
+| "„Wort“ steht schon 12 Wörter davor (Zeile 8)." | `wortwiederholung` | Dasselbe Wort steht innerhalb des Abstands aus `wortwiederholung` noch einmal. |
+| "Füllwort „eigentlich“." | `fuellwort` | Das Wort steht in `fuellwoerter`. |
+| "Der Satz hat 52 Wörter, das Regelwerk erlaubt höchstens 40." | `satzlaenge` | Der Satz ist länger als `satzlaenge`. |
+| "Die Dialogquote liegt bei 4 %, das Regelwerk verlangt mindestens 10 %." (ebenso "erlaubt höchstens") | `dialogquote` | Der Anteil der Wörter in Anführungszeichen liegt unter `min` oder über `max`. Der Fund nennt keine Zeile. |
+| "Regel „Name“: „Text“ gefunden." | `stilregel` | Ein Eintrag aus `verboten` einer eigenen Regel steht im Fließtext. Dahinter steht der `hinweis` der Regel, höchstens 200 Zeichen. |
+
+Die Funde stehen nach Datei und Zeile, der Fund zum ganzen Kapitel zuerst. Namen und Texte stehen im Fund wie in den Meldungen beim Laden. Nach 1000 Funden hört die Prüfung auf und liest nicht weiter; im Kapitel, in dem das geschieht, können deshalb Funde zu Zeichen wie Strichen aus früheren Zeilen und der Fund zur Dialogquote fehlen. Ein Kapitel, das Writer beim Laden nicht lesen konnte, prüft sie nicht; das Laden hat es gemeldet.
+
+### Fundliste und gewollte Funde
+
+Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung: "Konsistenz" oder "Stil"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
+
+- **Annehmen** übernimmt den Vorschlag in die Datei. Einen Vorschlag hat bisher nur die Altersangabe, die nicht zur Geburt passt, und nur, wenn Writer genau ein Alter errechnet: Annehmen ersetzt dann die Zahl in der Zeile `am <Datum> | Alter | <Zahl>` des Verlaufs. Alles andere in der Datei bleibt Zeichen für Zeichen gleich. Steht in der Zeile inzwischen etwas anderes, schreibt Writer nichts und bittet, neu zu prüfen.
+- **Verwerfen** blendet den Fund aus, solange das Fenster der Reihe offen ist. Writer merkt sich dabei nichts.
+- **Gewollt** merkt sich Writer in der Reihe: Der Fund gilt bei jeder weiteren Prüfung als erledigt, auch auf einem anderen Gerät.
+
+Gewollte Funde stehen in `pruefung/gewollt.yml` im Reihenordner. Writer legt Ordner und Datei mit dem ersten gewollten Fund an und schreibt die Datei bei jeder Änderung neu; eigene Kommentare darin bleiben nicht erhalten. Beim Laden der Reihe übergeht Writer den Ordner.
+
+```yaml
+- art: "lebenszeit"
+  datei: "baende/01-erster-band/manuskript/03-markt.md"
+  fund: "Das Kapitel spielt nach dem Tod von Merle Fanholt (Tod: 1490-03-01)."
+  stelle: "9c2f41d07be35a68"
+```
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `art` | ja | Art des Funds, wie in den Tabellen der Prüfungen |
+| `datei` | ja | Datei des Funds, vom Reihenordner aus, mit `/` |
+| `fund` | ja | Wortlaut des Funds |
+| `stelle` | nein | Kennzahl der Zeile, aus ihrem Inhalt errechnet (ohne Leerraum am Rand); fehlt bei Funden ohne Zeile |
+
+Ein Fund gilt als gewollt, wenn alle vier Angaben passen. Verschiebt sich die Zeile nur, bleibt er gewollt. Ändert sich ihr Inhalt, der Wortlaut des Funds oder der Name der Datei (etwa beim Umordnen der Kapitel), meldet Writer ihn wieder als offen; der alte Eintrag bleibt stehen und stört nicht. Zwei gleiche Funde in derselben Datei mit gleichem Zeileninhalt gelten als derselbe.
+
+Die Datei darf höchstens 1 MB groß sein und 10 000 Einträge haben; was darüber hinausginge, merkt sich Writer nicht und sagt es. Sie ist eine schlichte Liste: Jeder Eintrag hat nur die vier Felder, jedes als Text, ohne Anker, Verweise (`&name`, `*name`) und weitere Ebenen. Kann Writer sie nicht lesen (kein YAML, keine solche Liste, ein Eintrag ohne `art`, `datei` und `fund` als Text oder mit einem anderen Feld, eine Verknüpfung), gelten alle Funde als offen, die Fundliste nennt den Grund, und Writer ändert die Datei nicht, bis sie wieder lesbar ist.
 
 ### Verweise
 

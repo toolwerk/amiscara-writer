@@ -2,7 +2,7 @@
 
 **Schreibwerkzeug für Autoren von Büchern und Buchreihen.** Intern reines Markdown, mit gemeinsamer Almanach für die ganze Reihe (Figuren, Orte, Zeit, Handlungsstränge), Konsistenzprüfung über alle Bände, KI-Vorschlägen und MCP-Schnittstelle.
 
-> Stand: Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Die Mac-App öffnet eine Reihe, zeigt die Gliederung, ohne gewähltes Kapitel die Reihenübersicht und sonst das gewählte Kapitel beschreibbar in der Editor-Fläche, darunter die Statistik. Editor-Fläche in [`editor/`](editor/README.md). Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
+> Stand: Kern aus Amiscara Edit als `writer-*`-Crates übernommen. Die Mac-App öffnet eine Reihe, zeigt die Gliederung, ohne gewähltes Kapitel die Reihenübersicht und sonst das gewählte Kapitel beschreibbar in der Editor-Fläche, darunter die Statistik, daneben die Fundliste der Prüfungen. Editor-Fläche in [`editor/`](editor/README.md). Maßgeblich ist [`docs/konzept.md`](docs/konzept.md).
 
 Abgrenzung: Amiscara Edit ist ein Markdown-Editor für Entwickler. Writer baut auf demselben Kern auf, denkt aber in Reihe, Band, Kapitel und Szene.
 
@@ -35,6 +35,8 @@ Unter dem Editor steht die Statistik: die Wörter des Kapitels und seines Bandes
 "Darstellung > Zeitstrahl" (⇧⌘T) zeigt die Kapitel und Ereignisse der Reihe auf Spuren je Figur und Strang, nach erzählter Zeit oder in der Erscheinungsreihenfolge; ein Klick öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Zeitstrahl".
 
 "Darstellung > Figurenverlauf" (⇧⌘L) zeigt für eine Figur eine Linie durch alle Bände: ihre Auftritte als Punkte und je Band, was aus ihrem Verlauf zu Beginn des Bandes gilt und was sich im Band ändert; ein Klick auf einen Auftritt öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Figurenverlauf".
+
+Rechts lässt sich die Fundliste einblenden (Knopf in der Symbolleiste oder "Darstellung > Fundliste ein- oder ausblenden", ⌃⌘L). "Prüfen" (⌃⌘P) prüft die ganze Reihe und zeigt jeden Fund mit Herkunft, Fundstelle und Vorschlag. "Annehmen" schreibt den Vorschlag in die Datei, "Verwerfen" blendet den Fund aus, solange das Fenster offen ist, "Gewollt" merkt ihn in `pruefung/gewollt.yml` im Reihenordner. Ein Klick auf die Fundstelle öffnet das Kapitel an der Zeile; Zeilen mit offenen Funden sind im Text markiert. Nach Änderungen am Text stimmen Zeilen und Markierungen erst nach erneutem Prüfen wieder. Regeln und Datei: [`docs/format.md`](docs/format.md), Abschnitt "Fundliste und gewollte Funde".
 
 ## Editor-Fläche
 

@@ -14,7 +14,7 @@ use writer_model::{
     StorySpan, one_line, shown,
 };
 
-use crate::finding::{Finding, FindingKind};
+use crate::finding::{Finding, FindingKind, Suggestion};
 
 /// The statement of a history line that holds an age.
 const AGE: &str = "alter";
@@ -61,6 +61,7 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
                 path: path.clone(),
                 line: None,
                 message: "Der Tod liegt vor der Geburt.".to_owned(),
+                suggestion: None,
             });
             death = None;
             checked = false;
@@ -189,6 +190,7 @@ fn lifetime_date(
                     "Feld `{key}`: {} Writer prüft ohne diese Angabe.",
                     one_line(&e.0)
                 ),
+                suggestion: None,
             });
             None
         }
@@ -200,12 +202,13 @@ fn lifetime_date(
 fn ages(dates: &Dates<'_>, entry: &Entry, life: &Life, path: &Path, findings: &mut Vec<Finding>) {
     let calendar = dates.calendar;
     let history = dates.history(entry);
-    let mut finding = |kind, line, message| {
+    let mut finding = |kind, line, message, suggestion| {
         findings.push(Finding {
             kind,
             path: path.to_owned(),
             line: Some(line),
             message,
+            suggestion,
         });
     };
     // Without a birth: the births each age allows, with their lines.
@@ -226,6 +229,7 @@ fn ages(dates: &Dates<'_>, entry: &Entry, life: &Life, path: &Path, findings: &m
                     "Die Altersangabe liegt vor der Geburt (Geburt: {}).",
                     life.birth.as_ref().map_or("", |b| b.text.as_str())
                 ),
+                None,
             );
             continue;
         }
@@ -237,6 +241,7 @@ fn ages(dates: &Dates<'_>, entry: &Entry, life: &Life, path: &Path, findings: &m
                     "Die Altersangabe liegt nach dem Tod (Tod: {}).",
                     life.death.as_ref().map_or("", |d| d.text.as_str())
                 ),
+                None,
             );
             continue;
         }
@@ -258,6 +263,12 @@ fn ages(dates: &Dates<'_>, entry: &Entry, life: &Life, path: &Path, findings: &m
                             "Die Altersangabe {age} passt nicht zur Geburt ({}): Writer rechnet hier mit einem Alter von {expected}.",
                             birth.text
                         ),
+                        // Only a single possible age is a proposal.
+                        (min == max).then(|| Suggestion {
+                            line: line.line,
+                            old: line.value.trim().to_owned(),
+                            new: min.to_string(),
+                        }),
                     );
                 }
             }
@@ -286,6 +297,7 @@ fn ages(dates: &Dates<'_>, entry: &Entry, life: &Life, path: &Path, findings: &m
                 "Die Altersangaben in den Zeilen {} lassen keine gemeinsame Geburt zu.",
                 enumerate(&lines)
             ),
+            None,
         );
     }
 }
@@ -354,6 +366,7 @@ fn chapters(
                 path,
                 line: Some(link.line),
                 message,
+                suggestion: None,
             });
         }
     }
@@ -412,6 +425,7 @@ fn events(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut Vec
                     path: event.path.clone(),
                     line: None,
                     message,
+                    suggestion: None,
                 });
             }
         }

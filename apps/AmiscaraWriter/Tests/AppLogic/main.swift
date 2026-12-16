@@ -6,8 +6,8 @@
 // Schnappschüsse samt Vergleich zweier Fassungen (Versions), die
 // Reihenübersicht (SeriesOverview), das Umordnen in der Gliederung
 // (OutlineReorder), die Lage der Einträge auf dem Zeitstrahl (Timeline),
-// den Figurenverlauf (FigureCourse) und Liste und Formular des Almanachs
-// (AlmanacRules). Aufruf über
+// den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
+// (AlmanacRules) und die Fundliste (FindingList). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -920,6 +920,136 @@ do {
     check(FigureCourseText.origin(at: false, start: "Band 1", source: "Figurendatei") == "ab Band 1\nQuelle: Figurendatei", "Beginn und Quelle")
     check(FigureCourseText.origin(at: true, start: "2026", source: nil) == "am 2026", "ohne Quelle nur der Beginn")
     check(FigureCourseText.origin(at: false, start: "", source: "") == "", "leere Angaben fallen weg")
+}
+
+// Fundliste: offen, gewollt, verworfen, Filter und Markierungen im Kapitel
+do {
+    let markt = ChapterRef(bookFolder: "01-erster", file: "02-markt.md")
+    let abschied = ChapterRef(bookFolder: "01-erster", file: "03-abschied.md")
+    func item(
+        _ id: Int, origin: String = "Konsistenz", chapter: ChapterRef? = nil, line: UInt64? = nil,
+        message: String, place: String? = nil, intended: Bool = false
+    ) -> FindingItem {
+        let path = chapter.map { "baende/\($0.bookFolder)/manuskript/\($0.file)" } ?? "almanach/figuren/merle.md"
+        return FindingItem(
+            id: id, key: FindingKey(kind: "lebenszeit", path: path, message: message, place: place),
+            origin: origin, path: path, chapter: chapter, line: line, excerpt: nil, message: message,
+            proposal: nil, intended: intended)
+    }
+    let found = [
+        item(0, line: 9, message: "Alter"),
+        item(1, chapter: markt, line: 14, message: "Nach dem Tod", place: "aa"),
+        item(2, chapter: markt, line: 20, message: "Nach dem Tod", place: "bb"),
+        item(3, chapter: markt, message: "Ohne Zeile"),
+        item(4, origin: "Stil", chapter: abschied, line: 3, message: "Füllwort", place: "cc", intended: true),
+        item(5, origin: "Stil", chapter: markt, line: 14, message: "Füllwort", place: "aa"),
+    ]
+    var list = FindingList()
+    check(list.openCount == 0 && list.origins.isEmpty && list.marks(for: markt).isEmpty, "leere Fundliste ist nicht leer")
+    list.replace(with: found)
+    check(list.openCount == 5, "offene Funde falsch gezählt: \(list.openCount)")
+    check(list.origins == ["Konsistenz", "Stil"], "Herkunft nicht in der Reihenfolge der Funde: \(list.origins)")
+    check(list.visible(origin: nil, showDone: false).map(\.id) == [0, 1, 2, 3, 5], "offene Funde falsch gefiltert")
+    check(list.visible(origin: nil, showDone: true).map(\.id) == [0, 1, 2, 3, 4, 5], "erledigte Funde fehlen")
+    check(list.visible(origin: "Stil", showDone: false).map(\.id) == [5], "Filter nach Herkunft falsch")
+    check(list.visible(origin: "Stil", showDone: true).map(\.id) == [4, 5], "Filter nach Herkunft mit Erledigten falsch")
+    check(list.state(of: found[4]) == .intended, "gewollter Fund gilt nicht als gewollt")
+    func marked(_ list: FindingList, _ chapter: ChapterRef) -> [UInt64] {
+        list.marks(for: chapter).filter { !$0.hidden }.map(\.line)
+    }
+    check(
+        list.marks(for: markt) == [
+            FindingLine(line: 14, text: "Nach dem Tod", hidden: false),
+            FindingLine(line: 20, text: "Nach dem Tod", hidden: false),
+            FindingLine(line: 14, text: "Füllwort", hidden: false),
+        ], "Markierungen des Kapitels falsch: \(list.marks(for: markt))")
+    check(list.marks(for: abschied) == [FindingLine(line: 3, text: "Füllwort", hidden: true)],
+          "gewollter Fund ist im Text nicht verborgen")
+
+    // Verwerfen gilt für genau eine Stelle und merkt nichts auf Dauer.
+    list.dismiss(found[1].key)
+    check(list.state(of: list.items[1]) == .dismissed && list.state(of: list.items[2]) == .open,
+          "Verwerfen trifft nicht genau eine Stelle")
+    check(list.openCount == 4 && marked(list, markt) == [20, 14], "verworfener Fund bleibt markiert")
+    check(list.marks(for: markt).count == 3, "die Fläche verliert die Stelle eines verworfenen Funds")
+    check(list.visible(origin: nil, showDone: false).map(\.id) == [0, 2, 3, 5], "verworfener Fund bleibt offen")
+    check(list.visible(origin: nil, showDone: true).count == 6, "verworfener Fund fehlt unter den erledigten")
+    // Ein neuer Lauf behält, was verworfen ist.
+    list.replace(with: found)
+    check(list.state(of: list.items[1]) == .dismissed, "neuer Lauf vergisst verworfene Funde")
+    list.restore(found[1].key)
+    check(list.state(of: list.items[1]) == .open && list.openCount == 5, "Zurücknehmen öffnet den Fund nicht")
+
+    // Gewollt und zurück; gewollt gilt auch für einen verworfenen Fund.
+    list.dismiss(found[2].key)
+    list.setIntended(found[2].key, true)
+    check(list.state(of: list.items[2]) == .intended && list.items[1].intended == false,
+          "Gewollt trifft nicht genau eine Stelle")
+    check(marked(list, markt) == [14, 14], "gewollter Fund bleibt markiert")
+    list.setIntended(found[2].key, false)
+    check(list.state(of: list.items[2]) == .dismissed, "nach dem Zurücknehmen von Gewollt gilt Verworfen nicht mehr")
+
+    // Ein seit dem Lauf geändertes Kapitel: Seine Zeilen gelten bis zum nächsten Lauf nicht mehr.
+    check(!list.isStale(markt) && !list.hasStaleFindings, "frische Liste gilt als veraltet")
+    list.markStale(markt)
+    check(list.isStale(markt) && !list.isStale(abschied) && list.hasStaleFindings, "geändertes Kapitel gilt nicht als veraltet")
+    list.replace(with: found)
+    check(!list.isStale(markt) && !list.hasStaleFindings, "neuer Lauf behält veraltete Kapitel")
+    list.replace(with: found, stale: [abschied])
+    check(list.isStale(abschied), "während des Laufs geändertes Kapitel gilt nicht als veraltet")
+    list.replace(with: [found[0]], stale: [abschied])
+    check(!list.hasStaleFindings, "veraltetes Kapitel ohne Funde zählt")
+
+    // Was die Fläche bekommt: Zeilen setzen nur in einem Text, der die geprüfte Datei ist.
+    list.replace(with: found, stale: [abschied])
+    check(list.lines(for: markt, keepingPlaces: false, unsavedInput: false).count == 3, "frisches Kapitel wird nicht markiert")
+    check(list.lines(for: markt, keepingPlaces: false, unsavedInput: true).isEmpty, "ungesicherter Text wird nach Zeilen markiert")
+    check(list.lines(for: abschied, keepingPlaces: false, unsavedInput: false).isEmpty, "veraltetes Kapitel wird nach Zeilen markiert")
+    check(list.lines(for: abschied, keepingPlaces: true, unsavedInput: true).count == 1,
+          "nach einer Entscheidung fehlen der Fläche die Funde, deren Stellen sie kennt")
+
+    // Umbenannte Kapiteldateien (Umordnen): Funde, Verworfenes und Veraltetes folgen den neuen Namen.
+    do {
+        var renamed = FindingList()
+        renamed.replace(with: found, stale: [abschied])
+        renamed.dismiss(found[1].key)
+        renamed.renameChapters(inBook: "01-erster", ["02-markt.md": "03-markt.md", "03-abschied.md": "02-abschied.md"])
+        let neuMarkt = ChapterRef(bookFolder: "01-erster", file: "03-markt.md")
+        let neuAbschied = ChapterRef(bookFolder: "01-erster", file: "02-abschied.md")
+        check(renamed.marks(for: markt).isEmpty && renamed.marks(for: neuMarkt).count == 3,
+              "Funde folgen dem neuen Dateinamen nicht")
+        check(renamed.items[1].path == "baende/01-erster/manuskript/03-markt.md"
+              && renamed.items[1].key.path == renamed.items[1].path, "Pfad des Funds nennt den alten Dateinamen")
+        check(renamed.state(of: renamed.items[1]) == .dismissed, "verworfener Fund ist nach dem Umbenennen wieder offen")
+        check(renamed.isStale(neuAbschied) && !renamed.isStale(abschied), "veraltetes Kapitel folgt dem neuen Namen nicht")
+        check(renamed.items[0] == found[0], "ein Fund im Almanach ändert sich beim Umbenennen")
+        check(renamed.items[4].chapter == neuAbschied && renamed.items[4].intended, "gewollter Fund folgt dem neuen Namen nicht")
+        // Ein Tausch: Jeder neue Name ist zugleich ein alter, ersetzt wird in einem Schritt.
+        var swapped = FindingList()
+        swapped.replace(with: found, stale: [markt])
+        swapped.dismiss(found[4].key)
+        swapped.renameChapters(inBook: "01-erster", ["02-markt.md": "03-abschied.md", "03-abschied.md": "02-markt.md"])
+        check(swapped.marks(for: abschied).map(\.line) == [14, 20, 14] && swapped.marks(for: markt).map(\.line) == [3],
+              "nach einem Tausch der Namen stehen die Funde nicht im jeweils anderen Kapitel")
+        check(swapped.items[1].path == "baende/01-erster/manuskript/03-abschied.md"
+              && swapped.items[4].key.path == "baende/01-erster/manuskript/02-markt.md", "Pfade nach dem Tausch falsch")
+        check(swapped.isStale(abschied) && !swapped.isStale(markt), "veraltetes Kapitel folgt dem Tausch nicht")
+        check(swapped.dismissed == [swapped.items[4].key], "Verworfenes folgt dem Tausch nicht")
+
+        var other = FindingList()
+        other.replace(with: found)
+        other.renameChapters(inBook: "02-zweiter", ["02-markt.md": "09-markt.md"])
+        other.renameChapters(inBook: "01-erster", [:])
+        check(other.items == found, "ein anderer Band oder keine Umbenennung ändert die Funde")
+    }
+
+    // Die Fläche nimmt höchstens 1000 Markierungen.
+    var many = FindingList()
+    many.replace(with: (0..<1200).map { item($0, chapter: markt, line: UInt64($0 + 1), message: "Fund \($0)") })
+    check(many.marks(for: markt).count == FindingList.maxMarks, "mehr Markierungen als die Fläche nimmt")
+    check(FindingList.place(name: "02 Markt", line: 14) == "02 Markt, Zeile 14", "Fundstelle mit Zeile falsch")
+    check(FindingList.place(name: "almanach/figuren/merle.md", line: nil) == "almanach/figuren/merle.md",
+          "Fundstelle ohne Zeile falsch")
 }
 
 // Almanach: Suche und Filter der Liste

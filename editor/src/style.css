@@ -14,6 +14,9 @@
   --tok-code-bg: #f0ece2;
   /* Werkstatt: zwischen Text und Markierungen, gut lesbar und doch zurückgenommen. */
   --werkstatt-text: #5e5a51;
+  /* Zeile mit einem Fund der Prüfung: Strich am Rand und ein Hauch Grund. */
+  --fund: #c2571a;
+  --fund-grund: rgba(194, 87, 26, 0.07);
   /*
    * Grundschrift und Spalte. Als Länge in rem, damit sie in kleiner gesetzten
    * Zeilen (Zitat) gleich bleiben; der Rand rechnet mit der Breite der Zeile.
@@ -38,6 +41,8 @@
     --tok-code: #e0a880;
     --tok-code-bg: #2a2723;
     --werkstatt-text: #a9a498;
+    --fund: #e08a4f;
+    --fund-grund: rgba(224, 138, 79, 0.1);
   }
 }
 
@@ -132,6 +137,28 @@ body {
 
 #editor .cm-line.cm-werkstatt .tok-heading {
   color: var(--werkstatt-text);
+}
+
+/*
+ * Fund einer Prüfung: Die Zeile trägt einen Strich dicht links am Text und
+ * einen zurückhaltenden Grund, der Fund steht als Hinweis (`title`) an der
+ * Zeile. Der Strich liegt näher am Text als die Linie der Werkstatt, beide
+ * bleiben nebeneinander sichtbar.
+ */
+#editor .cm-line.cm-fund {
+  position: relative;
+  background-color: var(--fund-grund);
+}
+
+#editor .cm-line.cm-fund::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--spaltenrand) - 0.45rem);
+  width: 3px;
+  border-radius: 1.5px;
+  background: var(--fund);
 }
 
 /*

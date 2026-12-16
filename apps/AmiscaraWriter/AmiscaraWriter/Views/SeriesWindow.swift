@@ -3,8 +3,9 @@ import SwiftUI
 /// The window of one series with its two screens, switched in the toolbar:
 /// "Schreiben" with the outline on the left and the chosen chapter on the
 /// right, "Almanach" with the list of entries on the left and the form of
-/// the chosen one on the right. The title is the title of the series, else
-/// the folder name.
+/// the chosen one on the right. Beside either, the list of findings if the
+/// author shows it. The title is the title of the series, else the folder
+/// name.
 struct SeriesWindow: View {
     let library: SeriesLibrary
     @State private var session: SeriesSession
@@ -47,6 +48,7 @@ struct SeriesWindow: View {
     var body: some View {
         // A refused change of the screen changes nothing else the switch reads.
         let _ = session.screenRefusals
+        @Bindable var review = session.review
         NavigationSplitView {
             Group {
                 if session.screen == .almanac {
@@ -79,6 +81,20 @@ struct SeriesWindow: View {
                 }
                 .pickerStyle(.segmented)
                 .help("Zwischen Schreiben und Almanach wechseln")
+            }
+        }
+        .inspector(isPresented: $review.isShown) {
+            FindingsPanel(session: session, review: session.review)
+                .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
+        }
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    review.isShown.toggle()
+                } label: {
+                    Label("Fundliste", systemImage: "checklist")
+                }
+                .help("Fundliste ein- oder ausblenden")
             }
         }
         .navigationTitle(session.title)

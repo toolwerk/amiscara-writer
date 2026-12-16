@@ -13,6 +13,7 @@
 //! [`stats`] counts the words of that text, [`goal`] sets the word goals in `reihe.yml`
 //! and `band.yml`.
 //! [`story`] says which period the story time of a book or chapter stands for.
+//! [`style`] reads the style rules of a series from `reihe.yml`.
 //! [`timeline`] puts the chapters and events of a series on tracks per figure and thread.
 //! [`course`] follows a figure through the books: its appearances and what holds for it.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
@@ -42,6 +43,7 @@ pub mod scene;
 pub mod series;
 pub mod stats;
 pub mod story;
+pub mod style;
 pub mod testdaten;
 pub mod timeline;
 pub mod wiki;
@@ -77,6 +79,10 @@ pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use stats::{count_words, manuscript_words};
 pub use story::StorySpan;
+pub use style::{
+    DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_FORBIDDEN_CHARS, MAX_FORBIDDEN_WORDS,
+    MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules,
+};
 pub use timeline::{
     ItemKind, MAX_TICKS, REST_TRACK, Timeline, TimelineBook, TimelineItem, TimelineTick,
     TimelineTrack, TrackKind,

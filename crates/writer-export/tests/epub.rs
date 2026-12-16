@@ -11,7 +11,7 @@ use roxmltree::{Document, ParsingOptions};
 use writer_export::{EpubOptions, ExportError, export_epub};
 use writer_model::load_series;
 use writer_model::testdaten::reihe_pfad;
-use zip::{CompressionMethod, ZipArchive};
+use zip::{CompressionMethod, DateTime, ZipArchive};
 
 const BOOK: &str = "01-steuerpruefung";
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
@@ -584,6 +584,15 @@ fn the_same_book_at_the_same_time_gives_the_same_file() {
     let first = export_epub(&series, "b", &at_time(Some("A"))).expect("e-book");
     let second = export_epub(&series, "b", &at_time(Some("A"))).expect("e-book");
     assert_eq!(first, second);
+    // No entry carries the time of the export: ZIP keeps a time to two seconds only, so
+    // that two exports in a row would be equal even with one.
+    let mut archive = ZipArchive::new(Cursor::new(&first.bytes)).expect("archive");
+    for index in 0..archive.len() {
+        let file = archive.by_index(index).expect("entry");
+        assert_eq!(file.last_modified(), Some(DateTime::default()), "{index}");
+    }
+    // The time and date of the first entry in its own header: 1980-01-01, 00:00:00.
+    assert_eq!(first.bytes[10..14], [0, 0, 0x21, 0]);
     // Another time is another file with the same identifier.
     let later = EpubOptions {
         author: Some("A".to_owned()),

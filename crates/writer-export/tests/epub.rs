@@ -516,6 +516,8 @@ fn chapters_are_named_by_heading_title_or_number_and_empty_ones_are_left_out() {
         // Only the first block of a chapter is its heading.
         ("08.md", "Motto.\n\n# Später\n"),
         ("09.md", "---\ntitel: \"\\uFFFE\"\n---\n\nText.\n"),
+        // A title that shows no text is none, as in the manuscript: the chapter is empty.
+        ("10.md", "---\ntitel: \" \\t \\u202E\"\n---\n"),
     ]);
     let files = files(dir.path(), &at_time(None));
     let labels = [

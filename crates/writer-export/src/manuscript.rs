@@ -179,11 +179,9 @@ fn write(document: &Document, chapters: &[Prose], options: &ManuscriptOptions) -
         writer.title_page(&lines);
     }
     for (chapter, prose) in document.chapters.iter().zip(chapters) {
-        let has_heading = matches!(prose.blocks.first(), Some(Block::Heading { level: 1, .. }));
-        let title = chapter.title.as_deref().filter(|_| !has_heading);
-        if prose.blocks.is_empty() && title.is_none() {
+        let Some(title) = chapter_start(chapter.title.as_deref(), prose) else {
             continue;
-        }
+        };
         writer.start_page();
         if let Some(title) = title {
             writer.chapter_heading(title);
@@ -195,6 +193,27 @@ fn write(document: &Document, chapters: &[Prose], options: &ManuscriptOptions) -
         None => document.title.clone(),
     };
     writer.finish(&header, document.title_page)
+}
+
+/// How a chapter starts in every export: `None` if it is left out, because it has no
+/// manuscript text and no title, else `Some` with the `titel` to stand above its text as
+/// its heading. That is only a `titel` that shows text, and only if the text does not
+/// start with a heading of the first level of its own.
+pub(crate) fn chapter_start<'a>(title: Option<&'a str>, prose: &Prose) -> Option<Option<&'a str>> {
+    let has_heading = matches!(prose.blocks.first(), Some(Block::Heading { level: 1, .. }));
+    let above = title.filter(|t| !has_heading && shows_text(t));
+    if prose.blocks.is_empty() && above.is_none() {
+        return None;
+    }
+    Some(above)
+}
+
+/// Whether `text` has a character a reader sees: one that is not blank, not invisible and
+/// not a control character.
+fn shows_text(text: &str) -> bool {
+    one_line(text)
+        .chars()
+        .any(|c| !c.is_whitespace() && crate::xhtml::allowed(c))
 }
 
 /// The manuscript of the book in the folder `book` of `series`: a title page, then all

@@ -19,7 +19,7 @@ use writer_model::{MAX_SERIES_BYTES, SeriesFolder, one_line};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
-use crate::manuscript::{ExportError, LoadedBook, load_book};
+use crate::manuscript::{ExportError, LoadedBook, chapter_start, load_book};
 use crate::prose::Block;
 use crate::xhtml::{allowed, body, escaped, plain};
 
@@ -142,15 +142,15 @@ fn epub_within(
             Some(Block::Heading { level: 1, text }) => Some(label(&plain(text))),
             _ => None,
         };
+        let Some(above) = chapter_start(chapter.title.as_deref(), prose) else {
+            continue;
+        };
+        let above = above.map(label);
         let title = chapter
             .title
             .as_deref()
             .map(label)
             .filter(|t| !t.is_empty());
-        let above = title.as_deref().filter(|_| heading.is_none());
-        if prose.blocks.is_empty() && above.is_none() {
-            continue;
-        }
         let number = entries.len() + 1;
         // A heading that shows no text, as one of a footnote only, names nothing.
         let label = heading
@@ -158,7 +158,7 @@ fn epub_within(
             .or_else(|| title.clone())
             .unwrap_or_else(|| format!("Kapitel {number}"));
         let name = format!("chapter-{number:03}.xhtml");
-        let text = page(&meta, &label, &body(above, &prose.blocks));
+        let text = page(&meta, &label, &body(above.as_deref(), &prose.blocks));
         bytes = bytes.saturating_add(text.len() as u64);
         if bytes > budget {
             return Err(too_large());

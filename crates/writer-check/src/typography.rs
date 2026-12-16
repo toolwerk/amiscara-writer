@@ -161,6 +161,7 @@ fn blank(c: Option<char>) -> bool {
 /// there are that many, the rest of the chapter is not read.
 fn chapter_findings(markdown: &str, marks: &Marks, path: &Path, limit: usize) -> Vec<Finding> {
     let (text, paragraphs) = chapter_prose(markdown);
+    let text = mask_bare_links(markdown, text);
     let lines = line_starts(markdown);
     let mut out = Vec::new();
     for (from, to) in paragraphs {
@@ -191,6 +192,40 @@ fn chapter_findings(markdown: &str, marks: &Marks, path: &Path, limit: usize) ->
         .read();
     }
     out
+}
+
+/// `text` with what stands between the brackets of a wiki-link without a label
+/// (`[[Ziel]]`, `[[Ziel#Abschnitt]]`) masked, if the link ends within [`MAX_SPAN`]: the
+/// target is written as the entry is named, and another mark there would lead the link
+/// nowhere. The prose of the style check keeps it, it is the text shown. `markdown` is the
+/// chapter as written, with the same offsets as `text`.
+fn mask_bare_links(markdown: &str, text: String) -> String {
+    let mut bytes = text.into_bytes();
+    let mut at = 0;
+    while let Some(open) = markdown[at..].find("[[").map(|i| at + i + 2) {
+        at = open;
+        // A link that does not stand in the prose was masked as a whole.
+        if bytes[open - 2] != b'[' {
+            continue;
+        }
+        let mut end = markdown.len().min(open + MAX_SPAN);
+        while !markdown.is_char_boundary(end) {
+            end -= 1;
+        }
+        let Some(close) = markdown[open..end].find("]]").map(|i| open + i) else {
+            continue;
+        };
+        if !markdown[open..close].contains('|') {
+            for b in &mut bytes[open..close] {
+                if *b != b'\n' && *b != b'\r' {
+                    *b = MASK;
+                }
+            }
+        }
+        at = close + 2;
+    }
+    // Whole characters were masked, so this is still UTF-8.
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// A paragraph being read.

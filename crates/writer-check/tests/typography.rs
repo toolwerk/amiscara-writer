@@ -319,6 +319,21 @@ fn front_matter_code_links_and_everything_but_prose_stay_out() {
 }
 
 #[test]
+fn the_target_of_a_wiki_link_without_a_label_is_left_alone() {
+    let text =
+        "Bei [[O'Neil]] und [[merle#Kindheit - Jugend]], \"[[Jost]]\" und [[x|O'Neil - da]].\n";
+    assert_eq!(
+        short(&check(text, GERMAN)),
+        vec![
+            hit(1, 49, "\"", "„"),
+            hit(1, 58, "\"", "“"),
+            hit(1, 69, "'", "’"),
+            hit(1, 75, "-", "–"),
+        ]
+    );
+}
+
+#[test]
 fn the_text_of_a_link_is_prose() {
     let found = check("Siehe [das \"Buch\"](http://x.de/\"a\") hier.\n", GERMAN);
     assert_eq!(

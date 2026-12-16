@@ -1,6 +1,6 @@
 //! The comments `<!-- -->` of a text, as blocks and inside paragraphs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use comrak::Arena;
@@ -217,6 +217,8 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
     let mut paragraph: Option<Paragraph> = None;
     // The marks of the lists that are written with another one, by their start.
     let mut written: HashMap<usize, u8> = HashMap::new();
+    // The comment blocks that hold nothing but comments, by their start.
+    let mut alone_blocks: HashSet<usize> = HashSet::new();
     for node in root.descendants() {
         let ast = node.data();
         let sp = ast.sourcepos;
@@ -231,6 +233,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                 // comrak counts the columns behind a tab as on screen, so the block is
                 // read from its lines: from the last `<!--` of its first line that starts
                 // at or before the column to the end of its last line.
+                let node_start = start;
                 let first = index.byte_at(sp.start.line, 1);
                 let line = &body[first..content_end(body, first)];
                 let column = (start - first).min(line.len());
@@ -312,7 +315,8 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                         .windows(2)
                         .all(|pair| is_blank(&body[pair[0].close..pair[1].open]));
                 if alone && let Some(block) = html.last_mut() {
-                    block.marks = other_marks(node, body, &byte, &mut written);
+                    alone_blocks.insert(node_start);
+                    block.marks = other_marks(node, body, &byte, &alone_blocks, &mut written);
                 }
             }
             NodeValue::HtmlInline(literal) if literal.starts_with(OPEN) => {
@@ -385,19 +389,30 @@ fn list_mark(list: &NodeList) -> u8 {
 /// The cuts that give the items of the list behind the comment block `node` another
 /// mark, if a list of the same kind and mark stands before the block: without the
 /// comment the two would be one list. Empty if nothing is to do or no mark is free, or
-/// if a mark does not stand where the parser saw it. `written` holds the new marks by
-/// the start of their lists, `byte` gives the byte of a line and column.
+/// if a mark does not stand where the parser saw it. Further comment blocks before the
+/// block that hold nothing but comments (`alone`, by their start) do not part the lists
+/// either. A mark that would make a break of the line of an item (`* **`) is not free.
+/// `written` holds the new marks by the start of their lists, `byte` gives the byte of a
+/// line and column.
 fn other_marks<'a>(
     node: &'a AstNode<'a>,
     body: &str,
     byte: &impl Fn(usize, usize) -> usize,
+    alone: &HashSet<usize>,
     written: &mut HashMap<usize, u8>,
 ) -> Vec<CommentCut> {
     let start = |n: &'a AstNode<'a>| {
         let at = n.data().sourcepos.start;
         byte(at.line, at.column)
     };
-    let (Some(before), Some(behind)) = (node.previous_sibling(), node.next_sibling()) else {
+    let mut before = node.previous_sibling();
+    while let Some(block) = before
+        && matches!(block.data().value, NodeValue::HtmlBlock(_))
+        && alone.contains(&start(block))
+    {
+        before = block.previous_sibling();
+    }
+    let (Some(before), Some(behind)) = (before, node.next_sibling()) else {
         return Vec::new();
     };
     let (NodeValue::List(first), NodeValue::List(second)) =
@@ -422,14 +437,8 @@ fn other_marks<'a>(
         ListType::Bullet => b"-*+",
         ListType::Ordered => b".)",
     };
-    let Some(new) = marks
-        .iter()
-        .copied()
-        .find(|mark| *mark != taken && Some(*mark) != next)
-    else {
-        return Vec::new();
-    };
-    let mut cuts = Vec::new();
+    // Where the mark of each item stands.
+    let mut at_marks = Vec::new();
     for item in behind.children() {
         let mut at = start(item);
         if second.list_type == ListType::Ordered {
@@ -438,11 +447,25 @@ fn other_marks<'a>(
         if body.as_bytes().get(at) != Some(&old) {
             return Vec::new();
         }
-        cuts.push(CommentCut {
+        at_marks.push(at);
+    }
+    let Some(new) = marks.iter().copied().find(|mark| {
+        *mark != taken
+            && Some(*mark) != next
+            && !at_marks.iter().any(|at| {
+                let line = &body[at + 1..content_end(body, *at)];
+                is_break(&format!("{}{line}", char::from(*mark)))
+            })
+    }) else {
+        return Vec::new();
+    };
+    let cuts = at_marks
+        .into_iter()
+        .map(|at| CommentCut {
             bytes: at..at + 1,
             insert: char::from(new).to_string(),
-        });
-    }
+        })
+        .collect();
     written.insert(start(behind), new);
     cuts
 }
@@ -529,7 +552,10 @@ fn block_cut(
             while block.outer_item && start > floor {
                 let content = start - break_len_before(body, start);
                 let blank = line_start(body, content);
-                if blank < floor || !is_margin(&body[blank..content]) {
+                // A line with a further `>` is an empty quote, no blank line.
+                let quotes = |text: &str| text.matches('>').count();
+                let above = &body[blank..content];
+                if blank < floor || !is_margin(above) || quotes(above) > quotes(before) {
                     break;
                 }
                 start = blank;
@@ -541,7 +567,21 @@ fn block_cut(
             && join > end
             && is_margin(&body[end..join].replace(['\n', '\r'], ""))
         {
-            // The paragraph moves up to the mark of the item and so stays in it.
+            // The paragraph moves up to the mark of the item and so stays in it. A
+            // backslash keeps it text where it would read as a break or a task there.
+            let text = &body[join..content_end(body, join)];
+            let marks = body[line..block.start].trim_start_matches([' ', '\t', '>']);
+            let task = ["[ ]", "[x]", "[X]"].iter().any(|box_| {
+                text.strip_prefix(box_)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+            });
+            if task || is_break(&format!("{marks}{text}")) {
+                let cut = CommentCut {
+                    bytes: block.start..join,
+                    insert: "\\".to_string(),
+                };
+                return (cut, more);
+            }
             block.start..join
         } else {
             if !over && block.below_paragraph && !is_margin(before) && line >= floor {
@@ -732,6 +772,17 @@ fn block_mark(line: &str) -> Option<usize> {
         _ => false,
     };
     is_mark.then_some(at)
+}
+
+/// Whether `line` reads as a break: three or more of one of `-`, `*` and `_`, with
+/// nothing but blanks between them.
+fn is_break(line: &str) -> bool {
+    let text = line.trim_matches([' ', '\t']);
+    text.chars().next().is_some_and(|first| {
+        matches!(first, '-' | '*' | '_')
+            && marks(text) >= 3
+            && text.chars().all(|c| c == first || matches!(c, ' ' | '\t'))
+    })
 }
 
 /// The number of characters of `text` that are no blanks.
@@ -1138,6 +1189,21 @@ mod tests {
         );
         // A list right behind the second one stays another list.
         assert_eq!(cut("- a\n<!-- x -->\n- b\n* c\n"), "- a\n\n+ b\n* c\n");
+        // A mark that would make a break of an item is not free.
+        assert_eq!(cut("- a\n<!-- x -->\n- ***\n"), "- a\n\n+ ***\n");
+        assert_eq!(cut("- a\n<!-- x -->\n- **\n"), "- a\n\n+ **\n");
+        assert_eq!(cut("* a\n<!-- x -->\n* ---\n"), "* a\n\n+ ---\n");
+        assert_eq!(cut("- a\n<!-- x -->\n- * *\n"), "- a\n\n+ * *\n");
+        assert_eq!(
+            cut("+ a\n<!-- x -->\n+ ---\n+ ***\n"),
+            "+ a\n\n+ ---\n+ ***\n"
+        );
+        // Two comments between the lists part them like one.
+        assert_eq!(cut("- a\n<!-- x -->\n<!-- y -->\n- b\n"), "- a\n\n\n* b\n");
+        assert_eq!(
+            cut("1. a\n<!-- x -->\n\n<!--\ny\n-->\n1. b\n"),
+            "1. a\n\n\n\n1) b\n"
+        );
         // No mark is free: the two become one list, as before.
         assert_eq!(
             cut("1. a\n<!-- x -->\n1. b\n1) c\n"),
@@ -1185,6 +1251,11 @@ mod tests {
             cut("> - a\n>   - b\n>\n>     <!-- x -->\n> - c\n"),
             "> - a\n>   - b\n> - c\n"
         );
+        // An empty quote is no blank line.
+        assert_eq!(
+            cut("- a\n  - b\n    >\n    <!-- x -->\n- c\n"),
+            "- a\n  - b\n    >\n- c\n"
+        );
         // Before an item of the same list the blank line stays: the list was loose.
         assert_eq!(cut("- a\n\n  <!-- x -->\n- b\n"), "- a\n\n- b\n");
         assert_eq!(
@@ -1208,10 +1279,18 @@ mod tests {
         assert_eq!(cut("> - <!-- x -->\n>\n>   text\n"), "> - text\n");
         assert_eq!(cut("-\n  <!-- x -->\n\n  text\n"), "-\n  text\n");
         assert_eq!(cut("- <!-- x -->\r\n\r\n  text\r\n"), "- text\r\n");
+        // Text that would read as a break or a task behind the mark stays text.
+        assert_eq!(cut("- <!-- x -->\n  --\n"), "- \\--\n");
+        assert_eq!(cut("* <!-- x -->\n\n  **\n"), "* \\**\n");
+        assert_eq!(cut("> - <!-- x -->\n>\n>   --\n"), "> - \\--\n");
+        assert_eq!(cut("- <!-- x -->\n\n  [ ] t\n"), "- \\[ ] t\n");
+        assert_eq!(cut("- <!-- x -->\n\n  [x]\n"), "- \\[x]\n");
+        assert_eq!(cut("- <!-- x -->\n\n  [x]t\n"), "- [x]t\n");
         // Text on the line of the comment is the first paragraph already.
         assert_eq!(cut("- <!-- x --> y\n\n  text\n"), "- y\n  \n\n  text\n");
         // Another block behind it stays where it is.
         assert_eq!(cut("- <!-- x -->\n  - b\n"), "- \n  - b\n");
+        assert_eq!(cut("> - <!-- x -->\n>\n>   - -\n"), "> - \n>\n>   - -\n");
     }
 
     #[test]
@@ -1287,6 +1366,16 @@ mod tests {
         assert_eq!(lists(chapter), ["ul loose 1,1"]);
         assert_eq!(lists(&cut(chapter)), ["ul tight 1,1"]);
         assert_eq!(lists("- \n\n  text\n- b\n"), ["ul tight 0", "ul tight 1"]);
+        for chapter in [
+            "- <!-- x -->\n\n  --\n- b\n",
+            "- <!-- x -->\n\n  [ ] t\n- b\n",
+        ] {
+            assert_eq!(lists(chapter), ["ul loose 1,1"], "{chapter:?}");
+            assert_eq!(lists(&cut(chapter)), ["ul tight 1,1"], "{chapter:?}");
+        }
+        // An item that holds a break stays one.
+        let chapter = "- a\n<!-- x -->\n- ***\n";
+        assert_eq!(lists(&cut(chapter)), lists(chapter));
         // Below a paragraph the list stays a list and the paragraph no heading. Inside
         // an item the blank line loosens the list of that item.
         assert_eq!(lists("Eins\n- \n"), Vec::<String>::new());

@@ -655,3 +655,28 @@ fn many_books_do_not_repeat_the_text_of_the_history() {
         assert!(book.within.is_empty());
     }
 }
+
+#[test]
+fn a_statement_written_in_another_case_is_no_change() {
+    let dir = series_with(
+        &[("01-eins", BOOK_1), ("02-zwei", BOOK_2)],
+        "- ab 2020 | Wohnort | Hafen\n\
+         - ab 2026-12 | wohnort | Hafen\n\
+         - ab 2026-12 | BERUF | Lotsin\n",
+    );
+    let courses = courses(&dir);
+    let ada = course(&courses, "ada");
+    assert_eq!(
+        states(ada, &ada.books[0]),
+        [("Wohnort", "Hafen", true, false)]
+    );
+    // The same statement in another case and with the same value is no change; a new
+    // statement is.
+    assert_eq!(
+        states(ada, &ada.books[1]),
+        [
+            ("Wohnort", "Hafen", true, false),
+            ("BERUF", "Lotsin", true, true)
+        ]
+    );
+}

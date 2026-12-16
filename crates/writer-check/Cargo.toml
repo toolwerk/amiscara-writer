@@ -12,7 +12,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+writer-core = { path = "../writer-core" }
+writer-markdown = { path = "../writer-markdown" }
 writer-model = { path = "../writer-model" }
+yaml-rust2 = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

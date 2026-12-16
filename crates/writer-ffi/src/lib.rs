@@ -9,7 +9,8 @@
 //! of chapters and scenes of `writer_model::reorder`, `timeline` the timeline of
 //! `writer_model::timeline`. `almanac` passes on the forms of the entries, the entries
 //! with their relations and appearances, and the file of an entry open for the changes
-//! of its form. `settings` passes on the settings a series
+//! of its form. `review` passes on the list of findings of `writer-check` and what
+//! the author decides about a finding. `settings` passes on the settings a series
 //! keeps in its `reihe.yml` (typography, calendar file).
 
 use std::path::Path;
@@ -19,6 +20,7 @@ mod almanac;
 mod chapter;
 mod goals;
 mod reorder;
+mod review;
 mod settings;
 mod timeline;
 mod versions;
@@ -40,6 +42,10 @@ pub use versions::{
 
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
 pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
+pub use review::{
+    FindingChapter, FindingMark, FindingSuggestion, ReviewFailure, ReviewFinding, SeriesReview,
+    apply_finding_suggestion, review_series, set_finding_intended,
+};
 pub use settings::{SettingFailure, set_series_calendar, set_series_typography};
 pub use timeline::{
     SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,

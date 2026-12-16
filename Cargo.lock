@@ -2979,7 +2979,10 @@ name = "writer-check"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+ "writer-core",
+ "writer-markdown",
  "writer-model",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -3012,6 +3015,12 @@ dependencies = [
 [[package]]
 name = "writer-export"
 version = "0.1.0"
+dependencies = [
+ "comrak",
+ "tempfile",
+ "writer-markdown",
+ "writer-model",
+]
 
 [[package]]
 name = "writer-ffi"
@@ -3020,6 +3029,7 @@ dependencies = [
  "chrono",
  "tempfile",
  "uniffi",
+ "writer-check",
  "writer-core",
  "writer-model",
  "writer-versions",

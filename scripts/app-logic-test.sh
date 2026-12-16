@@ -3,8 +3,8 @@
 # von Reihen über Adressen von außen, das Sichern eines Kapitels, die
 # Statistik, die Schreibmodi, Schnappschüsse, den Vergleich zweier
 # Fassungen, die Reihenübersicht, das Umordnen in der Gliederung, die Lage
-# der Einträge auf dem Zeitstrahl, Liste und Formular des Almanachs und die
-# Einstellungen), mit einem kleinen Testprogramm.
+# der Einträge auf dem Zeitstrahl, Liste und Formular des Almanachs, die
+# Fundliste und die Einstellungen), mit einem kleinen Testprogramm.
 set -euo pipefail
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,6 +26,7 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/Versions.swift" \
     "$APP/AmiscaraWriter/Series/SeriesOverview.swift" \
     "$APP/AmiscaraWriter/Series/Timeline.swift" \
+    "$APP/AmiscaraWriter/Series/FindingList.swift" \
     "$APP/AmiscaraWriter/Settings/SettingsRules.swift" \
     "$APP/Tests/AppLogic/main.swift" \
     -o "$OUT/app-logic"

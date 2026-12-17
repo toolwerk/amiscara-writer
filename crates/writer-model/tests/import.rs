@@ -1823,3 +1823,91 @@ fn links_are_only_listed_up_to_the_limit() {
     assert_eq!(found.open_links_total, MAX_LISTED + 1);
     assert_eq!(found.open_links[0].line, 5);
 }
+
+fn markdown_source(root: &Path, file: &str, text: &str) -> MappedSource {
+    let path = write(root, file, text);
+    let mut mapping = inspect(&path, Some(3)).expect("inspect").suggestion;
+    mapping.groups = vec![Some(EntryKind::Figure); mapping.groups.len()];
+    MappedSource { path, mapping }
+}
+
+fn open_links(found: &ImportPlan) -> Vec<(&str, &str, usize)> {
+    found
+        .open_links
+        .iter()
+        .map(|l| (l.entry.as_str(), l.target.as_str(), l.line))
+        .collect()
+}
+
+#[test]
+fn open_links_stand_at_their_line_in_order() {
+    let root = series();
+    // A section value above the prose, and the second name of a bold paragraph.
+    let text = "## Figuren\n\n### Merle\n**Eigenarten:** pfeift [[B]]\n\nText [[A]].\n\n**Ada** sitzt \u{b7}\n**Bo** kennt [[Weltkarte]].\n";
+    let mut source = markdown_source(root.path(), "quellen/zeilen.md", text);
+    source.mapping.labels.push(label(
+        LabelPart::Line,
+        "Eigenarten",
+        Target::Section("Eigenarten".into()),
+    ));
+    source.mapping.paragraphs = vec![true];
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(
+        open_links(&found),
+        [("Merle", "B", 4), ("Merle", "A", 6), ("Bo", "Weltkarte", 9)]
+    );
+}
+
+#[test]
+fn a_link_comes_once_from_text_two_sources_share() {
+    let root = series();
+    let a = markdown_source(
+        root.path(),
+        "quellen/a.md",
+        "## Figuren\n\n### Ada\n\nAda kennt [[Weltkarte]] gut.\n",
+    );
+    let b = markdown_source(
+        root.path(),
+        "quellen/b.md",
+        "## Figuren\n\n### Ada\n**Beruf:** Lotsin\n\nAda kennt [[Weltkarte]] gut.\n",
+    );
+    let found = plan(root.path(), &[a, b]).expect("plan");
+    let open: Vec<_> = found
+        .open_links
+        .iter()
+        .map(|l| (l.file.as_str(), l.line))
+        .collect();
+    assert_eq!(open, [("a.md", 5)]);
+}
+
+#[test]
+fn only_a_heading_that_was_taken_renames_its_links() {
+    let root = series();
+    let text = "## Figuren\n\n### Ada - Katze\n\nText.\n\n### Ada - Hund\n\nAnders.\n\n### Bo\n\n[[Ada - Hund]] und [[Ada - Katze]].\n";
+    let found = plan(
+        root.path(),
+        &[markdown_source(root.path(), "quellen/ada.md", text)],
+    )
+    .expect("plan");
+    let bo = found.entries.iter().find(|e| e.name == "Bo").expect("Bo");
+    assert!(
+        bo.text.contains("[[Ada - Hund]] und [[Ada]]."),
+        "{}",
+        bo.text
+    );
+    assert_eq!(open_links(&found), [("Bo", "Ada - Hund", 13)]);
+
+    // A name that cannot stand in a link is written as path.
+    write(
+        root.path(),
+        "almanach/figuren/ada.md",
+        "---\nname: \"A|da\"\n---\n",
+    );
+    let found = plan(
+        root.path(),
+        &[markdown_source(root.path(), "quellen/ada.md", text)],
+    )
+    .expect("plan");
+    let bo = found.entries.iter().find(|e| e.name == "Bo").expect("Bo");
+    assert!(bo.text.contains("[[figuren/ada]]."), "{}", bo.text);
+}

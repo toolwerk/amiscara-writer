@@ -373,7 +373,7 @@ impl<'a> Document<'a> {
     }
 
     /// The names and their parts of `unit`, if it begins with a bold name.
-    fn bold_unit(&self, unit: &[usize]) -> Vec<(String, String)> {
+    fn bold_unit(&self, unit: &[usize]) -> Vec<(usize, String, String)> {
         if unit.iter().any(|row| self.apart(*row)) {
             return Vec::new();
         }
@@ -387,7 +387,7 @@ impl<'a> Document<'a> {
         if !body.starts_with("**") {
             return Vec::new();
         }
-        split_bold(&text)
+        split_bold_at(&text)
     }
 
     /// Finds the field lines of `entry`: a line `**Name:** value` whose value ends with
@@ -476,7 +476,16 @@ const MAX_NAME_PART: usize = 500;
 /// The bold names of a paragraph and the part of it each begins: a name stands at the
 /// start or after `·` or a comma. The parts are taken from the paragraph as written,
 /// without the separator after them.
+#[cfg(test)]
 pub(crate) fn split_bold(paragraph: &str) -> Vec<(String, String)> {
+    split_bold_at(paragraph)
+        .into_iter()
+        .map(|(_, name, part)| (name, part))
+        .collect()
+}
+
+/// Like [`split_bold`], each part with the number of line breaks before it.
+fn split_bold_at(paragraph: &str) -> Vec<(usize, String, String)> {
     let mut starts: Vec<(usize, String)> = Vec::new();
     // Where the text begins after the blank and the list marker at the start.
     let lead = paragraph.len() - list_item(paragraph).unwrap_or(paragraph.trim_start()).len();
@@ -508,16 +517,20 @@ pub(crate) fn split_bold(paragraph: &str) -> Vec<(String, String)> {
     if starts.first().is_none_or(|(i, _)| *i != lead) {
         return Vec::new();
     }
+    let mut breaks = 0;
+    let mut counted = 0;
     starts
         .iter()
         .enumerate()
         .map(|(n, (i, name))| {
+            breaks += paragraph[counted..*i].matches('\n').count();
+            counted = *i;
             let to = starts.get(n + 1).map_or(paragraph.len(), |s| s.0);
             let part = paragraph[*i..to]
                 .trim_end()
                 .trim_end_matches(['\u{b7}', ','])
                 .trim_end();
-            (name.clone(), part.to_owned())
+            (breaks, name.clone(), part.to_owned())
         })
         .collect()
 }
@@ -559,6 +572,8 @@ pub(crate) struct BoldParagraph {
     /// First and last line of the paragraph.
     pub line: usize,
     pub last_line: usize,
+    /// First line of its part.
+    pub text_line: usize,
     pub name: String,
     /// Its part of the paragraph, as written.
     pub text: String,
@@ -625,20 +640,21 @@ impl<'a> Parts<'a> {
         inside: Option<usize>,
         line: usize,
         last_line: usize,
-        found: Vec<(String, String)>,
+        found: Vec<(usize, String, String)>,
     ) {
         self.groups[group].paragraphs += found.len();
         let kept = self
             .take
             .as_ref()
             .is_none_or(|take| take.get(group) == Some(&true));
-        for (name, text) in found {
+        for (breaks, name, text) in found {
             if kept && self.paragraphs.len() <= MAX_IMPORT_ENTRIES {
                 self.paragraphs.push(BoldParagraph {
                     group,
                     inside,
                     line,
                     last_line,
+                    text_line: line + breaks,
                     name,
                     text,
                 });

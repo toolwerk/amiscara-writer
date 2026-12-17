@@ -91,7 +91,7 @@ pub fn resolve(entries: &[Entry], target: &str) -> Resolution {
 /// The entries by id, name and alias, so that many links are resolved without going
 /// through all entries for each; [`Resolver::resolve`] follows the rules of [`resolve`].
 pub(crate) struct Resolver<'a> {
-    entries: &'a [Entry],
+    entries: Vec<&'a Entry>,
     /// Folded id, name and alias, each with the positions of its entries in order.
     ids: HashMap<String, Vec<usize>>,
     names: HashMap<String, Vec<usize>>,
@@ -99,14 +99,14 @@ pub(crate) struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    pub(crate) fn new(entries: &'a [Entry]) -> Self {
+    pub(crate) fn new(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
         let mut resolver = Self {
-            entries,
+            entries: entries.into_iter().collect(),
             ids: HashMap::new(),
             names: HashMap::new(),
             aliases: HashMap::new(),
         };
-        for (at, entry) in entries.iter().enumerate() {
+        for (at, entry) in resolver.entries.iter().enumerate() {
             resolver.ids.entry(fold(&entry.id)).or_default().push(at);
             resolver
                 .names
@@ -125,7 +125,7 @@ impl<'a> Resolver<'a> {
         self.ids
             .get(&fold(id))?
             .iter()
-            .map(|at| &self.entries[*at])
+            .map(|at| self.entries[*at])
             .find(|entry| entry.kind == kind)
     }
 
@@ -162,7 +162,7 @@ impl<'a> Resolver<'a> {
         };
         let mut seen = HashSet::new();
         let mut keys: Vec<(EntryKind, String)> = Vec::new();
-        for entry in found.into_iter().map(|at| &self.entries[at]) {
+        for entry in found.into_iter().map(|at| self.entries[at]) {
             if seen.insert((entry.kind, entry.id.as_str())) {
                 keys.push((entry.kind, entry.id.clone()));
             }

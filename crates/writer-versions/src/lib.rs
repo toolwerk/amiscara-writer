@@ -53,6 +53,10 @@ pub const BACKUP_NAME: &str = "Vor Wiederherstellung";
 const MAX_SERIES_MB: u64 = MAX_SERIES_BYTES / (1024 * 1024);
 /// Folders below `almanach/` deeper than this are not copied.
 const MAX_ALMANAC_DEPTH: usize = 16;
+/// How deep [`newest_change`] looks into a leftover folder. The deepest file Writer
+/// writes into a snapshot lies under `almanach/` and [`MAX_ALMANAC_DEPTH`] folders; a
+/// few levels more leave room. A leftover deeper than this is not Writer's and stays.
+const MAX_LEFTOVER_DEPTH: usize = MAX_ALMANAC_DEPTH + 4;
 const CREATED_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 /// A diff of two files takes no longer; after that it gets coarser instead.
 const DIFF_TIMEOUT: Duration = Duration::from_secs(2);
@@ -677,6 +681,9 @@ fn store(
     stored
 }
 
+/// The part of [`store`] after `fassungen/` exists: checks it, cleans up leftovers and
+/// writes the snapshot. Split off so that [`store`] can undo making `fassungen/` after
+/// any error here.
 fn store_in(
     root: &Path,
     versions: &Path,
@@ -747,7 +754,7 @@ fn newest_change(path: &Path, depth: usize) -> Option<SystemTime> {
     let meta = fs::symlink_metadata(path).ok()?;
     let mut newest = meta.modified().ok()?;
     if meta.file_type().is_dir() {
-        if depth > MAX_ALMANAC_DEPTH + 4 {
+        if depth > MAX_LEFTOVER_DEPTH {
             return None;
         }
         for item in fs::read_dir(path).ok()? {
@@ -1409,8 +1416,8 @@ pub fn diff_text(old: &str, new: &str) -> Vec<DiffLine> {
 #[cfg(test)]
 mod tests {
     use super::{
-        STALE_AFTER, Scope, Snapshot, clean_name, clean_up, parse_version_file, quoted, slug,
-        store, version_file,
+        MAX_LEFTOVER_DEPTH, STALE_AFTER, Scope, Snapshot, clean_name, clean_up, newest_change,
+        parse_version_file, quoted, slug, store, version_file,
     };
     use chrono::NaiveDate;
     use std::collections::BTreeSet;
@@ -1617,6 +1624,40 @@ mod tests {
             "a link is left alone"
         );
         assert!(target.join("baende/a.md").exists());
+    }
+
+    #[test]
+    fn a_leftover_too_deep_to_read_stays() {
+        let dir = tempfile::tempdir().expect("dir");
+        let versions = dir.path().join("fassungen");
+        let deep = versions.join(".neu-tief");
+        let mut path = deep.clone();
+        for _ in 0..=MAX_LEFTOVER_DEPTH + 1 {
+            path.push("u");
+        }
+        fs::create_dir_all(&path).expect("folders");
+        let now = SystemTime::now();
+        assert_eq!(newest_change(&deep, 0), None);
+
+        clean_up(&versions, now + STALE_AFTER + Duration::from_secs(3600));
+
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn a_snapshot_cleans_up_leftovers() {
+        let dir = tempfile::tempdir().expect("dir");
+        fs::write(dir.path().join("reihe.yml"), "titel: Reihe\n").expect("file");
+        let versions = dir.path().join("fassungen");
+        let clock = SystemTime::now();
+        let old = clock - STALE_AFTER - Duration::from_secs(3600);
+        let unfinished = leftover(&versions, ".neu-x", old);
+        let files = BTreeSet::from([PathBuf::from("reihe.yml")]);
+
+        let made = store(dir.path(), &Scope::Series, None, &files, now(), clock).expect("made");
+
+        assert!(!unfinished.exists());
+        assert!(versions.join(&made.id).join("reihe.yml").is_file());
     }
 
     fn series() -> (tempfile::TempDir, BTreeSet<PathBuf>) {

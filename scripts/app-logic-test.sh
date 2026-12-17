@@ -4,7 +4,7 @@
 # Statistik, die Schreibmodi, Schnappschüsse, den Vergleich zweier
 # Fassungen, die Reihenübersicht, das Umordnen in der Gliederung, die Lage
 # der Einträge auf dem Zeitstrahl, den Figurenverlauf, Liste und Formular
-# des Almanachs, die Zuordnung beim Import von Dateien, die Fundliste, die
+# des Almanachs samt der Warteschlange für Sichern und Laden, die Zuordnung beim Import von Dateien, die Fundliste, die
 # Einstellungen und die Notkopien für die Wiederherstellung), mit einem
 # kleinen Testprogramm.
 set -euo pipefail
@@ -22,6 +22,7 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/StartWindowGate.swift" \
     "$APP/AmiscaraWriter/Series/ChapterSaving.swift" \
     "$APP/AmiscaraWriter/Series/AlmanacRules.swift" \
+    "$APP/AmiscaraWriter/Series/SerialWork.swift" \
     "$APP/AmiscaraWriter/Series/ImportRules.swift" \
     "$APP/AmiscaraWriter/Series/WritingStats.swift" \
     "$APP/AmiscaraWriter/Series/WritingLogStore.swift" \

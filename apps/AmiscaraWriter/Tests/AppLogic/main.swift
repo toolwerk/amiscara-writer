@@ -843,9 +843,11 @@ do {
     expansion.setExpanded(false, chapter: other)
     check(!expansion.isExpanded(chapter: other) && expansion.isExpanded(chapter: first), "nur das zugeklappte Kapitel ist zu")
     expansion.setExpanded(true, chapter: other)
+    expansion.setExpanded(true, chapter: ChapterRef(bookFolder: "01", file: "02-b.md"))
     expansion.renamed(inBook: "01", names)
-    check(expansion.expandedChapters == [ChapterRef(bookFolder: "01", file: "02-a.md"), other],
-          "aufgeklappte Kapitel sollen dem neuen Dateinamen folgen, ein anderer Band bleibt")
+    check(expansion.expandedChapters
+          == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "01", file: "01-b.md"), other],
+          "aufgeklappte Kapitel sollen beim Tausch beide dem neuen Dateinamen folgen, ein anderer Band bleibt")
 
     // Die Reihenfolge davor, in den Namen danach: Sie nimmt das Umordnen zurück.
     check(OutlineReorder.orderBefore(["01-a.md", "02-b.md", "03-c.md"], renamed: names) == ["02-a.md", "01-b.md", "03-c.md"],

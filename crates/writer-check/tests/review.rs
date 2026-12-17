@@ -954,3 +954,72 @@ fn the_test_series_runs_through() {
     }
     assert!(!root.join(REVIEW_FOLDER).exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_manuscript_swapped_for_a_link_after_the_check_is_not_written_through() {
+    let root = typed_series(TYPED);
+    let first = proposals(root.path())[0].clone();
+    let outside = tempfile::tempdir().expect("dir");
+    let foreign = outside.path().join("manuskript");
+    fs::create_dir(&foreign).expect("folder");
+    let target = foreign.join("01-ankunft.md");
+    fs::write(&target, TYPED).expect("write");
+    let manuscript = root.path().join("baende/01-erster/manuskript");
+    fs::remove_dir_all(&manuscript).expect("remove");
+    std::os::unix::fs::symlink(&foreign, &manuscript).expect("link");
+    assert_eq!(
+        apply_suggestion(root.path(), Path::new(CHAPTER), &first),
+        Err(ReviewError::Path)
+    );
+    assert_eq!(fs::read_to_string(&target).expect("read"), TYPED);
+    let left: Vec<_> = fs::read_dir(&foreign)
+        .expect("read dir")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_chapter_swapped_for_a_pipe_after_the_check_is_refused_without_waiting() {
+    let root = typed_series(TYPED);
+    let first = proposals(root.path())[0].clone();
+    let file = root.path().join(CHAPTER);
+    fs::remove_file(&file).expect("remove");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&file)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+    let series = root.path().to_path_buf();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(apply_suggestion(&series, Path::new(CHAPTER), &first));
+    });
+    let result = receive
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a pipe must not make Writer wait");
+    assert_eq!(result, Err(ReviewError::Path));
+}
+
+#[test]
+fn accepting_keeps_a_carriage_return_alone_as_line_ending() {
+    // The history line ends in a carriage return alone, the rest in line feeds.
+    let text = figure(
+        "geburt: 1990-01-01\n",
+        "- am 2026-03-01 | Alter | 31\r- am 2026-03-02 | Beruf | Amt\n",
+    );
+    let root = series(&[(MERLE, &text)]);
+    let suggestion = run(root.path()).findings[0]
+        .finding
+        .suggestion
+        .clone()
+        .expect("proposal");
+    apply_suggestion(root.path(), Path::new(MERLE), &suggestion).expect("applied");
+    assert_eq!(
+        fs::read_to_string(root.path().join(MERLE)).expect("read"),
+        text.replace("| Alter | 31", "| Alter | 36")
+    );
+}

@@ -16,7 +16,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use writer_core::{Document, DocumentError};
+use writer_core::{WriteRefusal, create_folder_below, replace_below};
 use writer_model::{
     ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_YAML_BYTES, ReadRefused, SERIES_FILE,
     SeriesFolder, Typography, one_line, read_series, read_text,
@@ -258,29 +258,31 @@ pub fn apply_suggestion(
     if path.components().next() != Some(Component::Normal(ALMANAC.as_ref())) {
         return Err(ReviewError::Path);
     }
-    let file = plain_file(root, path).ok_or(ReviewError::Path)?;
     // The loader reads no larger entry, so no finding is about one.
-    if fs::metadata(&file)
-        .map_err(|e| ReviewError::Read(e.to_string()))?
-        .len()
-        > MAX_MARKDOWN_BYTES
-    {
-        return Err(ReviewError::Path);
-    }
-    let document = Document::open(&file).map_err(|e| ReviewError::Read(e.to_string()))?;
-    let text = document.text();
-    let mut lines: Vec<&str> = text.split('\n').collect();
+    let text = read_for_change(root, path, ReviewError::Path)?;
+    let starts = line_starts(&text);
     let index = suggestion.line.checked_sub(1).ok_or(ReviewError::Changed)?;
-    let line = *lines.get(index).ok_or(ReviewError::Changed)?;
+    let start = *starts.get(index).ok_or(ReviewError::Changed)?;
+    let next = starts.get(index + 1).copied().unwrap_or(text.len());
+    // The line break stays as it is, `\r\n`, `\n` or `\r` alone.
+    let with_break = &text[start..next];
+    let line = with_break
+        .strip_suffix("\r\n")
+        .or_else(|| with_break.strip_suffix(['\n', '\r']))
+        .unwrap_or(with_break);
+    // A byte order mark is no character of the first line.
+    let mark = if start == 0 && line.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
     let changed_line =
-        with_age(line, &suggestion.old, &suggestion.new).ok_or(ReviewError::Changed)?;
-    lines[index] = &changed_line;
-    let changed = lines.join("\n");
-    document.save(&changed, false).map_err(|e| match e {
-        DocumentError::ChangedOnDisk => ReviewError::Changed,
-        DocumentError::Read(_) if !file.exists() => ReviewError::Changed,
-        other => ReviewError::Write(other.to_string()),
-    })
+        with_age(&line[mark..], &suggestion.old, &suggestion.new).ok_or(ReviewError::Changed)?;
+    let mut changed = String::with_capacity(text.len() + suggestion.new.len());
+    changed.push_str(&text[..start + mark]);
+    changed.push_str(&changed_line);
+    changed.push_str(&text[start + line.len()..]);
+    save_unchanged(root, path, &text, &changed)
 }
 
 /// Carries out a proposal of the check of the typography, see [`apply_suggestion`].
@@ -295,19 +297,10 @@ fn apply_mark(root: &Path, path: &Path, suggestion: &Suggestion) -> Result<(), R
     if !is_chapter {
         return Err(ReviewError::Path);
     }
-    let file = plain_file(root, path).ok_or(ReviewError::Path)?;
     // The check reads no larger chapter, so no finding is about one.
-    if fs::metadata(&file)
-        .map_err(|e| ReviewError::Read(e.to_string()))?
-        .len()
-        > MAX_MARKDOWN_BYTES
-    {
-        return Err(ReviewError::Path);
-    }
+    let text = read_for_change(root, path, ReviewError::Path)?;
     // Without the rules of the series there is nothing to propose.
     let typography = series_typography(root).ok_or(ReviewError::Changed)?;
-    let document = Document::open(&file).map_err(|e| ReviewError::Read(e.to_string()))?;
-    let text = document.text();
     // What is written is what the check proposes for the text as it is now, never what
     // the caller sent: the proposal only says which of the findings is meant.
     let proposed = check_chapter_typography(&text, typography, path)
@@ -321,10 +314,36 @@ fn apply_mark(root: &Path, path: &Path, suggestion: &Suggestion) -> Result<(), R
     changed.push_str(&text[..at]);
     changed.push_str(&suggestion.new);
     changed.push_str(&text[at + suggestion.old.len()..]);
-    document.save(&changed, false).map_err(|e| match e {
-        DocumentError::ChangedOnDisk => ReviewError::Changed,
-        DocumentError::Read(_) if !file.exists() => ReviewError::Changed,
-        other => ReviewError::Write(other.to_string()),
+    save_unchanged(root, path, &text, &changed)
+}
+
+/// The text of the file at `path` below `root` as the checks read it: no link on the way,
+/// an ordinary file of at most [`MAX_MARKDOWN_BYTES`] bytes of UTF-8, byte for byte with
+/// its line breaks and byte order mark. `gone` is the error if nothing lies at the path.
+fn read_for_change(root: &Path, path: &Path, gone: ReviewError) -> Result<String, ReviewError> {
+    match read_text(root, path, MAX_MARKDOWN_BYTES) {
+        Ok(text) => Ok(text),
+        // No check reads such a file, so no finding is about one.
+        Err(
+            ReadRefused::Link
+            | ReadRefused::NotPlainFile
+            | ReadRefused::TooLarge
+            | ReadRefused::NotUtf8,
+        ) => Err(ReviewError::Path),
+        Err(ReadRefused::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => Err(gone),
+        Err(ReadRefused::Unreadable(e)) => Err(ReviewError::Read(e.to_string())),
+    }
+}
+
+/// Writes `after` to the file at `path` below `root` if it still reads `before`, without
+/// following a link on the way, also one put there since.
+fn save_unchanged(root: &Path, path: &Path, before: &str, after: &str) -> Result<(), ReviewError> {
+    if read_for_change(root, path, ReviewError::Changed)? != before {
+        return Err(ReviewError::Changed);
+    }
+    replace_below(root, path, after.as_bytes()).map_err(|refusal| match refusal {
+        WriteRefusal::Link | WriteRefusal::NotPlainFile => ReviewError::Path,
+        WriteRefusal::Failed(e) => ReviewError::Write(e.to_string()),
     })
 }
 
@@ -332,7 +351,11 @@ fn apply_mark(root: &Path, path: &Path, suggestion: &Suggestion) -> Result<(), R
 /// and column; `None` if it does not stand there.
 fn place(text: &str, suggestion: &Suggestion) -> Option<usize> {
     let starts = line_starts(text);
-    let start = *starts.get(suggestion.line.checked_sub(1)?)?;
+    let start = match *starts.get(suggestion.line.checked_sub(1)?)? {
+        // A byte order mark is no character of the first line, as in the check.
+        0 if text.starts_with('\u{feff}') => '\u{feff}'.len_utf8(),
+        start => start,
+    };
     let column = suggestion.column?.checked_sub(1)?;
     let (offset, _) = text[start..].char_indices().nth(column)?;
     let at = start + offset;
@@ -371,24 +394,6 @@ fn with_age(line: &str, old: &str, new: &str) -> Option<String> {
     let cell = format!("{}{new}{}", &value[..start], &value[end..]);
     changed[2] = &cell;
     Some(changed.join("|"))
-}
-
-/// The file at `path` below `root` if it is a plain file inside the series: only normal
-/// parts, no link on the way, no folder, pipe or device.
-fn plain_file(root: &Path, path: &Path) -> Option<PathBuf> {
-    let mut file = root.to_path_buf();
-    let mut parts = 0;
-    for part in path.components() {
-        let Component::Normal(part) = part else {
-            return None;
-        };
-        file.push(part);
-        parts += 1;
-        if fs::symlink_metadata(&file).ok()?.file_type().is_symlink() {
-            return None;
-        }
-    }
-    (parts > 0 && fs::symlink_metadata(&file).ok()?.is_file()).then_some(file)
 }
 
 /// The text of the file at `path` below `root`, the way the loader reads files: no link,
@@ -590,22 +595,6 @@ fn is_null(value: &str) -> bool {
 /// Writes the intended findings `marks` of the series at `root`, through a file beside
 /// the target that takes its place, so that a reader never sees half a list.
 fn write_store(root: &Path, marks: &[IntendedMark]) -> Result<(), ReviewError> {
-    let write = |e: io::Error| ReviewError::Write(e.to_string());
-    let folder = root.join(REVIEW_FOLDER);
-    match fs::create_dir(&folder) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(write(e)),
-    }
-    // `read_store` refused links just before; a link put in place since then must not
-    // lead the list out of the series either.
-    for path in [folder.clone(), folder.join(INTENDED_FILE)] {
-        if is_link(&path) {
-            return Err(ReviewError::Store(
-                "Eine Verknüpfung liegt im Weg.".to_owned(),
-            ));
-        }
-    }
     let mut text = String::from(
         "# Funde, die als gewollt markiert sind. Writer pflegt diese Liste und schreibt sie neu,\n# eigene Kommentare bleiben dabei nicht erhalten.\n",
     );
@@ -627,22 +616,25 @@ fn write_store(root: &Path, marks: &[IntendedMark]) -> Result<(), ReviewError> {
     if text.len() as u64 > MAX_INTENDED_BYTES {
         return Err(ReviewError::Full);
     }
-    let temporary = folder.join(format!(".{INTENDED_FILE}.{}.tmp", std::process::id()));
-    // A leftover of an earlier run, or a link put there, is not written through.
-    let _ = fs::remove_file(&temporary);
-    let result = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .and_then(|mut file| {
-            io::Write::write_all(&mut file, text.as_bytes())?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&temporary, folder.join(INTENDED_FILE)));
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result.map_err(write)
+    let refused = |refusal: WriteRefusal| match refusal {
+        WriteRefusal::Link => ReviewError::Store("Eine Verknüpfung liegt im Weg.".to_owned()),
+        WriteRefusal::NotPlainFile => ReviewError::Store("Sie ist keine Datei.".to_owned()),
+        WriteRefusal::Failed(e) => ReviewError::Write(e.to_string()),
+    };
+    // Folder by folder from the series, never through a link, also one put in place
+    // after `read_store` looked.
+    create_folder_below(root, Path::new(REVIEW_FOLDER)).map_err(|refusal| match refusal {
+        WriteRefusal::NotPlainFile => {
+            ReviewError::Store(format!("`{REVIEW_FOLDER}` ist kein Ordner."))
+        }
+        other => refused(other),
+    })?;
+    replace_below(
+        root,
+        &Path::new(REVIEW_FOLDER).join(INTENDED_FILE),
+        text.as_bytes(),
+    )
+    .map_err(refused)
 }
 
 /// `text` as a YAML scalar in double quotes.

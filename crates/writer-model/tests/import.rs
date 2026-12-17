@@ -1434,5 +1434,26 @@ fn every_target_of_a_kind_is_suggested_for_a_column_of_its_label() {
                 .map(|s| ColumnTarget::Section((*s).to_owned())),
         );
         assert_eq!(outline.suggestion.columns, expected, "{kind:?}");
+        // The plan takes every target: no value stays in the prose.
+        let root = series();
+        let found_plan = plan(
+            root.path(),
+            &[MappedSource {
+                path: path.clone(),
+                mapping: outline.suggestion,
+            }],
+        )
+        .expect("plan");
+        let text = &found_plan.entries[0].text;
+        assert!(!text.contains("**"), "{kind:?}: {text}");
+        for field in &found.fields {
+            assert!(
+                text.contains(&format!("{}:", field.key)),
+                "{kind:?}: {text}"
+            );
+        }
+        for section in &found.sections {
+            assert!(text.contains(&format!("## {section}")), "{kind:?}: {text}");
+        }
     }
 }

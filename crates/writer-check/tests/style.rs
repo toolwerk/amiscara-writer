@@ -883,3 +883,16 @@ fn a_mark_before_a_name_does_not_change_it() {
     );
     assert_eq!(findings(root.path()), Vec::new());
 }
+
+#[test]
+fn a_rule_with_a_decomposed_letter_is_found_in_full() {
+    // Eight words: the decomposed `ü` does not make `fu` and `r` two of them.
+    let found = in_chapter(
+        "  regeln:\n    - name: Acht\n      verboten: [\"x x x x x x x fu\\u0308r\"]\n",
+        "Da x x x x x x x für.\n",
+    );
+    assert_eq!(
+        found.iter().map(|f| (f.kind, f.line)).collect::<Vec<_>>(),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+}

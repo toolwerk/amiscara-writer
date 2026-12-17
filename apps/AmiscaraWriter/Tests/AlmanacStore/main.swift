@@ -84,7 +84,9 @@ check(read(bernadetteFile).contains("beruf: Prüferin\n"), "Datei enthält das g
 let beforeRefusal = read(bernadetteFile)
 store.setText(.field("stand"), "halb")
 check(!(await store.flush()), "ein Wert außerhalb der Auswahl wurde gesichert")
-check(!(store.problem ?? "").isEmpty, "abgelehnter Wert ohne Meldung")
+let refusal = store.problem ?? ""
+check(!refusal.isEmpty && refusal != String(localized: "Unerwarteter Fehler im Kern."),
+      "abgelehnter Wert ohne den Grund aus dem Kern: \(refusal)")
 check(store.text(.field("stand")) == "halb", "abgelehnte Eingabe ist aus dem Formular verschwunden")
 check(read(bernadetteFile) == beforeRefusal, "abgelehnter Wert hat die Datei geändert")
 store.discardInput()

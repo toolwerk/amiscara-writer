@@ -831,6 +831,19 @@ mod tests {
         }
 
         #[test]
+        fn without_the_right_to_create_files_the_file_is_written_in_place() {
+            let (dir, open) = folder();
+            let folder = dir.path().join("a/b");
+            fs::write(folder.join("eins.md"), "Ein längerer Text.\n").expect("file");
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("chmod");
+            let replaced = open.replace("eins.md", b"Kurz.\n", 100, |_| true);
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("chmod");
+            replaced.expect("replace in place");
+            assert_eq!(fs::read(folder.join("eins.md")).expect("read"), b"Kurz.\n");
+            assert!(super::leftovers(&folder).is_empty());
+        }
+
+        #[test]
         fn replacing_keeps_the_rights_and_respects_write_protection() {
             let (dir, open) = folder();
             let path = dir.path().join("a/b/eins.md");

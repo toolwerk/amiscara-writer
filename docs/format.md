@@ -920,6 +920,8 @@ Writer liest aus `fassung.yml` nur diese einfache Form: je Zeile `feld: wert`, d
 
 Ein Ordner unter `fassungen/` ohne lesbare `fassung.yml` gilt nicht als Fassung, Writer übergeht ihn. Liegt auf dem Weg zu einer Datei eine Verknüpfung, im Reihenordner oder in einer Fassung, gilt die Datei als nicht vorhanden. Ist `fassungen` eine Verknüpfung, legt Writer dort nichts ab und liest dort nichts.
 
+Einen Schnappschuss schreibt Writer erst vollständig in den Ordner `fassungen/.neu-<ordnername>` und benennt ihn am Ende um; erst dann steht er in der Liste. Bricht Writer dabei oder beim Löschen einer Fassung (`.weg-<ordnername>`, siehe unten) ab, kann ein solcher Ordner liegen bleiben. Beim nächsten Schnappschuss entfernt Writer Ordner `.neu-…` und `.weg-…` direkt unter `fassungen/`, wenn sie und alles darin seit 24 Stunden unverändert sind. Jüngere lässt er liegen, weil ein anderes Gerät dort noch schreiben kann, dessen Stand der Sync erst später bringt. Verknüpfungen und Dateien mit diesen Namen fasst er nicht an. Scheitert das Aufräumen, entsteht der Schnappschuss trotzdem. Scheitert der erste Schnappschuss einer Reihe, bleibt kein leerer Ordner `fassungen/` zurück.
+
 Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder eine Fassung und den aktuellen Stand gegenüber. Verglichen wird der Umfang, den beide Seiten gemeinsam haben: ein Kapitel gegen seinen Band ergibt nur dieses Kapitel. Haben zwei Fassungen keinen gemeinsamen Umfang, zum Beispiel zwei verschiedene Bände, gibt es nichts zu vergleichen.
 
 ### Wiederherstellen und Löschen

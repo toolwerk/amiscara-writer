@@ -11,7 +11,7 @@
 //! `writer_model::course`. `almanac` passes on the forms of the entries, the entries
 //! with their relations and appearances, and the file of an entry open for the changes
 //! of its form. `import` passes on the import of Markdown and CSV files into the almanac
-//! of `writer_model::import`. `review` passes on the list of findings of `writer-check`
+//! of `writer_model::import` and what the import sheet may offer as targets. `review` passes on the list of findings of `writer-check`
 //! and what the author decides about a finding. `settings` passes on the settings a
 //! series keeps in its `reihe.yml` (typography, calendar file).
 
@@ -52,9 +52,10 @@ pub use course::{
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
 pub use import::{
     ImportColumn, ImportColumnTarget, ImportConflict, ImportContent, ImportEntry, ImportFailure,
-    ImportGroup, ImportLabel, ImportLabelMapping, ImportLabelPart, ImportMapping, ImportOutline,
-    ImportPreview, ImportResult, ImportSkipped, ImportSource, ImportSourceSummary, ImportTarget,
-    import_apply, import_inspect, import_plan,
+    ImportGroup, ImportKindTargets, ImportLabel, ImportLabelMapping, ImportLabelPart,
+    ImportMapping, ImportOutline, ImportPreview, ImportResult, ImportSkipped, ImportSource,
+    ImportSourceSummary, ImportTarget, ImportTargetField, ImportTargets, import_apply,
+    import_inspect, import_plan, import_targets,
 };
 pub use reorder::{
     ChapterRename, ReorderFailure, ScenePlace, TextStep, move_scene, move_scene_back,

@@ -1707,6 +1707,46 @@ do {
           "der Bericht nennt nicht Übernommenes mit Fundstelle")
 }
 
+// Almanach: ein Fund in einem Eintrag
+do {
+    let folders: [(kind: String, folder: String)] = [("figure", "figuren"), ("place", "orte")]
+    let target = EntryFindingPlace.entry(path: "almanach/figuren/merle.md", folders: folders)
+    check(target?.kind == "figure" && target?.file == "merle.md", "ein Fund in einer Figur führt zu ihrem Eintrag")
+    check(EntryFindingPlace.entry(path: "almanach/zettel/merle.md", folders: folders) == nil,
+          "ein unbekannter Ordner unter almanach ist kein Eintrag")
+    check(EntryFindingPlace.entry(path: "almanach/figuren/alt/merle.md", folders: folders) == nil,
+          "eine Datei in einem Unterordner ist kein Eintrag")
+    check(EntryFindingPlace.entry(path: "almanach/figuren/", folders: folders) == nil, "ein Ordner ist kein Eintrag")
+    check(EntryFindingPlace.entry(path: "baende/01-erster/manuskript/01-ankunft.md", folders: folders) == nil,
+          "ein Kapitel ist kein Eintrag")
+    check(EntryFindingPlace.entry(path: "reihe.yml", folders: folders) == nil, "reihe.yml ist kein Eintrag")
+
+    let sections: [(title: String, textLine: UInt64?, text: String)] = [
+        ("Erscheinung", nil, ""),
+        ("Verlauf", 9, "- am 2025-01-01 | Alter | 35\n- am 2026-03-01 | Alter | 31"),
+        ("Notizen", 14, "a\r\nb\rc"),
+    ]
+    func place(_ line: UInt64) -> String? {
+        EntryFindingPlace.section(fileLine: line, sections: sections).map { "\($0.title) \($0.index)" }
+    }
+    check(place(9) == "Verlauf 0", "die erste Zeile des Verlaufs")
+    check(place(10) == "Verlauf 1", "die letzte Zeile des Verlaufs")
+    check(place(8) == nil, "die Überschrift oder eine Zeile vor dem Abschnitt liegt in keinem Abschnitt")
+    check(place(11) == nil, "eine Zeile hinter dem Ende des Verlaufs liegt in keinem Abschnitt")
+    check(place(3) == nil, "eine Zeile im Front Matter liegt in keinem Abschnitt")
+    check(place(15) == "Notizen 1" && place(16) == "Notizen 2" && place(17) == nil,
+          "Zeilen enden wie im Kern mit \\r\\n oder \\r")
+    check(EntryFindingPlace.section(fileLine: 9, sections: [("Verlauf", 9, "")]) == nil,
+          "ein leerer Abschnitt hat keine Zeile")
+
+    let text = "- eins\r\n- zwei\n"
+    check(EntryFindingPlace.range(ofLine: 1, in: text).map { String(text[$0]) } == "- zwei",
+          "die Zeile ohne ihren Umbruch")
+    check(EntryFindingPlace.range(ofLine: 0, in: text).map { String(text[$0]) } == "- eins",
+          "eine Zeile vor \\r\\n ohne den Umbruch")
+    check(EntryFindingPlace.range(ofLine: 2, in: text) == nil, "der Umbruch am Ende beginnt keine Zeile")
+}
+
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))
     exit(1)

@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    ReviewFailure, SeriesError, apply_finding_suggestion, review_series, set_finding_intended,
+    EntryType, ReviewFailure, SeriesError, apply_finding_suggestion, load_almanac, review_series,
+    set_finding_intended,
 };
 use writer_model::testdaten::reihe_pfad;
 
@@ -78,6 +79,29 @@ fn a_run_an_intended_finding_and_a_proposal() {
     assert_eq!(
         age.excerpt.as_deref(),
         Some("- am 2026-03-01 | Alter | 31 | Akte")
+    );
+    // The form of the entry knows the line of the finding in its section.
+    let almanac = load_almanac(path.clone()).expect("almanac");
+    let merle = almanac
+        .entries
+        .iter()
+        .find(|e| e.kind == EntryType::Figure && e.id == "merle")
+        .expect("merle");
+    let history = merle
+        .content
+        .sections
+        .iter()
+        .find(|s| s.title == "Verlauf")
+        .expect("Verlauf");
+    assert_eq!(history.text_line, age.line);
+    assert_eq!(history.text, "- am 2026-03-01 | Alter | 31 | Akte");
+    assert!(
+        merle
+            .content
+            .sections
+            .iter()
+            .filter(|s| s.title != "Verlauf")
+            .all(|s| s.text_line.is_none())
     );
     let suggestion = age.suggestion.clone().expect("proposal");
     assert_eq!(suggestion.text, "Alter 36 statt 31 eintragen.");

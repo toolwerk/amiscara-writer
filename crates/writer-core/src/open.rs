@@ -171,8 +171,8 @@ fn open_checked(root: &Path, parts: &[&OsStr]) -> Result<File, OpenRefusal> {
 /// `root` itself may be a link; no part of `relative` may be one, and `relative` must
 /// consist of normal parts only. The new content goes into a temporary file in the same
 /// folder, which then takes the place of the file, so a reader never sees half of it.
-/// Group, owner (where allowed), rights and extended attributes of an existing file are
-/// kept; a new file gets the rights `rw-r--r--`. A write-protected file is not replaced.
+/// Group, owner (where allowed), rights (without setuid, setgid and sticky bit) and
+/// extended attributes of an existing file are kept; a new file gets the rights `rw-r--r--`. A write-protected file is not replaced.
 /// Without the right to create files in the folder an existing file is written in place.
 ///
 /// # Errors
@@ -307,7 +307,9 @@ fn replace_at(root: &Path, parts: &[&OsStr], bytes: &[u8]) -> Result<(), WriteRe
                 let _ = std::os::unix::fs::fchown(&temporary, None, Some(stat.st_gid));
                 let _ = std::os::unix::fs::fchown(&temporary, Some(stat.st_uid), None);
                 copy_xattrs(target, &temporary);
-                u32::from(stat.st_mode) & 0o7777
+                // Without setuid, setgid and sticky bit: the new file belongs to whoever
+                // writes it.
+                u32::from(stat.st_mode) & 0o777
             }
             None => 0o644,
         };

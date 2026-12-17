@@ -322,8 +322,8 @@ impl<'a> Document<'a> {
             .collect();
         for unit in self.units(&rows) {
             // Within an entry `**Name:** value` is a note of the entry, even where it
-            // is no field line because text follows.
-            if field_line(self.rows[unit[0]]).is_some() {
+            // is no field line because text follows or the value begins on the next line.
+            if label_start(self.rows[unit[0]]) {
                 continue;
             }
             let found = self.bold_unit(&unit);
@@ -422,13 +422,7 @@ impl<'a> Document<'a> {
 
 /// Name and value of a line `**Name:** value` or `**Name**: value`, also as a list item.
 fn field_line(line: &str) -> Option<(&str, &str)> {
-    let mut text = line.trim_start();
-    for marker in ["- ", "* ", "+ "] {
-        if let Some(rest) = text.strip_prefix(marker) {
-            text = rest.trim_start();
-            break;
-        }
-    }
+    let text = list_item(line).unwrap_or(line.trim_start());
     let inner = text.strip_prefix("**")?;
     let end = inner.find("**")?;
     let (name, rest) = (&inner[..end], &inner[end + 2..]);
@@ -444,6 +438,27 @@ fn field_line(line: &str) -> Option<(&str, &str)> {
         && name.chars().count() <= MAX_LABEL_CHARS
         && !value.is_empty();
     fits.then_some((name, value))
+}
+
+/// Whether `line` begins with a label `**Name:**`, `**Name**:` or `**Name** (…):`, also
+/// as a list item and with the value on the next line.
+fn label_start(line: &str) -> bool {
+    let text = list_item(line).unwrap_or(line.trim_start());
+    let Some(inner) = text.strip_prefix("**") else {
+        return false;
+    };
+    let Some(end) = inner.find("**") else {
+        return false;
+    };
+    if inner[..end].trim_end().ends_with(':') {
+        return true;
+    }
+    let rest = inner[end + 2..].trim_start();
+    let rest = match rest.strip_prefix('(') {
+        Some(bracket) => bracket.find(')').map_or("", |close| &bracket[close + 1..]),
+        None => rest,
+    };
+    rest.trim_start().starts_with(':')
 }
 
 /// The text of a list item without its marker.
@@ -969,7 +984,7 @@ fn labels(parts: &Parts<'_>) -> Vec<LabelOutline> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Document, Title, field_line, heading, kind_named, split_bold};
+    use super::{Document, Title, field_line, heading, kind_named, label_start, split_bold};
     use crate::entry::EntryKind;
 
     #[test]
@@ -1097,6 +1112,15 @@ mod tests {
             assert_eq!(split_bold(&long).len(), 1);
         }
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_label_in_an_entry_is_no_paragraph_entry() {
+        let text = "## Figuren\n\n### Merle\n\nText.\n\n**Rolle in der Reihe**:\nLotsin der Mole.\n\n**Eigenarten** (alt): pfeift.\n\n- **Hafen:** seit Band 1\n  und weiter\n\n**Ada** (Katze) \u{b7} **Bo**\n";
+        let parts = Document::new(text).parts(3);
+        let names: Vec<_> = parts.paragraphs.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Ada", "Bo"]);
+        assert!(!label_start("**Bo** (Hund, siehe: oben) bellt"));
     }
 
     #[test]

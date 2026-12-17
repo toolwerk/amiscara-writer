@@ -1485,3 +1485,135 @@ fn the_name_a_choice_and_the_history_are_neither_suggested_nor_taken() {
     assert!(!text.contains(&format!("## {HISTORY_SECTION}")), "{text}");
     assert!(text.contains("**Verlauf:** Kam an."), "{text}");
 }
+
+/// The collected minor figures with the paragraphs with a bold start chosen as entries.
+fn minor_figures(as_entries: bool) -> MappedSource {
+    let path = notes("nebenfiguren.md");
+    let mut mapping = inspect(&path, None).expect("inspect").suggestion;
+    mapping.paragraphs = vec![as_entries; mapping.groups.len()];
+    MappedSource { path, mapping }
+}
+
+fn names_and_stages(plan: &ImportPlan) -> Vec<(&str, bool)> {
+    plan.entries
+        .iter()
+        .filter(|e| e.status == PlanStatus::New)
+        .map(|e| (e.name.as_str(), e.text.contains("stand: entwurf\n")))
+        .collect()
+}
+
+#[test]
+fn paragraphs_with_a_bold_start_are_offered_but_not_taken_by_themselves() {
+    let outline = inspect(&notes("nebenfiguren.md"), None).expect("inspect");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown");
+    };
+    let groups: Vec<_> = markdown
+        .groups
+        .iter()
+        .map(|g| (g.title.as_str(), g.entries, g.paragraphs))
+        .collect();
+    assert_eq!(groups, [("Am Hafen", 2, 4), ("Nachträge", 0, 2)]);
+    assert_eq!(outline.suggestion.paragraphs, [false, false]);
+
+    let root = series();
+    let found = plan(root.path(), &[minor_figures(false)]).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [("Hein Ottsen", false), ("Weitere am Kai", false)]
+    );
+    assert_eq!(found.sources[0].text_blocks, 1);
+    assert!(found.skipped.iter().any(|s| s.what.starts_with("Was nach")));
+}
+
+#[test]
+fn paragraphs_with_a_bold_start_become_drafts_with_their_words() {
+    let root = series();
+    let found = plan(root.path(), &[minor_figures(true)]).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [
+            ("Hein Ottsen", false),
+            ("Ada", true),
+            ("Bo", true),
+            ("Cy", true),
+            ("Jule Marten", true),
+            ("Möwenstein", true),
+            ("Kai Brandes", true),
+        ]
+    );
+    let text = |name: &str| {
+        let entry = found.entries.iter().find(|e| e.name == name).expect(name);
+        (entry.text.as_str(), &entry.notes)
+    };
+    let (ada, notes) = text("Ada");
+    assert!(ada.contains("**Ada** (Katze)\n"), "{ada}");
+    assert!(ada.contains("kategorie: Am Hafen"), "{ada}");
+    assert!(notes.iter().any(|n| n.contains("Entwurf")), "{notes:?}");
+    assert!(text("Cy").0.contains("**Cy** (Hund)"));
+    assert!(
+        text("Jule Marten")
+            .0
+            .contains("**Jule Marten** verkauft Krabben\n  am Fischmarkt")
+    );
+    assert!(
+        text("Möwenstein")
+            .0
+            .contains("**Möwenstein**: Ein Felsen vor der Mole, bei Ebbe trocken.")
+    );
+    // A field line and a labelled note stay with their entry.
+    let (hein, _) = text("Hein Ottsen");
+    assert!(
+        hein.contains("**Familie:** zwei Söhne, beide\nauf See"),
+        "{hein}"
+    );
+    assert!(!hein.contains("Ada"), "{hein}");
+    // The heading over nothing but such paragraphs is no entry of its own.
+    assert!(
+        found
+            .skipped
+            .iter()
+            .any(|s| s.what == "Weitere am Kai" && s.reason.contains("Absätzen mit fettem Anfang"))
+    );
+    // The note before the paragraphs stays text without entry.
+    assert_eq!(found.sources[0].text_blocks, 1);
+    assert!(found.skipped.iter().any(|s| s.what.starts_with("Was nach")));
+
+    // Written, the drafts read back with their stage.
+    apply(root.path(), &[minor_figures(true)], &found.fingerprint).expect("apply");
+    let almanac = load_series(root.path()).expect("load");
+    let ada = almanac
+        .entries
+        .iter()
+        .find(|e| e.name == "Ada")
+        .expect("Ada");
+    assert_eq!(ada.stage, Some(writer_model::EntryStage::Draft));
+}
+
+#[test]
+fn a_heading_elsewhere_makes_a_paragraph_entry_no_draft() {
+    let root = series();
+    let found = plan(root.path(), &[minor_figures(true), figures()]).expect("plan");
+    let kai = found
+        .entries
+        .iter()
+        .find(|e| e.name == "Kai Brandes")
+        .expect("Kai");
+    assert!(kai.text.contains("stand: importiert\n"), "{}", kai.text);
+    assert!(
+        !kai.notes.iter().any(|n| n.contains("Entwurf")),
+        "{:?}",
+        kai.notes
+    );
+}
+
+#[test]
+fn a_choice_of_paragraphs_must_fit_the_sections() {
+    let root = series();
+    let mut source = minor_figures(true);
+    source.mapping.paragraphs.push(true);
+    assert!(matches!(
+        plan(root.path(), &[source]),
+        Err(ImportError::Mapping { .. })
+    ));
+}

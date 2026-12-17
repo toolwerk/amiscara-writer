@@ -993,23 +993,26 @@ Hat der Typ eines Eintrags das gewählte Feld nicht, ist das Feld schon belegt, 
 
 ### Vorschau
 
-Die Vorschau nennt je Datei, wie viele Einträge sie enthält und was aus ihnen wird, und führt vier Listen:
+Die Vorschau nennt je Datei, wie viele Einträge sie enthält und was aus ihnen wird, und führt fünf Listen:
 
 - **Neu**: Einträge, die angelegt werden, jeder mit dem ganzen Text seiner Datei.
 - **Schon vorhanden**: Im Almanach gibt es eine Datei mit diesem Namen. Sie bleibt, wie sie ist.
 - **Widersprüche**: Zwei Stellen nennen für dasselbe Feld Verschiedenes. Es bleibt der Wert des Almanachs, sonst der Wert der zuerst gewählten Datei. Beide Werte stehen mit Datei und Zeile da.
 - **Nicht übernommen**: Einträge aus Abschnitten ohne Typ, Zeilen ohne Namen, Text unter keiner Überschrift der Eintragsebene (Absätze mit fettem Anfang nur, solange sie nicht als Einträge gewählt sind), eine Überschrift, die nur über gewählten Absätzen mit fettem Anfang steht, ein Name, der im selben Typ zweimal in einer Datei steht, und Einträge, deren Text Writer als Abschnitt des Formulars lesen würde.
+- **Verweise ohne Ziel**: Verweise `[[Name]]` im Text der neuen Einträge, die nach dem Import zu keinem Eintrag des Almanachs führen oder zu mehreren passen (siehe "Verweise"), mit Datei und Zeile der Fundstelle und dem Eintrag, der sie enthält. Gesucht wird unter den Einträgen, die die Reihe schon hat, und denen, die der Import anlegt. Solche Verweise bleiben im Text, wie sie sind, auch einer auf eine Notiz außerhalb des Imports oder auf eine der gewählten Dateien; sie halten den Import nicht auf. Verweise in Einträgen, die schon im Almanach stehen, prüft der Import nicht, er ändert diese Einträge ja nicht.
 
 Nennen mehrere Dateien denselben Eintrag (gleicher Typ, gleicher Dateiname), führt Writer sie zusammen: Leere Felder werden gefüllt, Text kommt nur dazu, wenn er noch nicht dasteht. Als schon vorhanden gilt ein Text, der einem ganzen Absatz oder Abschnitt gleicht oder mit mindestens vier Wörtern Wort für Wort in einem steht; ein kurzer Wert wie `alt` kommt deshalb immer dazu. Bringt eine Datei nichts, was die Dateien vor ihr oder der Almanach nicht schon enthalten, nennt die Vorschau sie eine Kopie ("nichts Neues"). Eine Datei, aus der etwas nicht übernommen wird oder die einen Widerspruch bringt, ist keine Kopie, auch nicht beim zweiten Import derselben Dateien.
+
+Nennt ein Verweis genau die ganze Überschrift eines importierten Eintrags, dessen Name kürzer ist als die Überschrift (der Zusatz nach dem Strich oder die Klammer ging in ein Feld), schreibt der Import ihn auf den neuen Namen um: aus `[[Merle Fanholt - Lotsin]]` wird `[[Merle Fanholt]]`. Groß- und Kleinschreibung zählen dabei nicht. Passt der neue Name zu mehreren Einträgen, steht der Pfad da (`[[figuren/merle-fanholt]]`). Abschnitt hinter `#` und Anzeigetext hinter `|` bleiben. Am Eintrag steht dazu ein Hinweis in der Vorschau. Nennen zwei Überschriften mit verschiedenen Einträgen denselben Wortlaut, schreibt der Import keinen dieser Verweise um. Andere Schreibweisen oder Wortformen errät er nicht.
 
 "Bericht kopieren" legt die Zahlen und Listen als Text in die Zwischenablage. Writer schreibt keinen Bericht in den Reihenordner.
 
 ### Grenzen und Sicherheit
 
-- Je Datei höchstens 4 MB, nur UTF-8. Je Import höchstens 20 Dateien und 5000 Einträge (Überschriften der Eintragsebene zählen auch in Abschnitten ohne Typ, Absätze mit fettem Anfang nur in Abschnitten, in denen sie als Einträge gewählt sind), je Markdown-Datei höchstens 200 000 Zeilen und 500 Abschnitte, je CSV-Datei höchstens 10 000 Zeilen und 200 Spalten; ein Spaltenkopf wird nach 80 Zeichen abgeschnitten. Die Listen der Widersprüche und des nicht Übernommenen zeigen je höchstens 2000 Zeilen und nennen die Gesamtzahl.
+- Je Datei höchstens 4 MB, nur UTF-8. Je Import höchstens 20 Dateien und 5000 Einträge (Überschriften der Eintragsebene zählen auch in Abschnitten ohne Typ, Absätze mit fettem Anfang nur in Abschnitten, in denen sie als Einträge gewählt sind), je Markdown-Datei höchstens 200 000 Zeilen und 500 Abschnitte, je CSV-Datei höchstens 10 000 Zeilen und 200 Spalten; ein Spaltenkopf wird nach 80 Zeichen abgeschnitten. Die Listen der Widersprüche, des nicht Übernommenen und der Verweise ohne Ziel zeigen je höchstens 2000 Zeilen und nennen die Gesamtzahl.
 - Zwei Dateien mit demselben Namen nimmt ein Import nicht zusammen an, weil die Vorschau Fundstellen mit dem Dateinamen nennt.
 - Ein Feldname mit Steuerzeichen oder Zeichen, die die Schreibrichtung ändern, gilt nicht als Feldzeile.
 - Verknüpfungen folgt Writer nicht: Eine gewählte Datei, die eine Verknüpfung ist, lehnt er ab, und in einen Ordner `almanach` oder einen Typ-Ordner, der eine Verknüpfung ist, schreibt er nicht. Gegen ein Programm, das im selben Augenblick Ordner gegen Verknüpfungen tauscht, ist das kein Schutz.
 - Ändert sich zwischen Vorschau und Anlegen eine gewählte Datei oder der Almanach, schreibt Writer nichts und verlangt eine neue Vorschau.
 - Jede Datei entsteht ganz oder gar nicht: Writer schreibt sie zuerst unter einem Hilfsnamen (`.<dateiname>.<prozessnummer>-<versuch>.import`, zum Beispiel `.merle.4711-0.import`) und gibt ihr dann in einem Schritt ihren Namen. Bricht der Import ab, sind die schon angelegten Einträge vollständig; ein neuer Import führt sie als "schon vorhanden". Wird Writer mitten im Schreiben beendet, kann eine Hilfsdatei liegen bleiben; Writer liest sie nicht, man kann sie löschen. Nur auf Datenträgern ohne harte Verknüpfungen (zum Beispiel exFAT) legt Writer die Datei direkt an; dort kann ein Absturz im Augenblick des Schreibens eine unvollständige Datei hinterlassen.
-- Wiki-Links in den Texten bleiben, wie sie sind. Was auf keinen Eintrag zeigt, melden die üblichen Meldungen der Reihe.
+- Wiki-Links in den Texten bleiben, wie sie sind, außer einem Verweis auf die ganze Überschrift eines Eintrags mit gekürztem Namen (siehe "Vorschau").

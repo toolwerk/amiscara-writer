@@ -454,9 +454,8 @@ mod tests {
             let file = dir.path().join("baende/b/manuskript/01.md");
             let path = Path::new("baende/b/manuskript/01.md");
             for by_path in [false, true] {
-                fs::set_permissions(&file, fs::Permissions::from_mode(0o4640)).expect("mode");
-                if mode(&file) != 0o4640 {
-                    // The system refused the bit; nothing to test.
+                if !crate::dir::mark_special(&file) {
+                    // The system refused the bits; nothing to test.
                     return;
                 }
                 if by_path {

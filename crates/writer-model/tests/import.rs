@@ -1721,3 +1721,105 @@ fn a_block_of_chosen_paragraphs_is_no_text_without_entry() {
     assert_eq!(found.sources[0].text_blocks, 0);
     assert!(!found.skipped.iter().any(|s| s.what.contains("Ada")));
 }
+
+fn links_source() -> MappedSource {
+    let path = notes("verweise.md");
+    let mapping = inspect(&path, None).expect("inspect").suggestion;
+    MappedSource { path, mapping }
+}
+
+#[test]
+fn links_to_a_shortened_heading_take_the_new_name() {
+    let root = series();
+    write(
+        root.path(),
+        "almanach/orte/ostmole.md",
+        "---\nname: Ostmole\n---\n",
+    );
+    write(
+        root.path(),
+        "almanach/lexikon/ostmole.md",
+        "---\nname: Ostmole\n---\n",
+    );
+    let found = plan(root.path(), &[figures(), links_source()]).expect("plan");
+    let entry = |name: &str| {
+        found
+            .entries
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{name}: {:?}",
+                    found.entries.iter().map(|e| &e.name).collect::<Vec<_>>()
+                )
+            })
+    };
+    let ole = entry("Ole Harms");
+    assert!(
+        ole.text.contains("Ole bringt [[Merle Fanholt]] jeden"),
+        "{}",
+        ole.text
+    );
+    assert!(
+        ole.text
+            .contains("[[Kai Brandes#Hafenbuch|den Hafenmeister]]"),
+        "{}",
+        ole.text
+    );
+    assert!(
+        ole.notes
+            .iter()
+            .any(|n| n.contains("[[Merle Fanholt - Lotsin]] heißt jetzt [[Merle Fanholt]]")),
+        "{:?}",
+        ole.notes
+    );
+    // Links that lead nowhere stay as written.
+    assert!(ole.text.contains("[[Weltkarte]]") && ole.text.contains("[[figuren]]"));
+    let grete = entry("Grete Harms");
+    assert!(grete.text.contains("[[Ole Harms]]"), "{}", grete.text);
+    assert!(grete.text.contains("[[Tomke]]"));
+
+    let open: Vec<_> = found
+        .open_links
+        .iter()
+        .map(|l| {
+            (
+                l.entry.as_str(),
+                l.target.as_str(),
+                l.file.as_str(),
+                l.line,
+                l.ambiguous,
+            )
+        })
+        .collect();
+    assert_eq!(
+        open,
+        [
+            ("Ole Harms", "Weltkarte", "verweise.md", 10, false),
+            ("Ole Harms", "figuren", "verweise.md", 10, false),
+            ("Grete Harms", "Ostmole", "verweise.md", 16, true),
+        ]
+    );
+    assert_eq!(found.open_links_total, 3);
+
+    // A link to an entry the series has is no open link.
+    fs::remove_file(root.path().join("almanach/lexikon/ostmole.md")).expect("remove");
+    let found = plan(root.path(), &[figures(), links_source()]).expect("plan");
+    assert_eq!(found.open_links_total, 2);
+    assert!(!found.open_links.iter().any(|l| l.target == "Ostmole"));
+}
+
+#[test]
+fn links_are_only_listed_up_to_the_limit() {
+    let root = series();
+    let mut text = String::from("# Figuren\n\n### Ada\n\n");
+    for n in 0..=MAX_LISTED {
+        text.push_str(&format!("[[Nirgends {n}]]\n"));
+    }
+    let path = write(root.path(), "quellen/viele.md", &text);
+    let mapping = inspect(&path, None).expect("inspect").suggestion;
+    let found = plan(root.path(), &[MappedSource { path, mapping }]).expect("plan");
+    assert_eq!(found.open_links.len(), MAX_LISTED);
+    assert_eq!(found.open_links_total, MAX_LISTED + 1);
+    assert_eq!(found.open_links[0].line, 5);
+}

@@ -175,6 +175,8 @@ mod tests {
             conflicts_total: 0,
             skipped: Vec::new(),
             skipped_total: 0,
+            open_links: Vec::new(),
+            open_links_total: 0,
         }
     }
 

@@ -38,8 +38,9 @@ pub const MAX_TABLE_CELLS: usize = 100_000;
 ///
 /// The count is an upper bound and never reads Markdown: each line that could be the
 /// delimiter row of a table (behind blanks, tabs and `>` only `|`, `-`, `:`, blanks and
-/// tabs, with at least one `-`) counts its `|` plus one as columns, times the lines up to
-/// the next blank line or the end plus two. A line is blank if it holds only blanks,
+/// tabs, with at least one `|` and one `-`; without `|` comrak opens no table) counts its
+/// `|` plus one as columns, times the lines up to the next blank line or the end plus
+/// two. A line is blank if it holds only blanks,
 /// tabs and `>`, so that a blank line in a quote ends the table too. Lines end with
 /// `\n`, `\r\n` or a single `\r`, as for comrak.
 #[must_use]
@@ -121,7 +122,8 @@ fn delimiter_columns(line: &str) -> Option<usize> {
     let only = rest
         .bytes()
         .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'));
-    (only && rest.contains('-')).then(|| rest.bytes().filter(|&b| b == b'|').count() + 1)
+    (only && rest.contains('-') && rest.contains('|'))
+        .then(|| rest.bytes().filter(|&b| b == b'|').count() + 1)
 }
 
 /// The tree of `body` as comrak reads it, with [`trim_closing_line`] applied first. Line
@@ -446,6 +448,12 @@ mod tests {
         }
         assert_eq!(too_many_table_cells(&text), Some(4));
         assert!(parse(&text).tables.is_empty());
+    }
+
+    #[test]
+    fn a_line_of_dashes_without_bar_opens_no_table() {
+        let text = format!("---\ntitel: T\n---\n{}", "x\n".repeat(MAX_TABLE_CELLS));
+        assert_eq!(too_many_table_cells(&text), None);
     }
 
     #[test]

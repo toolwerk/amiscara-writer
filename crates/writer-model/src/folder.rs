@@ -2180,6 +2180,20 @@ mod tests {
             Some("A")
         );
         assert_eq!(folder.entries.len(), 1);
+
+        // The calendar is read the same way.
+        write(
+            root,
+            "reihe.yml",
+            "titel: Muschelhafen\nkalender: almanach/zeit/kalender.md\n",
+        );
+        write(root, "almanach/zeit/kalender.md", &table);
+        let folder = load(&dir);
+        assert!(
+            found(&folder).contains(&("almanach/zeit/kalender.md".into(), Severity::Hint, Some(4))),
+            "{:?}",
+            folder.messages
+        );
     }
 
     #[test]

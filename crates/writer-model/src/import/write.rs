@@ -2,7 +2,7 @@
 //! then gets its name in one step that fails if the name is taken, so no file is ever
 //! overwritten and none is left half written. Only on a file system without hard links
 //! the file is created under its name at once; a crash in that moment can leave it
-//! incomplete. A helper file (`.<name>.<number>.import`) left by a killed import is never
+//! incomplete. A helper file (`.<id>.<process>-<attempt>.import`) left by a killed import is never
 //! read or replaced and can be deleted.
 
 use std::collections::hash_map::Entry;
@@ -13,19 +13,14 @@ use std::path::{Path, PathBuf};
 
 use super::{ImportPlan, ImportReport, PlanStatus};
 use crate::entry::EntryKind;
-use crate::entry_file::folder_in;
+use crate::entry_file::{folder_in, taken_name};
 use crate::folder::ALMANAC;
 
 /// The Markdown files of `folder` by name without extension, in small letters.
 fn names(folder: &Path) -> io::Result<HashSet<String>> {
     let mut names = HashSet::new();
     for child in fs::read_dir(folder)? {
-        let name = child?.file_name();
-        if let Some((stem, extension)) = name.to_str().and_then(|f| f.rsplit_once('.'))
-            && extension.eq_ignore_ascii_case("md")
-        {
-            names.insert(stem.to_lowercase());
-        }
+        names.extend(taken_name(&child?.file_name()));
     }
     Ok(names)
 }
@@ -154,4 +149,77 @@ pub(crate) fn write(root: &Path, plan: &ImportPlan) -> ImportReport {
         }
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan_of(entries: &[(&str, &str)]) -> ImportPlan {
+        ImportPlan {
+            fingerprint: String::new(),
+            sources: Vec::new(),
+            entries: entries
+                .iter()
+                .map(|(id, text)| super::super::PlannedEntry {
+                    kind: EntryKind::Figure,
+                    id: (*id).to_owned(),
+                    name: (*id).to_owned(),
+                    status: PlanStatus::New,
+                    text: (*text).to_owned(),
+                    places: Vec::new(),
+                    notes: Vec::new(),
+                })
+                .collect(),
+            conflicts: Vec::new(),
+            conflicts_total: 0,
+            skipped: Vec::new(),
+            skipped_total: 0,
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_there_is_never_overwritten() {
+        let root = tempfile::tempdir().expect("dir");
+        let folder = root.path().join("almanach/figuren");
+        fs::create_dir_all(&folder).expect("folder");
+        // Another case of the name and the very name, as if written after the preview.
+        fs::write(folder.join("Kai-Brandes.md"), "Kai des Autors\n").expect("kai");
+        fs::write(folder.join("merle.md"), "Merle des Autors\n").expect("merle");
+        let report = write(
+            root.path(),
+            &plan_of(&[
+                ("kai-brandes", "neu\n"),
+                ("merle", "neu\n"),
+                ("tomke", "Tomke\n"),
+            ]),
+        );
+        assert_eq!(report.failure, None);
+        assert_eq!(
+            report.skipped,
+            [
+                Path::new("almanach/figuren/kai-brandes.md"),
+                Path::new("almanach/figuren/merle.md")
+            ]
+        );
+        assert_eq!(report.created, [Path::new("almanach/figuren/tomke.md")]);
+        let read = |name: &str| fs::read_to_string(folder.join(name)).expect("read");
+        assert_eq!(read("Kai-Brandes.md"), "Kai des Autors\n");
+        assert_eq!(read("merle.md"), "Merle des Autors\n");
+        assert_eq!(read("tomke.md"), "Tomke\n");
+    }
+
+    #[test]
+    fn creating_a_name_that_is_taken_leaves_the_file_and_no_helper() {
+        let root = tempfile::tempdir().expect("dir");
+        let path = root.path().join("merle.md");
+        fs::write(&path, "Merle des Autors\n").expect("merle");
+        assert!(!create(root.path(), &path, "merle", "neu\n").expect("create"));
+        assert!(!direct(&path, "neu\n").expect("direct"));
+        assert_eq!(
+            fs::read_to_string(&path).expect("read"),
+            "Merle des Autors\n"
+        );
+        assert_eq!(fs::read_dir(root.path()).expect("dir").count(), 1);
+    }
 }

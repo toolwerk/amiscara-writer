@@ -396,22 +396,12 @@ pub fn apply(
 /// Largest file an import reads, in megabytes, for messages.
 pub(crate) const MAX_SOURCE_MB: u64 = MAX_MARKDOWN_BYTES / 1024 / 1024;
 
-/// A value that stands for `parts`: the same parts give the same value. Not made to
-/// withstand someone who wants two texts with one value, only to notice a change.
-pub(crate) fn fingerprint<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut eat = |bytes: &[u8]| {
-        for byte in bytes {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    };
-    let mut total: u64 = 0;
-    for part in parts {
-        // The length keeps `ab`, `c` apart from `a`, `bc`.
-        eat(&(part.len() as u64).to_le_bytes());
-        eat(part);
-        total += part.len() as u64;
-    }
-    format!("{hash:016x}-{total:x}")
+/// A value that stands for `parts`: the same parts give the same value, other parts
+/// another one. Each part is hashed on its own, so `ab`, `c` stays apart from `a`, `bc`.
+pub(crate) fn fingerprint<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+    let digests: Vec<String> = parts
+        .into_iter()
+        .map(writer_core::files::text_hash)
+        .collect();
+    writer_core::files::text_hash(&digests.join("\n"))
 }

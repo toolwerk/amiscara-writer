@@ -93,13 +93,13 @@ pub(crate) fn read(path: &Path) -> Result<Source, ImportError> {
             format!("Die Datei ist größer als {MAX_SOURCE_MB} MB."),
         ));
     }
-    let fingerprint = fingerprint([bytes.as_slice()]);
     let text = String::from_utf8(bytes).map_err(|_| {
         refuse(
             &file,
             "Die Datei ist kein Text in UTF-8. Bitte in UTF-8 sichern und erneut wählen.",
         )
     })?;
+    let fingerprint = fingerprint([text.as_str()]);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
     if text.contains('\0') {
         return Err(refuse(&file, "Die Datei ist kein Text."));
@@ -131,25 +131,11 @@ fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 
-/// Level (1 to 6) and text of a heading written with `#`, without a closing run of `#`.
+/// Level (1 to 6) and text of a heading written with `#`, without a closing run of `#`,
+/// by the rule of the entries.
 fn heading(line: &str) -> Option<(u8, &str)> {
-    let text = line.trim_start_matches(' ');
-    if line.len() - text.len() > 3 {
-        return None;
-    }
-    let rest = text.trim_start_matches('#');
-    let level = text.len() - rest.len();
-    if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
-        return None;
-    }
-    let title = rest.trim();
-    let open = title.trim_end_matches('#');
-    let title = if open.is_empty() || open.ends_with([' ', '\t']) {
-        open.trim_end()
-    } else {
-        title
-    };
-    u8::try_from(level).ok().map(|level| (level, title))
+    crate::entry::heading_up_to(line, 6)
+        .and_then(|(level, title)| u8::try_from(level).ok().map(|level| (level, title)))
 }
 
 /// A Markdown file line by line.

@@ -361,7 +361,7 @@ Diese Passage kürzen?
 
 Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines einzelnen Kapitels als bearbeitbare Textdatei (RTF). Hinein geht nur der Manuskripttext (siehe "Werkstatt und Kommentare"): kein Front Matter, keine Werkstatt, keine Kommentare.
 
-- Ein Band enthält ein Titelblatt (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`. Jedes Kapitel beginnt auf einer neuen Seite; je nach Programm steht über seiner Überschrift eine Leerzeile mehr. Ein einzelnes Kapitel hat kein Titelblatt. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt im Band; hat es einen `titel`, steht er allein auf seiner Seite.
+- Ein Band enthält ein Titelblatt (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`. Jedes Kapitel beginnt auf einer neuen Seite; je nach Programm steht über seiner Überschrift eine Leerzeile mehr. Ein einzelnes Kapitel hat kein Titelblatt. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt im Band; hat es einen `titel`, steht er allein auf seiner Seite. Ein `titel`, der keinen Text zeigt (nur Leer- oder Steuerzeichen), zählt dabei und als Überschrift nicht.
 - Beginnt ein Kapitel nicht mit einer Überschrift der ersten Ebene, steht sein `titel` aus dem Front Matter als Überschrift darüber.
 - Es gibt zwei Layouts, beide auf A4 in dicktengleicher Schrift mit 12 Punkt, linksbündig und ohne Silbentrennung:
   - **Normseite**: 30 Zeilen zu höchstens 60 Zeichen je Seite, anderthalbzeilig. Szenenwechsel als zentriertes `***`.
@@ -380,6 +380,29 @@ cargo run -p writer-export --example manuskript -- <reihe> <band> [--kapitel <da
 ```
 
 `<band>` ist der Name des Ordners unter `baende/`, `<datei>` der Dateiname des Kapitels. Ohne `--layout` gilt `normseite`.
+
+### E-Book-Export
+
+Zum Lesen und Weitergeben schreibt Writer einen Band als E-Book (EPUB 3). Hinein geht wie beim Manuskript nur der Manuskripttext (siehe "Werkstatt und Kommentare"): kein Front Matter, keine Werkstatt, keine Kommentare.
+
+- Das E-Book enthält eine Titelseite (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`, jedes in einer eigenen Datei. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt; hat es einen `titel`, steht er allein in seinem Kapitel. Ein `titel`, der keinen Text zeigt, zählt dabei und als Überschrift nicht, wie im Manuskript. Ein E-Book eines einzelnen Kapitels gibt es nicht.
+- Beginnt ein Kapitel nicht mit einer Überschrift der ersten Ebene, steht sein `titel` aus dem Front Matter als Überschrift darüber.
+- Das Inhaltsverzeichnis hat einen Eintrag je Kapitel: den Text der Überschrift der ersten Ebene, mit der das Kapitel beginnt, sonst seinen `titel`, sonst "Kapitel" mit seiner laufenden Nummer im E-Book. Eine Überschrift weiter unten im Kapitel zählt dafür nicht, ebenso wenig eine, die keinen Text zeigt. Ein Eintrag ist höchstens 200 Zeichen lang. Zwischenüberschriften stehen nicht im Verzeichnis. Für ältere Lesegeräte liegt das Verzeichnis zusätzlich in der Form von EPUB 2 bei.
+- Fußnoten stehen am Ende ihres Kapitels und werden in jedem Kapitel ab 1 gezählt. Die Zahl im Text führt zur Fußnote, die Zahl an der Fußnote zurück. Wie im Manuskript steht jede Fußnote an der ersten Stelle, die auf sie verweist; weitere Verweise auf dieselbe Fußnote und eine Fußnote in einer Fußnote entfallen.
+- Kursiv, fett und durchgestrichen bleiben erhalten. Ein Szenenwechsel ist ein zentriertes `* * *`. Zitate, Listen, Code und Tabellen bleiben, was sie sind; die erste Zeile einer Tabelle ist ihr Kopf. Verweise `[[Name]]` und Links erscheinen als ihr Text, Bilder, Einbettungen und HTML entfallen. Ein Titelbild hat das E-Book nicht.
+- Der Text steht im E-Book, wie er in der Datei steht. Die Regeln unter `typografie` wirken beim Tippen, nicht beim Export. Steuerzeichen, die ein E-Book nicht enthalten darf, fallen weg.
+- Über das Buch sagt das E-Book: Titel des Bands, Sprache der Reihe (`sprache`; ist sie keine Sprachangabe aus Buchstaben, Ziffern und Bindestrichen, gilt `de`), den Autor, falls angegeben, die Reihe und, wenn `band` eine Zahl ist, die Nummer in der Reihe. Der Name des Autors steht nicht in der Reihe, er wird beim Export angegeben.
+- Die Kennung des E-Books ergibt sich aus dem Titel der Reihe und dem Ordner des Bands. Sie bleibt bei jedem Export desselben Bands gleich, damit ein Leseprogramm einen neuen Export als neue Fassung desselben Buchs erkennt. Wer die Reihe oder den Ordner umbenennt, bekommt eine neue Kennung. Als Änderungsdatum trägt das E-Book den Zeitpunkt des Exports.
+- Die Dateien im E-Book heißen `chapter-001.xhtml`, `chapter-002.xhtml` und so weiter. Namen von Kapiteldateien und Ordnern der Reihe stehen nicht im E-Book.
+- Lässt sich ein Kapitel nicht lesen, entsteht kein E-Book, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn alle Kapitel des Bands keinen Manuskripttext haben, die Kapitel zusammen größer als 256 MB sind oder die Dateien des E-Books zusammen größer als 512 MB würden.
+
+Bis der Befehl `amiscara-writer` und die App den Export anbieten, erzeugt ein Probeaufruf im Repository die Datei:
+
+```bash
+cargo run -p writer-export --example ebook -- <reihe> <band> [--autor <name>] <ziel.epub>
+```
+
+`<band>` ist der Name des Ordners unter `baende/`.
 
 ### Wortzahl und Ziele
 

@@ -166,7 +166,12 @@ mod tests {
     #[test]
     fn a_path_that_leaves_the_folder_or_is_empty_is_refused() {
         let dir = series();
-        for path in ["baende/../baende/b/manuskript/01.md", "", "/etc/hosts", "./x"] {
+        for path in [
+            "baende/../baende/b/manuskript/01.md",
+            "",
+            "/etc/hosts",
+            "./x",
+        ] {
             assert!(
                 matches!(
                     open_below(dir.path(), Path::new(path)),
@@ -222,9 +227,15 @@ mod tests {
             )
             .expect("link");
             let path = Path::new("baende/b/manuskript/02.md");
-            assert!(matches!(open_below(dir.path(), path), Err(OpenRefusal::Link)));
+            assert!(matches!(
+                open_below(dir.path(), path),
+                Err(OpenRefusal::Link)
+            ));
             let parts = normal_parts(path).expect("parts");
-            assert!(matches!(open_checked(dir.path(), &parts), Err(OpenRefusal::Link)));
+            assert!(matches!(
+                open_checked(dir.path(), &parts),
+                Err(OpenRefusal::Link)
+            ));
         }
 
         #[test]
@@ -240,9 +251,15 @@ mod tests {
             )
             .expect("link");
             let path = Path::new("baende/b/manuskript/01.md");
-            assert!(matches!(open_below(dir.path(), path), Err(OpenRefusal::Link)));
+            assert!(matches!(
+                open_below(dir.path(), path),
+                Err(OpenRefusal::Link)
+            ));
             let parts = normal_parts(path).expect("parts");
-            assert!(matches!(open_checked(dir.path(), &parts), Err(OpenRefusal::Link)));
+            assert!(matches!(
+                open_checked(dir.path(), &parts),
+                Err(OpenRefusal::Link)
+            ));
         }
 
         #[test]

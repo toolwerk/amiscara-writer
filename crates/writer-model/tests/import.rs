@@ -1911,3 +1911,93 @@ fn only_a_heading_that_was_taken_renames_its_links() {
     let bo = found.entries.iter().find(|e| e.name == "Bo").expect("Bo");
     assert!(bo.text.contains("[[figuren/ada]]."), "{}", bo.text);
 }
+
+#[test]
+fn a_link_in_a_table_stands_at_the_line_of_its_row() {
+    let root = series();
+    let path = write(
+        root.path(),
+        "quellen/figuren.csv",
+        "Name,Notiz,Eigenarten\nAda,\"Kennt [[Weltkarte]]\nund mehr\",ruhig\nBo,still,\"pfeift\n[[B]]\"\n",
+    );
+    let mut mapping = inspect(&path, None).expect("inspect").suggestion;
+    mapping.csv_kind = Some(EntryKind::Figure);
+    mapping.columns = vec![
+        ColumnTarget::Name,
+        ColumnTarget::Prose,
+        ColumnTarget::Section("Eigenarten".into()),
+    ];
+    let found = plan(root.path(), &[MappedSource { path, mapping }]).expect("plan");
+    assert_eq!(
+        open_links(&found),
+        [("Ada", "Weltkarte", 2), ("Bo", "B", 4)]
+    );
+}
+
+#[test]
+fn a_section_from_a_second_source_keeps_the_lines_there() {
+    let root = series();
+    let section = |mut source: MappedSource| {
+        source.mapping.labels.push(label(
+            LabelPart::Line,
+            "Eigenarten",
+            Target::Section("Eigenarten".into()),
+        ));
+        source
+    };
+    let a = section(markdown_source(
+        root.path(),
+        "quellen/a.md",
+        "## Figuren\n\n### Ada\n**Eigenarten:** pfeift [[A]]\n",
+    ));
+    let b = section(markdown_source(
+        root.path(),
+        "quellen/b.md",
+        "## Figuren\n\n### Ada\n\n**Eigenarten:** summt\n**Eigenarten:** kennt [[B]]\n",
+    ));
+    let found = plan(root.path(), &[a, b]).expect("plan");
+    let open: Vec<_> = found
+        .open_links
+        .iter()
+        .map(|l| (l.target.as_str(), l.file.as_str(), l.line))
+        .collect();
+    assert_eq!(open, [("A", "a.md", 4), ("B", "b.md", 6)]);
+}
+
+#[test]
+fn a_shortened_heading_of_two_entries_renames_no_link() {
+    let root = series();
+    // A figure takes its role, a place its kind from the part after the dash.
+    let figures = markdown_source(
+        root.path(),
+        "quellen/a.md",
+        "## Figuren\n\n### Ada - Hund\n",
+    );
+    let mut places = markdown_source(
+        root.path(),
+        "quellen/b.md",
+        "## Orte\n\n### Ada - Hund\n\n### Bo\n\nBo kennt [[Ada - Hund]].\n",
+    );
+    places.mapping.groups = vec![Some(EntryKind::Place)];
+    places
+        .mapping
+        .labels
+        .retain(|l| l.part != LabelPart::HeadingDash);
+    places.mapping.labels.push(label(
+        LabelPart::HeadingDash,
+        "",
+        Target::Field("art".into()),
+    ));
+    let found = plan(root.path(), &[figures, places]).expect("plan");
+    let names: Vec<_> = found
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.name.as_str()))
+        .collect();
+    assert!(names.contains(&(EntryKind::Figure, "Ada")), "{names:?}");
+    assert!(names.contains(&(EntryKind::Place, "Ada")), "{names:?}");
+    assert_eq!(open_links(&found), [("Bo", "Ada - Hund", 7)]);
+    let bo = found.entries.iter().find(|e| e.name == "Bo").expect("Bo");
+    assert!(bo.text.contains("[[Ada - Hund]]"), "{}", bo.text);
+    assert!(bo.notes.iter().all(|n| !n.contains("heißt jetzt")));
+}

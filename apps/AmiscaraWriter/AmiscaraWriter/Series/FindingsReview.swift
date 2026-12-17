@@ -151,8 +151,11 @@ final class FindingsReview {
         defer { isActing = false }
         let path = path
         let file = item.path
-        let suggestion = FindingSuggestion(text: proposal.text, line: proposal.line, old: proposal.old, new: proposal.new)
-        let done = await act {
+        let suggestion = FindingSuggestion(
+            text: proposal.text, line: proposal.line, column: proposal.column, old: proposal.old, new: proposal.new)
+        // A proposal about a chapter is written into its file: what is typed
+        // there must be saved first, or the two would meet as a conflict.
+        let done = await act(needsChapterSaved: item.chapter != nil) {
             try applyFindingSuggestion(path: path, file: file, suggestion: suggestion)
         }
         guard done else { return }
@@ -191,7 +194,9 @@ final class FindingsReview {
 
     /// Runs `work` in the background; `false` if it failed. The caller holds
     /// `isActing`, so one decision is written at a time.
-    private func act(_ work: @escaping @Sendable () throws -> Void) async -> Bool {
+    private func act(
+        needsChapterSaved: Bool = false, _ work: @escaping @Sendable () throws -> Void
+    ) async -> Bool {
         actionError = nil
         // A proposal changes a file; what is typed must be in the files first,
         // also an entry open in the form of the almanac, which the proposal may be about.
@@ -199,7 +204,11 @@ final class FindingsReview {
             actionError = String(localized: "Der Eintrag im Almanach ist nicht gesichert. Kläre das erst dort, dann lässt sich der Fund entscheiden.")
             return false
         }
-        _ = await session?.flush()
+        let saved = await session?.flush() ?? true
+        guard saved || !needsChapterSaved else {
+            actionError = String(localized: "Das offene Kapitel ist nicht gesichert. Kläre das erst dort, dann lässt sich der Vorschlag annehmen.")
+            return false
+        }
         let result = await Task.detached { Result { try work() } }.value
         if case .failure(let error) = result {
             actionError = reviewFailureText(error)
@@ -224,7 +233,7 @@ extension FindingItem {
             excerpt: finding.excerpt,
             message: finding.message,
             proposal: finding.suggestion.map {
-                FindingProposal(text: $0.text, line: $0.line, old: $0.old, new: $0.new)
+                FindingProposal(text: $0.text, line: $0.line, column: $0.column, old: $0.old, new: $0.new)
             },
             intended: finding.intended)
     }

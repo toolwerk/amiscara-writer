@@ -17,6 +17,9 @@ struct FindingProposal: Equatable, Sendable {
     /// The proposal for the author.
     let text: String
     let line: UInt64
+    /// 1-based column of `old` in the line, for a mark in a chapter; `nil`
+    /// for the age of an entry.
+    let column: UInt64?
     let old: String
     let new: String
 }

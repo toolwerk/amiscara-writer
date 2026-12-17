@@ -266,6 +266,7 @@ fn ages(dates: &Dates<'_>, entry: &Entry, life: &Life, path: &Path, findings: &m
                         // Only a single possible age is a proposal.
                         (min == max).then(|| Suggestion {
                             line: line.line,
+                            column: None,
                             old: line.value.trim().to_owned(),
                             new: min.to_string(),
                         }),

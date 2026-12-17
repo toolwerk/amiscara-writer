@@ -86,7 +86,8 @@ pub struct SeriesReview {
 /// A finding in the list.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ReviewFinding {
-    /// Name of the check the finding comes from, for the author, `Konsistenz` or `Stil`.
+    /// Name of the check the finding comes from, for the author: `Konsistenz`, `Stil` or
+    /// `Typografie`.
     pub origin: String,
     /// The file relative to the series folder, parts joined with `/`.
     pub path: String,
@@ -120,9 +121,12 @@ pub struct FindingSuggestion {
     pub text: String,
     /// 1-based line in the file of the finding.
     pub line: u64,
-    /// The value as it stands in the line.
+    /// 1-based column in the line at which `old` starts, counted in characters; `None`
+    /// for the age of a line of the history.
+    pub column: Option<u64>,
+    /// The text as it stands in the line.
     pub old: String,
-    /// The value Writer proposes.
+    /// The text Writer proposes.
     pub new: String,
 }
 
@@ -185,6 +189,7 @@ impl From<writer_check::ReviewFinding> for ReviewFinding {
             suggestion: found.finding.suggestion.map(|s| FindingSuggestion {
                 text: s.text(),
                 line: s.line as u64,
+                column: s.column.map(|column| column as u64),
                 old: s.old,
                 new: s.new,
             }),
@@ -231,12 +236,13 @@ pub fn set_finding_intended(
 }
 
 /// Carries out the proposal of a finding about `file` (relative to the series folder at
-/// `path`, parts joined with `/`): writes the proposed value into the line.
+/// `path`, parts joined with `/`): writes the proposed text at the one place of the line,
+/// the age of an entry or a quotation mark or dash of a chapter.
 ///
 /// # Errors
 ///
-/// If the file is no entry of the series, the line no longer holds the old value, or
-/// reading or saving fails. Nothing is written then.
+/// If the file is no entry or chapter of the series, the place no longer reads the way
+/// the proposal expects, or reading or saving fails. Nothing is written then.
 #[uniffi::export]
 pub fn apply_finding_suggestion(
     path: String,
@@ -244,8 +250,14 @@ pub fn apply_finding_suggestion(
     suggestion: FindingSuggestion,
 ) -> Result<(), ReviewFailure> {
     let line = usize::try_from(suggestion.line).map_err(|_| ReviewFailure::Changed)?;
+    let column = suggestion
+        .column
+        .map(usize::try_from)
+        .transpose()
+        .map_err(|_| ReviewFailure::Changed)?;
     let suggestion = Suggestion {
         line,
+        column,
         old: suggestion.old,
         new: suggestion.new,
     };

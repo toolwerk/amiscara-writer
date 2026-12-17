@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    ChapterRename, ReorderFailure, load_series, move_scene, move_scene_back, reorder_chapters,
+    ChapterRename, ReorderFailure, ScenePlace, load_series, move_scene, move_scene_back,
+    move_scene_to, reorder_chapters, undo_text_steps,
 };
 
 const BOOK: &str = "01-band";
@@ -161,4 +162,48 @@ fn failures_come_with_the_text_of_the_core() {
         matches!(old_outline, ReorderFailure::ChangedOnDisk { .. }),
         "{old_outline:?}"
     );
+}
+
+#[test]
+fn a_scene_moves_into_the_next_chapter_and_back() {
+    let dir = series();
+    let root = dir.path();
+    let openings = |chapter: usize| -> Vec<String> {
+        load_series(path_string(root)).expect("load").books[0].chapters[chapter]
+            .scenes
+            .iter()
+            .map(|s| s.opening.clone())
+            .collect()
+    };
+    let place = |file: &str, scene: u32, chapter: usize| ScenePlace {
+        book_folder: BOOK.into(),
+        file: file.into(),
+        scene,
+        openings: openings(chapter),
+    };
+    let steps = move_scene_to(
+        path_string(root),
+        place("01-anfang.md", 1, 0),
+        place("02-weiter.md", 2, 1),
+    )
+    .expect("move");
+    assert_eq!(openings(0), ["Zwei."]);
+    assert_eq!(openings(1), ["Drei.", "Eins."]);
+    assert_eq!(steps.len(), 2);
+
+    // The only scene left does not leave its chapter.
+    let failure = move_scene_to(
+        path_string(root),
+        place("01-anfang.md", 1, 0),
+        place("02-weiter.md", 1, 1),
+    )
+    .expect_err("last scene");
+    assert!(
+        matches!(failure, ReorderFailure::Refused { .. }),
+        "{failure:?}"
+    );
+
+    undo_text_steps(path_string(root), steps).expect("back");
+    assert_eq!(openings(0), ["Eins.", "Zwei."]);
+    assert_eq!(openings(1), ["Drei."]);
 }

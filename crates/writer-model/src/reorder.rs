@@ -36,6 +36,12 @@ use crate::scene::{read_scenes, scene_bodies};
 use crate::stats::manuscript_words;
 use crate::yaml;
 
+mod transfer;
+
+pub use transfer::{
+    SceneAt, TextStep, move_scene_out, move_scene_to, move_scene_to_with, take_back_texts,
+};
+
 /// Key of the chapter number in the front matter.
 const NUMBER_KEY: &str = "kapitel";
 /// What the name of a file ends in while it waits for a name another file still has.
@@ -58,8 +64,13 @@ pub enum ReorderError {
     Taken(String),
     /// The field `kapitel` of the file is written in a way Writer does not change.
     Number(String),
-    /// The scenes of the chapter would not stay the same when moved.
+    /// The scenes of the chapter would not stay the same when moved, or a footnote would
+    /// point elsewhere.
     Scenes,
+    /// The scene is the only one of its chapter and cannot leave it.
+    LastScene,
+    /// The footnote with this name belongs to the scene and to other text of the chapter.
+    Footnote(String),
     /// A link lies on the way to the file; the name says where.
     Link(String),
     /// The book or its folder `manuskript` is missing, or a name is no plain name.
@@ -98,7 +109,14 @@ impl fmt::Display for ReorderError {
                 "Das Feld `kapitel` in „{file}“ ist so geschrieben, dass Writer es nicht ändert. Nichts wurde geändert."
             ),
             Self::Scenes => f.write_str(
-                "Die Szenen dieses Kapitels lassen sich so nicht umstellen. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste des Kapitels werden. Nichts wurde geändert.",
+                "Die Szenen lassen sich so nicht umstellen, ohne dass sich der Text ändert. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste eines Kapitels werden, und eine Fußnote muss danach auf denselben Text zeigen wie vorher. Nichts wurde geändert.",
+            ),
+            Self::LastScene => f.write_str(
+                "Die einzige Szene eines Kapitels lässt sich nicht in ein anderes verschieben, sonst bliebe ein Kapitel ohne Szene. Nichts wurde geändert.",
+            ),
+            Self::Footnote(label) => write!(
+                f,
+                "Die Fußnote „[^{label}]“ gehört zu dieser Szene und zu anderem Text des Kapitels, sie kann nicht mitwandern. Nichts wurde geändert."
             ),
             Self::Link(name) => write!(
                 f,
@@ -445,7 +463,9 @@ pub enum Stage {
     Listed,
     /// Everything is planned and read, nothing written yet.
     Planned,
-    /// The numbers are saved, nothing renamed yet (only when reordering chapters).
+    /// The numbers are saved, nothing renamed yet (when reordering chapters), or the
+    /// chapter the scene comes to is saved, the one it leaves not yet (when moving a scene
+    /// into another chapter).
     Saved,
 }
 
@@ -719,28 +739,11 @@ pub fn move_scene_with(
     between: &mut dyn FnMut(Stage),
 ) -> Result<String, ReorderError> {
     let manuscript = manuscript_folder(root, book_folder)?;
-    if !is_plain_name(file) {
-        return Err(ReorderError::NoBook);
-    }
-    // Only what the outline lists as a chapter, no other file of the folder.
-    if !chapter_names(&manuscript)?.iter().any(|name| name == file) {
-        return Err(if kind(&manuscript, file) == Some(DirEntryKind::Link) {
-            ReorderError::Link(file.to_owned())
-        } else {
-            ReorderError::Changed
-        });
-    }
+    listed(&manuscript, file)?;
     between(Stage::Listed);
     let document = open_chapter(&manuscript, file)?;
     let text = document.text();
-    let as_expected = match expected {
-        ExpectedChapter::Text(expected) => expected == text,
-        ExpectedChapter::Openings(expected) => read_scenes(&text)
-            .iter()
-            .map(|scene| &scene.opening_text)
-            .eq(expected),
-    };
-    if !as_expected {
+    if !holds(&text, expected) {
         return Err(ReorderError::Changed);
     }
     let moved = move_scene_in(&text, from, to)?;
@@ -750,6 +753,32 @@ pub fn move_scene_with(
         save_chapter(&manuscript, file, &document, &moved)?;
     }
     Ok(moved)
+}
+
+/// Checks that `file` is a chapter the outline lists in `manuscript`, no other file of
+/// the folder.
+fn listed(manuscript: &OpenDir, file: &str) -> Result<(), ReorderError> {
+    if !is_plain_name(file) {
+        return Err(ReorderError::NoBook);
+    }
+    if chapter_names(manuscript)?.iter().any(|name| name == file) {
+        Ok(())
+    } else if kind(manuscript, file) == Some(DirEntryKind::Link) {
+        Err(ReorderError::Link(file.to_owned()))
+    } else {
+        Err(ReorderError::Changed)
+    }
+}
+
+/// Whether the chapter `text` holds what `expected` says.
+fn holds(text: &str, expected: ExpectedChapter<'_>) -> bool {
+    match expected {
+        ExpectedChapter::Text(expected) => expected == text,
+        ExpectedChapter::Openings(expected) => read_scenes(text)
+            .iter()
+            .map(|scene| &scene.opening_text)
+            .eq(expected),
+    }
 }
 
 #[cfg(test)]

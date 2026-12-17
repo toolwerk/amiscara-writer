@@ -103,6 +103,15 @@ pub(crate) fn workshop_start(blocks: &[Block]) -> Option<usize> {
     None
 }
 
+/// Index of the block that starts the workshop of a chapter without scenes: the first
+/// heading of level 2 starting with "Werkstatt" or "Anmerkungen", also with no paragraph
+/// before it. A scene put into such a chapter comes before it.
+pub(crate) fn bare_workshop_start(blocks: &[Block]) -> Option<usize> {
+    blocks.iter().position(
+        |block| matches!(&block.kind, BlockKind::Heading { level: 2, text } if ends_scenes(text)),
+    )
+}
+
 fn ends_scenes(heading: &str) -> bool {
     let text = heading.trim().to_lowercase();
     text.starts_with("werkstatt") || text.starts_with("anmerkungen")

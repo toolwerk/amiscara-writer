@@ -2,7 +2,7 @@ import Foundation
 
 /// Rules of reordering in the outline. Foundation only, so
 /// `scripts/app-logic-test.sh` tests them without the app. The work on the
-/// files is in the core (`reorderChapters`, `moveScene`).
+/// files is in the core (`reorderChapters`, `moveScene`, `moveSceneTo`).
 enum OutlineReorder {
     /// `items` after the rows at `offsets` were dropped before the row at
     /// `destination` (both counted in `items`, `destination` up to
@@ -48,12 +48,101 @@ enum OutlineReorder {
         before.map { names[$0] ?? $0 }
     }
 
+    /// The move of scene `scene` of a chapter with `sceneCount` scenes into
+    /// another chapter with `targetCount` scenes, dropped before the scene at
+    /// `destination` (up to `targetCount`): number of the scene and its
+    /// number in the other chapter, both from 1. `nil` if the scene is not
+    /// there, the place is outside or it is the only scene of its chapter (a
+    /// chapter without scene never comes about).
+    static func sceneTransfer(
+        scene: UInt32, sceneCount: Int, to destination: Int, targetCount: Int
+    ) -> (from: UInt32, to: UInt32)? {
+        guard sceneCount > 1, scene >= 1, Int(scene) <= sceneCount,
+            (0...targetCount).contains(destination)
+        else { return nil }
+        return (scene, UInt32(destination + 1))
+    }
+
+    /// The move of the dragged scene `drag` into the chapter `target` of the
+    /// window of the series `series`, dropped before its scene at
+    /// `destination`: as `sceneTransfer(scene:...)`, `nil` also if the drag
+    /// comes from another series, from `target` itself, or the chapter it
+    /// comes from (with the scenes `sourceOpenings` now) no longer has that
+    /// scene at that number.
+    static func sceneTransfer(
+        _ drag: SceneDrag, series: String, sourceOpenings: [String], to target: ChapterRef, at destination: Int,
+        targetCount: Int
+    ) -> (from: UInt32, to: UInt32)? {
+        let index = Int(drag.scene) - 1
+        guard drag.series == series, drag.chapter != target, sourceOpenings.indices.contains(index),
+            sourceOpenings[index] == drag.opening
+        else { return nil }
+        return sceneTransfer(
+            scene: drag.scene, sceneCount: sourceOpenings.count, to: destination, targetCount: targetCount)
+    }
+
     /// The number scene `number` has after scene `from` moved to place `to`.
     static func sceneNumber(_ number: UInt32, afterMoveFrom from: UInt32, to: UInt32) -> UInt32 {
         if number == from { return to }
         if from < to, number > from, number <= to { return number - 1 }
         if to < from, number >= to, number < from { return number + 1 }
         return number
+    }
+}
+
+/// A scene dragged in the outline, as the data the drag carries under its
+/// own type (`typeIdentifier`, offered only to Writer itself): only the
+/// outline of a window of Writer reads it back, and only a window of the
+/// same series takes it.
+struct SceneDrag: Hashable, Sendable {
+    /// The type of the drag, declared in `project.yml`.
+    static let typeIdentifier = "net.staude.amiscara.writer.scene"
+
+    /// The path of the series folder of the window it was dragged in.
+    let series: String
+    let chapter: ChapterRef
+    let scene: UInt32
+    /// The first words of the scene as the outline showed them, to know it
+    /// is still the same scene when it is dropped.
+    let opening: String
+
+    private struct Payload: Codable {
+        let series: String
+        let book: String
+        let file: String
+        let scene: UInt32
+        let opening: String
+    }
+
+    var data: Data {
+        let payload = Payload(series: series, book: chapter.bookFolder, file: chapter.file, scene: scene, opening: opening)
+        return (try? JSONEncoder().encode(payload)) ?? Data()
+    }
+
+    init(series: String, chapter: ChapterRef, scene: UInt32, opening: String) {
+        self.series = series
+        self.chapter = chapter
+        self.scene = scene
+        self.opening = opening
+    }
+
+    /// `nil` for all data that is not the drag of a scene.
+    init?(data: Data) {
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        self.init(
+            series: payload.series, chapter: ChapterRef(bookFolder: payload.book, file: payload.file),
+            scene: payload.scene, opening: payload.opening)
+    }
+}
+
+/// A chapter file a step changed, with its whole text before and after.
+struct TextChange: Equatable, Sendable {
+    let chapter: ChapterRef
+    let before: String
+    let after: String
+
+    func renamed(inBook bookFolder: String, _ names: [String: String]) -> TextChange {
+        TextChange(chapter: chapter.renamed(inBook: bookFolder, names), before: before, after: after)
     }
 }
 
@@ -77,6 +166,32 @@ extension OutlineSelection {
         guard chapter == moved, let scene else { return self }
         return OutlineSelection(chapter: chapter, scene: OutlineReorder.sceneNumber(scene, afterMoveFrom: from, to: to))
     }
+
+    /// The choice when the move of scene `scene` of `source` to place `place`
+    /// of `target` is taken back: the scene again, if it is the one chosen,
+    /// else `nil` (the choice then only changes its numbers).
+    func followingBack(from target: ChapterRef, place: UInt32, to source: ChapterRef, scene: UInt32)
+        -> OutlineSelection?
+    {
+        self == OutlineSelection(chapter: target, scene: place) ? OutlineSelection(chapter: source, scene: scene) : nil
+    }
+
+    /// The choice after scene `from` of `source` went to place `to` of
+    /// `target`, as long as the editor stays in its chapter: a chosen scene
+    /// keeps its scene, the moved one is no longer in the chapter.
+    func afterSceneTransfer(from source: ChapterRef, scene from: UInt32, to target: ChapterRef, at to: UInt32)
+        -> OutlineSelection
+    {
+        guard let scene else { return self }
+        if chapter == source {
+            if scene == from { return OutlineSelection(chapter: chapter, scene: nil) }
+            return OutlineSelection(chapter: chapter, scene: scene > from ? scene - 1 : scene)
+        }
+        if chapter == target {
+            return OutlineSelection(chapter: chapter, scene: scene >= to ? scene + 1 : scene)
+        }
+        return self
+    }
 }
 
 /// One step of reordering, with what takes it back.
@@ -87,6 +202,19 @@ enum ReorderStep: Equatable, Sendable {
     /// Scene `from` of `chapter` went to place `to`; `textAfter` is the text
     /// of the file since, the only one the step is taken back in.
     case scene(chapter: ChapterRef, from: UInt32, to: UInt32, textAfter: String)
+    /// Scene `scene` of `from` went to place `place` of `to`; `changes` are
+    /// the two files in the order they were written, taken back only if
+    /// both still hold their text after.
+    case sceneTransfer(from: ChapterRef, scene: UInt32, to: ChapterRef, place: UInt32, changes: [TextChange])
+
+    /// The chapters the step changed.
+    var chapters: [ChapterRef] {
+        switch self {
+        case .chapters: []
+        case .scene(let chapter, _, _, _): [chapter]
+        case .sceneTransfer(_, _, _, _, let changes): changes.map(\.chapter)
+        }
+    }
 }
 
 /// The steps of reordering in one window that can be taken back, newest last.
@@ -119,6 +247,11 @@ struct ReorderHistory: Equatable, Sendable {
                 return .chapters(bookFolder: folder, previousOrder: order.map { names[$0] ?? $0 })
             case .scene(let chapter, let from, let to, let text):
                 return .scene(chapter: chapter.renamed(inBook: bookFolder, names), from: from, to: to, textAfter: text)
+            case .sceneTransfer(let source, let scene, let target, let place, let changes):
+                return .sceneTransfer(
+                    from: source.renamed(inBook: bookFolder, names), scene: scene,
+                    to: target.renamed(inBook: bookFolder, names), place: place,
+                    changes: changes.map { $0.renamed(inBook: bookFolder, names) })
             default:
                 return step
             }

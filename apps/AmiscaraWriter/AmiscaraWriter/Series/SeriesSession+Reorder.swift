@@ -1,7 +1,8 @@
 import Foundation
 
 /// Reordering in the outline of the window: chapters within their book,
-/// scenes within their chapter, and taking the steps back. The rules are in
+/// scenes within their chapter or into another one, and taking the steps
+/// back. The rules are in
 /// `OutlineReorder.swift`, the work on the files in the core; it runs in
 /// the background, after the open chapter was saved.
 extension SeriesSession {
@@ -35,6 +36,57 @@ extension SeriesSession {
         }
     }
 
+    /// Puts the scene `drag` into the chapter `target` before its scene at
+    /// `destination` (up to the number of its scenes: at the end), as the
+    /// outline reports a drop.
+    func moveScene(_ drag: SceneDrag, to target: ChapterRef, at destination: Int) async {
+        let source = drag.chapter
+        guard let scenes = chapter(source)?.scenes, let targetScenes = chapter(target)?.scenes,
+            let move = OutlineReorder.sceneTransfer(
+                drag, series: path, sourceOpenings: scenes.map(\.opening), to: target, at: destination,
+                targetCount: targetScenes.count)
+        else { return }
+        // The scenes of both chapters as the outline shows them: if a file
+        // has others by now, the core refuses.
+        let from = ScenePlace(
+            bookFolder: source.bookFolder, file: source.file, scene: move.from, openings: scenes.map(\.opening))
+        let to = ScenePlace(
+            bookFolder: target.bookFolder, file: target.file, scene: move.to, openings: targetScenes.map(\.opening))
+        guard let place = await transferScene(from: from, of: source, to: to, of: target) else { return }
+        // Once the files are written, the choice follows the scene into its
+        // new chapter.
+        selection = OutlineSelection(chapter: target, scene: place)
+    }
+
+    /// Moves the scene `from` of `source` to the place `to` of `target`.
+    /// Returns that place, `nil` if nothing was moved.
+    private func transferScene(from: ScenePlace, of source: ChapterRef, to: ScenePlace, of target: ChapterRef)
+        async -> UInt32?
+    {
+        guard await startReorder() else { return nil }
+        defer { endReorder() }
+        let path = path
+        let result = await Task.detached {
+            Result { try moveSceneTo(seriesPath: path, from: from, to: to) }
+        }.value
+        switch result {
+        case .success(let steps):
+            let changes = steps.map {
+                TextChange(
+                    chapter: ChapterRef(bookFolder: $0.bookFolder, file: $0.file), before: $0.before, after: $0.after)
+            }
+            sceneTransferred(from: source, scene: from.scene, to: target, at: to.scene, changes: changes)
+            await reloadAfterReorder()
+            info = String(localized: "Szene verschoben. Zurück über Bearbeiten > Umordnen rückgängig.")
+            return to.scene
+        case .failure(let error):
+            let failure = reorderFailure(error)
+            await reloadAfterReorder()
+            info = failure.text
+            return nil
+        }
+    }
+
     /// Takes the newest step of reordering back.
     func undoReorder() async {
         guard let step = reorderHistory.last else { return }
@@ -44,6 +96,13 @@ extension SeriesSession {
             outcome = await orderChapters(previousOrder, in: bookFolder, undoing: true)
         case .scene(let chapter, let from, let to, let textAfter):
             outcome = await applySceneMove(in: chapter, from: to, to: from, expected: .text(textAfter))
+        case .sceneTransfer(let source, let scene, let target, let place, let changes):
+            let back = selection?.followingBack(from: target, place: place, to: source, scene: scene)
+            outcome = await takeBack(changes, from: source, scene: scene, to: target, at: place)
+            // The choice follows the scene back, as it followed it there.
+            if case .done = outcome, let back {
+                selection = back
+            }
         }
         switch outcome {
         case .done:
@@ -70,7 +129,7 @@ extension SeriesSession {
             // Also a book that lost its chapters, e.g. with its folder `manuskript`.
             guard let files = book(folder: bookFolder)?.chapters.map(\.file) else { return true }
             return !previousOrder.isEmpty && Set(files).isDisjoint(with: previousOrder)
-        case .scene(let chapter, _, _, _): return self.chapter(chapter) == nil
+        case .scene, .sceneTransfer: return step.chapters.contains { self.chapter($0) == nil }
         }
     }
 
@@ -166,6 +225,35 @@ extension SeriesSession {
             sceneMoved(in: chapter, from: from, to: to, textAfter: undoing ? nil : text)
             // The open chapter takes the text as a change from outside, one
             // step for the editor to undo.
+            await reloadAfterReorder()
+            return .done
+        case .failure(let error):
+            let failure = reorderFailure(error)
+            await reloadAfterReorder()
+            info = failure.text
+            return .failed(text: failure.text, final: failure.final)
+        }
+    }
+
+    /// Writes the texts before `changes` again, the last change first, if
+    /// every file still holds its text after.
+    private func takeBack(
+        _ changes: [TextChange], from source: ChapterRef, scene: UInt32, to target: ChapterRef, at place: UInt32
+    ) async
+        -> ReorderOutcome
+    {
+        guard await startReorder() else { return .notStarted }
+        defer { endReorder() }
+        let steps = changes.map {
+            TextStep(bookFolder: $0.chapter.bookFolder, file: $0.chapter.file, before: $0.before, after: $0.after)
+        }
+        let path = path
+        let result = await Task.detached {
+            Result { try undoTextSteps(seriesPath: path, steps: steps) }
+        }.value
+        switch result {
+        case .success:
+            sceneTransferUndone(from: source, scene: scene, to: target, at: place)
             await reloadAfterReorder()
             return .done
         case .failure(let error):

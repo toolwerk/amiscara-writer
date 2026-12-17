@@ -83,8 +83,9 @@ pub use history::{
     HISTORY_SECTION, HistoryKind, HistoryLine, MAX_HISTORY_LINES, StateLine, read_history, state_at,
 };
 pub use reorder::{
-    ExpectedChapter, ReorderError, Stage, move_scene, move_scene_with, reorder_chapters,
-    reorder_chapters_with,
+    ExpectedChapter, ReorderError, SceneAt, Stage, TextStep, move_scene, move_scene_out,
+    move_scene_to, move_scene_to_with, move_scene_with, reorder_chapters, reorder_chapters_with,
+    take_back_texts,
 };
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};

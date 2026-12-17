@@ -909,3 +909,225 @@ mod swapped {
         }
     }
 }
+
+/// Moving a scene into another chapter, also of another book, and taking it back.
+mod transfer {
+    use std::fs;
+    use std::path::Path;
+
+    use writer_model::{
+        ExpectedChapter, ReorderError, SceneAt, Stage, TextStep, move_scene_to, move_scene_to_with,
+        take_back_texts,
+    };
+
+    use super::{BOOK, SCENES, files, manuscript, seen, series};
+
+    const OTHER: &str = "# Abschied\n\nHafen.\n\n***\n\nLetztes Mal.\n";
+
+    fn other_seen() -> Vec<String> {
+        ["Hafen.", "Letztes Mal."].map(String::from).to_vec()
+    }
+
+    fn at<'a>(file: &'a str, scene: u32, openings: &'a [String]) -> SceneAt<'a> {
+        SceneAt {
+            book: BOOK,
+            file,
+            scene,
+            expected: ExpectedChapter::Openings(openings),
+        }
+    }
+
+    fn read(root: &Path, name: &str) -> String {
+        fs::read_to_string(manuscript(root).join(name)).expect("read")
+    }
+
+    #[test]
+    fn the_scene_stands_once_in_the_other_chapter_and_comes_back_byte_by_byte() {
+        let dir = series(&[("01-a.md", SCENES), ("02-b.md", OTHER)]);
+        let root = dir.path();
+        let before = files(&manuscript(root));
+        let (a, b) = (seen(), other_seen());
+        let steps = move_scene_to(root, at("01-a.md", 2, &a), at("02-b.md", 2, &b)).expect("move");
+        assert_eq!(
+            read(root, "01-a.md"),
+            "---\ntitel: A\n---\n# Titel\n\nEins.\n\n---\n\nDrei.\n\n## Werkstatt\n\n- Notiz\n"
+        );
+        assert_eq!(
+            read(root, "02-b.md"),
+            "# Abschied\n\nHafen.\n\n***\n\nZwei.\n\n***\n\nLetztes Mal.\n"
+        );
+        assert_eq!(
+            steps.iter().map(|s| s.file.as_str()).collect::<Vec<_>>(),
+            ["02-b.md", "01-a.md"]
+        );
+        let all = format!("{}{}", read(root, "01-a.md"), read(root, "02-b.md"));
+        assert_eq!(all.matches("Zwei.").count(), 1);
+
+        take_back_texts(root, &steps).expect("back");
+        assert_eq!(files(&manuscript(root)), before);
+    }
+
+    #[test]
+    fn a_scene_moves_into_another_book() {
+        let dir = series(&[("01-a.md", SCENES)]);
+        let root = dir.path();
+        let other = root.join("baende").join("02-band").join("manuskript");
+        fs::create_dir_all(&other).expect("folder");
+        fs::write(other.join("01-c.md"), OTHER).expect("write");
+        let (a, b) = (seen(), other_seen());
+        let to = SceneAt {
+            book: "02-band",
+            ..at("01-c.md", 1, &b)
+        };
+        let steps = move_scene_to(root, at("01-a.md", 1, &a), to).expect("move");
+        assert_eq!(
+            fs::read_to_string(other.join("01-c.md")).expect("read"),
+            "# Abschied\n\nEins.\n\n***\n\nHafen.\n\n***\n\nLetztes Mal.\n"
+        );
+        assert_eq!(steps[0].book, "02-band");
+        take_back_texts(root, &steps).expect("back");
+        assert_eq!(read(root, "01-a.md"), SCENES);
+        assert_eq!(
+            fs::read_to_string(other.join("01-c.md")).expect("read"),
+            OTHER
+        );
+    }
+
+    #[test]
+    fn what_changed_meanwhile_or_cannot_be_moved_writes_nothing() {
+        let dir = series(&[
+            ("01-a.md", SCENES),
+            ("02-b.md", OTHER),
+            ("03-c.md", "Allein.\n"),
+        ]);
+        let root = dir.path();
+        let before = files(&manuscript(root));
+        let (a, b) = (seen(), other_seen());
+        let stale = ["Hafen.".to_owned()];
+        let alone = ["Allein.".to_owned()];
+        for (from, to, error) in [
+            (
+                at("01-a.md", 2, &a),
+                at("02-b.md", 1, &stale),
+                ReorderError::Changed,
+            ),
+            (
+                at("01-a.md", 2, &a),
+                at("01-a.md", 1, &a),
+                ReorderError::Changed,
+            ),
+            (
+                at("01-a.md", 4, &a),
+                at("02-b.md", 1, &b),
+                ReorderError::Changed,
+            ),
+            (
+                at("03-c.md", 1, &alone),
+                at("02-b.md", 1, &b),
+                ReorderError::LastScene,
+            ),
+            (
+                at("01-a.md", 1, &a),
+                at("09-x.md", 1, &b),
+                ReorderError::Changed,
+            ),
+        ] {
+            assert_eq!(move_scene_to(root, from, to), Err(error));
+        }
+        assert_eq!(files(&manuscript(root)), before);
+    }
+
+    #[test]
+    fn a_failing_second_save_puts_the_first_file_back() {
+        let dir = series(&[("01-a.md", SCENES), ("02-b.md", OTHER)]);
+        let root = dir.path();
+        let folder = manuscript(root);
+        let (a, b) = (seen(), other_seen());
+        let result = move_scene_to_with(
+            root,
+            at("01-a.md", 2, &a),
+            at("02-b.md", 1, &b),
+            &mut |stage| {
+                if stage == Stage::Saved {
+                    fs::write(folder.join("01-a.md"), "Von außen.\n").expect("write");
+                }
+            },
+        );
+        assert_eq!(result, Err(ReorderError::ChangedOnDisk("01-a.md".into())));
+        assert_eq!(read(root, "02-b.md"), OTHER);
+        assert_eq!(read(root, "01-a.md"), "Von außen.\n");
+    }
+
+    #[cfg(unix)]
+    fn read_only(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o444)).expect("chmod");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_first_file_that_cannot_be_put_back_is_named_with_both() {
+        let dir = series(&[("01-a.md", SCENES), ("02-b.md", OTHER)]);
+        let root = dir.path();
+        let folder = manuscript(root);
+        let (a, b) = (seen(), other_seen());
+        let result = move_scene_to_with(
+            root,
+            at("01-a.md", 2, &a),
+            at("02-b.md", 1, &b),
+            &mut |stage| {
+                if stage == Stage::Saved {
+                    fs::write(folder.join("01-a.md"), "Von außen.\n").expect("write");
+                    read_only(&folder.join("02-b.md"));
+                }
+            },
+        );
+        match result {
+            Err(ReorderError::Partial { files, .. }) => {
+                assert_eq!(files, ["02-b.md (Band 01-band)", "01-a.md (Band 01-band)"]);
+            }
+            other => panic!("{other:?}"),
+        }
+        // The scene stands in the new chapter, nothing is lost.
+        assert!(read(root, "02-b.md").contains("Zwei."));
+        assert_eq!(read(root, "01-a.md"), "Von außen.\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_save_while_taking_back_leaves_both_files_as_after() {
+        let dir = series(&[("01-a.md", SCENES), ("02-b.md", OTHER)]);
+        let root = dir.path();
+        let (a, b) = (seen(), other_seen());
+        let steps = move_scene_to(root, at("01-a.md", 2, &a), at("02-b.md", 1, &b)).expect("move");
+        // The old chapter is written back first, then the new one, which fails.
+        read_only(&manuscript(root).join("02-b.md"));
+        let after = files(&manuscript(root));
+        let result = take_back_texts(root, &steps);
+        assert!(matches!(result, Err(ReorderError::Write(_))), "{result:?}");
+        assert_eq!(files(&manuscript(root)), after);
+    }
+
+    #[test]
+    fn taking_back_writes_nothing_if_a_file_changed_since() {
+        let dir = series(&[("01-a.md", SCENES), ("02-b.md", OTHER)]);
+        let root = dir.path();
+        let (a, b) = (seen(), other_seen());
+        let steps = move_scene_to(root, at("01-a.md", 2, &a), at("02-b.md", 1, &b)).expect("move");
+        fs::write(manuscript(root).join("01-a.md"), "Weitergeschrieben.\n").expect("write");
+        let after = files(&manuscript(root));
+        assert_eq!(
+            take_back_texts(root, &steps),
+            Err(ReorderError::ChangedOnDisk("01-a.md".into()))
+        );
+        assert_eq!(files(&manuscript(root)), after);
+        let gone = [TextStep {
+            file: "07-weg.md".into(),
+            ..steps[0].clone()
+        }];
+        assert_eq!(
+            take_back_texts(root, &gone),
+            Err(ReorderError::ChangedOnDisk("07-weg.md".into()))
+        );
+    }
+}

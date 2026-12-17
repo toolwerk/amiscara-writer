@@ -84,6 +84,13 @@ final class SeriesSession {
     var versionsSheet: VersionsSheet?
     /// Whether the sheet with the timeline is open (`SeriesSession+Timeline.swift`).
     var showsTimeline = false
+    /// Whether the sheet with the course of the figures is open
+    /// (`SeriesSession+FigureCourse.swift`).
+    var showsFigureCourse = false
+    /// Whether a sheet of the window is open; only one at a time.
+    var hasOpenSheet: Bool {
+        versionsSheet != nil || showsTimeline || showsFigureCourse
+    }
     /// The reason the last choice in a conflict or about a missing file failed.
     private(set) var choiceError: String?
     /// Whether a choice in a conflict or about a missing file runs.

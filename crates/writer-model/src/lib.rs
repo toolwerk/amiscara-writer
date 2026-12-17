@@ -15,6 +15,7 @@
 //! [`story`] says which period the story time of a book or chapter stands for.
 //! [`style`] reads the style rules of a series from `reihe.yml`.
 //! [`timeline`] puts the chapters and events of a series on tracks per figure and thread.
+//! [`course`] follows a figure through the books: its appearances and what holds for it.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes. [`reorder`]
@@ -27,6 +28,7 @@
 pub mod book;
 pub mod calendar;
 pub mod chapter;
+pub mod course;
 pub mod diagnostic;
 pub mod entry;
 pub mod entry_edit;
@@ -54,6 +56,10 @@ pub use calendar::{
     read_calendar,
 };
 pub use chapter::{Chapter, ChapterStage, read_chapter};
+pub use course::{
+    CourseAppearance, CourseBook, CourseFigure, CourseLine, CourseState, FigureCourse,
+    FigureCourses,
+};
 pub use diagnostic::{Diagnostic, Read, Severity};
 pub use entry::{Entry, EntryDetails, EntryKind, EntrySection, EntryStage, read_entry};
 pub use entry_edit::{EditError, FieldValue, set_field, set_prose, set_section};

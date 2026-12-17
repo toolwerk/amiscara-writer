@@ -129,7 +129,26 @@
     "Keine Quelle nennt ein Kapitel, kein Sprung möglich.": {},
     "Nicht auf dieser Achse: %lld ohne lesbares Datum.": {},
     "Nicht auf dieser Achse: %lld ohne Platz in einem Band.": {},
-    "Das offene Kapitel ist nicht gesichert. Der Zeitstrahl zeigt es, wie es in der Datei steht.": {}
+    "Das offene Kapitel ist nicht gesichert. Der Zeitstrahl zeigt es, wie es in der Datei steht.": {},
+    "Figurenverlauf": {},
+    "Das offene Kapitel ist nicht gesichert. Der Figurenverlauf zeigt es, wie es in der Datei steht.": {},
+    "Noch keine Figuren im Almanach.": {},
+    "Figurenverlauf nicht geladen": {},
+    "Die Reihe hat noch keine Bände.": {},
+    "Ohne Band": {},
+    "Kein Auftritt": {},
+    "Kein Stand: Kalender oder Erzählzeit des Bandes nicht lesbar.": {},
+    "Zu Beginn": {},
+    "Wechsel": {},
+    "Im Band": {},
+    "Kein Auftritt in einem Band": {},
+    "1 Auftritt": {},
+    "%lld Auftritte": {},
+    "in %lld von 1 Band": {},
+    "in %lld von %lld Bänden": {},
+    "dazu %lld ohne Band": {},
+    "(unsicher)": {},
+    "Quelle: %@": {}
   },
   "version": "1.0"
 }

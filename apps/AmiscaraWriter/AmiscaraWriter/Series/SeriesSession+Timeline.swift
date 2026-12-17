@@ -23,20 +23,33 @@ extension SeriesSession {
     /// Whether a click on `entry` can open its chapter now: it names one the
     /// outline still has, and no reordering runs.
     func canJump(to entry: TimelineEntry) -> Bool {
-        guard let target = TimelineLayout.target(of: entry) else { return false }
-        return !isReordering && chapter(target.chapter) != nil
+        canJump(toChapter: entry.chapter)
     }
 
     /// Chooses the chapter of `entry` in the outline and closes the timeline.
     /// Does nothing if the chapter is gone or a reordering runs.
     func jump(to entry: TimelineEntry) {
-        guard canJump(to: entry), let target = TimelineLayout.target(of: entry) else { return }
+        if jump(to: TimelineLayout.target(of: entry)) { showsTimeline = false }
+    }
+
+    /// Whether a click can open `chapter` now: the outline still has it, and
+    /// no reordering runs.
+    func canJump(toChapter chapter: ChapterRef?) -> Bool {
+        guard let chapter else { return false }
+        return !isReordering && self.chapter(chapter) != nil
+    }
+
+    /// Chooses `target` in the outline from a sheet and shows the writing
+    /// screen; the caller closes its sheet. Returns false and does nothing if
+    /// there is no target, its chapter is gone or a reordering runs.
+    func jump(to target: OutlineSelection?) -> Bool {
+        guard let target, canJump(toChapter: target.chapter) else { return false }
         if selection?.chapter != target.chapter {
             selection = target
         }
-        showsTimeline = false
         // From the almanac the chapter is shown in the writing screen.
         if screen != .writing { Task { await show(.writing) } }
+        return true
     }
 }
 

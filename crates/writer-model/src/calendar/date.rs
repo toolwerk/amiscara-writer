@@ -49,6 +49,17 @@ impl DateSpan {
         })
     }
 
+    /// The anchor of a date written as `Band <number>` or, with `end`, as
+    /// `Ende Band <number>`.
+    #[must_use]
+    pub(crate) fn book_anchor(number: &str, end: bool) -> String {
+        if end {
+            format!("Ende Band {number}")
+        } else {
+            format!("Band {number}")
+        }
+    }
+
     /// Whether both dates have the same anchor.
     #[must_use]
     pub fn same_anchor(&self, other: &DateSpan) -> bool {
@@ -144,11 +155,7 @@ impl Calendar {
     }
 
     fn book(&self, number: &str, anchors: &Anchors, end: bool) -> Result<DateSpan, DateError> {
-        let name = if end {
-            format!("Ende Band {number}")
-        } else {
-            format!("Band {number}")
-        };
+        let name = DateSpan::book_anchor(number, end);
         if number.is_empty() {
             return fail(format!("`{name}`: Es fehlt die Nummer des Bandes."));
         }

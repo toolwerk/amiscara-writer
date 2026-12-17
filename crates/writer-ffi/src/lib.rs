@@ -7,19 +7,23 @@
 //! of `writer_core::Document` (conflict copies, keeping or taking a version). `versions`
 //! passes on snapshots and named versions of `writer_versions`, `reorder` the reordering
 //! of chapters and scenes of `writer_model::reorder`, `timeline` the timeline of
-//! `writer_model::timeline`. `almanac` passes on the forms of the entries, the entries
+//! `writer_model::timeline`, `course` the course of a figure through the books of
+//! `writer_model::course`. `almanac` passes on the forms of the entries, the entries
 //! with their relations and appearances, and the file of an entry open for the changes
 //! of its form. `review` passes on the list of findings of `writer-check` and what
-//! the author decides about a finding.
+//! the author decides about a finding. `settings` passes on the settings a series
+//! keeps in its `reihe.yml` (typography, calendar file).
 
 use std::path::Path;
 use std::time::SystemTime;
 
 mod almanac;
 mod chapter;
+mod course;
 mod goals;
 mod reorder;
 mod review;
+mod settings;
 mod timeline;
 mod versions;
 
@@ -34,16 +38,22 @@ pub use chapter::{
 };
 pub use versions::{
     SnapshotInfo, SnapshotScope, VersionChangeKind, VersionComparison, VersionDiffLine,
-    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionSide,
-    compare_versions, create_snapshot, diff_version_file, list_snapshots,
+    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionRestored,
+    VersionSide, compare_versions, create_snapshot, delete_snapshot, diff_version_file,
+    list_snapshots, restore_snapshot,
 };
 
+pub use course::{
+    CourseAppearance, CourseBook, CourseFigure, CourseLine, CourseLineKind, CourseState,
+    FigureCourse, FigureCourses, load_figure_course,
+};
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
 pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
 pub use review::{
     FindingChapter, FindingMark, FindingSuggestion, ReviewFailure, ReviewFinding, SeriesReview,
     apply_finding_suggestion, review_series, set_finding_intended,
 };
+pub use settings::{SettingFailure, set_series_calendar, set_series_typography};
 pub use timeline::{
     SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,
     TimelineTrackKind, load_timeline,
@@ -103,6 +113,12 @@ pub struct SeriesOutline {
     pub typography: SeriesTypography,
     /// `tagesziel_woerter` from `reihe.yml`.
     pub daily_word_goal: Option<u64>,
+    /// `kalender` from `reihe.yml`: path of the calendar file relative to the series
+    /// folder; `None` means the Gregorian calendar.
+    pub calendar: Option<String>,
+    /// Whether `reihe.yml` has an error about `kalender`, e.g. a path out of the series
+    /// folder. With it `calendar` is `None` though the field is there.
+    pub calendar_refused: bool,
     /// The books under `baende/`, in the order of their folder names.
     pub books: Vec<BookOutline>,
     /// Every message about the folder, in the order of the core.
@@ -297,7 +313,17 @@ impl From<writer_model::SeriesFolder> for SeriesOutline {
             .map(|series| series.typography)
             .unwrap_or_default()
             .into();
+        let calendar_refused = folder.messages.iter().any(|m| {
+            m.path == Path::new(writer_model::SERIES_FILE)
+                && m.severity == writer_model::Severity::Error
+                && m.field.as_deref() == Some(writer_model::CALENDAR_KEY)
+        });
         Self {
+            calendar_refused,
+            calendar: folder
+                .series
+                .as_ref()
+                .and_then(|series| series.calendar.clone()),
             daily_word_goal: folder
                 .series
                 .as_ref()

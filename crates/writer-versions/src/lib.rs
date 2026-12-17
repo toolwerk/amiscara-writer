@@ -9,7 +9,9 @@
 //!
 //! [`create`] makes a snapshot, [`list`] reads the ones there are, [`compare`] says which
 //! files differ between two sides (a snapshot or the current state) and [`diff`] how one
-//! of them differs.
+//! of them differs. [`restore`] writes the files of a snapshot back into the series, after
+//! a snapshot of what is there now, and [`delete`] removes a snapshot. Only [`restore`]
+//! changes files of the author, and it removes none.
 //!
 //! Identifiers are English, YAML keys and messages German.
 
@@ -36,6 +38,15 @@ const SERIES_FILE: &str = "reihe.yml";
 const BOOK_FILE: &str = "band.yml";
 /// Start of the folder a snapshot is written to until it is whole.
 const UNFINISHED: &str = ".neu-";
+/// Start of the folder a snapshot is moved to while it is deleted.
+const DELETING: &str = ".weg-";
+/// End of the file a restored file is written to until it is whole; its name starts
+/// with a dot.
+const RESTORING: &str = ".wiederherstellen";
+/// Name of the snapshot [`restore`] makes of the current state before it writes.
+pub const BACKUP_NAME: &str = "Vor Wiederherstellung";
+/// [`MAX_SERIES_BYTES`] in megabytes, for messages.
+const MAX_SERIES_MB: u64 = MAX_SERIES_BYTES / (1024 * 1024);
 /// Folders below `almanach/` deeper than this are not copied.
 const MAX_ALMANAC_DEPTH: usize = 16;
 const CREATED_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
@@ -67,6 +78,20 @@ pub struct Snapshot {
     pub created: NaiveDateTime,
     /// How many files of the series it holds.
     pub files: usize,
+}
+
+/// What [`restore`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restored {
+    /// The snapshot of the state before; `None` if nothing was written or there was
+    /// nothing to hold.
+    pub backup: Option<Snapshot>,
+    /// How many files were written. Files that already held the content of the snapshot
+    /// do not count.
+    pub restored: usize,
+    /// How many files of the scope the series has that the snapshot does not; they are
+    /// left as they are. Always 0 for a single file.
+    pub left: usize,
 }
 
 /// One side of a comparison.
@@ -153,6 +178,12 @@ pub enum VersionError {
     Read(String),
     /// The snapshot cannot be written; nothing of it is left behind.
     Write(String),
+    /// A file could not be written back. Files written before it stay restored; what
+    /// they held is in the snapshot made before.
+    Restore(String),
+    /// The snapshot could not be removed, or not all of it: the text says which, in
+    /// full.
+    Delete(String),
 }
 
 impl fmt::Display for VersionError {
@@ -162,6 +193,8 @@ impl fmt::Display for VersionError {
             Self::Missing(id) => write!(f, "Die Fassung „{id}“ gibt es nicht (mehr)."),
             Self::Read(reason) => write!(f, "Lesen fehlgeschlagen: {reason}"),
             Self::Write(reason) => write!(f, "Die Fassung wurde nicht angelegt: {reason}"),
+            Self::Restore(reason) => write!(f, "Wiederherstellen fehlgeschlagen: {reason}"),
+            Self::Delete(reason) => f.write_str(reason),
         }
     }
 }
@@ -617,11 +650,7 @@ pub fn create(
     let versions = versions_folder(root)?;
     fs::create_dir_all(&versions).map_err(|e| write_error(&versions, &e))?;
     // A link put in place meanwhile would lead out of the series.
-    let inside = match (fs::canonicalize(&versions), fs::canonicalize(root)) {
-        (Ok(versions), Ok(root)) => versions.starts_with(root),
-        _ => false,
-    };
-    if !inside {
+    if !versions_inside(&versions, root) {
         return Err(invalid(format!(
             "„{VERSIONS}“ führt aus der Reihe hinaus, Writer legt dort nichts ab."
         )));
@@ -683,7 +712,11 @@ fn fill(
     let mut budget = MAX_SERIES_BYTES;
     for relative in files {
         let source = root.join(relative);
-        let too_large = || invalid("Die Reihe ist zu groß für eine Fassung (über 256 MB).");
+        let too_large = || {
+            invalid(format!(
+                "Die Reihe ist zu groß für eine Fassung (über {MAX_SERIES_MB} MB)."
+            ))
+        };
         // Collected as a plain file; a link put on the way since is not followed.
         let size = fs::symlink_metadata(&source)
             .ok()
@@ -738,6 +771,290 @@ pub fn list(root: &Path) -> Result<Vec<Snapshot>, VersionError> {
         .collect();
     snapshots.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
     Ok(snapshots)
+}
+
+/// Whether `fassungen/` lies inside the series folder once links are resolved.
+fn versions_inside(versions: &Path, root: &Path) -> bool {
+    match (fs::canonicalize(versions), fs::canonicalize(root)) {
+        (Ok(versions), Ok(root)) => versions.starts_with(root),
+        _ => false,
+    }
+}
+
+/// The narrowest scope that holds the file `relative` of a snapshot with `scope`: its
+/// chapter, its book, else `scope`.
+fn scope_of_file(relative: &Path, scope: &Scope) -> Scope {
+    let parts: Vec<&str> = relative
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    match parts.as_slice() {
+        [books, book, manuscript, file] if *books == BOOKS && *manuscript == MANUSCRIPT => {
+            Scope::Chapter {
+                book: (*book).to_owned(),
+                file: (*file).to_owned(),
+            }
+        }
+        [books, book, ..] if *books == BOOKS && parts.len() > 2 => Scope::Book {
+            book: (*book).to_owned(),
+        },
+        _ => scope.clone(),
+    }
+}
+
+/// Whether the file `relative` can be written below `root` without following a link:
+/// every part of the way that exists is a plain folder, and the file itself, if it
+/// exists, a plain file. `Ok(true)` if the file exists.
+fn check_target(root: &Path, relative: &Path) -> Result<bool, VersionError> {
+    let refused = || {
+        invalid(format!(
+            "{}: Am Ziel liegt eine Verknüpfung oder etwas anderes als eine Datei, Writer überschreibt es nicht.",
+            shown(relative)
+        ))
+    };
+    let mut path = root.to_owned();
+    let mut parts = relative.components().peekable();
+    while let Some(part) = parts.next() {
+        if !matches!(part, Component::Normal(_)) {
+            return Err(refused());
+        }
+        path.push(part);
+        let last = parts.peek().is_none();
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if last && meta.file_type().is_file() => return Ok(true),
+            Ok(meta) if !last && meta.file_type().is_dir() => {}
+            Ok(_) => return Err(refused()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(read_error(&path, &e)),
+        }
+    }
+    Err(refused())
+}
+
+/// Puts `bytes` in the place of the file `relative` below `root`: written whole beside
+/// it first, then renamed onto it, so the file holds the old or the new content at any
+/// moment. Folders on the way that are missing are made.
+fn write_back(root: &Path, relative: &Path, bytes: &[u8]) -> io::Result<()> {
+    let target = root.join(relative);
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| io::Error::other("kein Dateiname"))?;
+    let folder = target
+        .parent()
+        .ok_or_else(|| io::Error::other("kein Ordner"))?;
+    // A link put on the way since the first check is not written through.
+    if check_target(root, relative).is_err() {
+        return Err(io::Error::other(
+            "Am Ziel liegt inzwischen eine Verknüpfung",
+        ));
+    }
+    fs::create_dir_all(folder)?;
+    let beside = folder.join(format!(".{name}{RESTORING}"));
+    // Left over from a run that broke off; it is Writer's own.
+    if fs::symlink_metadata(&beside).is_ok_and(|m| m.file_type().is_file()) {
+        fs::remove_file(&beside)?;
+    }
+    // The file keeps the rights it had.
+    let rights = fs::symlink_metadata(&target).ok().map(|m| m.permissions());
+    match write_new(&beside, bytes) {
+        Ok(()) => {}
+        // Something else lies there (a link, a folder): not Writer's own, it stays.
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+        Err(e) => {
+            let _ = fs::remove_file(&beside);
+            return Err(e);
+        }
+    }
+    let moved = rights
+        .map_or(Ok(()), |rights| fs::set_permissions(&beside, rights))
+        .and_then(|()| fs::rename(&beside, &target));
+    if moved.is_err() {
+        let _ = fs::remove_file(&beside);
+    }
+    moved
+}
+
+/// Writes the files of the snapshot `id` back into the series folder `root`: the one
+/// file `file` (relative to the series folder, parts joined with `/`), or without it
+/// every file the snapshot holds. Files that already hold the content of the snapshot
+/// are not touched.
+///
+/// Before the first file is written, the current state is held in a snapshot named
+/// [`BACKUP_NAME`], made at `now`: of the chapter or the book of `file`, else of the
+/// scope of the snapshot. So no text is lost. No file is removed: what the series has
+/// and the snapshot does not stays as it is and is counted in [`Restored::left`]. No
+/// link is followed or replaced.
+///
+/// # Errors
+///
+/// `Missing` if the snapshot does not exist; `Invalid` if `file` is no file of it, if a
+/// link or a folder lies where a file belongs or if the snapshot is too large; `Read`
+/// and `Write` if the snapshot before cannot be made. Nothing was changed in all these
+/// cases. `Restore` if a file cannot be written: files before it stay restored, and the
+/// message names the snapshot that holds the state before.
+pub fn restore(
+    root: &Path,
+    id: &str,
+    file: Option<&str>,
+    now: NaiveDateTime,
+) -> Result<Restored, VersionError> {
+    let (folder, scope) = resolve(root, &Side::Snapshot(id.to_owned()))?;
+    let Some(scope) = scope else {
+        return Err(VersionError::Missing(id.to_owned()));
+    };
+    let held = files_of(&folder, &scope)?;
+    // The scope comes from a `fassung.yml` anybody may have written: a chapter is a
+    // Markdown file, nothing else in `manuskript/` is written to.
+    if matches!(scope, Scope::Chapter { .. }) && held.iter().any(|f| !has_extension(f, &["md"])) {
+        return Err(invalid(
+            "Die Fassung hält keine Kapiteldatei mit der Endung .md, Writer stellt sie nicht wieder her.",
+        ));
+    }
+    let wanted: BTreeSet<PathBuf> = match file {
+        None => held.clone(),
+        Some(path) => {
+            let relative: PathBuf = path.split('/').collect();
+            if path.is_empty() || !path.split('/').all(is_single) || !held.contains(&relative) {
+                return Err(invalid(format!(
+                    "{path}: Die Datei gehört nicht zu dieser Fassung."
+                )));
+            }
+            BTreeSet::from([relative])
+        }
+    };
+
+    // Everything is checked before anything is written.
+    let mut differing = Vec::new();
+    let mut existing = Vec::new();
+    let mut size: u64 = 0;
+    for relative in wanted {
+        if check_target(root, &relative)? {
+            if same_content(&folder, root, &relative)? {
+                continue;
+            }
+            existing.push(relative.clone());
+        }
+        let source = folder.join(&relative);
+        let meta = fs::symlink_metadata(&source).map_err(|e| read_error(&source, &e))?;
+        size = size.saturating_add(meta.len());
+        differing.push(relative);
+    }
+    if size > MAX_SERIES_BYTES {
+        return Err(invalid(format!(
+            "Die Fassung ist zu groß zum Wiederherstellen (über {MAX_SERIES_MB} MB)."
+        )));
+    }
+    let left = match file {
+        None => files_of(root, &scope)?.difference(&held).count(),
+        Some(_) => 0,
+    };
+    if differing.is_empty() {
+        return Ok(Restored {
+            backup: None,
+            restored: 0,
+            left,
+        });
+    }
+
+    let backup_scope = match differing.as_slice() {
+        [only] if file.is_some() => scope_of_file(only, &scope),
+        _ => scope.clone(),
+    };
+    let current = files_of(root, &backup_scope)?;
+    if let Some(outside) = existing.iter().find(|path| !current.contains(*path)) {
+        return Err(invalid(format!(
+            "{}: Writer kann den aktuellen Stand dieser Datei nicht festhalten und überschreibt sie deshalb nicht. Das kommt vor, wenn sich seit der Fassung nur die Groß- und Kleinschreibung des Namens geändert hat.",
+            shown(outside)
+        )));
+    }
+    let backup = if current.is_empty() {
+        None
+    } else {
+        Some(create(root, &backup_scope, Some(BACKUP_NAME), now)?)
+    };
+
+    let before = backup.as_ref().map_or_else(String::new, |b| {
+        format!(" Der Stand davor liegt unter {VERSIONS}/{}.", b.id)
+    });
+    let mut budget = MAX_SERIES_BYTES;
+    let mut restored = 0;
+    for relative in &differing {
+        let source = folder.join(relative);
+        let failed = |reason: String| {
+            VersionError::Restore(format!(
+                "{}: {reason}. {restored} von {} Dateien sind wiederhergestellt.{before}",
+                shown(relative),
+                differing.len()
+            ))
+        };
+        let size = fs::symlink_metadata(&source)
+            .ok()
+            .filter(|_| is_plain(&folder, relative, Kind::File))
+            .map(|meta| meta.len())
+            .ok_or_else(|| failed("Die Datei ist nicht mehr in der Fassung".to_owned()))?;
+        if size > budget {
+            return Err(failed(format!(
+                "Die Fassung ist zu groß (über {MAX_SERIES_MB} MB)"
+            )));
+        }
+        let bytes = fs::read(&source).map_err(|e| failed(e.to_string()))?;
+        budget = budget.saturating_sub(bytes.len() as u64);
+        write_back(root, relative, &bytes).map_err(|e| failed(e.to_string()))?;
+        restored += 1;
+    }
+    Ok(Restored {
+        backup,
+        restored,
+        left,
+    })
+}
+
+/// Removes the snapshot `id` of the series folder `root` with everything in it. Only a
+/// folder directly under `fassungen/` that [`list`] shows is removed, no link is
+/// followed, and no file of the series outside `fassungen/` is touched. The snapshot
+/// leaves the list at once: its folder is renamed first and emptied after.
+///
+/// # Errors
+///
+/// `Missing` if there is no such snapshot, `Invalid` if `fassungen/` is a link or leads
+/// out of the series, `Delete` if the folder cannot be removed. If only emptying it
+/// failed, the snapshot is gone from the list and the message names what is left.
+pub fn delete(root: &Path, id: &str) -> Result<(), VersionError> {
+    let (folder, _) = resolve(root, &Side::Snapshot(id.to_owned()))?;
+    let versions = versions_folder(root)?;
+    if !versions_inside(&versions, root) {
+        return Err(invalid(format!(
+            "„{VERSIONS}“ führt aus der Reihe hinaus, Writer löscht dort nichts."
+        )));
+    }
+    let failed = |path: &Path, e: &io::Error| {
+        VersionError::Delete(format!(
+            "Die Fassung wurde nicht gelöscht: {}: {e}",
+            path.display()
+        ))
+    };
+    let going = versions.join(format!("{DELETING}{id}"));
+    match fs::symlink_metadata(&going) {
+        // Left over from a deletion that broke off; it is Writer's own.
+        Ok(meta) if meta.file_type().is_dir() => {
+            fs::remove_dir_all(&going).map_err(|e| failed(&going, &e))?;
+        }
+        Ok(_) => {
+            return Err(VersionError::Delete(format!(
+                "Die Fassung wurde nicht gelöscht: {}: Der Name ist belegt.",
+                going.display()
+            )));
+        }
+        Err(_) => {}
+    }
+    fs::rename(&folder, &going).map_err(|e| failed(&folder, &e))?;
+    // Removes links themselves, never what they point to.
+    fs::remove_dir_all(&going).map_err(|e| {
+        VersionError::Delete(format!(
+            "Die Fassung ist gelöscht und steht nicht mehr in der Liste, ein Rest ihres Ordners liegt aber noch unter {VERSIONS}/{DELETING}{id}: {e}"
+        ))
+    })
 }
 
 /// Where the files of `side` lie, and the scope of a snapshot.

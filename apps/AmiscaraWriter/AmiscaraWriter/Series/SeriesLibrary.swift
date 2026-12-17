@@ -93,13 +93,16 @@ final class SeriesLibrary {
         open(path: url.path)
     }
 
-    /// Opens the series open at the last quit, once per start; after a
-    /// crash these are the series open then. Paths without a folder leave
-    /// both lists, and the start window names them (`missingAtRestore`).
+    /// Opens the series open at the last quit, once per start, unless the
+    /// author switched that off in the settings (`SettingsRules.restoreKey`);
+    /// after a crash these are the series open then. Paths without a folder
+    /// leave both lists, and the start window names them (`missingAtRestore`).
     func restore() {
         guard !restored else { return }
         restored = true
-        let (found, gone) = RestorePlan.split(toRestore, exists: Self.isFolder)
+        let paths = SettingsRules.toRestore(toRestore, in: defaults)
+        // With the switch off the list of the last quit stays until a window opens.
+        let (found, gone) = RestorePlan.split(paths, exists: Self.isFolder)
         toRestore = []
         for path in found {
             open(path: path, remember: false)
@@ -125,6 +128,20 @@ final class SeriesLibrary {
     func clearRecent() {
         recentSeries = []
         defaults.set(recentSeries, forKey: Self.recentKey)
+    }
+
+    /// Takes one folder off "Zuletzt geöffnet"; the folder itself stays.
+    func forgetRecent(_ path: String) {
+        recentSeries.removeAll { $0 == path }
+        defaults.set(recentSeries, forKey: Self.recentKey)
+    }
+
+    /// Loads the folder of the open series at `path` again, after a setting
+    /// in its `reihe.yml` changed.
+    func reloadSeries(path: String) async {
+        for session in liveSessions where session.path == path {
+            await session.reloadAfterChange()
+        }
     }
 
     func windowOpened(path: String) {

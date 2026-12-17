@@ -4,6 +4,11 @@
 //! Wraps `writer_core::Document`. Every way that would replace a version on disk or in
 //! the editor first puts the other one as a conflict copy under
 //! `<band>/werkstatt/konflikte/`, where the author finds it.
+//!
+//! The folder of the chapter is opened once with the chapter (`Document::open_in`):
+//! reading, saving, checking and watching reach the file through it, follow no link put
+//! there later, at the file or on the way, wait at no pipe and read at most
+//! [`MAX_MARKDOWN_BYTES`]. A folder moved away counts as a chapter that is gone.
 
 use std::fs;
 use std::io;
@@ -12,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Local, NaiveDateTime};
 use writer_core::{DiskChange, Document, DocumentError, OpenDir, OpenRefusal, Watch, WriteRefusal};
+use writer_model::MAX_MARKDOWN_BYTES;
 
 /// Folder of the chapters in a book folder.
 const MANUSCRIPT: &str = "manuskript";
@@ -132,16 +138,37 @@ impl ChapterDocument {
 
 #[uniffi::export]
 impl ChapterDocument {
-    /// Reads the chapter file at `path`, in any encoding the core knows.
+    /// Reads the chapter file at `path`, in any encoding the core knows, at most
+    /// [`MAX_MARKDOWN_BYTES`], and keeps its folder open.
     ///
     /// # Errors
     ///
-    /// `Read` if the file cannot be read, `NotText` if it is no text.
+    /// `Read` if the file cannot be read, is a link, no ordinary file or too large,
+    /// `NotText` if it is no text.
     #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Self>, DocumentFailure> {
-        refuse_link(Path::new(&path), read_link_failure)?;
+        let path = Path::new(&path);
+        refuse_link(path, read_link_failure)?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| DocumentFailure::Read {
+                reason: "Der Dateiname ist kein gültiger Text.".into(),
+            })?;
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        let dir = OpenDir::below(folder, Path::new("")).map_err(|refusal| match refusal {
+            OpenRefusal::Unreadable(e) => DocumentFailure::Read {
+                reason: e.to_string(),
+            },
+            _ => DocumentFailure::Read {
+                reason: "Der Ordner des Kapitels ist kein Ordner.".into(),
+            },
+        })?;
         Ok(Arc::new(Self {
-            document: Document::open(path)?,
+            document: Document::open_in(dir, name, MAX_MARKDOWN_BYTES)?,
             watch: Mutex::new(None),
         }))
     }
@@ -231,7 +258,7 @@ impl ChapterDocument {
         // A second document of the same file: it knows exactly the version copied, so
         // its save without `overwrite` fails if yet another one arrives meanwhile.
         refuse_link(&path, read_link_failure)?;
-        let theirs = Document::open(&path)?;
+        let theirs = self.document.open_again()?;
         let copy = write_conflict_copy_at(&path, &theirs.text(), Local::now().naive_local())?;
         theirs.save(&text, false)?;
         self.settle_on(&theirs)?;
@@ -266,24 +293,12 @@ impl ChapterDocument {
         text: String,
         listener: Arc<dyn DiskListener>,
     ) -> Result<(), DocumentFailure> {
-        let path = self.document.path();
-        // Claims the path at once: a file that came back meanwhile stays untouched.
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                return Err(DocumentFailure::ChangedOnDisk);
-            }
-            Err(e) => return Err(DocumentFailure::write(&e)),
-        }
+        // Claims the place at once: a file that came back meanwhile stays untouched
+        // (`Exists` becomes `ChangedOnDisk`).
+        self.document.create_again()?;
         if let Err(e) = self.document.save(&text, true) {
             // Leave no empty chapter behind; the text is still in the editor.
-            if fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
-                let _ = fs::remove_file(&path);
-            }
+            self.document.remove_if_empty();
             return Err(e.into());
         }
         self.watch(listener)

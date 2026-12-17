@@ -1092,10 +1092,9 @@ final class SeriesSession {
     private(set) var isReordering = false
     /// The steps of reordering that can be taken back.
     private(set) var reorderHistory = ReorderHistory()
-    /// The latest renaming of chapter files, for the outline.
-    private(set) var chapterRenames: ChapterRenames?
-    /// Counts every renaming of chapter files.
-    private(set) var renameRevision = 0
+    /// Which rows of the outline are open; kept here, so a change of the
+    /// screen keeps them.
+    var outlineExpansion = OutlineExpansion()
 
     /// Marks a reordering as running; `false` if something else runs that
     /// reads or writes the files of the series.
@@ -1135,8 +1134,7 @@ final class SeriesSession {
         guard !names.isEmpty else { return }
         review.chaptersRenamed(inBook: bookFolder, names)
         savedAt = RecentChapters.renamed(savedAt, inBook: bookFolder, names)
-        chapterRenames = ChapterRenames(bookFolder: bookFolder, names: names)
-        renameRevision += 1
+        outlineExpansion.renamed(inBook: bookFolder, names)
         openSelection = openSelection?.renamed(inBook: bookFolder, names)
         if let selection { setSelection(selection.renamed(inBook: bookFolder, names)) }
     }

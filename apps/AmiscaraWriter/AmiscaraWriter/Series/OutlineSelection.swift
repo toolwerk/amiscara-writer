@@ -51,3 +51,43 @@ struct OutlineSelection: Hashable, Sendable {
         return scene
     }
 }
+
+/// Which rows of the outline are open: the series, the books (open at
+/// first) and the chapters that list their scenes (closed at first). It
+/// belongs to the window, so it outlasts a change of the screen; it is not
+/// saved. Rows of books or chapters that are gone stay listed, unseen.
+struct OutlineExpansion: Equatable, Sendable {
+    var seriesExpanded = true
+    private(set) var collapsedBooks: Set<String> = []
+    private(set) var expandedChapters: Set<ChapterRef> = []
+
+    func isExpanded(book folder: String) -> Bool {
+        !collapsedBooks.contains(folder)
+    }
+
+    mutating func setExpanded(_ expanded: Bool, book folder: String) {
+        if expanded {
+            collapsedBooks.remove(folder)
+        } else {
+            collapsedBooks.insert(folder)
+        }
+    }
+
+    func isExpanded(chapter: ChapterRef) -> Bool {
+        expandedChapters.contains(chapter)
+    }
+
+    mutating func setExpanded(_ expanded: Bool, chapter: ChapterRef) {
+        if expanded {
+            expandedChapters.insert(chapter)
+        } else {
+            expandedChapters.remove(chapter)
+        }
+    }
+
+    /// Files of the book `bookFolder` got the new names `names`: open
+    /// chapters stay open under them.
+    mutating func renamed(inBook bookFolder: String, _ names: [String: String]) {
+        expandedChapters = Set(expandedChapters.map { $0.renamed(inBook: bookFolder, names) })
+    }
+}

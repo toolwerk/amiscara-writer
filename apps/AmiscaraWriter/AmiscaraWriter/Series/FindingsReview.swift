@@ -28,13 +28,9 @@ final class FindingsReview {
     /// Whether the entry open in the almanac could not be saved before the
     /// last check: its findings are those of the file, not of the form.
     private(set) var unsavedEntry = false
-    /// Why the last decision was not carried out.
+    /// Why the last decision was not carried out, or why the last click on
+    /// a finding did not lead to its place.
     private(set) var actionError: String?
-    /// Says why a click on a finding did not lead to its place.
-    func tell(_ text: String) {
-        actionError = text
-    }
-
     /// Whether a decision that writes is under way.
     private(set) var isActing = false
     /// Counts every new list of findings: the editor marks their lines anew.
@@ -185,6 +181,12 @@ final class FindingsReview {
         guard done else { return }
         list.setIntended(key, intended)
         decisionRevision += 1
+    }
+
+    /// Says why a click on a finding did not lead to its place; `nil` once
+    /// a click led there.
+    func tell(_ text: String?) {
+        actionError = text
     }
 
     /// Sets `item` aside as long as the window is open.

@@ -11,8 +11,8 @@ struct EntryFormPane: View {
     let session: SeriesSession
     let store: AlmanacStore
     @FocusState private var focus: EntrySlot?
-    /// The selection in each text of several lines.
-    @State private var selections: [EntrySlot: TextSelection] = [:]
+    /// The selection in each text of several lines, for the entry it was set in.
+    @State private var selections: (ref: EntryRef?, places: [EntrySlot: TextSelection]) = (nil, [:])
 
     var body: some View {
         Group {
@@ -37,10 +37,6 @@ struct EntryFormPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .top, spacing: 0) { problemBar }
         .background(.background)
-        .onChange(of: store.selection) {
-            // Selections hold places in the texts of the entry before.
-            selections = [:]
-        }
         .onChange(of: focus) { old, _ in
             // A field was left: write what changed.
             if old != nil { save() }
@@ -88,7 +84,7 @@ struct EntryFormPane: View {
         guard let title = target.title, let index = target.index else { return }
         let slot = EntrySlot.section(title)
         guard let range = EntryFindingPlace.range(ofLine: index, in: store.text(slot)) else { return }
-        selections[slot] = TextSelection(range: range)
+        selections = (store.selection, [slot: TextSelection(range: range)])
         focus = slot
         withAnimation { proxy.scrollTo(slot, anchor: .center) }
     }
@@ -373,15 +369,19 @@ struct EntryFormPane: View {
     private func selection(_ slot: EntrySlot) -> Binding<TextSelection?> {
         Binding(
             get: {
+                // Places in the texts of another entry are none in these.
+                guard selections.ref == store.selection, let selection = selections.places[slot] else { return nil }
                 // A place kept from a text that has since become shorter, e.g.
                 // after a proposal was accepted, is no place in it any more.
-                if case .selection(let range)? = selections[slot]?.indices,
-                   range.upperBound > store.text(slot).endIndex {
+                if case .selection(let range) = selection.indices, range.upperBound > store.text(slot).endIndex {
                     return nil
                 }
-                return selections[slot]
+                return selection
             },
-            set: { selections[slot] = $0 })
+            set: { new in
+                if selections.ref != store.selection { selections = (store.selection, [:]) }
+                selections.places[slot] = new
+            })
     }
 
     /// A choice is written at once.

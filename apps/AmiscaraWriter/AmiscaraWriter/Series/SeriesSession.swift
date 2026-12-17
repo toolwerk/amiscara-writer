@@ -902,15 +902,20 @@ final class SeriesSession {
         }
     }
 
+    /// Kind and file name of the entry whose file is `path` (of a finding),
+    /// `nil` for a file that is no entry of the almanac.
+    private func entryTarget(_ path: String) -> (kind: EntryType, file: String)? {
+        EntryFindingPlace.entry(path: path, folders: almanac.forms.map { (kind: $0.kind, folder: $0.folder) })
+    }
+
     /// Whether `path` (of a finding) is the file of an entry of the almanac.
     func isEntryFile(_ path: String) -> Bool {
-        EntryFindingPlace.entry(path: path, folders: almanac.forms.map { ($0.kind, $0.folder) }) != nil
+        entryTarget(path) != nil
     }
 
     /// The entry whose file is `path`, if the almanac is loaded and has it.
     func entry(atPath path: String) -> AlmanacEntry? {
-        let folders = almanac.forms.map { (kind: $0.kind, folder: $0.folder) }
-        guard let target = EntryFindingPlace.entry(path: path, folders: folders) else { return nil }
+        guard let target = entryTarget(path) else { return nil }
         return almanac.almanac?.entries.first { $0.kind == target.kind && $0.file == target.file }
     }
 
@@ -929,6 +934,7 @@ final class SeriesSession {
             review.tell(String(localized: "Der Eintrag steht nicht mehr im Almanach. Bitte neu prüfen."))
             return
         }
+        review.tell(nil)
         let ref = EntryRef(kind: entry.kind, id: entry.id)
         await almanac.open(EntryFindingMark(ref: ref, path: path, line: line, message: message, excerpt: excerpt))
     }

@@ -6,8 +6,10 @@
 // Schnappschüsse samt Vergleich zweier Fassungen (Versions), die
 // Reihenübersicht (SeriesOverview), das Umordnen in der Gliederung
 // (OutlineReorder), die Lage der Einträge auf dem Zeitstrahl (Timeline),
-// Liste und Formular des Almanachs (AlmanacRules), den Import von
-// Dateien (ImportRules) und die Fundliste (FindingList). Aufruf über
+// den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
+// (AlmanacRules), den Import von Dateien (ImportRules), die Fundliste
+// (FindingList), die Einstellungen (SettingsRules), Notkopien für die
+// Wiederherstellung und die Reihen der letzten Sitzung (Recovery). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -571,6 +573,72 @@ do {
     check(pick.kept(snapshotIDs: []) == nil, "ohne Fassungen bleibt keine Wahl")
 }
 
+// Fassungen: was sich aus einem Vergleich wiederherstellen und löschen lässt
+do {
+    let fromOlder = VersionPick(older: .snapshot("a"), newer: .current)
+    let fromNewer = VersionPick(older: .current, newer: .snapshot("a"))
+    let two = VersionPick(older: .snapshot("a"), newer: .snapshot("b"))
+    check(fromOlder.restorable == "a" && fromNewer.restorable == "a",
+          "eine Fassung gegen den aktuellen Stand soll sich wiederherstellen lassen, gleich auf welcher Seite")
+    check(two.restorable == nil, "aus dem Vergleich zweier Fassungen wird nichts wiederhergestellt")
+    check(VersionPick(older: .current, newer: .current).restorable == nil, "ohne Fassung gibt es nichts wiederherzustellen")
+
+    check(fromOlder.holds(.changed) && fromOlder.holds(.removed) && !fromOlder.holds(.added),
+          "Fassung als ältere Seite: geänderte und entfernte Dateien liegen in ihr, neue nicht")
+    check(fromNewer.holds(.changed) && fromNewer.holds(.added) && !fromNewer.holds(.removed),
+          "Fassung als neuere Seite: geänderte und neue Dateien liegen in ihr, entfernte nicht")
+    check(!two.holds(.changed) && !two.holds(.added) && !two.holds(.removed),
+          "ohne wiederherstellbare Fassung lässt sich keine Datei wiederherstellen")
+
+    check(two.snapshotIDs == ["a", "b"], "beide Fassungen sollen zum Löschen angeboten werden, die ältere Seite zuerst")
+    check(fromNewer.snapshotIDs == ["a"], "der aktuelle Stand lässt sich nicht löschen")
+    check(VersionPick(older: .snapshot("a"), newer: .snapshot("a")).snapshotIDs == ["a"], "dieselbe Fassung steht nur einmal da")
+    check(VersionPick(older: .current, newer: .current).snapshotIDs.isEmpty, "ohne Fassung gibt es nichts zu löschen")
+}
+
+// Fassungen: Wiederherstellen überschreibt kein offenes Kapitel mit ungesichertem Text oder offenem Konflikt
+do {
+    let open = ChapterRef(bookFolder: "01-eins", file: "01-anfang.md")
+    let other = ChapterRef(bookFolder: "01-eins", file: "02-mitte.md")
+    let path = "baende/01-eins/manuskript/01-anfang.md"
+    check(open.path == path, "Pfad eines Kapitels wie im Kern")
+    check(RestoreTarget.file(path).touches(open) && !RestoreTarget.file(path).touches(other),
+          "eine Datei trifft nur ihr Kapitel")
+    check(!RestoreTarget.file("baende/01-eins/band.yml").touches(open), "band.yml trifft kein Kapitel")
+    check(RestoreTarget.scope(.series).touches(open), "die ganze Reihe trifft jedes Kapitel")
+    check(RestoreTarget.scope(.book("01-eins")).touches(open) && !RestoreTarget.scope(.book("02-zwei")).touches(open),
+          "ein Band trifft nur seine Kapitel")
+    check(RestoreTarget.scope(.chapter(open)).touches(open) && !RestoreTarget.scope(.chapter(other)).touches(open),
+          "ein Kapitel trifft nur sich selbst")
+
+    check(RestoreGate.refuses(open: open, needsAttention: true, target: .file(path)),
+          "das offene Kapitel mit ungesichertem Text oder Konflikt wird nicht überschrieben")
+    check(RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.series))
+          && RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("01-eins"))),
+          "auch nicht als Teil eines Bandes oder der Reihe")
+    check(!RestoreGate.refuses(open: open, needsAttention: true, target: .file(other.path))
+          && !RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("02-zwei"))),
+          "andere Dateien lassen sich trotzdem wiederherstellen")
+    check(!RestoreGate.refuses(open: open, needsAttention: false, target: .file(path))
+          && !RestoreGate.refuses(open: nil, needsAttention: false, target: .scope(.series)),
+          "ein gesichertes oder kein offenes Kapitel hält nichts auf")
+    check(RestoreGate.refuses(open: nil, needsAttention: true, target: .file("reihe.yml")),
+          "ungesicherter Text ohne bekanntes Kapitel hält alles auf")
+
+    // Der Zustand des Sicherns liefert, was das Tor braucht.
+    var saving = ChapterSaveState()
+    check(!RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)), "sauberes Kapitel")
+    _ = saving.changed(version: 1)
+    check(RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)), "ungesicherte Eingabe")
+    _ = saving.disk(.modified)
+    check(saving.phase == .conflict && RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)),
+          "offener Konflikt")
+    var missing = ChapterSaveState()
+    _ = missing.disk(.removed)
+    check(RestoreGate.refuses(open: open, needsAttention: missing.needsAttention, target: .file(path)),
+          "eine fehlende Datei wartet auf die Wahl des Autors")
+}
+
 // Fassungen: Texte der Liste
 check(VersionText.title(name: "Rohfassung", plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Band 1")
       == "Rohfassung · 12.12.2026 14:30 · Band 1", "Titel einer Fassung mit Namen")
@@ -879,6 +947,49 @@ do {
     check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
 }
 
+// Figurenverlauf: Punkte auf der Linie, Wahl der Figur, Texte
+do {
+    check(FigureCourseLine.positions(count: 0).isEmpty, "ohne Auftritt gibt es keinen Punkt")
+    check(FigureCourseLine.positions(count: 1) == [0.5], "ein Auftritt liegt in der Mitte des Bandes")
+    let four = FigureCourseLine.positions(count: 4)
+    check(four == [0.125, 0.375, 0.625, 0.875], "vier Auftritte liegen gleichmäßig: \(four)")
+    check(FigureCourseLine.positions(count: -2).isEmpty, "eine negative Zahl ergibt keinen Punkt")
+    let many = FigureCourseLine.positions(count: 500)
+    check(many.count == 500 && many.allSatisfy { $0 > 0 && $0 < 1 } && zip(many, many.dropFirst()).allSatisfy { $0 < $1 },
+          "viele Auftritte bleiben im Band und in ihrer Reihenfolge")
+
+    let chapter = ChapterRef(bookFolder: "01", file: "01-a.md")
+    check(FigureCourseLine.target(chapter: chapter) == OutlineSelection(chapter: chapter, scene: nil), "ein Auftritt mit Kapitel führt dorthin")
+    check(FigureCourseLine.target(chapter: nil) == nil, "ein Auftritt ohne Kapitel führt nirgends hin")
+
+    // Welche Figur das Blatt lädt
+    check(FigureCourseRequest.figure(chosen: nil, shown: nil) == nil, "ohne Wahl entscheidet der Kern")
+    check(FigureCourseRequest.figure(chosen: nil, shown: "bo") == "bo", "nach dem Neuladen bleibt die gezeigte Figur")
+    check(FigureCourseRequest.figure(chosen: "ada", shown: "bo") == "ada", "die Wahl gilt vor der gezeigten Figur")
+    check(FigureCourseRequest(revision: 1, figure: "ada") != FigureCourseRequest(revision: 2, figure: "ada"),
+          "eine neu geladene Gliederung lädt den Verlauf neu")
+    check(FigureCourseRequest(revision: 1, figure: "ada") != FigureCourseRequest(revision: 1, figure: "bo"),
+          "eine andere Figur lädt ihren Verlauf")
+    check(FigureCourseRequest(revision: 1, figure: "ada") == FigureCourseRequest(revision: 1, figure: "ada"),
+          "dieselbe Figur bei gleicher Gliederung lädt nicht neu")
+
+    check(FigureCourseText.summary(inBooks: 0, elsewhere: 0, booksWith: 0, books: 3) == "Kein Auftritt", "ohne Auftritt")
+    check(FigureCourseText.summary(inBooks: 3, elsewhere: 0, booksWith: 1, books: 3) == "3 Auftritte in 1 von 3 Bänden", "mehrere Auftritte")
+    check(FigureCourseText.summary(inBooks: 1, elsewhere: 0, booksWith: 1, books: 1) == "1 Auftritt in 1 von 1 Band", "ein Auftritt, ein Band")
+    check(FigureCourseText.summary(inBooks: 2, elsewhere: 1, booksWith: 2, books: 3) == "2 Auftritte in 2 von 3 Bänden, dazu 1 ohne Band",
+          "Auftritte in und neben den Bänden")
+    check(FigureCourseText.summary(inBooks: 0, elsewhere: 2, booksWith: 0, books: 3) == "Kein Auftritt in einem Band, dazu 2 ohne Band",
+          "nur Auftritte ohne Band")
+
+    check(FigureCourseText.state(statement: "Beruf", value: "Lotsin", certain: true) == "Beruf: Lotsin", "sicherer Stand")
+    check(FigureCourseText.state(statement: "Beruf", value: "Lotsin", certain: false) == "Beruf: Lotsin (unsicher)", "unsicherer Stand")
+    check(FigureCourseText.line(at: true, start: "Band 1", statement: "Alter", value: "35") == "am Band 1: Alter: 35", "Zeile mit am")
+    check(FigureCourseText.line(at: false, start: "2026-06-10", statement: "Wohnort", value: "Turm") == "ab 2026-06-10: Wohnort: Turm", "Zeile mit ab")
+    check(FigureCourseText.origin(at: false, start: "Band 1", source: "Figurendatei") == "ab Band 1\nQuelle: Figurendatei", "Beginn und Quelle")
+    check(FigureCourseText.origin(at: true, start: "2026", source: nil) == "am 2026", "ohne Quelle nur der Beginn")
+    check(FigureCourseText.origin(at: false, start: "", source: "") == "", "leere Angaben fallen weg")
+}
+
 // Fundliste: offen, gewollt, verworfen, Filter und Markierungen im Kapitel
 do {
     let markt = ChapterRef(bookFolder: "01-erster", file: "02-markt.md")
@@ -1144,6 +1255,229 @@ do {
 check(AppearanceText.detail(linkLines: [16], source: true) == "Verweis in Zeile 16, Quelle", "ein Verweis mit Zeile und Quelle")
 check(AppearanceText.detail(linkLines: [3, 9, 12], source: false) == "3 Verweise", "mehrere Verweise als Anzahl")
 check(AppearanceText.detail(linkLines: [], source: true) == "Quelle", "nur Quelle")
+
+// Notkopien: je Kapitel und Fenster eine, übersteht einen neuen Start, nur die eigene Reihe
+do {
+    let folder = temp.appendingPathComponent("wiederherstellung")
+    try? FileManager.default.removeItem(at: folder)
+    let store = RecoveryStore(folder: folder)
+    let series = RecoveryStore.key("/reihe/a")
+    let early = Date(timeIntervalSince1970: 1_800_000_000)
+    let first = RecoveryEntry(series: series, bookFolder: "01-band", file: "01-anfang.md", text: "Erster Text", savedAt: early)
+    check(store.entries(forSeriesAt: "/reihe/a").isEmpty, "ohne Ordner gibt es keine Notkopie")
+    check(store.keep(first, run: "lauf1"), "Notkopie nicht geschrieben")
+    check(RecoveryStore(folder: folder).entries(forSeriesAt: "/reihe/a").map(\.entry) == [first], "die Notkopie übersteht einen neuen Start")
+    check(store.entries(forSeriesAt: "/reihe/a/../a/").map(\.entry) == [first], "Umwege im Pfad zählen als dieselbe Reihe")
+    check(store.entries(forSeriesAt: "/reihe/b").isEmpty, "eine andere Reihe sieht die Notkopie nicht")
+
+    // Dasselbe Kapitel im selben Fenster ersetzt, ein anderes Fenster und ein anderer Band kommen dazu
+    let newer = RecoveryEntry(
+        series: series, bookFolder: "01-band", file: "01-anfang.md", text: "Zweiter Text", savedAt: early.addingTimeInterval(60))
+    let later = RecoveryEntry(
+        series: series, bookFolder: "01-band", file: "01-anfang.md", text: "Späterer Lauf", savedAt: early.addingTimeInterval(90))
+    let other = RecoveryEntry(
+        series: series, bookFolder: "02-band", file: "01-anfang.md", text: "Anderer Band", savedAt: early.addingTimeInterval(30))
+    check(store.keep(newer, run: "lauf1") && store.keep(later, run: "lauf2") && store.keep(other, run: "lauf1"),
+          "weitere Notkopien nicht geschrieben")
+    let finds = store.entries(forSeriesAt: "/reihe/a")
+    check(finds.map(\.entry) == [other, newer, later], "je Kapitel und Fenster eine Notkopie, die älteste zuerst")
+    check(Set(finds.map(\.name)).count == 3, "jede Notkopie hat ihre Datei")
+    check(finds.allSatisfy { !$0.name.contains("anfang") && !$0.name.contains("reihe") }, "der Dateiname nennt keinen Pfad des Autors")
+    let mode = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(finds[0].name).path))?[.posixPermissions] as? NSNumber
+    check(mode?.intValue == 0o600, "die Notkopie liest nur der Autor")
+    check(RecoveryStore.newRun() != RecoveryStore.newRun() && RecoveryStore.newRun().count == 12, "jedes Fenster bekommt einen eigenen Namen")
+    check(!store.keep(first, run: "../weg") && !store.keep(first, run: ""), "ein Name mit Weg darin wird nicht geschrieben")
+
+    // Unverstandenes, Umbenanntes und Einträge mit Wegen nach draußen zählen nicht und bleiben liegen
+    let junk = folder.appendingPathComponent("kaputt.json")
+    try? Data("kein Eintrag".utf8).write(to: junk)
+    let stray = folder.appendingPathComponent("0000000000000000-lauf1.json")
+    try? FileManager.default.copyItem(at: folder.appendingPathComponent(finds[0].name), to: stray)
+    let outside = RecoveryEntry(series: series, bookFolder: "..", file: "01-anfang.md", text: "x", savedAt: early)
+    let nested = RecoveryEntry(series: series, bookFolder: "01-band", file: "../../weg.md", text: "x", savedAt: early)
+    check(store.keep(outside, run: "lauf3") && store.keep(nested, run: "lauf3"), "Einträge für den Test nicht geschrieben")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, newer, later],
+          "unverstandene, umbenannte und nach draußen zeigende Dateien zählen nicht")
+    check(FileManager.default.fileExists(atPath: junk.path), "eine unverstandene Datei bleibt liegen")
+    check(RecoveryStore.isPlainName("01-band") && !RecoveryStore.isPlainName("a/b") && !RecoveryStore.isPlainName("..")
+        && !RecoveryStore.isPlainName(".") && !RecoveryStore.isPlainName(""), "nur einfache Namen gelten")
+
+    // Verknüpfungen in der Ablage werden nicht gelesen
+    let linked = RecoveryEntry(series: series, bookFolder: "03-band", file: "01.md", text: "x", savedAt: early)
+    check(store.keep(linked, run: "lauf4"), "Eintrag für den Test nicht geschrieben")
+    let linkedName = store.entries(forSeriesAt: "/reihe/a").first { $0.entry == linked }?.name ?? ""
+    let elsewhere = temp.appendingPathComponent("woanders.json")
+    try? FileManager.default.moveItem(at: folder.appendingPathComponent(linkedName), to: elsewhere)
+    try? FileManager.default.createSymbolicLink(at: folder.appendingPathComponent(linkedName), withDestinationURL: elsewhere)
+    check(!linkedName.isEmpty && RecoveryStore.plainFile(at: folder.appendingPathComponent(linkedName)) == nil
+        && RecoveryStore.plainFile(at: elsewhere) != nil && RecoveryStore.plainFile(at: folder) == nil,
+          "nur gewöhnliche Dateien werden gelesen")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, newer, later], "eine Verknüpfung in der Ablage zählt nicht")
+    try? FileManager.default.removeItem(at: folder.appendingPathComponent(linkedName))
+
+    // Der Band eines Funds darf nicht aus der Reihe hinausführen
+    let seriesFolder = temp.appendingPathComponent("reihe-mit-link")
+    try? FileManager.default.createDirectory(
+        at: seriesFolder.appendingPathComponent("baende/01-band"), withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(
+        at: seriesFolder.appendingPathComponent("baende/hinaus"), withDestinationURL: temp)
+    check(RecoveryStore.bookLiesInSeries("01-band", seriesPath: seriesFolder.path), "ein gewöhnlicher Band liegt in der Reihe")
+    check(RecoveryStore.bookLiesInSeries("fehlt", seriesPath: seriesFolder.path), "ein fehlender Band führt nirgends hin")
+    check(!RecoveryStore.bookLiesInSeries("hinaus", seriesPath: seriesFolder.path), "ein Band als Verknüpfung führt hinaus")
+    check(!RecoveryStore.bookLiesInSeries("..", seriesPath: seriesFolder.path), "kein einfacher Name, kein Band")
+    try? FileManager.default.createDirectory(
+        at: seriesFolder.appendingPathComponent("baende/02-band"), withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(
+        at: seriesFolder.appendingPathComponent("baende/02-band/manuskript"), withDestinationURL: temp)
+    check(!RecoveryStore.bookLiesInSeries("02-band", seriesPath: seriesFolder.path), "ein Manuskript als Verknüpfung führt hinaus")
+
+    // Ein vorhandener Ordner mit weiten Rechten wird beim Schreiben enger
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+    check(store.keep(later, run: "lauf2"), "Notkopie in den vorhandenen Ordner nicht geschrieben")
+    let folderMode = (try? FileManager.default.attributesOfItem(atPath: folder.path))?[.posixPermissions] as? NSNumber
+    check(folderMode?.intValue == 0o700, "den Ordner der Notkopien liest nur der Autor")
+
+    // Löschen: das eigene Fenster nimmt nur seine Datei, ein Fund geht einzeln
+    store.drop(series: series, bookFolder: "01-band", file: "01-anfang.md", run: "lauf1")
+    store.drop(series: series, bookFolder: "01-band", file: "01-anfang.md", run: "lauf1")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, later],
+          "Löschen nimmt nur die Notkopie des eigenen Fensters, zweimal schadet nicht")
+    store.drop(finds[0])
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [later], "ein Fund geht einzeln")
+    // Eine Datei neben dem Ordner, auf die ein Name mit einem Weg zeigt.
+    let besideFolder = folder.deletingLastPathComponent().appendingPathComponent("kaputt.json")
+    try? Data("außerhalb".utf8).write(to: besideFolder)
+    store.drop(RecoveryFind(name: "../kaputt.json", entry: later))
+    check(FileManager.default.fileExists(atPath: besideFolder.path), "ein Fund mit einem Weg im Namen löscht nichts")
+
+    // Ohne Ordner und mit einem Ordner, der sich nicht anlegen lässt
+    let none = RecoveryStore(folder: nil)
+    check(!none.keep(first, run: "lauf1") && none.entries(forSeriesAt: "/reihe/a").isEmpty, "ohne Ordner wird nichts gehalten")
+    none.drop(finds[0])
+    let blocker = temp.appendingPathComponent("wiederherstellung-datei")
+    try? Data("x".utf8).write(to: blocker)
+    let blockedStore = RecoveryStore(folder: blocker.appendingPathComponent("unter"))
+    check(!blockedStore.keep(first, run: "lauf1"), "ein Ordner, der sich nicht anlegen lässt, meldet den Fehlschlag")
+    check(blockedStore.entries(forSeriesAt: "/reihe/a").isEmpty, "und liefert nichts")
+    try? FileManager.default.removeItem(at: temp)
+}
+
+// Notkopien: wann eine nötig ist und wann sie geht
+do {
+    check(RecoveryRule.needsCopy(phase: .missing, text: "a", fileText: "a"), "fehlt die Datei, braucht auch gleicher Text eine Notkopie")
+    check(RecoveryRule.needsCopy(phase: .conflict, text: "a", fileText: "b"), "Konflikt mit eigenem Text braucht eine Notkopie")
+    check(!RecoveryRule.needsCopy(phase: .conflict, text: "a", fileText: "a"), "Konflikt ohne eigenen Text braucht keine")
+    check(RecoveryRule.needsCopy(phase: .failed("voll"), text: "a", fileText: "b"), "gescheitertes Sichern braucht eine Notkopie")
+    check(!RecoveryRule.needsCopy(phase: .failed("voll"), text: "a", fileText: "a"), "gescheitertes Sichern ohne neuen Text braucht keine")
+    for phase in [ChapterSavePhase.clean, .dirty, .saving, .replacing] {
+        check(!RecoveryRule.needsCopy(phase: phase, text: "a", fileText: "b"), "\(phase) sichert sich selbst")
+    }
+    check(RecoveryRule.isSettled(phase: .clean, hasUnsavedInput: false), "gesichert heißt erledigt")
+    check(!RecoveryRule.isSettled(phase: .clean, hasUnsavedInput: true), "ungesicherte Eingabe hält die Notkopie")
+    check(!RecoveryRule.isSettled(phase: .conflict, hasUnsavedInput: false), "ein offener Konflikt hält die Notkopie")
+    check(RecoveryRule.isSuperseded(phase: .dirty), "gesichert und weiter getippt: die alte Notkopie geht")
+    check(RecoveryRule.isSuperseded(phase: .clean), "gesichert: die Notkopie geht")
+    check(!RecoveryRule.isSuperseded(phase: .conflict), "Konflikt nach dem Sichern hält die Notkopie")
+    check(!RecoveryRule.isSuperseded(phase: .missing), "fehlende Datei nach dem Sichern hält die Notkopie")
+    check(!RecoveryRule.isSuperseded(phase: .failed("x")), "gescheitertes Sichern hält die Notkopie")
+    check(!RecoveryRule.isSettled(phase: .failed("voll"), hasUnsavedInput: false), "gescheitertes Sichern hält die Notkopie")
+
+    let entry = RecoveryEntry(series: "/reihe/a", bookFolder: "01-band", file: "01.md", text: "Text", savedAt: Date())
+    check(RecoveryRule.isObsolete(entry, fileText: "Text"), "die Datei hält den Text schon")
+    check(RecoveryRule.isObsolete(entry, fileText: "\u{feff}Text"), "eine Marke am Anfang der Datei zählt nicht")
+    check(!RecoveryRule.isObsolete(entry, fileText: "Text."), "anderer Text in der Datei")
+    check(!RecoveryRule.isObsolete(entry, fileText: nil), "ohne lesbare Datei ist die Notkopie alles, was bleibt")
+}
+
+// Reihen der letzten Sitzung: was sich wieder öffnen lässt
+do {
+    let plan = RestorePlan.split(["/a", "/weg", "/b", "/a", "/weg"]) { $0 != "/weg" }
+    check(plan.open == ["/a", "/b"] && plan.gone == ["/weg"], "vorhandene öffnen, fehlende nennen, jede einmal")
+    let none = RestorePlan.split([]) { _ in true }
+    check(none.open.isEmpty && none.gone.isEmpty, "ohne Reihen nichts zu tun")
+}
+
+// Einstellungen: Start, Kalenderdatei, Auswahl der Reihe, Namen der Ordner
+do {
+    let suite = "amiscara-writer-app-logic-einstellungen-\(UUID().uuidString)"
+    if let defaults = UserDefaults(suiteName: suite) {
+        check(SettingsRules.restoresAtLaunch(defaults) == SettingsRules.restoresByDefault,
+              "ohne gespeicherten Wert gilt die Vorgabe des Schalters")
+        check(SettingsRules.restoresByDefault, "ohne gespeicherten Wert sollen die Reihen wieder öffnen")
+        check(SettingsRules.toRestore(["/a", "/b"], in: defaults) == ["/a", "/b"], "die Reihen des letzten Endes sollen öffnen")
+        defaults.set(false, forKey: SettingsRules.restoreKey)
+        check(!SettingsRules.restoresAtLaunch(defaults), "ausgeschalteter Schalter nicht gelesen")
+        check(SettingsRules.toRestore(["/a", "/b"], in: defaults).isEmpty, "mit Schalter aus soll keine Reihe öffnen")
+        defaults.set(true, forKey: SettingsRules.restoreKey)
+        check(SettingsRules.toRestore(["/a"], in: defaults) == ["/a"], "eingeschalteter Schalter nicht gelesen")
+        defaults.removePersistentDomain(forName: suite)
+    } else {
+        check(false, "eigene Ablage für den Test nicht angelegt")
+    }
+
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("amiscara-writer-app-logic-einstellungen-\(ProcessInfo.processInfo.processIdentifier)")
+    let series = root.appendingPathComponent("reihe")
+    let zeit = series.appendingPathComponent("almanach/zeit")
+    let outside = root.appendingPathComponent("fremd")
+    do {
+        try FileManager.default.createDirectory(at: zeit, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data().write(to: zeit.appendingPathComponent("kalender.md"))
+        try Data().write(to: outside.appendingPathComponent("kalender.md"))
+        try FileManager.default.createSymbolicLink(
+            at: zeit.appendingPathComponent("link.md"), withDestinationURL: outside.appendingPathComponent("kalender.md"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link-reihe"), withDestinationURL: series)
+    } catch {
+        check(false, "Ordner für den Test der Einstellungen nicht angelegt: \(error)")
+    }
+    let choose = { (file: String) in SettingsRules.calendarPath(chosen: file, seriesPath: series.path) }
+    check(choose(zeit.appendingPathComponent("kalender.md").path) == .success("almanach/zeit/kalender.md"),
+          "Kalender im Reihenordner soll relativ zum Ordner stehen")
+    check(choose(series.path + "/almanach/../almanach/zeit/Neu.MD") == .success("almanach/zeit/Neu.MD"),
+          "Umwege im Pfad und große Endung sollen gelten")
+    check(SettingsRules.calendarPath(
+        chosen: zeit.appendingPathComponent("kalender.md").path,
+        seriesPath: root.appendingPathComponent("link-reihe").path + "/") == .success("almanach/zeit/kalender.md"),
+          "ein Link auf den Reihenordner zählt als der Ordner")
+    check(choose(outside.appendingPathComponent("kalender.md").path) == .failure(.outside),
+          "Kalender außerhalb des Reihenordners angenommen")
+    check(choose(zeit.appendingPathComponent("link.md").path) == .failure(.outside),
+          "Link aus dem Reihenordner hinaus angenommen")
+    check(choose(series.path) == .failure(.outside), "der Reihenordner selbst ist keine Kalenderdatei")
+    check(choose(series.path + "-zwei/kalender.md") == .failure(.outside),
+          "Ordner mit gleichem Namensanfang gilt nicht als Reihenordner")
+    check(choose(zeit.appendingPathComponent("kalender.yml").path) == .failure(.notMarkdown),
+          "Datei ohne Endung .md angenommen")
+    check(choose(zeit.appendingPathComponent(".md").path) == .failure(.notMarkdown), "Datei ohne Namen angenommen")
+    // Welche Namen der Kern im Pfad nicht annimmt, prüft er selbst und nennt den Grund.
+    check(choose(series.appendingPathComponent(" k.md").path) == .success(" k.md"),
+          "Namen mit Leerzeichen am Rand gibt die App unverändert an den Kern")
+    check(choose(zeit.appendingPathComponent("ka\u{200B}lender.md").path) == .success("almanach/zeit/ka\u{200B}lender.md"),
+          "Namen mit unsichtbaren Zeichen gibt die App unverändert an den Kern")
+    check(choose(zeit.appendingPathComponent("Jahr 1488.md").path) == .success("almanach/zeit/Jahr 1488.md"),
+          "Leerzeichen mitten im Namen sollen gelten")
+    for refusal in [SettingsRules.CalendarRefusal.outside, .notMarkdown] {
+        check(!refusal.text.isEmpty, "Ablehnung ohne Text: \(refusal)")
+    }
+    try? FileManager.default.removeItem(at: root)
+
+    check(SettingsRules.selection(current: nil, open: []) == nil, "ohne offene Reihe gibt es keine Auswahl")
+    check(SettingsRules.selection(current: "/a", open: []) == nil, "eine geschlossene Reihe bleibt nicht gewählt")
+    check(SettingsRules.selection(current: nil, open: ["/a", "/b"]) == "/b", "ohne Wahl gilt die zuletzt geöffnete Reihe")
+    check(SettingsRules.selection(current: "/a", open: ["/a", "/b"]) == "/a", "die Wahl bleibt, solange die Reihe offen ist")
+    check(SettingsRules.selection(current: "/c", open: ["/a", "/b"]) == "/b", "nach dem Schließen gilt die zuletzt geöffnete Reihe")
+
+    check(SettingsRules.abbreviated("/Users/a/Bücher/reich", home: "/Users/a") == "~/Bücher/reich", "Heimordner nicht gekürzt")
+    check(SettingsRules.abbreviated("/Users/a", home: "/Users/a") == "~", "der Heimordner selbst nicht gekürzt")
+    check(SettingsRules.abbreviated("/Users/ab/reich", home: "/Users/a") == "/Users/ab/reich", "fremder Ordner gekürzt")
+    check(SettingsRules.abbreviated("/tmp/reich", home: "") == "/tmp/reich", "ohne Heimordner bleibt der Pfad")
+    check(SettingsRules.labels(for: ["/Users/a/reich", "/Users/a/hafen"], home: "/Users/a")
+        == ["/Users/a/reich": "reich", "/Users/a/hafen": "hafen"], "eindeutige Ordner sollen ihren Namen zeigen")
+    check(SettingsRules.labels(for: ["/Users/a/reich", "/Users/a/alt/reich", "/tmp/hafen"], home: "/Users/a")
+        == ["/Users/a/reich": "~/reich", "/Users/a/alt/reich": "~/alt/reich", "/tmp/hafen": "hafen"],
+          "gleiche Ordnernamen sollen den Pfad zeigen")
+}
 
 // Import: Dateien, Zuordnung und Vorschau
 do {

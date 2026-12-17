@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use writer_check::{
-    FindingKind, INTENDED_FILE, IntendedMark, MAX_INTENDED, Origin, REVIEW_FOLDER, Review,
-    ReviewError, Suggestion, apply_suggestion, review, set_intended,
+    FindingKind, INTENDED_FILE, IntendedMark, MAX_FINDINGS, MAX_INTENDED, Origin, REVIEW_FOLDER,
+    Review, ReviewError, Suggestion, apply_suggestion, review, set_intended,
 };
 use writer_model::load_series;
 
@@ -79,6 +79,7 @@ fn findings_come_with_origin_place_and_proposal() {
     assert_eq!(
         age.finding.suggestion,
         Some(Suggestion {
+            column: None,
             line: 9,
             old: "31".to_owned(),
             new: "36".to_owned()
@@ -554,6 +555,7 @@ fn a_proposal_that_does_not_fit_is_refused() {
     let before = fs::read_to_string(root.path().join(MERLE)).expect("read");
     let suggestion = |line: usize, old: &str, new: &str| Suggestion {
         line,
+        column: None,
         old: old.to_owned(),
         new: new.to_owned(),
     };
@@ -595,6 +597,325 @@ fn a_proposal_that_does_not_fit_is_refused() {
         before
     );
     assert!(ReviewError::Changed.to_string().contains("neu prüfen"));
+}
+
+/// A series that writes German quotation marks and en dashes, with one chapter of the
+/// text `text`.
+fn typed_series(text: &str) -> tempfile::TempDir {
+    let root = series(&[(CHAPTER, text)]);
+    write(
+        root.path(),
+        "reihe.yml",
+        "titel: Testreihe\ntypografie:\n  anfuehrungszeichen: deutsch\n  gedankenstrich: halbgeviert\n",
+    );
+    root
+}
+
+const TYPED: &str = "# Ankunft\n\n\"Komm\", sagte sie - und \"geh\".\nZweite \"Zeile\" hier.\n";
+
+fn proposals(root: &Path) -> Vec<Suggestion> {
+    run(root)
+        .findings
+        .into_iter()
+        .filter(|f| f.origin == Origin::Typography)
+        .filter_map(|f| f.finding.suggestion)
+        .collect()
+}
+
+#[test]
+fn typography_findings_stand_last_in_the_list_with_place_and_proposal() {
+    let root = typed_series(TYPED);
+    write(
+        root.path(),
+        "reihe.yml",
+        "titel: Testreihe\ntypografie:\n  anfuehrungszeichen: deutsch\n  gedankenstrich: halbgeviert\nstil:\n  fuellwoerter: [komm]\n",
+    );
+    let found = run(root.path());
+    assert_eq!(found.note, None);
+    let origins: Vec<Origin> = found.findings.iter().map(|f| f.origin).collect();
+    assert_eq!(origins[0], Origin::Style);
+    assert_eq!(origins[1..], [Origin::Typography; 7]);
+    let first = &found.findings[1];
+    assert_eq!(first.finding.kind, FindingKind::Quotes);
+    assert_eq!(first.finding.line, Some(3));
+    assert_eq!(
+        first.excerpt.as_deref(),
+        Some("\"Komm\", sagte sie - und \"geh\".")
+    );
+    assert_eq!(first.mark.kind, "anfuehrungszeichen");
+    assert_eq!(
+        first.finding.suggestion,
+        Some(Suggestion {
+            line: 3,
+            column: Some(1),
+            old: "\"".to_owned(),
+            new: "„".to_owned(),
+        })
+    );
+    // The column in the message tells the findings of one line apart.
+    let marks: std::collections::HashSet<_> = found.findings.iter().map(|f| &f.mark).collect();
+    assert_eq!(marks.len(), found.findings.len());
+    // One of them marked as intended leaves the others open.
+    set_intended(root.path(), &found.findings[2].mark, true).expect("intended");
+    let again = run(root.path());
+    let intended: Vec<bool> = again.findings.iter().map(|f| f.intended).collect();
+    assert_eq!(
+        intended,
+        [false, false, true, false, false, false, false, false]
+    );
+}
+
+#[test]
+fn typography_findings_take_only_the_room_the_others_leave() {
+    // More marks than the list holds, and a style finding on the last line.
+    let mut text = String::from("# Ankunft\n\n");
+    for _ in 0..MAX_FINDINGS {
+        text.push_str("Er rief \"a\" laut.\n");
+    }
+    text.push_str("\nDann komm.\n");
+    let root = typed_series(&text);
+    write(
+        root.path(),
+        "reihe.yml",
+        "titel: Testreihe\ntypografie:\n  anfuehrungszeichen: deutsch\n  gedankenstrich: halbgeviert\nstil:\n  fuellwoerter: [komm]\n",
+    );
+    let found = run(root.path()).findings;
+    assert_eq!(found.len(), MAX_FINDINGS);
+    let style: Vec<_> = found.iter().filter(|f| f.origin == Origin::Style).collect();
+    assert_eq!(style.len(), 1);
+    assert_eq!(style[0].finding.line, Some(MAX_FINDINGS + 4));
+    assert_eq!(
+        found
+            .iter()
+            .filter(|f| f.origin == Origin::Typography)
+            .count(),
+        MAX_FINDINGS - 1
+    );
+}
+
+#[test]
+fn a_mark_in_a_chapter_grown_too_large_is_not_written() {
+    let root = typed_series(TYPED);
+    let first = proposals(root.path())[0].clone();
+    let size = usize::try_from(writer_model::MAX_MARKDOWN_BYTES).expect("size") + 1;
+    let text = format!("{TYPED}{}", "x".repeat(size));
+    fs::write(root.path().join(CHAPTER), &text).expect("write");
+    assert_eq!(
+        apply_suggestion(root.path(), Path::new(CHAPTER), &first),
+        Err(ReviewError::Path)
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join(CHAPTER)).expect("read"),
+        text
+    );
+}
+
+#[test]
+fn accepting_a_mark_changes_that_one_place_and_nothing_else() {
+    for eol in ["\n", "\r\n"] {
+        let text = TYPED.replace('\n', eol);
+        let root = typed_series(&text);
+        let all = proposals(root.path());
+        assert_eq!(all.len(), 7);
+        // The dash in the middle of line 3.
+        let dash = all.iter().find(|s| s.old == "-").expect("dash").clone();
+        apply_suggestion(root.path(), Path::new(CHAPTER), &dash).expect("applied");
+        let after = fs::read_to_string(root.path().join(CHAPTER)).expect("read");
+        assert_eq!(after, text.replace("sie - und", "sie – und"));
+        // The same proposal is gone: the place reads otherwise now.
+        assert_eq!(
+            apply_suggestion(root.path(), Path::new(CHAPTER), &dash),
+            Err(ReviewError::Changed)
+        );
+        // The second quotation mark of line 4, not the first and not those of line 3.
+        let quote = all
+            .iter()
+            .find(|s| s.line == 4 && s.new == "“")
+            .expect("quote")
+            .clone();
+        apply_suggestion(root.path(), Path::new(CHAPTER), &quote).expect("applied");
+        assert_eq!(
+            fs::read_to_string(root.path().join(CHAPTER)).expect("read"),
+            after.replace("\"Zeile\"", "\"Zeile“")
+        );
+        assert_eq!(proposals(root.path()).len(), 5);
+    }
+}
+
+#[test]
+fn accepting_a_mark_behind_a_byte_order_mark_changes_the_mark_meant() {
+    // Two equal proposals side by side in the first line.
+    let text = "\u{feff}\"\"Komm\", sagte sie.\n";
+    let root = typed_series(text);
+    let all = proposals(root.path());
+    assert_eq!(all.len(), 3);
+    assert_eq!((all[0].column, all[1].column), (Some(1), Some(2)));
+    apply_suggestion(root.path(), Path::new(CHAPTER), &all[0]).expect("applied");
+    assert_eq!(
+        fs::read_to_string(root.path().join(CHAPTER)).expect("read"),
+        "\u{feff}„\"Komm\", sagte sie.\n"
+    );
+    let all = proposals(root.path());
+    apply_suggestion(root.path(), Path::new(CHAPTER), all.last().expect("last")).expect("applied");
+    assert_eq!(
+        fs::read_to_string(root.path().join(CHAPTER)).expect("read"),
+        "\u{feff}„\"Komm“, sagte sie.\n"
+    );
+}
+
+#[test]
+fn accepting_two_hyphens_replaces_both() {
+    let root = typed_series("Sie kam -- spät.\n");
+    let all = proposals(root.path());
+    assert_eq!(all.len(), 1);
+    apply_suggestion(root.path(), Path::new(CHAPTER), &all[0]).expect("applied");
+    assert_eq!(
+        fs::read_to_string(root.path().join(CHAPTER)).expect("read"),
+        "Sie kam – spät.\n"
+    );
+    assert_eq!(run(root.path()).findings, Vec::new());
+}
+
+#[test]
+fn a_mark_is_not_written_over_a_change_from_outside() {
+    let root = typed_series(TYPED);
+    let all = proposals(root.path());
+    let file = root.path().join(CHAPTER);
+    let apply = |s: &Suggestion| apply_suggestion(root.path(), Path::new(CHAPTER), s);
+    // A line added above: every proposal points at another line now.
+    let moved = TYPED.replace("# Ankunft\n", "# Ankunft\n\nNeu.\n");
+    fs::write(&file, &moved).expect("write");
+    for suggestion in &all {
+        assert_eq!(
+            apply(suggestion),
+            Err(ReviewError::Changed),
+            "{suggestion:?}"
+        );
+    }
+    assert_eq!(fs::read_to_string(&file).expect("read"), moved);
+    // The line changed before the place: the column no longer fits.
+    let wider = TYPED.replace("\"Komm\", sagte", "\"Komm doch\", sagte");
+    fs::write(&file, &wider).expect("write");
+    let dash = all.iter().find(|s| s.old == "-").expect("dash");
+    assert_eq!(apply(dash), Err(ReviewError::Changed));
+    // The place now stands in code: the same characters, but no finding.
+    let code = TYPED.replace("sagte sie - und", "sagte `sie - und`");
+    fs::write(&file, &code).expect("write");
+    let shifted = Suggestion {
+        column: dash.column.map(|c| c + 1),
+        ..dash.clone()
+    };
+    assert_eq!(apply(&shifted), Err(ReviewError::Changed));
+    assert_eq!(fs::read_to_string(&file).expect("read"), code);
+    // The series no longer asks for these marks.
+    fs::write(&file, TYPED).expect("write");
+    write(root.path(), "reihe.yml", "titel: Testreihe\n");
+    assert_eq!(apply(dash), Err(ReviewError::Changed));
+    fs::remove_file(root.path().join("reihe.yml")).expect("remove");
+    assert_eq!(apply(dash), Err(ReviewError::Changed));
+    assert_eq!(fs::read_to_string(&file).expect("read"), TYPED);
+}
+
+#[test]
+fn only_what_the_check_proposes_is_written() {
+    let root = typed_series(TYPED);
+    let all = proposals(root.path());
+    let first = all[0].clone();
+    let before = fs::read_to_string(root.path().join(CHAPTER)).expect("read");
+    let other = |change: &dyn Fn(&mut Suggestion)| {
+        let mut suggestion = first.clone();
+        change(&mut suggestion);
+        suggestion
+    };
+    for suggestion in [
+        other(&|s| s.new = "«".to_owned()),
+        other(&|s| s.new = "„\n\n# Neu".to_owned()),
+        other(&|s| s.new = String::new()),
+        other(&|s| s.old = "\"Komm".to_owned()),
+        other(&|s| s.old = String::new()),
+        other(&|s| s.column = Some(0)),
+        other(&|s| s.column = Some(2)),
+        other(&|s| s.column = Some(usize::MAX)),
+        other(&|s| s.line = 0),
+        other(&|s| s.line = 1),
+        other(&|s| s.line = usize::MAX),
+    ] {
+        assert_eq!(
+            apply_suggestion(root.path(), Path::new(CHAPTER), &suggestion),
+            Err(ReviewError::Changed),
+            "{suggestion:?}"
+        );
+    }
+    // Only a chapter of the manuscript is changed, and only through its own path.
+    write(root.path(), MERLE, TYPED);
+    write(
+        root.path(),
+        "baende/01-erster/werkstatt/01-ankunft.md",
+        TYPED,
+    );
+    for path in [
+        MERLE,
+        "baende/01-erster/werkstatt/01-ankunft.md",
+        "baende/01-erster/manuskript/../manuskript/01-ankunft.md",
+        "baende/01-erster/manuskript/fehlt.md",
+        "baende/01-erster/manuskript",
+        "../01-ankunft.md",
+        "reihe.yml",
+    ] {
+        assert_eq!(
+            apply_suggestion(root.path(), Path::new(path), &first),
+            Err(ReviewError::Path),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.path().join(CHAPTER)).expect("read"),
+        before
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join(MERLE)).expect("read"),
+        TYPED
+    );
+    // An age is not written into a chapter either.
+    let age = Suggestion {
+        line: 3,
+        column: None,
+        old: "31".to_owned(),
+        new: "36".to_owned(),
+    };
+    assert_eq!(
+        apply_suggestion(root.path(), Path::new(CHAPTER), &age),
+        Err(ReviewError::Path)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mark_is_not_written_through_a_link() {
+    let root = typed_series(TYPED);
+    let first = proposals(root.path())[0].clone();
+    let outside = tempfile::tempdir().expect("dir");
+    let target = outside.path().join("fremd.md");
+    fs::write(&target, TYPED).expect("write");
+    let file = root.path().join(CHAPTER);
+    fs::remove_file(&file).expect("remove");
+    std::os::unix::fs::symlink(&target, &file).expect("link");
+    assert_eq!(
+        apply_suggestion(root.path(), Path::new(CHAPTER), &first),
+        Err(ReviewError::Path)
+    );
+    assert_eq!(fs::read_to_string(&target).expect("read"), TYPED);
+    // Nor with the rules of a `reihe.yml` that is a link.
+    fs::remove_file(&file).expect("remove");
+    fs::write(&file, TYPED).expect("write");
+    let rules = outside.path().join("reihe.yml");
+    fs::rename(root.path().join("reihe.yml"), &rules).expect("move");
+    std::os::unix::fs::symlink(&rules, root.path().join("reihe.yml")).expect("link");
+    assert_eq!(
+        apply_suggestion(root.path(), Path::new(CHAPTER), &first),
+        Err(ReviewError::Changed)
+    );
+    assert_eq!(fs::read_to_string(&file).expect("read"), TYPED);
 }
 
 #[test]

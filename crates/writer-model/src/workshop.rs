@@ -330,6 +330,33 @@ mod tests {
     }
 
     #[test]
+    fn lists_keep_their_shape_at_their_edges() {
+        // Two lists stay two lists, the second one with the other mark.
+        assert_eq!(
+            manuscript_text("Text.\n\n1. a\n2. b\n<!-- x -->\n1. c\n"),
+            "Text.\n\n1. a\n2. b\n\n1) c\n"
+        );
+        // The blank line before the comment goes with it, the outer list stays tight.
+        assert_eq!(
+            manuscript_text("- a\n  - b\n\n    <!-- x -->\n- c\n"),
+            "- a\n  - b\n- c\n"
+        );
+        // The text stays in its list item.
+        assert_eq!(manuscript_text("- <!-- x -->\n\n  text\n"), "- text\n");
+        // The mark of an empty item does not underline the paragraph above it.
+        let manuscript = manuscript_text("Eins\n- <!-- x -->\n");
+        assert_eq!(manuscript, "Eins\n\n- \n");
+        assert_eq!(kinds(&manuscript), ["p", "other"]);
+        // A kept footnote with two lists.
+        assert_eq!(
+            manuscript_text(
+                "T[^1].\n\n## Werkstatt\n\n[^1]: Eins.\n\n    - a\n    <!-- x -->\n    - b\n"
+            ),
+            "T[^1].\n\n[^1]: Eins.\n\n    - a\n    \n    * b\n"
+        );
+    }
+
+    #[test]
     fn a_kept_footnote_loses_the_lines_of_its_comments() {
         let text = "Text[^1].\n\n## Werkstatt\n\n[^1]: Eins.\n    <!-- x --> zwei\n    drei.\n";
         assert_eq!(

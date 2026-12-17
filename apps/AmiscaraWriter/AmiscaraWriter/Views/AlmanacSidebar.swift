@@ -61,7 +61,19 @@ struct AlmanacSidebar: View {
 
     @ViewBuilder private func list(_ visible: [AlmanacItem]) -> some View {
         if let loadError = store.loadError {
-            notice(Text(verbatim: loadError))
+            VStack(spacing: 12) {
+                Text("Almanach nicht geladen")
+                    .font(.headline)
+                Text(verbatim: loadError)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+                Button("Erneut laden") {
+                    Task { await store.refresh() }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if store.almanac == nil {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

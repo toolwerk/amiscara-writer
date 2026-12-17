@@ -13,22 +13,17 @@ struct SeriesCommands: Commands {
     @FocusedValue(SeriesSession.self) private var session
     @Environment(\.openWindow) private var openWindow
 
-    /// One sheet at a time: not over the timeline or the import.
+    /// One sheet at a time: not over the timeline, the course of the figures or the import.
     private func openVersions(_ sheet: VersionsSheet) {
-        guard let session, !session.showsTimeline, !session.showsImport else { return }
+        guard let session, !session.hasOpenSheet else { return }
         session.versionsSheet = sheet
-    }
-
-    /// Whether the window of the series in front can take a sheet now.
-    private var hasSheet: Bool {
-        session?.showsTimeline == true || session?.showsImport == true || session?.versionsSheet != nil
     }
 
     /// Whether "Reihenübersicht" may close the chosen chapter now.
     @MainActor
     private static func mayShowOverview(_ session: SeriesSession) -> Bool {
         session.selection != nil && session.screen == .writing
-            && session.versionsSheet == nil && !session.showsTimeline && !session.showsImport
+            && !session.hasOpenSheet
     }
 
     var body: some Commands {
@@ -82,15 +77,15 @@ struct SeriesCommands: Commands {
             Divider()
             Button("Schnappschuss anlegen …") { openVersions(.snapshot) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(session?.outline == nil || session?.showsTimeline == true || session?.showsImport == true)
+                .disabled(session?.outline == nil || session?.hasOpenSheet == true)
             Button("Fassungen vergleichen …") { openVersions(.compare) }
-                .disabled(session?.outline == nil || session?.showsTimeline == true || session?.showsImport == true)
+                .disabled(session?.outline == nil || session?.hasOpenSheet == true)
             Divider()
             Button("Dateien importieren …") {
-                guard let session, !hasSheet else { return }
+                guard let session, !session.hasOpenSheet else { return }
                 session.showsImport = true
             }
-            .disabled(session?.outline == nil || hasSheet)
+            .disabled(session?.outline == nil || session?.hasOpenSheet == true)
         }
         CommandGroup(after: .undoRedo) {
             Button("Umordnen rückgängig") {

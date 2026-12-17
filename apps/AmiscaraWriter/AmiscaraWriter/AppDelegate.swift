@@ -55,7 +55,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // a time limit) instead of relying on the order of WebKit's messages.
         guard library.hasOpenChapter || library.hasUnsavedEntry else {
             library.isTerminating = true
-            return .terminateNow
+            // A copy for recovery may still be on its way out, e.g. after
+            // "Als Kopie ablegen und schließen": wait for it.
+            Task {
+                await library.finishRecoveryWork()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
         }
         Task {
             // The forms of the almanac first, then the chapters.
@@ -65,7 +71,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 false
             }
-            if quit { library.isTerminating = true }
+            if quit {
+                library.isTerminating = true
+                // A copy for recovery of text saved just now goes first.
+                await library.finishRecoveryWork()
+            }
             NSApp.reply(toApplicationShouldTerminate: quit)
         }
         return .terminateLater

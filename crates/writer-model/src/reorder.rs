@@ -27,7 +27,7 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 
-use writer_core::{Document, DocumentError, EntryKind, OpenDir, OpenRefusal};
+use writer_core::{DirEntryKind, Document, DocumentError, OpenDir, OpenRefusal};
 
 use crate::chapter::read_chapter;
 use crate::folder::{BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, natural};
@@ -338,7 +338,7 @@ fn manuscript_folder(root: &Path, book_folder: &str) -> Result<OpenDir, ReorderE
 }
 
 /// What lies at `name` in `manuscript`; `None` for nothing or what cannot be asked.
-fn kind(manuscript: &OpenDir, name: &str) -> Option<EntryKind> {
+fn kind(manuscript: &OpenDir, name: &str) -> Option<DirEntryKind> {
     manuscript.kind(name).ok().flatten()
 }
 
@@ -352,7 +352,7 @@ fn chapter_names(manuscript: &OpenDir) -> Result<Vec<String>, ReorderError> {
             ReorderError::Read(format!("Der Ordner „manuskript“ ist nicht lesbar ({e})."))
         })?
         .into_iter()
-        .filter(|(_, kind)| !matches!(kind, EntryKind::Link | EntryKind::Folder))
+        .filter(|(_, kind)| !matches!(kind, DirEntryKind::Link | DirEntryKind::Folder))
         .map(|(name, _)| name)
         .filter(|name| {
             let markdown = name
@@ -396,7 +396,7 @@ fn save_chapter(
     text: &str,
 ) -> Result<(), ReorderError> {
     // Only for the message: the save itself follows no link.
-    if kind(manuscript, name) == Some(EntryKind::Link) {
+    if kind(manuscript, name) == Some(DirEntryKind::Link) {
         return Err(ReorderError::Link(name.to_owned()));
     }
     document
@@ -499,8 +499,8 @@ pub fn reorder_chapters_with(
     };
     for (old, new) in &renames {
         match kind(&manuscript, old) {
-            Some(EntryKind::Link) => return Err(ReorderError::Link(old.clone())),
-            Some(EntryKind::File) => {}
+            Some(DirEntryKind::Link) => return Err(ReorderError::Link(old.clone())),
+            Some(DirEntryKind::File) => {}
             _ => return Err(ReorderError::Changed),
         }
         if !leaves(new) && kind(&manuscript, new).is_some() {
@@ -724,7 +724,7 @@ pub fn move_scene_with(
     }
     // Only what the outline lists as a chapter, no other file of the folder.
     if !chapter_names(&manuscript)?.iter().any(|name| name == file) {
-        return Err(if kind(&manuscript, file) == Some(EntryKind::Link) {
+        return Err(if kind(&manuscript, file) == Some(DirEntryKind::Link) {
             ReorderError::Link(file.to_owned())
         } else {
             ReorderError::Changed

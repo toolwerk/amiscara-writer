@@ -17,7 +17,7 @@ use crate::open::OpenRefusal;
 
 /// What lies at a name in an [`OpenDir`], without following a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryKind {
+pub enum DirEntryKind {
     /// An ordinary file.
     File,
     /// A folder.
@@ -132,7 +132,7 @@ impl OpenDir {
     /// # Errors
     ///
     /// The error of the system if the folder cannot be listed.
-    pub fn entries(&self) -> io::Result<Vec<(String, EntryKind)>> {
+    pub fn entries(&self) -> io::Result<Vec<(String, DirEntryKind)>> {
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             unix::entries(&self.fd)
@@ -156,7 +156,7 @@ impl OpenDir {
     /// # Errors
     ///
     /// The error of the system, also for a name that is no plain name.
-    pub fn kind(&self, name: &str) -> io::Result<Option<EntryKind>> {
+    pub fn kind(&self, name: &str) -> io::Result<Option<DirEntryKind>> {
         if !plain(name) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -358,15 +358,15 @@ impl OpenDir {
 }
 
 #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
-fn kind_of(kind: std::fs::FileType) -> EntryKind {
+fn kind_of(kind: std::fs::FileType) -> DirEntryKind {
     if kind.is_symlink() {
-        EntryKind::Link
+        DirEntryKind::Link
     } else if kind.is_dir() {
-        EntryKind::Folder
+        DirEntryKind::Folder
     } else if kind.is_file() {
-        EntryKind::File
+        DirEntryKind::File
     } else {
-        EntryKind::Other
+        DirEntryKind::Other
     }
 }
 
@@ -385,7 +385,7 @@ pub(crate) mod unix {
     use rustix::io::Errno;
     use rustix::path::Arg;
 
-    use super::EntryKind;
+    use super::DirEntryKind;
     use crate::open::OpenRefusal;
 
     fn unreadable(e: Errno) -> OpenRefusal {
@@ -452,16 +452,16 @@ pub(crate) mod unix {
         Ok(File::from(file))
     }
 
-    fn kind_of(kind: FileType) -> EntryKind {
+    fn kind_of(kind: FileType) -> DirEntryKind {
         match kind {
-            FileType::RegularFile => EntryKind::File,
-            FileType::Directory => EntryKind::Folder,
-            FileType::Symlink => EntryKind::Link,
-            _ => EntryKind::Other,
+            FileType::RegularFile => DirEntryKind::File,
+            FileType::Directory => DirEntryKind::Folder,
+            FileType::Symlink => DirEntryKind::Link,
+            _ => DirEntryKind::Other,
         }
     }
 
-    pub(crate) fn kind(dir: impl AsFd, name: &str) -> io::Result<Option<EntryKind>> {
+    pub(crate) fn kind(dir: impl AsFd, name: &str) -> io::Result<Option<DirEntryKind>> {
         match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(stat) => Ok(Some(kind_of(FileType::from_raw_mode(stat.st_mode)))),
             Err(Errno::NOENT) => Ok(None),
@@ -469,7 +469,7 @@ pub(crate) mod unix {
         }
     }
 
-    pub(crate) fn entries(dir: &OwnedFd) -> io::Result<Vec<(String, EntryKind)>> {
+    pub(crate) fn entries(dir: &OwnedFd) -> io::Result<Vec<(String, DirEntryKind)>> {
         let mut list = Vec::new();
         for item in rustix::fs::Dir::read_from(dir)? {
             let item = item?;
@@ -588,7 +588,7 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use super::{EntryKind, OpenDir, ReplaceError};
+    use super::{DirEntryKind, OpenDir, ReplaceError};
     use crate::open::OpenRefusal;
 
     fn folder() -> (tempfile::TempDir, OpenDir) {
@@ -614,9 +614,12 @@ mod tests {
         assert_eq!(open.read("eins.md", 100).expect("read"), b"Eins.\n");
         assert_eq!(
             open.entries().expect("entries"),
-            vec![("eins.md".to_owned(), EntryKind::File)]
+            vec![("eins.md".to_owned(), DirEntryKind::File)]
         );
-        assert_eq!(open.kind("eins.md").expect("kind"), Some(EntryKind::File));
+        assert_eq!(
+            open.kind("eins.md").expect("kind"),
+            Some(DirEntryKind::File)
+        );
         assert_eq!(open.kind("zwei.md").expect("kind"), None);
         open.replace("eins.md", b"Neu.\n", 100, |old| old == b"Eins.\n")
             .expect("replace");
@@ -639,7 +642,7 @@ mod tests {
     fn the_root_itself_opens_with_an_empty_path() {
         let (dir, _) = folder();
         let open = OpenDir::below(dir.path(), Path::new("")).expect("open");
-        assert_eq!(open.kind("a").expect("kind"), Some(EntryKind::Folder));
+        assert_eq!(open.kind("a").expect("kind"), Some(DirEntryKind::Folder));
     }
 
     #[test]
@@ -718,7 +721,7 @@ mod tests {
         use std::thread;
         use std::time::Duration;
 
-        use super::super::{EntryKind, OpenDir, ReplaceError};
+        use super::super::{DirEntryKind, OpenDir, ReplaceError};
         use super::folder;
         use crate::open::OpenRefusal;
 
@@ -759,7 +762,7 @@ mod tests {
             });
             assert!(read);
             assert!(replaced);
-            assert_eq!(kind, Some(EntryKind::Other));
+            assert_eq!(kind, Some(DirEntryKind::Other));
         }
 
         #[test]
@@ -775,7 +778,10 @@ mod tests {
                 open.replace("eins.md", b"Neu.\n", 100, |_| true),
                 Err(ReplaceError::Refused(OpenRefusal::Link))
             ));
-            assert_eq!(open.kind("eins.md").expect("kind"), Some(EntryKind::Link));
+            assert_eq!(
+                open.kind("eins.md").expect("kind"),
+                Some(DirEntryKind::Link)
+            );
             assert_eq!(fs::read(&target).expect("read"), b"Fremd.\n");
             // Renaming moves the link itself, not its target.
             open.rename_exclusive("eins.md", "zwei.md").expect("rename");

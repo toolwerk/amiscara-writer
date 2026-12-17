@@ -921,6 +921,10 @@ final class SeriesSession {
     func show(entryAt path: String, line: UInt64?, message: String, excerpt: String?) async {
         await show(.almanac)
         guard screen == .almanac else { return }
+        if entry(atPath: path) == nil {
+            // The screen was open already: the entry may be newer than its list.
+            await almanac.refresh()
+        }
         guard let entry = entry(atPath: path) else {
             review.tell(String(localized: "Der Eintrag steht nicht mehr im Almanach. Bitte neu prüfen."))
             return

@@ -87,7 +87,7 @@ struct OutlineSidebar: View {
                             guard !session.isReordering else { return nil }
                             let drag = SceneDrag(
                                 series: session.path, chapter: ref, scene: scene.number, opening: scene.opening)
-                            return NSItemProvider(object: drag.text as NSString)
+                            return Self.provider(for: drag)
                         }
                         .contextMenu {
                             moveButtons(at: index, count: chapter.scenes.count) { destination in
@@ -99,7 +99,7 @@ struct OutlineSidebar: View {
                     Task { await session.moveScene(of: ref, from: Array(offsets), to: destination) }
                 }
                 // A scene of another chapter, dropped between these.
-                .onInsert(of: [.plainText]) { index, providers in
+                .onInsert(of: [Self.sceneType]) { index, providers in
                     _ = receiveScene(providers) { drag in
                         Task { await session.moveScene(drag, to: ref, at: index) }
                     }
@@ -117,7 +117,7 @@ struct OutlineSidebar: View {
     private func chapterLabel(_ chapter: ChapterOutline, ref: ChapterRef, tag: OutlineSelection) -> some View {
         row(chapter.label, detail: chapter.stage?.label)
             .tag(tag)
-            .onDrop(of: [.plainText], isTargeted: nil) { providers in
+            .onDrop(of: [Self.sceneType], isTargeted: nil) { providers in
                 guard !session.isReordering else { return false }
                 let end = chapter.scenes.count
                 return receiveScene(providers) { drag in
@@ -126,14 +126,33 @@ struct OutlineSidebar: View {
             }
     }
 
+    /// The type of a dragged scene.
+    private static let sceneType = UTType(exportedAs: SceneDrag.typeIdentifier)
+
+    /// What a scene row offers when it is dragged: the scene under its own
+    /// type, only to this app, so no other program gets the text.
+    private static func provider(for drag: SceneDrag) -> NSItemProvider {
+        let data = Data(drag.text.utf8)
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: SceneDrag.typeIdentifier, visibility: .ownProcess) {
+            done in
+            done(data, nil)
+            return nil
+        }
+        return provider
+    }
+
     /// Reads a dragged scene from `providers` and hands it to `perform`;
-    /// `false` if they carry nothing that could be one.
+    /// `false` if they carry none.
     private func receiveScene(
         _ providers: [NSItemProvider], perform: @escaping @MainActor @Sendable (SceneDrag) -> Void
     ) -> Bool {
-        guard let provider = providers.first, provider.canLoadObject(ofClass: NSString.self) else { return false }
-        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
-            guard let text = object as? NSString, let drag = SceneDrag(text: text as String) else { return }
+        guard let provider = providers.first,
+            provider.hasItemConformingToTypeIdentifier(SceneDrag.typeIdentifier)
+        else { return false }
+        _ = provider.loadDataRepresentation(forTypeIdentifier: SceneDrag.typeIdentifier) { data, _ in
+            guard let data, let text = String(data: data, encoding: .utf8), let drag = SceneDrag(text: text)
+            else { return }
             Task { @MainActor in perform(drag) }
         }
         return true

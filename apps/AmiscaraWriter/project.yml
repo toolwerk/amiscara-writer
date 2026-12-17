@@ -98,6 +98,12 @@ targets:
           - CFBundleURLName: net.staude.amiscara.writer
             CFBundleURLSchemes:
               - amiscara-writer
+        # A scene dragged in the outline; only Writer itself offers and reads it.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: net.staude.amiscara.writer.scene
+            UTTypeDescription: Szene aus Amiscara Writer
+            UTTypeConformsTo:
+              - public.data
 schemes:
   AmiscaraWriter:
     build:

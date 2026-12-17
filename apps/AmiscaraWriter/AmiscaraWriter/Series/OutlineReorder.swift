@@ -72,10 +72,14 @@ enum OutlineReorder {
     }
 }
 
-/// A scene dragged in the outline, as the text the drag carries: only the
+/// A scene dragged in the outline, as the text the drag carries under its
+/// own type (`typeIdentifier`, offered only to Writer itself): only the
 /// outline of a window of Writer reads it back, and only a window of the
 /// same series takes it.
 struct SceneDrag: Hashable, Sendable {
+    /// The type of the drag, declared in `project.yml`.
+    static let typeIdentifier = "net.staude.amiscara.writer.scene"
+
     /// The path of the series folder of the window it was dragged in.
     let series: String
     let chapter: ChapterRef

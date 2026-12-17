@@ -465,16 +465,49 @@ fn closed_comments(literal: &str) -> usize {
 }
 
 /// The next comment `<!-- ... -->` in `text` from byte `at`, as its open and close byte.
-/// Unless it is the `first` of an inline node, it counts only behind text without code
-/// and without a backslash right before it: comrak reads some inline comments up to a
-/// later `-->`, and code and an escaped `<!--` there stay text.
+/// Unless it is the `first` of an inline node, a `<!--` in a code span or behind a
+/// backslash that is not escaped itself stays text: comrak reads some inline comments up
+/// to a later `-->`, and what stands between them reads as in the paragraph.
 fn next_comment(text: &str, at: usize, first: bool) -> Option<(usize, usize)> {
-    let open = at + text[at..].find(OPEN)?;
-    if !first && (text[at..open].contains('`') || text[..open].ends_with('\\')) {
-        return None;
+    let close_of = |open: usize| {
+        let c = text[open + 2..].find(CLOSE)?;
+        Some((open, open + 2 + c + CLOSE.len()))
+    };
+    if first {
+        return close_of(at + text[at..].find(OPEN)?);
     }
-    let c = text[open + 2..].find(CLOSE)?;
-    Some((open, open + 2 + c + CLOSE.len()))
+    let escaped = |j: usize| {
+        let before = &text[..j];
+        (before.len() - before.trim_end_matches('\\').len()) % 2 == 1
+    };
+    let mut i = at;
+    loop {
+        let j = i + text[i..].find(['`', '<'])?;
+        if text[j..].starts_with('`') {
+            let run = text[j..].len() - text[j..].trim_start_matches('`').len();
+            if escaped(j) {
+                i = j + 1;
+                continue;
+            }
+            // A code span ends with a run of as many backticks; without one they are text.
+            let mut k = j + run;
+            i = loop {
+                let Some(found) = text[k..].find('`') else {
+                    break j + run;
+                };
+                let from = k + found;
+                let len = text[from..].len() - text[from..].trim_start_matches('`').len();
+                if len == run {
+                    break from + len;
+                }
+                k = from + len;
+            };
+        } else if text[j..].starts_with(OPEN) && !escaped(j) {
+            return close_of(j);
+        } else {
+            i = j + 1;
+        }
+    }
 }
 
 /// Up to where a comment that starts in block `node` and reaches behind its `end` may
@@ -1670,7 +1703,24 @@ mod tests {
             cut("Text<!-----> `<!-- c -->` <!-- x --> z\n"),
             "Text `<!-- c -->`  z\n"
         );
-        assert_eq!(cut("Text<!-----> \\<!-- x --> b\n"), "Text \\<!-- x --> b\n");
+        assert_eq!(
+            cut("Text<!-----> \\<!-- x --> b\n"),
+            "Text \\<!-- x --> b\n"
+        );
+        // A closed code span before it or a lone backtick keep the next comment one.
+        assert_eq!(
+            found("Text<!-- a ---> `a` <!-- g --> z\n"),
+            ["<!-- a --->", "<!-- g -->"]
+        );
+        assert_eq!(
+            found("Text<!-- a ---> ``a` <!-- g --> z\n"),
+            ["<!-- a --->", "<!-- g -->"]
+        );
+        // An escaped backslash escapes nothing.
+        assert_eq!(
+            found("Text<!-----> \\\\<!-- g --> z\n"),
+            ["<!----->", "<!-- g -->"]
+        );
         assert_eq!(found("Text<!-----> \\<!-- x --> b\n"), ["<!----->"]);
     }
 

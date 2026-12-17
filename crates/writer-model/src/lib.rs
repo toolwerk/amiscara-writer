@@ -70,7 +70,7 @@ pub use entry_file::{EntryFile, EntryFileError, file_id};
 pub use event::{Named, SeriesEvent, SourcePlace};
 pub use folder::{
     ALMANAC, BOOK_FILE, BOOKS, BookFolder, ChapterFile, LoadError, MANUSCRIPT, MAX_MARKDOWN_BYTES,
-    MAX_SERIES_BYTES, Message, SERIES_FILE, SeriesFolder, load_series,
+    MAX_SERIES_BYTES, Message, ReadRefused, SERIES_FILE, SeriesFolder, load_series, read_text,
 };
 pub use form::{Form, FormField, Need, ValueKind};
 pub use goal::{GoalError, set_book_word_goal, set_daily_word_goal};
@@ -85,7 +85,8 @@ pub use stats::{count_words, manuscript_words};
 pub use story::StorySpan;
 pub use style::{
     DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_FORBIDDEN_CHARS, MAX_FORBIDDEN_WORDS,
-    MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules,
+    MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules, word_char, word_key,
+    word_len, words,
 };
 pub use timeline::{
     ItemKind, MAX_TICKS, REST_TRACK, Timeline, TimelineBook, TimelineItem, TimelineTick,

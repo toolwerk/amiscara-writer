@@ -723,6 +723,17 @@ fn kind_of(kind: std::fs::FileType) -> DirEntryKind {
     }
 }
 
+/// Gives `path` the rights `rw-r-----` with setuid, setgid and, where the system allows
+/// it on a file, the sticky bit; whether one of the three stuck. For tests only.
+#[cfg(all(test, unix))]
+pub(crate) fn mark_special(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    let marked = [0o7640, 0o6640, 0o4640]
+        .into_iter()
+        .any(|mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).is_ok());
+    marked && std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o7000 != 0)
+}
+
 /// The calls of macOS and Linux behind [`OpenDir`], shared with [`crate::open_below`].
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub(crate) mod unix {
@@ -1413,9 +1424,8 @@ mod tests {
         fn setuid_setgid_and_sticky_bit_are_dropped_on_replace() {
             let (dir, open) = folder();
             let path = dir.path().join("a/b/eins.md");
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o4640)).expect("chmod");
-            if fs::metadata(&path).expect("meta").permissions().mode() & 0o7777 != 0o4640 {
-                // The system refused the bit; nothing to test.
+            if !crate::dir::mark_special(&path) {
+                // The system refused the bits; nothing to test.
                 return;
             }
             open.replace("eins.md", b"Neu.\n", 100, |_| true)
@@ -1429,14 +1439,7 @@ mod tests {
             let (dir, open) = folder();
             let folder = dir.path().join("a/b");
             fs::write(folder.join("eins.md"), "Ein längerer Text.\n").expect("file");
-            fs::set_permissions(folder.join("eins.md"), fs::Permissions::from_mode(0o4640))
-                .expect("chmod");
-            let special = fs::metadata(folder.join("eins.md"))
-                .expect("meta")
-                .permissions()
-                .mode()
-                & 0o7000
-                != 0;
+            let special = crate::dir::mark_special(&folder.join("eins.md"));
             fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("chmod");
             let replaced = open.replace("eins.md", b"Kurz.\n", 100, |_| true);
             fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("chmod");

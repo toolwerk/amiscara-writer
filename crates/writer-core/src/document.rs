@@ -1063,9 +1063,8 @@ mod tests {
 
         let dir = TempDir::new("setuid");
         let path = dir.file("notiz.md", b"alt\n");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o4640)).expect("chmod");
-        if fs::metadata(&path).expect("meta").permissions().mode() & 0o7777 != 0o4640 {
-            // The system refused the bit; nothing to test.
+        if !crate::dir::mark_special(&path) {
+            // The system refused the bits; nothing to test.
             return;
         }
         let doc = Document::open(&path).expect("open");

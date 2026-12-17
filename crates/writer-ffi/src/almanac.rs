@@ -210,6 +210,9 @@ pub struct EntryFieldValue {
 pub struct EntrySectionText {
     pub title: String,
     pub text: String,
+    /// 1-based line in the file of the first line of `text`, for an empty `text` the line
+    /// below the heading; `None` if the file has no such section.
+    pub text_line: Option<u64>,
 }
 
 fn content(entry: &Entry) -> EntryContent {
@@ -230,13 +233,13 @@ fn content(entry: &Entry) -> EntryContent {
         sections: form
             .sections
             .iter()
-            .map(|title| EntrySectionText {
-                title: (*title).to_owned(),
-                text: entry
-                    .sections
-                    .iter()
-                    .find(|s| s.title == *title)
-                    .map_or_else(String::new, |s| s.text.clone()),
+            .map(|title| {
+                let section = entry.sections.iter().find(|s| s.title == *title);
+                EntrySectionText {
+                    title: (*title).to_owned(),
+                    text: section.map_or_else(String::new, |s| s.text.clone()),
+                    text_line: section.map(|s| s.text_line as u64),
+                }
             })
             .collect(),
     }

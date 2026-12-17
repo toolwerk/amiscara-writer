@@ -37,12 +37,13 @@ pub const MAX_TABLE_CELLS: usize = 100_000;
 /// the limit.
 ///
 /// The count is an upper bound and never reads Markdown: each line that could be the
-/// delimiter row of a table (behind blanks, tabs and `>` only `|`, `-`, `:`, blanks and
-/// tabs, with at least one `|` and one `-`; without `|` comrak opens no table) counts its
-/// `|` plus one as columns, times the lines up to the next blank line or the end plus
-/// two. A line is blank if it holds only blanks,
-/// tabs and `>`, so that a blank line in a quote ends the table too. Lines end with
-/// `\n`, `\r\n` or a single `\r`, as for comrak.
+/// delimiter row of a table counts its `|` plus one as columns, times the lines up to the
+/// next blank line or the end plus two. Such a line holds, behind blanks, tabs and `>`,
+/// only `|`, `-`, `:`, blanks, tabs, vertical tabs and form feeds, with at least one `-`;
+/// a line of only `-`, blanks and tabs is left out, comrak reads it as a heading line,
+/// thematic break or list and opens no table there. A line is blank if it holds only
+/// blanks, tabs and `>`, so that a blank line in a quote ends the table too. Lines end
+/// with `\n`, `\r\n` or a single `\r`, as for comrak.
 #[must_use]
 pub fn too_many_table_cells(text: &str) -> Option<usize> {
     let lines = split_lines(text);
@@ -116,13 +117,16 @@ fn is_blank(line: &str) -> bool {
     line.bytes().all(|b| matches!(b, b' ' | b'\t' | b'>'))
 }
 
-/// The columns, `|` plus one, if `line` could be the delimiter row of a table.
+/// The columns, `|` plus one, if `line` could be the delimiter row of a table. comrak
+/// takes vertical tab and form feed as blanks there too, and they keep a line of `-` from
+/// being a heading line, so they count.
 fn delimiter_columns(line: &str) -> Option<usize> {
     let rest = line.trim_start_matches([' ', '\t', '>']);
     let only = rest
         .bytes()
-        .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'));
-    (only && rest.contains('-') && rest.contains('|'))
+        .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t' | 0x0b | 0x0c));
+    let dashes_only = rest.bytes().all(|b| matches!(b, b'-' | b' ' | b'\t'));
+    (only && rest.contains('-') && !dashes_only)
         .then(|| rest.bytes().filter(|&b| b == b'|').count() + 1)
 }
 
@@ -451,9 +455,26 @@ mod tests {
     }
 
     #[test]
-    fn a_line_of_dashes_without_bar_opens_no_table() {
-        let text = format!("---\ntitel: T\n---\n{}", "x\n".repeat(MAX_TABLE_CELLS));
-        assert_eq!(too_many_table_cells(&text), None);
+    fn a_line_of_dashes_alone_opens_no_table() {
+        let rows = "x\n".repeat(MAX_TABLE_CELLS);
+        for line in ["---", "-", "- -", "-\t-", " --- "] {
+            let text = format!("---\ntitel: T\n---\na\n{line}\n{rows}");
+            assert_eq!(too_many_table_cells(&text), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn delimiter_rows_without_bar_or_with_odd_blanks_count() {
+        let rows = "x\n".repeat(MAX_TABLE_CELLS);
+        for line in [":-", "-:", ":-:", "\u{b}-", "-\u{c}", "> :-"] {
+            let text = format!("a\n{line}\n{rows}");
+            assert_eq!(too_many_table_cells(&text), Some(2), "{line:?}");
+        }
+        // A vertical tab in each cell of a wide delimiter row.
+        let mut text = format!("|{}\n|{}\n", "a|".repeat(1000), "-\u{b}|".repeat(1000));
+        text.push_str(&"x\n".repeat(500));
+        assert_eq!(too_many_table_cells(&text), Some(2));
+        assert!(parse(&text).tables.is_empty());
     }
 
     #[test]

@@ -82,7 +82,7 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 
 Ein KB sind 1024 Byte.
 
-Die Tabellenzellen zählt Writer vor jedem Lesen nach oben geschätzt: Jede Zeile, die die Trennzeile einer Tabelle sein kann (nur `|`, `-`, `:` und Leerraum, mit mindestens einem `|` und einem `-`), zählt so viele Spalten, wie sie `|` hat, plus eins, mal ihre Zeilen bis zur nächsten Leerzeile plus zwei. Eine Leerzeile in einem Zitat (nur `>`) zählt als Leerzeile. Die Grenze gilt für jeden Text, den Writer liest, auch im Editor, in den Prüfungen und im Export; der Manuskripttext eines Kapitels ohne Werkstatt zählt dort für sich. Der Hinweis nennt die Zeile der Trennzeile, mit der die Zählung die Grenze überschreitet. Breite Tabellen mit vielen kurzen Zeilen kosten sonst beim Lesen ein Vielfaches ihrer Größe an Arbeitsspeicher.
+Die Tabellenzellen zählt Writer vor jedem Lesen nach oben geschätzt: Jede Zeile, die die Trennzeile einer Tabelle sein kann (nur `|`, `-`, `:` und Leerraum samt vertikalem Tabulator und Seitenvorschub, mit mindestens einem `-`, aber nicht nur `-` und Leerzeichen, wie die Linie unter einer Überschrift), zählt so viele Spalten, wie sie `|` hat, plus eins, mal ihre Zeilen bis zur nächsten Leerzeile plus zwei. Eine Leerzeile in einem Zitat (nur `>`) zählt als Leerzeile. Die Grenze gilt für jeden Text, den Writer liest, auch im Editor, in den Prüfungen und im Export; der Manuskripttext eines Kapitels ohne Werkstatt zählt dort für sich. Der Hinweis nennt die Zeile der Trennzeile, mit der die Zählung die Grenze überschreitet. Breite Tabellen mit vielen kurzen Zeilen kosten sonst beim Lesen ein Vielfaches ihrer Größe an Arbeitsspeicher.
 
 ## Meldungen
 

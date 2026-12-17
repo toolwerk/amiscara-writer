@@ -364,30 +364,8 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                     .map(|last| last.close)
                     .filter(|&close| close > end)
                 {
-                    let start_of = |n: &AstNode| {
-                        let at = n.data().sourcepos.start;
-                        byte(at.line, at.column)
-                    };
-                    let into = std::iter::successors(next_block(node), |n| next_block(n))
-                        .take_while(|n| start_of(n) <= close)
-                        .find(|n| {
-                            let sp = n.data().sourcepos;
-                            let reads_on = match &n.data().value {
-                                NodeValue::Paragraph => true,
-                                NodeValue::Heading(heading) => heading.setext,
-                                _ => false,
-                            };
-                            reads_on && content_end(body, index.byte_at(sp.end.line, 1)) > close
-                        });
-                    if let Some(into) = into {
-                        let paragraph_end =
-                            content_end(body, index.byte_at(into.data().sourcepos.end.line, 1));
-                        let depth = node
-                            .ancestors()
-                            .filter(|n| matches!(n.data().value, NodeValue::BlockQuote))
-                            .count();
-                        html.last_mut().expect("pushed above").into = Some((paragraph_end, depth));
-                    }
+                    html.last_mut().expect("pushed above").into =
+                        paragraph_into(node, close, body, index, &byte);
                 }
                 // Nothing but comments, none of them reaching behind the block.
                 let comments = &out[first_found..];
@@ -968,6 +946,38 @@ fn push_text(insert: &mut String, rest: &str) {
         }
         None => insert.push_str(rest),
     }
+}
+
+/// The paragraph or underlined heading behind comment block `node` that a comment
+/// closing at byte `close` reaches into: the end of its last line and the number of
+/// quotes around it. `byte` gives the byte of a line and column.
+fn paragraph_into<'a>(
+    node: &'a AstNode<'a>,
+    close: usize,
+    body: &str,
+    index: &LineIndex,
+    byte: &impl Fn(usize, usize) -> usize,
+) -> Option<(usize, usize)> {
+    let start_of = |n: &AstNode| {
+        let at = n.data().sourcepos.start;
+        byte(at.line, at.column)
+    };
+    let line_end = |n: &AstNode| content_end(body, index.byte_at(n.data().sourcepos.end.line, 1));
+    let into = std::iter::successors(next_block(node), |n| next_block(n))
+        .take_while(|n| start_of(n) <= close)
+        .find(|n| {
+            let reads_on = match &n.data().value {
+                NodeValue::Paragraph => true,
+                NodeValue::Heading(heading) => heading.setext,
+                _ => false,
+            };
+            reads_on && line_end(n) > close
+        })?;
+    let depth = node
+        .ancestors()
+        .filter(|n| matches!(n.data().value, NodeValue::BlockQuote))
+        .count();
+    Some((line_end(into), depth))
 }
 
 /// Where the text of the line behind the one that ends at `line_end` starts: past the

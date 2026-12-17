@@ -9,7 +9,8 @@
 // den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
 // (AlmanacRules), den Import von Dateien (ImportRules), die Fundliste
 // (FindingList), die Einstellungen (SettingsRules), Notkopien für die
-// Wiederherstellung und die Reihen der letzten Sitzung (Recovery). Aufruf über
+// Wiederherstellung und die Reihen der letzten Sitzung (Recovery) und die
+// Warteschlange für Sichern und Laden des Almanachs (SerialWork). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -1849,6 +1850,61 @@ do {
     check(EntryFindingPlace.range(ofLine: 0, in: text).map { String(text[$0]) } == "- eins",
           "eine Zeile vor \\r\\n ohne den Umbruch")
     check(EntryFindingPlace.range(ofLine: 2, in: text) == nil, "der Umbruch am Ende beginnt keine Zeile")
+}
+
+// Warteschlange für Sichern und Laden des Almanachs (SerialWork): ein Laden
+// läuft, ein zweites wartet, dann kommt ein Sichern dazu. Keine zwei Vorgänge
+// laufen gleichzeitig, sie laufen in der Reihenfolge ihres Eintreffens, und
+// jeder Aufrufer bekommt sein Ergebnis.
+@MainActor
+final class SerialWorkLog {
+    var events: [String] = []
+    var releaseFirst: CheckedContinuation<Void, Never>?
+}
+
+do {
+    let queue = SerialWork()
+    let log = SerialWorkLog()
+    let first = Task { @MainActor in
+        await queue.run {
+            log.events.append("A start")
+            await withCheckedContinuation { log.releaseFirst = $0 }
+            log.events.append("A end")
+        }
+    }
+    while log.releaseFirst == nil { await Task.yield() }
+    let second = Task { @MainActor in
+        log.events.append("B asked")
+        await queue.run {
+            log.events.append("B start")
+            await Task.yield()
+            log.events.append("B end")
+        }
+    }
+    while !log.events.contains("B asked") { await Task.yield() }
+    let save = Task { @MainActor () -> Bool in
+        log.events.append("S asked")
+        return await queue.run {
+            log.events.append("S start")
+            await Task.yield()
+            log.events.append("S end")
+            return true
+        }
+    }
+    while !log.events.contains("S asked") { await Task.yield() }
+    for _ in 0..<10 { await Task.yield() }
+    check(log.events == ["A start", "B asked", "S asked"],
+          "solange das erste Laden läuft, darf nichts anderes starten: \(log.events)")
+    log.releaseFirst?.resume()
+    await first.value
+    await second.value
+    let saved = await save.value
+    check(log.events == ["A start", "B asked", "S asked", "A end", "B start", "B end", "S start", "S end"],
+          "Laden und Sichern sollen nacheinander in der Reihenfolge ihres Eintreffens laufen: \(log.events)")
+    check(saved, "das Sichern soll sein Ergebnis an den Aufrufer geben")
+
+    let alone = await queue.run { 42 }
+    check(alone == 42, "eine leere Warteschlange soll den Vorgang ausführen und sein Ergebnis geben")
 }
 
 if failures > 0 {

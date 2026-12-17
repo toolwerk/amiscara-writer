@@ -1617,3 +1617,57 @@ fn a_choice_of_paragraphs_must_fit_the_sections() {
         Err(ImportError::Mapping { .. })
     ));
 }
+
+fn paragraphs_of(root: &Path, file: &str, text: &str, on: &[bool]) -> MappedSource {
+    let path = write(root, file, text);
+    let mut mapping = inspect(&path, Some(3)).expect("inspect").suggestion;
+    mapping.groups = vec![Some(EntryKind::Figure); mapping.groups.len()];
+    mapping.paragraphs = on.to_vec();
+    MappedSource { path, mapping }
+}
+
+#[test]
+fn a_heading_in_the_text_ends_a_paragraph_with_a_bold_start() {
+    let root = series();
+    let text = "## Figuren\n\n#### Tiere\n**Bo** Hund\n\n### Merle\n\nText.\n\n**Ada** Katze\n#### Kinder\n\nKind.\n";
+    let source = paragraphs_of(root.path(), "quellen/tiere.md", text, &[true]);
+    let outline = inspect(&source.path, Some(3)).expect("inspect");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown");
+    };
+    assert_eq!(markdown.groups[0].paragraphs, 2);
+    let found = plan(root.path(), &[source]).expect("plan");
+    let entry = |name: &str| {
+        found
+            .entries
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| e.text.clone())
+            .expect(name)
+    };
+    let ada = entry("Ada");
+    assert!(ada.contains("**Ada** Katze\n"), "{ada}");
+    assert!(!ada.contains("Kinder"), "{ada}");
+    assert!(entry("Merle").contains("#### Kinder"));
+    assert!(entry("Bo").contains("**Bo** Hund"));
+}
+
+#[test]
+fn paragraphs_of_sections_left_off_do_not_crowd_out_the_chosen() {
+    let root = series();
+    let mut text = String::from("## Notizen\n\n");
+    for n in 0..=MAX_IMPORT_ENTRIES {
+        text.push_str(&format!("- **N{n}** x\n"));
+    }
+    text.push_str("\n## Figuren\n\n**Ada** (Katze)\n\n### Merle\n\nText.\n");
+    let source = paragraphs_of(root.path(), "quellen/viele.md", &text, &[false, true]);
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert!(found.entries.iter().any(|e| e.name == "Ada"));
+    assert!(found.entries.iter().any(|e| e.name == "Merle"));
+
+    let source = paragraphs_of(root.path(), "quellen/viele.md", &text, &[true, true]);
+    assert!(matches!(
+        plan(root.path(), &[source]),
+        Err(ImportError::TooManyEntries)
+    ));
+}

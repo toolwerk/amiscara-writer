@@ -563,7 +563,7 @@ fn markdown(
         ));
     }
     let document = Document::new(&source.text);
-    let parts = document.parts(mapping.entry_level);
+    let parts = document.parts_taking(mapping.entry_level, Some(&mapping.paragraphs));
     source::check_groups(source, &parts)?;
     if parts.groups.len() != mapping.groups.len() {
         return Err(mapping_error(
@@ -585,7 +585,23 @@ fn markdown(
     let bold = |group: usize| {
         mapping.groups[group].filter(|_| mapping.paragraphs.get(group) == Some(&true))
     };
-    let unlisted = parts.blocks_total - parts.blocks.len();
+    let chosen: usize = (0..parts.groups.len())
+        .filter(|group| bold(*group).is_some())
+        .map(|group| parts.groups[group].paragraphs)
+        .sum();
+    if chosen > MAX_IMPORT_ENTRIES {
+        return Err(ImportError::TooManyEntries);
+    }
+    // Blocks beyond those listed are only counted, without those that become entries.
+    let unlisted = parts.blocks_total
+        - parts.blocks.len()
+        - parts
+            .unlisted_paragraphs_only
+            .iter()
+            .enumerate()
+            .filter(|(group, _)| bold(*group).is_some())
+            .map(|(_, n)| n)
+            .sum::<usize>();
     summary.text_blocks = unlisted;
     for block in &parts.blocks {
         let shown = match (block.group.and_then(bold), &block.rest) {
@@ -602,7 +618,6 @@ fn markdown(
             );
         }
     }
-    // Blocks beyond those listed are only counted.
     run.skipped_total += unlisted;
     let targets = Targets::new(mapping);
     let mut seen = HashSet::new();

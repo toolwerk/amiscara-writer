@@ -135,6 +135,25 @@ impl OpenDir {
         })
     }
 
+    /// Whether `other` is the same folder as this one: on macOS and Linux the same
+    /// device and inode, so a folder moved elsewhere and another one put at its path are
+    /// told apart; on other systems the same path after resolving links.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system.
+    pub fn is_same_folder(&self, other: &OpenDir) -> io::Result<bool> {
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        {
+            let (a, b) = (rustix::fs::fstat(&self.fd)?, rustix::fs::fstat(&other.fd)?);
+            Ok(a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        {
+            Ok(std::fs::canonicalize(&self.path)? == std::fs::canonicalize(&other.path)?)
+        }
+    }
+
     /// The path the folder was opened at, for messages. After a swap it may lead
     /// elsewhere; never use it for reading or writing.
     #[must_use]
@@ -1198,6 +1217,18 @@ mod tests {
         open.create_folder("leer", false).expect("folder");
         open.remove_folder("leer").expect("removed");
         assert!(!dir.path().join("a/b/leer").exists());
+    }
+
+    #[test]
+    fn the_same_folder_is_told_from_another_at_its_path() {
+        let (dir, _) = folder();
+        let first = OpenDir::below(dir.path(), Path::new("a")).expect("open");
+        let again = OpenDir::below(dir.path(), Path::new("a")).expect("open");
+        assert!(first.is_same_folder(&again).expect("compare"));
+        std::fs::rename(dir.path().join("a"), dir.path().join("weg")).expect("rename");
+        std::fs::create_dir(dir.path().join("a")).expect("folder");
+        let other = OpenDir::below(dir.path(), Path::new("a")).expect("open");
+        assert!(!first.is_same_folder(&other).expect("compare"));
     }
 
     #[test]

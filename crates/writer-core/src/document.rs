@@ -20,8 +20,8 @@ use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
-use crate::dir::{OpenDir, ReplaceError};
-use crate::open::OpenRefusal;
+use crate::dir::{DirEntryKind, OpenDir, ReplaceError};
+use crate::open::{OpenRefusal, WriteRefusal};
 
 /// Error while opening, saving or watching a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,7 +113,13 @@ pub enum DiskChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fingerprint {
     Missing,
-    Present { len: u64, hash: u64 },
+    Present {
+        len: u64,
+        hash: u64,
+    },
+    /// A link, a pipe, something else than a file or a file above the limit lies there
+    /// (only for a document in an open folder).
+    Refused,
 }
 
 impl Fingerprint {
@@ -124,15 +130,57 @@ impl Fingerprint {
         }
     }
 
-    /// Reads the file at `path`; a missing file is [`Fingerprint::Missing`].
-    fn read(path: &Path) -> Result<Self, DocumentError> {
-        match fs::read(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::Missing),
-            Err(e) => Err(DocumentError::Read(e.to_string())),
-            Ok(bytes) => Ok(Self::of(&bytes)),
+    fn of_disk(disk: &Disk) -> Self {
+        match disk {
+            Disk::Missing => Self::Missing,
+            Disk::Bytes(bytes) => Self::of(bytes),
+            Disk::Refused(_) => Self::Refused,
         }
     }
 }
+
+/// What lies at the place of the file.
+enum Disk {
+    Missing,
+    Bytes(Vec<u8>),
+    /// Only for a document in an open folder; see [`Fingerprint::Refused`].
+    Refused(OpenRefusal),
+}
+
+/// Where a document opened with [`Document::open_in`] lies: the file `name` in the folder
+/// `dir`, opened once, read up to `limit` bytes.
+#[derive(Debug)]
+struct Place {
+    dir: OpenDir,
+    name: String,
+    limit: u64,
+}
+
+/// The message for a file that cannot be read in an open folder.
+fn refused_text(refusal: &OpenRefusal, limit: u64) -> String {
+    match refusal {
+        OpenRefusal::Link => "Die Datei ist eine Verknüpfung, Writer folgt ihr nicht.".to_owned(),
+        OpenRefusal::NotPlainFile => "Die Datei ist keine gewöhnliche Datei.".to_owned(),
+        OpenRefusal::TooLarge => format!(
+            "Die Datei ist größer als {}, Writer öffnet sie nicht.",
+            shown_size(limit)
+        ),
+        OpenRefusal::Unreadable(e) => e.to_string(),
+    }
+}
+
+/// A size as shown in a message, in MB or KB.
+fn shown_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    if bytes >= KB * KB {
+        format!("{} MB", bytes / (KB * KB))
+    } else {
+        format!("{} KB", bytes / KB)
+    }
+}
+
+const FOLDER_GONE: &str = "Der Ordner der Datei ist nicht mehr da.";
+const FILE_GONE: &str = "Die Datei ist nicht mehr da.";
 
 fn hash(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -150,12 +198,74 @@ struct Inner {
     disk: Fingerprint,
     /// The state last reported by the watcher, so it is reported once.
     reported: Option<Fingerprint>,
+    /// Set for a document opened with [`Document::open_in`]: every access goes through
+    /// the folder opened then, never through the path.
+    place: Option<Place>,
 }
 
 impl Inner {
+    /// Whether the path of the document still leads to the folder opened with it. Opens
+    /// the folder at the path only to compare; nothing is read or written through it.
+    fn same_folder(place: &Place, path: &Path) -> Result<bool, DocumentError> {
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        match OpenDir::below(folder, Path::new("")) {
+            Ok(now) => place
+                .dir
+                .is_same_folder(&now)
+                .map_err(|e| DocumentError::Read(e.to_string())),
+            Err(OpenRefusal::Unreadable(e))
+                if !matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Err(DocumentError::Read(e.to_string()))
+            }
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// What lies at the place of the file now. In an open folder a folder moved away
+    /// counts as a missing file, and nothing waits at a pipe or reads past the limit.
+    fn read_disk(&self) -> Result<Disk, DocumentError> {
+        let Some(place) = &self.place else {
+            return match fs::read(&self.path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Disk::Missing),
+                Err(e) => Err(DocumentError::Read(e.to_string())),
+                Ok(bytes) => Ok(Disk::Bytes(bytes)),
+            };
+        };
+        if !Self::same_folder(place, &self.path)? {
+            return Ok(Disk::Missing);
+        }
+        match place.dir.read(&place.name, place.limit) {
+            Ok(bytes) => Ok(Disk::Bytes(bytes)),
+            Err(OpenRefusal::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => {
+                Ok(Disk::Missing)
+            }
+            Err(OpenRefusal::Unreadable(e)) => Err(DocumentError::Read(e.to_string())),
+            Err(refusal) => Ok(Disk::Refused(refusal)),
+        }
+    }
+
+    /// The bytes of the file now, for reading its text.
+    fn read_bytes(&self) -> Result<Vec<u8>, DocumentError> {
+        match self.read_disk()? {
+            Disk::Bytes(bytes) => Ok(bytes),
+            Disk::Missing => Err(DocumentError::Read(FILE_GONE.to_owned())),
+            Disk::Refused(refusal) => Err(DocumentError::Read(refused_text(
+                &refusal,
+                self.place.as_ref().map_or(0, |p| p.limit),
+            ))),
+        }
+    }
+
     /// Compares the file with `disk`.
     fn check_disk(&mut self) -> Result<Option<(DiskChange, Fingerprint)>, DocumentError> {
-        let current = Fingerprint::read(&self.path)?;
+        let current = Fingerprint::of_disk(&self.read_disk()?);
         let change = if current == self.disk {
             None
         } else if current == Fingerprint::Missing {
@@ -201,6 +311,114 @@ impl Document {
         Ok(Self::with(path, text, format, disk))
     }
 
+    /// Reads the file `name` of the open folder `dir`, at most `limit` bytes, and keeps
+    /// the folder: every later access (save, reload, check, watch) reaches the file
+    /// through it, follows no link at the file, waits at no pipe and reads no more than
+    /// `limit`. A link on the way that comes after opening is never followed; if the path
+    /// no longer leads to this folder (moved, renamed, swapped), the file counts as gone.
+    /// The path of the document is the path of `dir` with `name`.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Read`] for a link, no ordinary file, a file above `limit` or a
+    /// failed read, [`DocumentError::NotText`] as with [`Document::open`].
+    pub fn open_in(dir: OpenDir, name: &str, limit: u64) -> Result<Self, DocumentError> {
+        let bytes = dir
+            .read(name, limit)
+            .map_err(|refusal| DocumentError::Read(refused_text(&refusal, limit)))?;
+        let (text, format) = decode(&bytes)?;
+        let document = Self::with(dir.path().join(name), text, format, Fingerprint::of(&bytes));
+        document.lock().place = Some(Place {
+            dir,
+            name: name.to_owned(),
+            limit,
+        });
+        Ok(document)
+    }
+
+    /// A second, separate document of the same file, read anew: in the same open folder
+    /// for a document of [`Document::open_in`], else by path.
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::open_in`] or [`Document::open`].
+    pub fn open_again(&self) -> Result<Self, DocumentError> {
+        let inner = self.lock();
+        match &inner.place {
+            Some(place) => {
+                if !Inner::same_folder(place, &inner.path)? {
+                    return Err(DocumentError::Read(FOLDER_GONE.to_owned()));
+                }
+                let dir = place
+                    .dir
+                    .try_clone()
+                    .map_err(|e| DocumentError::Read(e.to_string()))?;
+                let (name, limit) = (place.name.clone(), place.limit);
+                drop(inner);
+                Self::open_in(dir, &name, limit)
+            }
+            None => {
+                let path = inner.path.clone();
+                drop(inner);
+                Self::open(path)
+            }
+        }
+    }
+
+    /// Creates the file of this document again, empty, after it was gone; what lies there
+    /// meanwhile stays untouched. Text and format of the document stay.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Exists`] if something lies there again,
+    /// [`DocumentError::Write`] if the folder is gone or the file cannot be created.
+    pub fn create_again(&self) -> Result<(), DocumentError> {
+        let inner = self.lock();
+        let made = match &inner.place {
+            Some(place) => {
+                if !Inner::same_folder(place, &inner.path)? {
+                    return Err(DocumentError::Write(FOLDER_GONE.to_owned()));
+                }
+                place.dir.create_empty(&place.name)
+            }
+            None => fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&inner.path)
+                .map(drop),
+        };
+        match made {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(DocumentError::Exists),
+            Err(e) => Err(DocumentError::Write(e.to_string())),
+        }
+    }
+
+    /// Removes the file of this document if it is an empty ordinary file, e.g. after
+    /// [`Document::create_again`] when saving failed. Anything else stays; errors are
+    /// ignored.
+    pub fn remove_if_empty(&self) {
+        let inner = self.lock();
+        match &inner.place {
+            Some(place) => {
+                let empty = place
+                    .dir
+                    .info(&place.name)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|info| info.kind == DirEntryKind::File && info.len == 0);
+                if empty && Inner::same_folder(place, &inner.path).unwrap_or(false) {
+                    let _ = place.dir.remove_file(&place.name);
+                }
+            }
+            None => {
+                if fs::symlink_metadata(&inner.path).is_ok_and(|m| m.is_file() && m.len() == 0) {
+                    let _ = fs::remove_file(&inner.path);
+                }
+            }
+        }
+    }
+
     /// A document of the file at `path` whose bytes were read already, e.g. with
     /// [`OpenDir::read`]; detects encoding and line ending as [`Document::open`].
     ///
@@ -225,6 +443,7 @@ impl Document {
                 format,
                 disk,
                 reported: None,
+                place: None,
             })),
         }
     }
@@ -261,6 +480,7 @@ impl Document {
                 },
                 disk: Fingerprint::of(&[]),
                 reported: None,
+                place: None,
             })),
         })
     }
@@ -318,7 +538,7 @@ impl Document {
         encoding: Option<&'static Encoding>,
     ) -> Result<(), DocumentError> {
         let mut inner = self.lock();
-        if !overwrite && inner.check_disk()?.is_some() {
+        if inner.place.is_none() && !overwrite && inner.check_disk()?.is_some() {
             return Err(DocumentError::ChangedOnDisk);
         }
         let mut format = inner.format;
@@ -328,7 +548,35 @@ impl Document {
         }
         let text = normalize(text);
         let bytes = encode(&text, format)?;
-        write_atomic(&inner.path, &bytes)?;
+        match &inner.place {
+            Some(place) => {
+                if !Inner::same_folder(place, &inner.path)? {
+                    return Err(if overwrite {
+                        DocumentError::Write(FOLDER_GONE.to_owned())
+                    } else {
+                        DocumentError::ChangedOnDisk
+                    });
+                }
+                if overwrite {
+                    place
+                        .dir
+                        .write(&place.name, &bytes)
+                        .map_err(|refusal| match refusal {
+                            WriteRefusal::Link => DocumentError::Write(
+                                "Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein."
+                                    .to_owned(),
+                            ),
+                            WriteRefusal::NotPlainFile => DocumentError::Write(
+                                "Die Datei ist keine gewöhnliche Datei.".to_owned(),
+                            ),
+                            WriteRefusal::Failed(e) => DocumentError::Write(e.to_string()),
+                        })?;
+                } else {
+                    replace_unchanged(&place.dir, &place.name, &bytes, inner.disk)?;
+                }
+            }
+            None => write_atomic(&inner.path, &bytes)?,
+        }
         inner.disk = Fingerprint::of(&bytes);
         inner.format = format;
         inner.text = text.into_owned();
@@ -352,24 +600,7 @@ impl Document {
         let format = inner.format;
         let text = normalize(text);
         let bytes = encode(&text, format)?;
-        let disk = inner.disk;
-        let limit = match disk {
-            Fingerprint::Present { len, .. } => len,
-            Fingerprint::Missing => 0,
-        };
-        dir.replace(name, &bytes, limit, |current| {
-            Fingerprint::of(current) == disk
-        })
-        .map_err(|e| match e {
-            // E.g. write protection; not a change of the file.
-            ReplaceError::Refused(OpenRefusal::Unreadable(e))
-                if e.kind() != io::ErrorKind::NotFound =>
-            {
-                DocumentError::Write(e.to_string())
-            }
-            ReplaceError::Changed | ReplaceError::Refused(_) => DocumentError::ChangedOnDisk,
-            ReplaceError::Write(e) => DocumentError::Write(e.to_string()),
-        })?;
+        replace_unchanged(dir, name, &bytes, inner.disk)?;
         inner.disk = Fingerprint::of(&bytes);
         inner.text = text.into_owned();
         inner.reported = None;
@@ -383,7 +614,9 @@ impl Document {
     /// Like [`Document::open`]; the document keeps its state then.
     pub fn reload(&self) -> Result<(), DocumentError> {
         let mut inner = self.lock();
-        let (text, format, disk) = read(&inner.path)?;
+        let bytes = inner.read_bytes()?;
+        let (text, format) = decode(&bytes)?;
+        let disk = Fingerprint::of(&bytes);
         inner.text = text;
         inner.format = format;
         inner.disk = disk;
@@ -404,7 +637,7 @@ impl Document {
         // one written meanwhile: that one still has to be reported.
         inner.disk = match inner.reported.take() {
             Some(reported) => reported,
-            None => Fingerprint::read(&inner.path)?,
+            None => Fingerprint::of_disk(&inner.read_disk()?),
         };
         Ok(())
     }
@@ -412,7 +645,8 @@ impl Document {
     /// Moves the document to `new_path` after its file was renamed or
     /// moved there: the state on disk is taken from the file at the new
     /// path, text and format stay. A running [`Watch`] keeps watching the
-    /// old path and has to be started anew.
+    /// old path and has to be started anew. A document of [`Document::open_in`] gives
+    /// up its open folder and works by path from then on.
     ///
     /// # Errors
     ///
@@ -425,6 +659,7 @@ impl Document {
         inner.path = new_path;
         inner.disk = Fingerprint::of(&bytes);
         inner.reported = None;
+        inner.place = None;
         Ok(())
     }
 
@@ -455,8 +690,13 @@ impl Document {
     ) -> Result<Watch, DocumentError> {
         let path = self.path();
         // FSEvents reports resolved paths (/private/var for /var): watch the
-        // folder of the resolved target and compare by file name.
-        let target = fs::canonicalize(&path).unwrap_or(path);
+        // folder of the resolved target and compare by file name. In an open folder the
+        // file is never a link: its own name in the folder at the path.
+        let target = match &self.lock().place {
+            Some(place) => fs::canonicalize(place.dir.path())
+                .map_or_else(|_| path.clone(), |folder| folder.join(&place.name)),
+            None => fs::canonicalize(&path).unwrap_or(path),
+        };
         let name = target
             .file_name()
             .map(std::ffi::OsStr::to_os_string)
@@ -511,6 +751,32 @@ impl Document {
 
 fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
     inner.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Replaces the file `name` of `dir` with `bytes` if it still holds the state `disk`.
+fn replace_unchanged(
+    dir: &OpenDir,
+    name: &str,
+    bytes: &[u8],
+    disk: Fingerprint,
+) -> Result<(), DocumentError> {
+    let limit = match disk {
+        Fingerprint::Present { len, .. } => len,
+        Fingerprint::Missing | Fingerprint::Refused => 0,
+    };
+    dir.replace(name, bytes, limit, |current| {
+        Fingerprint::of(current) == disk
+    })
+    .map_err(|e| match e {
+        // E.g. write protection; not a change of the file.
+        ReplaceError::Refused(OpenRefusal::Unreadable(e))
+            if e.kind() != io::ErrorKind::NotFound =>
+        {
+            DocumentError::Write(e.to_string())
+        }
+        ReplaceError::Changed | ReplaceError::Refused(_) => DocumentError::ChangedOnDisk,
+        ReplaceError::Write(e) => DocumentError::Write(e.to_string()),
+    })
 }
 
 /// Text of the file at `path` as [`Document::text`] gives it (decoded,

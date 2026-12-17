@@ -95,3 +95,70 @@ fn a_missing_folder_is_an_error_with_text() {
     let error = load_timeline(path_string(dir.path())).expect_err("no reihe.yml");
     assert_eq!(error, SeriesError::NoSeriesFile);
 }
+
+/// Measures the timeline of a large generated series: one book with 2,000
+/// chapters and 20,000 events on the same day without anyone taking part, so
+/// they all lie on one track. Runs only on request:
+/// `ZEITSTRAHL_ORDNER=<folder> cargo test -p writer-ffi --test zeitstrahl -- --ignored --nocapture`.
+/// With `ZEITSTRAHL_ORDNER` the series stays in that folder, to open it in the app.
+#[test]
+#[ignore = "measurement, runs only on request"]
+fn a_large_series_loads_its_timeline() {
+    const CHAPTERS: usize = 2_000;
+    const EVENTS: usize = 20_000;
+    let temp = tempfile::tempdir().expect("temp folder");
+    let root = match std::env::var_os("ZEITSTRAHL_ORDNER") {
+        Some(folder) => std::path::PathBuf::from(folder),
+        None => temp.path().to_path_buf(),
+    };
+    let book = root.join("baende/01-grosser-band/manuskript");
+    let events = root.join("almanach/ereignisse");
+    std::fs::create_dir_all(&book).expect("book folder");
+    std::fs::create_dir_all(&events).expect("events folder");
+    std::fs::write(root.join("reihe.yml"), "titel: Große Reihe\n").expect("reihe.yml");
+    std::fs::write(
+        root.join("baende/01-grosser-band/band.yml"),
+        "band: 1\ntitel: Großer Band\n",
+    )
+    .expect("band.yml");
+    for chapter in 1..=CHAPTERS {
+        std::fs::write(
+            book.join(format!("{chapter:04}-kapitel.md")),
+            format!(
+                "---\ntitel: Kapitel {chapter}\nerzaehlzeit:\n  beginn: 1488-04-01\n  ende: 1488-04-02\n---\nText.\n"
+            ),
+        )
+        .expect("chapter");
+    }
+    for event in 1..=EVENTS {
+        std::fs::write(
+            events.join(format!("{event:05}-ereignis.md")),
+            format!("---\nname: Ereignis {event}\ndatum: 1488-04-01\n---\n"),
+        )
+        .expect("event");
+    }
+
+    let began = std::time::Instant::now();
+    let timeline = load_timeline(path_string(&root)).expect("timeline");
+    let elapsed = began.elapsed();
+    println!(
+        "Zeitstrahl: {} Einträge auf {} Spuren in {:.2} s geladen ({})",
+        timeline.items.len(),
+        timeline.tracks.len(),
+        elapsed.as_secs_f64(),
+        root.display()
+    );
+    assert_eq!(timeline.items.len(), CHAPTERS + EVENTS);
+    assert_eq!(timeline.slots as usize, CHAPTERS);
+    // Every event has a date and lies on the one track for items without
+    // anyone taking part, so the measurement really fills one track.
+    let events: Vec<_> = timeline
+        .items
+        .iter()
+        .filter(|i| i.kind == TimelineItemKind::Event)
+        .collect();
+    assert_eq!(events.len(), EVENTS);
+    assert!(events.iter().all(|e| e.first_day.is_some()));
+    assert!(events.iter().all(|e| e.tracks.len() == 1));
+    assert_eq!(timeline.tracks.len(), 1);
+}

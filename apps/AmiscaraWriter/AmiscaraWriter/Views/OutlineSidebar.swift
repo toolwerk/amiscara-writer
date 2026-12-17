@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The outline of a series as a tree: on top "Übersicht", the way back to
 /// the series overview, then the series, its books (open at
@@ -6,7 +7,9 @@ import SwiftUI
 /// chapters say so) and the scenes of chapters with more than one
 /// (closed at first), with stage and status in German. Chapters can be
 /// dragged to another place in their book and scenes to another place in
-/// their chapter; the context menu of a row moves it one place up or down.
+/// their chapter or into another chapter, also of another book (dropped on
+/// the row of a chapter, at its end); the context menu of a row moves it
+/// one place up or down.
 /// Below, the messages of the core (`MessageFooter`).
 struct OutlineSidebar: View {
     @Bindable var session: SeriesSession
@@ -80,6 +83,11 @@ struct OutlineSidebar: View {
                     row(scene.label, detail: nil)
                         .tag(OutlineSelection(chapter: ref, scene: scene.number))
                         .moveDisabled(session.isReordering)
+                        .itemProvider {
+                            guard !session.isReordering else { return nil }
+                            let drag = SceneDrag(chapter: ref, scene: scene.number, opening: scene.opening)
+                            return NSItemProvider(object: drag.text as NSString)
+                        }
                         .contextMenu {
                             moveButtons(at: index, count: chapter.scenes.count) { destination in
                                 await session.moveScene(of: ref, from: [index], to: destination)
@@ -89,14 +97,45 @@ struct OutlineSidebar: View {
                 .onMove { offsets, destination in
                     Task { await session.moveScene(of: ref, from: Array(offsets), to: destination) }
                 }
+                // A scene of another chapter, dropped between these.
+                .onInsert(of: [.plainText]) { index, providers in
+                    _ = receiveScene(providers) { drag in
+                        Task { await session.moveScene(drag, to: ref, at: index) }
+                    }
+                }
             } label: {
-                row(chapter.label, detail: chapter.stage?.label)
-                    .tag(tag)
+                chapterLabel(chapter, ref: ref, tag: tag)
             }
         } else {
-            row(chapter.label, detail: chapter.stage?.label)
-                .tag(tag)
+            chapterLabel(chapter, ref: ref, tag: tag)
         }
+    }
+
+    /// The row of a chapter; a scene of another chapter dropped on it goes
+    /// to its end.
+    private func chapterLabel(_ chapter: ChapterOutline, ref: ChapterRef, tag: OutlineSelection) -> some View {
+        row(chapter.label, detail: chapter.stage?.label)
+            .tag(tag)
+            .onDrop(of: [.plainText], isTargeted: nil) { providers in
+                guard !session.isReordering else { return false }
+                let end = chapter.scenes.count
+                return receiveScene(providers) { drag in
+                    Task { await session.moveScene(drag, to: ref, at: end) }
+                }
+            }
+    }
+
+    /// Reads a dragged scene from `providers` and hands it to `perform`;
+    /// `false` if they carry nothing that could be one.
+    private func receiveScene(
+        _ providers: [NSItemProvider], perform: @escaping @MainActor @Sendable (SceneDrag) -> Void
+    ) -> Bool {
+        guard let provider = providers.first, provider.canLoadObject(ofClass: NSString.self) else { return false }
+        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let text = object as? NSString, let drag = SceneDrag(text: text as String) else { return }
+            Task { @MainActor in perform(drag) }
+        }
+        return true
     }
 
     /// "Nach oben" and "Nach unten" for the row at `index` of `count`; `move`

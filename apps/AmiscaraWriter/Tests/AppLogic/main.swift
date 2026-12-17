@@ -866,6 +866,44 @@ do {
     check(history.steps.first == .chapters(bookFolder: "5", previousOrder: []), "die ältesten Schritte fallen weg")
 }
 
+// Umordnen: Szenen in ein anderes Kapitel ziehen
+do {
+    let a = ChapterRef(bookFolder: "01", file: "01-a.md")
+    let b = ChapterRef(bookFolder: "02", file: "01-b.md")
+    let transfer = { (scene: UInt32, count: Int, destination: Int, target: Int) in
+        OutlineReorder.sceneTransfer(scene: scene, sceneCount: count, to: destination, targetCount: target).map { [$0.from, $0.to] }
+    }
+    check(transfer(2, 3, 0, 2) == [2, 1], "vor die erste Szene des anderen Kapitels")
+    check(transfer(1, 2, 2, 2) == [1, 3], "ans Ende des anderen Kapitels")
+    check(transfer(1, 1, 0, 2) == nil, "die einzige Szene eines Kapitels bleibt")
+    check(transfer(4, 3, 0, 2) == nil, "eine Szene, die es nicht gibt, wandert nicht")
+    check(transfer(1, 3, 3, 2) == nil, "ein Platz außerhalb wird abgelehnt")
+
+    let drag = SceneDrag(chapter: a, scene: 2, opening: "Merle lief: \"zum\" Hafen…")
+    check(SceneDrag(text: drag.text) == drag, "der gezogene Text soll die Szene wiedergeben")
+    check(SceneDrag(text: "Merle lief zum Hafen") == nil, "fremder Text ist keine Szene")
+    check(SceneDrag(text: "amiscara-writer-szene:{kaputt") == nil, "ein kaputter Text ist keine Szene")
+
+    let chosen = OutlineSelection(chapter: a, scene: 3)
+    check(chosen.afterSceneTransfer(from: a, scene: 2, to: b, at: 1).scene == 2, "die gewählte Szene rückt nach vorn, wenn eine davor geht")
+    check(chosen.afterSceneTransfer(from: a, scene: 3, to: b, at: 1).scene == nil, "die gegangene Szene ist im Kapitel nicht mehr gewählt")
+    check(OutlineSelection(chapter: b, scene: 1).afterSceneTransfer(from: a, scene: 2, to: b, at: 1).scene == 2,
+          "im anderen Kapitel rückt die gewählte Szene nach hinten")
+    check(chosen.afterSceneTransfer(from: b, scene: 1, to: ChapterRef(bookFolder: "02", file: "02-c.md"), at: 1) == chosen,
+          "ein Zug zwischen anderen Kapiteln ändert die Auswahl nicht")
+
+    var history = ReorderHistory()
+    history.push(.sceneTransfer(from: a, to: b, changes: [
+        TextChange(chapter: b, before: "b", after: "b2"), TextChange(chapter: a, before: "a", after: "a2"),
+    ]))
+    history.renamed(inBook: "01", ["01-a.md": "03-a.md"])
+    let renamedA = ChapterRef(bookFolder: "01", file: "03-a.md")
+    check(history.last == .sceneTransfer(from: renamedA, to: b, changes: [
+        TextChange(chapter: b, before: "b", after: "b2"), TextChange(chapter: renamedA, before: "a", after: "a2"),
+    ]), "der Schritt soll die neuen Dateinamen nennen")
+    check(history.last?.chapters == [b, renamedA], "der Schritt nennt beide Kapitel")
+}
+
 // Zeitstrahl: Lage in beiden Sichten, Zeilen ohne Überdeckung, Sprungziel
 do {
     func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }

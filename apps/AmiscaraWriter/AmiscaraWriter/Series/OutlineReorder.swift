@@ -2,7 +2,7 @@ import Foundation
 
 /// Rules of reordering in the outline. Foundation only, so
 /// `scripts/app-logic-test.sh` tests them without the app. The work on the
-/// files is in the core (`reorderChapters`, `moveScene`).
+/// files is in the core (`reorderChapters`, `moveScene`, `moveSceneTo`).
 enum OutlineReorder {
     /// `items` after the rows at `offsets` were dropped before the row at
     /// `destination` (both counted in `items`, `destination` up to
@@ -48,12 +48,80 @@ enum OutlineReorder {
         before.map { names[$0] ?? $0 }
     }
 
+    /// The move of scene `scene` of a chapter with `sceneCount` scenes into
+    /// another chapter with `targetCount` scenes, dropped before the scene at
+    /// `destination` (up to `targetCount`): number of the scene and its
+    /// number in the other chapter, both from 1. `nil` if the scene is not
+    /// there, the place is outside or it is the only scene of its chapter (a
+    /// chapter without scene never comes about).
+    static func sceneTransfer(
+        scene: UInt32, sceneCount: Int, to destination: Int, targetCount: Int
+    ) -> (from: UInt32, to: UInt32)? {
+        guard sceneCount > 1, scene >= 1, Int(scene) <= sceneCount,
+            (0...targetCount).contains(destination)
+        else { return nil }
+        return (scene, UInt32(destination + 1))
+    }
+
     /// The number scene `number` has after scene `from` moved to place `to`.
     static func sceneNumber(_ number: UInt32, afterMoveFrom from: UInt32, to: UInt32) -> UInt32 {
         if number == from { return to }
         if from < to, number > from, number <= to { return number - 1 }
         if to < from, number >= to, number < from { return number + 1 }
         return number
+    }
+}
+
+/// A scene dragged in the outline, as the text the drag carries: only the
+/// outline of a window of Writer reads it back.
+struct SceneDrag: Hashable, Sendable {
+    let chapter: ChapterRef
+    let scene: UInt32
+    /// The first words of the scene as the outline showed them, to know it
+    /// is still the same scene when it is dropped.
+    let opening: String
+
+    private static let prefix = "amiscara-writer-szene:"
+
+    private struct Payload: Codable {
+        let book: String
+        let file: String
+        let scene: UInt32
+        let opening: String
+    }
+
+    var text: String {
+        let payload = Payload(book: chapter.bookFolder, file: chapter.file, scene: scene, opening: opening)
+        let data = (try? JSONEncoder().encode(payload)) ?? Data()
+        return Self.prefix + (String(data: data, encoding: .utf8) ?? "")
+    }
+
+    init(chapter: ChapterRef, scene: UInt32, opening: String) {
+        self.chapter = chapter
+        self.scene = scene
+        self.opening = opening
+    }
+
+    /// `nil` for every text that is not the drag of a scene.
+    init?(text: String) {
+        guard text.hasPrefix(Self.prefix),
+            let data = text.dropFirst(Self.prefix.count).data(using: .utf8),
+            let payload = try? JSONDecoder().decode(Payload.self, from: data)
+        else { return nil }
+        self.init(
+            chapter: ChapterRef(bookFolder: payload.book, file: payload.file),
+            scene: payload.scene, opening: payload.opening)
+    }
+}
+
+/// A chapter file a step changed, with its whole text before and after.
+struct TextChange: Equatable, Sendable {
+    let chapter: ChapterRef
+    let before: String
+    let after: String
+
+    func renamed(inBook bookFolder: String, _ names: [String: String]) -> TextChange {
+        TextChange(chapter: chapter.renamed(inBook: bookFolder, names), before: before, after: after)
     }
 }
 
@@ -77,6 +145,23 @@ extension OutlineSelection {
         guard chapter == moved, let scene else { return self }
         return OutlineSelection(chapter: chapter, scene: OutlineReorder.sceneNumber(scene, afterMoveFrom: from, to: to))
     }
+
+    /// The choice after scene `from` of `source` went to place `to` of
+    /// `target`, as long as the editor stays in its chapter: a chosen scene
+    /// keeps its scene, the moved one is no longer in the chapter.
+    func afterSceneTransfer(from source: ChapterRef, scene from: UInt32, to target: ChapterRef, at to: UInt32)
+        -> OutlineSelection
+    {
+        guard let scene else { return self }
+        if chapter == source {
+            if scene == from { return OutlineSelection(chapter: chapter, scene: nil) }
+            return OutlineSelection(chapter: chapter, scene: scene > from ? scene - 1 : scene)
+        }
+        if chapter == target {
+            return OutlineSelection(chapter: chapter, scene: scene >= to ? scene + 1 : scene)
+        }
+        return self
+    }
 }
 
 /// One step of reordering, with what takes it back.
@@ -87,6 +172,19 @@ enum ReorderStep: Equatable, Sendable {
     /// Scene `from` of `chapter` went to place `to`; `textAfter` is the text
     /// of the file since, the only one the step is taken back in.
     case scene(chapter: ChapterRef, from: UInt32, to: UInt32, textAfter: String)
+    /// A scene went from one chapter into another; `changes` are the two
+    /// files in the order they were written, taken back only if both still
+    /// hold their text after.
+    case sceneTransfer(from: ChapterRef, to: ChapterRef, changes: [TextChange])
+
+    /// The chapters the step changed.
+    var chapters: [ChapterRef] {
+        switch self {
+        case .chapters: []
+        case .scene(let chapter, _, _, _): [chapter]
+        case .sceneTransfer(_, _, let changes): changes.map(\.chapter)
+        }
+    }
 }
 
 /// The steps of reordering in one window that can be taken back, newest last.
@@ -119,6 +217,11 @@ struct ReorderHistory: Equatable, Sendable {
                 return .chapters(bookFolder: folder, previousOrder: order.map { names[$0] ?? $0 })
             case .scene(let chapter, let from, let to, let text):
                 return .scene(chapter: chapter.renamed(inBook: bookFolder, names), from: from, to: to, textAfter: text)
+            case .sceneTransfer(let source, let target, let changes):
+                return .sceneTransfer(
+                    from: source.renamed(inBook: bookFolder, names),
+                    to: target.renamed(inBook: bookFolder, names),
+                    changes: changes.map { $0.renamed(inBook: bookFolder, names) })
             default:
                 return step
             }

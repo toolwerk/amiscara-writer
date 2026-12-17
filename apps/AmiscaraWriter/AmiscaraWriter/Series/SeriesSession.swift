@@ -1153,6 +1153,21 @@ final class SeriesSession {
         if let selection { setSelection(selection.afterSceneMove(in: chapter, from: from, to: to)) }
     }
 
+    /// Scene `scene` of `source` went to place `place` of `target`; `changes`
+    /// take it back.
+    func sceneTransferred(
+        from source: ChapterRef, scene: UInt32, to target: ChapterRef, at place: UInt32, changes: [TextChange]
+    ) {
+        reorderHistory.push(.sceneTransfer(from: source, to: target, changes: changes))
+        // Both files were written anew: the lines of their findings moved.
+        review.chapterChanged(source)
+        review.chapterChanged(target)
+        openSelection = openSelection?.afterSceneTransfer(from: source, scene: scene, to: target, at: place)
+        if let selection {
+            setSelection(selection.afterSceneTransfer(from: source, scene: scene, to: target, at: place))
+        }
+    }
+
     /// Forgets the newest step of reordering.
     func dropLastReorderStep() {
         reorderHistory.dropLast()

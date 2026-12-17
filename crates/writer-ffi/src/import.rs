@@ -10,6 +10,8 @@ use writer_model::import::{
     OutlineContent, PlanStatus, Target,
 };
 
+use writer_model::EntryKind;
+
 use crate::EntryType;
 
 /// Why a file was not read or an import not planned or made, mirrors
@@ -449,6 +451,63 @@ pub fn import_inspect(
     })
 }
 
+/// What the import sheet may offer: the files of one import at most and, per kind,
+/// what an import can fill of its form, from `writer_model::import`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportTargets {
+    /// Most files of one import.
+    pub max_sources: u32,
+    /// Every kind, in the order of the almanac.
+    pub kinds: Vec<ImportKindTargets>,
+}
+
+/// What an import can fill of the form of one kind.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportKindTargets {
+    pub kind: EntryType,
+    /// Folder of the kind, such as `figuren`.
+    pub folder: String,
+    /// The fields one line of a source can fill, in the order of the form.
+    pub fields: Vec<ImportTargetField>,
+    /// The sections a source can fill, in the order of the form.
+    pub sections: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportTargetField {
+    pub key: String,
+    /// Label for the author, in German.
+    pub label: String,
+}
+
+/// The limit of files and the targets of every kind, as the core plans an import.
+#[uniffi::export]
+#[must_use]
+pub fn import_targets() -> ImportTargets {
+    ImportTargets {
+        max_sources: u32::try_from(import::MAX_SOURCES).unwrap_or(u32::MAX),
+        kinds: EntryKind::ALL
+            .into_iter()
+            .map(|kind| {
+                let targets = import::targets(kind);
+                ImportKindTargets {
+                    kind: kind.into(),
+                    folder: kind.folder().to_owned(),
+                    fields: targets
+                        .fields
+                        .iter()
+                        .map(|field| ImportTargetField {
+                            key: field.key.to_owned(),
+                            label: field.label.to_owned(),
+                        })
+                        .collect(),
+                    sections: targets.sections.iter().map(|s| (*s).to_owned()).collect(),
+                }
+            })
+            .collect(),
+    }
+}
+
 /// Says what importing `sources` into the series folder `series_path` would create.
 /// Writes nothing.
 ///
@@ -548,7 +607,7 @@ mod tests {
 
     use super::{
         ImportColumnTarget, ImportContent, ImportFailure, ImportLabelMapping, ImportLabelPart,
-        ImportSource, ImportTarget, import_apply, import_inspect, import_plan,
+        ImportSource, ImportTarget, import_apply, import_inspect, import_plan, import_targets,
     };
     use crate::EntryType;
 
@@ -705,5 +764,30 @@ mod tests {
         assert!(missing.to_string().contains("nicht lesbar"), "{missing}");
         let series = import_plan("/gibt/es/nicht".into(), Vec::new()).expect_err("series");
         assert!(matches!(series, ImportFailure::Series { .. }));
+    }
+
+    #[test]
+    fn the_targets_come_from_the_core() {
+        let found = import_targets();
+        assert_eq!(found.max_sources, 20);
+        assert_eq!(found.kinds.len(), 8);
+        let figure = &found.kinds[0];
+        assert_eq!(
+            (figure.kind, figure.folder.as_str()),
+            (EntryType::Figure, "figuren")
+        );
+        let keys: Vec<_> = figure.fields.iter().map(|f| f.key.as_str()).collect();
+        assert!(keys.contains(&"aliase"), "{keys:?}");
+        assert!(
+            !keys.contains(&"name") && !keys.contains(&"stand"),
+            "{keys:?}"
+        );
+        assert_eq!(figure.sections, ["Aussehen", "Stimme", "Eigenarten"]);
+        assert!(
+            found
+                .kinds
+                .iter()
+                .all(|k| !k.sections.iter().any(|s| s == "Verlauf"))
+        );
     }
 }

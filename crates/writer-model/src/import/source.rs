@@ -15,7 +15,6 @@ use super::{
 use crate::entry::{EntryKind, Hidden};
 use crate::folder::MAX_MARKDOWN_BYTES;
 use crate::form::ValueKind;
-use crate::history::HISTORY_SECTION;
 use crate::text::lines;
 use crate::yaml;
 
@@ -460,19 +459,15 @@ fn kind_named(text: &str) -> Option<EntryKind> {
 fn target_named(name: &str, kinds: &[EntryKind]) -> Option<Target> {
     let name = folded(name);
     for kind in kinds {
-        let form = kind.form();
-        if let Some(field) = form.fields.iter().find(|f| {
-            f.key != "name"
-                && takes_text(f.value)
-                && (folded(f.label) == name || f.key == name.as_str())
-        }) {
+        let targets = super::targets(*kind);
+        if let Some(field) = targets
+            .fields
+            .iter()
+            .find(|f| folded(f.label) == name || f.key == name.as_str())
+        {
             return Some(Target::Field(field.key.to_owned()));
         }
-        if let Some(section) = form
-            .sections
-            .iter()
-            .find(|s| **s != HISTORY_SECTION && folded(s) == name)
-        {
+        if let Some(section) = targets.sections.iter().find(|s| folded(s) == name) {
             return Some(Target::Section((*section).to_owned()));
         }
     }

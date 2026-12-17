@@ -136,9 +136,6 @@ enum ImportStep: Int, Sendable {
 }
 
 enum ImportRules {
-    /// Most files of one import, as in the core.
-    static let maxFiles = 20
-
     // MARK: Files
 
     /// File name of `path` as a message shows it: on one line, without
@@ -150,10 +147,10 @@ enum ImportRules {
     }
 
     /// The paths of `added` the sheet takes: none twice, none it has, and no
-    /// more than fit. `refused` counts those beyond the limit. `sameName` are
+    /// more than `limit` together. `refused` counts those beyond the limit. `sameName` are
     /// the names of files left out because a file of the same name (in any
     /// case) is chosen: the preview names a source by its file name.
-    static func accepted(_ added: [String], having: [String]) -> (taken: [String], refused: Int, sameName: [String]) {
+    static func accepted(_ added: [String], having: [String], limit: Int) -> (taken: [String], refused: Int, sameName: [String]) {
         var seen = Set(having)
         var names = Set(having.map { fileName($0).lowercased() })
         var taken: [String] = []
@@ -162,7 +159,7 @@ enum ImportRules {
         for path in added where seen.insert(path).inserted {
             if names.contains(fileName(path).lowercased()) {
                 sameName.append(fileName(path))
-            } else if having.count + taken.count < maxFiles {
+            } else if having.count + taken.count < limit {
                 names.insert(fileName(path).lowercased())
                 taken.append(path)
             } else {

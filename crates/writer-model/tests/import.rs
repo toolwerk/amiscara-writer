@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use writer_model::import::{
     ColumnTarget, ImportError, ImportPlan, LabelMapping, LabelPart, MAX_GROUPS, MAX_IMPORT_ENTRIES,
     MAX_LISTED, MAX_SOURCES, MappedSource, Mapping, OutlineContent, PlanStatus, Target, apply,
-    inspect, plan,
+    inspect, plan, targets,
 };
-use writer_model::{EntryKind, MAX_MARKDOWN_BYTES, load_series};
+use writer_model::{EntryKind, HISTORY_SECTION, MAX_MARKDOWN_BYTES, ValueKind, load_series};
 
 fn notes(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1376,4 +1376,112 @@ fn an_entry_that_cannot_be_written_counts_as_not_imported_in_every_source() {
         .map(|s| (s.new_entries, s.merged, s.not_imported, s.adds_nothing))
         .collect();
     assert_eq!(counts, [(0, 0, 1, false), (0, 0, 1, false)]);
+}
+
+#[test]
+fn the_targets_of_a_kind_leave_out_the_name_choices_flags_and_the_history() {
+    for kind in EntryKind::ALL {
+        let found = targets(kind);
+        assert!(!found.fields.is_empty(), "{kind:?}");
+        for field in &found.fields {
+            assert_ne!(field.key, "name", "{kind:?}");
+            assert!(
+                !matches!(field.value, ValueKind::Choice(_) | ValueKind::Flag),
+                "{kind:?} {}",
+                field.key
+            );
+        }
+        assert!(!found.sections.contains(&HISTORY_SECTION), "{kind:?}");
+        let form = kind.form();
+        let in_order: Vec<_> = form
+            .fields
+            .iter()
+            .filter(|f| found.fields.iter().any(|t| t.key == f.key))
+            .map(|f| f.key)
+            .collect();
+        let keys: Vec<_> = found.fields.iter().map(|f| f.key).collect();
+        assert_eq!(keys, in_order, "{kind:?}: order of the form");
+    }
+    let figure = targets(EntryKind::Figure);
+    assert!(figure.fields.iter().any(|f| f.key == "aliase"));
+    assert!(!figure.fields.iter().any(|f| f.key == "stand"));
+    assert_eq!(figure.sections, ["Aussehen", "Stimme", "Eigenarten"]);
+}
+
+#[test]
+fn every_target_of_a_kind_is_suggested_for_a_column_of_its_label() {
+    for kind in EntryKind::ALL {
+        let found = targets(kind);
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join(format!("{}.csv", kind.folder()));
+        let mut header = vec!["Name".to_owned()];
+        header.extend(found.fields.iter().map(|f| f.label.to_owned()));
+        header.extend(found.sections.iter().map(|s| (*s).to_owned()));
+        let row = vec!["x"; header.len()].join(",");
+        fs::write(&path, format!("{}\n{row}\n", header.join(","))).expect("write");
+        let outline = inspect(&path, None).expect("inspect");
+        let mut expected = vec![ColumnTarget::Name];
+        expected.extend(
+            found
+                .fields
+                .iter()
+                .map(|f| ColumnTarget::Field(f.key.to_owned())),
+        );
+        expected.extend(
+            found
+                .sections
+                .iter()
+                .map(|s| ColumnTarget::Section((*s).to_owned())),
+        );
+        assert_eq!(outline.suggestion.columns, expected, "{kind:?}");
+        // The plan takes every target: no value stays in the prose.
+        let root = series();
+        let found_plan = plan(
+            root.path(),
+            &[MappedSource {
+                path: path.clone(),
+                mapping: outline.suggestion,
+            }],
+        )
+        .expect("plan");
+        let text = &found_plan.entries[0].text;
+        assert!(!text.contains("**"), "{kind:?}: {text}");
+        for field in &found.fields {
+            assert!(
+                text.contains(&format!("{}:", field.key)),
+                "{kind:?}: {text}"
+            );
+        }
+        for section in &found.sections {
+            assert!(text.contains(&format!("## {section}")), "{kind:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn the_name_a_choice_and_the_history_are_neither_suggested_nor_taken() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("figuren.csv");
+    fs::write(&path, "Name,Stand,Verlauf\nMerle,fertig,Kam an.\n").expect("write");
+    let outline = inspect(&path, None).expect("inspect");
+    let columns = &outline.suggestion.columns;
+    assert_eq!(columns[0], ColumnTarget::Name);
+    assert!(
+        !columns.contains(&ColumnTarget::Field("stand".to_owned()))
+            && !columns.contains(&ColumnTarget::Section(HISTORY_SECTION.to_owned())),
+        "{columns:?}"
+    );
+    // Mapped by hand, the plan still does not take them.
+    let mut mapping = outline.suggestion;
+    mapping.columns = vec![
+        ColumnTarget::Name,
+        ColumnTarget::Field("stand".to_owned()),
+        ColumnTarget::Section(HISTORY_SECTION.to_owned()),
+    ];
+    let root = series();
+    let found = plan(root.path(), &[MappedSource { path, mapping }]).expect("plan");
+    let text = &found.entries[0].text;
+    assert!(!text.contains("stand: fertig"), "{text}");
+    assert!(!text.contains(&format!("## {HISTORY_SECTION}")), "{text}");
+    assert!(text.contains("**Verlauf:** Kam an."), "{text}");
 }

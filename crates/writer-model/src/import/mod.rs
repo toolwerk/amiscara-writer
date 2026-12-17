@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 
 use crate::entry::EntryKind;
 use crate::folder::{LoadError, MAX_MARKDOWN_BYTES};
+use crate::form::FormField;
+use crate::history::HISTORY_SECTION;
 
 pub use csv::{MAX_CSV_COLUMNS, MAX_CSV_ROWS};
 
@@ -391,6 +393,44 @@ pub fn apply(
         return Err(ImportError::PlanChanged);
     }
     Ok(write::write(root, &plan))
+}
+
+/// What an import can fill of the form of one kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindTargets {
+    /// The fields one line of a source can fill, in the order of the form: not the
+    /// name, which comes from the heading or the column of names, and none whose value
+    /// is a choice or yes or no.
+    pub fields: Vec<&'static FormField>,
+    /// The sections a source can fill, in the order of the form: not the history, whose
+    /// lines have a form of their own.
+    pub sections: Vec<&'static str>,
+}
+
+/// What an import can fill of the form of `kind`. The mapping a file suggests and the
+/// sections a plan takes go by it; an app offers the same as targets.
+#[must_use]
+pub fn targets(kind: EntryKind) -> KindTargets {
+    let form = kind.form();
+    KindTargets {
+        fields: form
+            .fields
+            .iter()
+            .filter(|f| not_the_name(f) && source::takes_text(f.value))
+            .collect(),
+        sections: form
+            .sections
+            .iter()
+            .copied()
+            .filter(|s| *s != HISTORY_SECTION)
+            .collect(),
+    }
+}
+
+/// Whether a source may name `field` as its target: any field but the name, which comes
+/// from the heading or the column of names.
+pub(crate) fn not_the_name(field: &FormField) -> bool {
+    field.key != "name"
 }
 
 /// Largest file an import reads, in megabytes, for messages.

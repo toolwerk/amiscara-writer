@@ -1583,4 +1583,183 @@ mod tests {
         );
         assert!(DocumentError::ChangedOnDisk.to_string().contains("außen"));
     }
+
+    /// A document of [`Document::open_in`] whose file or folder is swapped after opening
+    /// (#251). Only in temporary folders.
+    #[cfg(unix)]
+    mod in_open_folder {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        use std::path::Path;
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::Duration;
+
+        use super::super::{DiskChange, Document, DocumentError};
+        use crate::dir::OpenDir;
+
+        const LIMIT: u64 = 1024;
+
+        /// A folder `manuskript` with `01.md` and a folder `fremd` outside with `01.md`.
+        fn setup() -> (tempfile::TempDir, tempfile::TempDir) {
+            let dir = tempfile::tempdir().expect("tempdir");
+            fs::create_dir(dir.path().join("manuskript")).expect("folder");
+            fs::write(dir.path().join("manuskript/01.md"), "Eins.\n").expect("file");
+            let outside = tempfile::tempdir().expect("tempdir");
+            fs::write(outside.path().join("01.md"), "Fremd.\n").expect("file");
+            (dir, outside)
+        }
+
+        fn open(root: &Path) -> Document {
+            let dir = OpenDir::below(root, Path::new("manuskript")).expect("folder");
+            Document::open_in(dir, "01.md", LIMIT).expect("open")
+        }
+
+        fn is_write(result: Result<(), DocumentError>) -> bool {
+            matches!(result, Err(DocumentError::Write(_)))
+        }
+
+        #[test]
+        fn works_like_a_document_by_path() {
+            let (dir, _) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            assert_eq!(doc.path(), file);
+            assert_eq!(doc.text(), "Eins.\n");
+            doc.save("Zwei.\n", false).expect("save");
+            assert_eq!(fs::read_to_string(&file).expect("read"), "Zwei.\n");
+            fs::write(&file, "Drei.\n").expect("outside");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+            assert_eq!(
+                doc.save("Vier.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            doc.reload().expect("reload");
+            assert_eq!(doc.text(), "Drei.\n");
+            let again = doc.open_again().expect("again");
+            assert_eq!(again.text(), "Drei.\n");
+            fs::remove_file(&file).expect("remove");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            doc.create_again().expect("create");
+            assert_eq!(doc.create_again(), Err(DocumentError::Exists));
+            doc.save("Fünf.\n", true).expect("save");
+            assert_eq!(fs::read_to_string(&file).expect("read"), "Fünf.\n");
+        }
+
+        #[test]
+        fn a_link_put_at_the_file_is_neither_read_nor_written() {
+            let (dir, outside) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            fs::remove_file(&file).expect("remove");
+            symlink(outside.path().join("01.md"), &file).expect("link");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+            assert!(matches!(doc.reload(), Err(DocumentError::Read(_))));
+            assert!(matches!(doc.open_again(), Err(DocumentError::Read(_))));
+            assert_eq!(
+                doc.save("Mein.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            assert!(is_write(doc.save("Mein.\n", true)));
+            assert_eq!(doc.create_again(), Err(DocumentError::Exists));
+            doc.remove_if_empty();
+            assert_eq!(
+                fs::read_to_string(outside.path().join("01.md")).expect("read"),
+                "Fremd.\n"
+            );
+            assert!(fs::symlink_metadata(&file).expect("link").is_symlink());
+            assert_eq!(doc.text(), "Eins.\n");
+        }
+
+        #[test]
+        fn a_folder_swapped_for_a_link_counts_as_gone() {
+            let (dir, outside) = setup();
+            let doc = open(dir.path());
+            fs::rename(dir.path().join("manuskript"), dir.path().join("alt")).expect("move");
+            symlink(outside.path(), dir.path().join("manuskript")).expect("link");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            assert!(matches!(doc.reload(), Err(DocumentError::Read(_))));
+            assert!(matches!(doc.open_again(), Err(DocumentError::Read(_))));
+            assert_eq!(
+                doc.save("Mein.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            assert!(is_write(doc.save("Mein.\n", true)));
+            assert!(is_write(doc.create_again()));
+            assert_eq!(
+                fs::read_to_string(outside.path().join("01.md")).expect("read"),
+                "Fremd.\n"
+            );
+            assert_eq!(
+                fs::read_to_string(dir.path().join("alt/01.md")).expect("read"),
+                "Eins.\n"
+            );
+            assert_eq!(fs::read_dir(outside.path()).expect("list").count(), 1);
+        }
+
+        #[test]
+        fn a_moved_folder_counts_as_gone() {
+            let (dir, _) = setup();
+            let doc = open(dir.path());
+            fs::rename(dir.path().join("manuskript"), dir.path().join("alt")).expect("move");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            fs::rename(dir.path().join("alt"), dir.path().join("manuskript")).expect("back");
+            assert_eq!(doc.check_disk(), Ok(None));
+        }
+
+        #[test]
+        fn a_pipe_put_at_the_file_blocks_nothing() {
+            let (dir, _) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            fs::remove_file(&file).expect("remove");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&file)
+                .status()
+                .expect("mkfifo");
+            assert!(made.success());
+            let (send, receive) = mpsc::channel();
+            thread::spawn(move || {
+                let results = (
+                    doc.check_disk(),
+                    matches!(doc.reload(), Err(DocumentError::Read(_))),
+                    doc.save("Mein.\n", false),
+                    matches!(doc.save("Mein.\n", true), Err(DocumentError::Write(_))),
+                    matches!(doc.open_again(), Err(DocumentError::Read(_))),
+                );
+                let _ = send.send(results);
+            });
+            let results = receive
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a pipe must not block");
+            assert_eq!(
+                results,
+                (
+                    Ok(Some(DiskChange::Modified)),
+                    true,
+                    Err(DocumentError::ChangedOnDisk),
+                    true,
+                    true
+                )
+            );
+        }
+
+        #[test]
+        fn a_file_above_the_limit_is_not_read() {
+            let (dir, _) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            fs::write(&file, vec![b'x'; 2 * LIMIT as usize]).expect("large");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+            match doc.reload() {
+                Err(DocumentError::Read(reason)) => assert!(reason.contains("1 KB"), "{reason}"),
+                other => panic!("{other:?}"),
+            }
+            let folder = OpenDir::below(dir.path(), Path::new("manuskript")).expect("folder");
+            assert!(matches!(
+                Document::open_in(folder, "01.md", LIMIT),
+                Err(DocumentError::Read(_))
+            ));
+        }
+    }
 }

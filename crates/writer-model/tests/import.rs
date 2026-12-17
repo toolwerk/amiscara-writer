@@ -1524,6 +1524,24 @@ fn paragraphs_with_a_bold_start_are_offered_but_not_taken_by_themselves() {
     );
     assert_eq!(found.sources[0].text_blocks, 1);
     assert!(found.skipped.iter().any(|s| s.what.starts_with("Was nach")));
+    // Left off, the paragraphs stay word for word in the text of their entry.
+    let weitere = found
+        .entries
+        .iter()
+        .find(|e| e.name == "Weitere am Kai")
+        .expect("Weitere");
+    assert!(
+        weitere
+            .text
+            .contains("**Ada** (Katze) \u{b7} **Bo**, **Cy** (Hund)"),
+        "{}",
+        weitere.text
+    );
+    assert!(
+        weitere
+            .text
+            .contains("- **Jule Marten** verkauft Krabben\n  am Fischmarkt")
+    );
 }
 
 #[test]
@@ -1676,4 +1694,30 @@ fn paragraphs_of_sections_left_off_do_not_crowd_out_the_chosen() {
         plan(root.path(), &[source]),
         Err(ImportError::TooManyEntries)
     ));
+}
+
+#[test]
+fn a_block_of_chosen_paragraphs_is_no_text_without_entry() {
+    let root = series();
+    let mut text = String::new();
+    for n in 0..MAX_LISTED {
+        text.push_str(&format!("## S{n}\n\nText {n}.\n\n"));
+    }
+    text.push_str("## Figuren\n\n**Ada** (Katze)\n\n### Merle\n\nText.\n");
+    let blocks = |on: bool| {
+        let source = paragraphs_of(root.path(), "quellen/bloecke.md", &text, &[on]);
+        let found = plan(root.path(), &[source]).expect("plan");
+        let ada = found.entries.iter().any(|e| e.name == "Ada");
+        (found.sources[0].text_blocks, found.skipped_total, ada)
+    };
+    // Beyond the blocks listed, the block of Ada counts only while it is no entry.
+    assert_eq!(blocks(false), (MAX_LISTED + 1, MAX_LISTED + 1, false));
+    assert_eq!(blocks(true), (MAX_LISTED, MAX_LISTED, true));
+
+    // Listed, too.
+    let small = "## Figuren\n\n**Ada** (Katze)\n\n### Merle\n\nText.\n";
+    let source = paragraphs_of(root.path(), "quellen/klein.md", small, &[true]);
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(found.sources[0].text_blocks, 0);
+    assert!(!found.skipped.iter().any(|s| s.what.contains("Ada")));
 }

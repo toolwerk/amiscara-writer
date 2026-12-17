@@ -78,8 +78,11 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Front Matter eines Kalenders | 64 KB | Fehler, Writer rechnet ohne Kalender |
 | Alle Dateien einer Reihe zusammen | 256 MB | Fehler an jeder Datei, die nicht mehr in den Rest passt; alles andere bleibt geladen |
 | Zeilen mit `- ` oder `* ` im Verlauf eines Eintrags | 1000 | Hinweis, Writer liest die übrigen nicht |
+| Tabellenzellen in einem Markdown-Text | 100.000 | Writer liest die Tabellen dieses Texts als gewöhnlichen Text; beim Laden der Reihe ein Hinweis an der Datei |
 
 Ein KB sind 1024 Byte.
+
+Die Tabellenzellen zählt Writer vor jedem Lesen nach oben geschätzt: Jede Zeile, die die Trennzeile einer Tabelle sein kann (nur `|`, `-`, `:` und Leerraum, mit mindestens einem `|` und einem `-`), zählt so viele Spalten, wie sie `|` hat, plus eins, mal ihre Zeilen bis zur nächsten Leerzeile plus zwei. Eine Leerzeile in einem Zitat (nur `>`) zählt als Leerzeile. Die Grenze gilt für jeden Text, den Writer liest, auch im Editor, in den Prüfungen und im Export; der Manuskripttext eines Kapitels ohne Werkstatt zählt dort für sich. Der Hinweis nennt die Zeile der Trennzeile, mit der die Zählung die Grenze überschreitet. Breite Tabellen mit vielen kurzen Zeilen kosten sonst beim Lesen ein Vielfaches ihrer Größe an Arbeitsspeicher.
 
 ## Meldungen
 
@@ -112,6 +115,7 @@ Hinweise sind:
 - ein zweites YAML-Dokument hinter einer Zeile `---` ("Nur das erste YAML-Dokument wird gelesen, der Rest nach `---` nicht."),
 - eine Zeile im Verlauf, die Writer nicht lesen kann oder die einer früheren widerspricht (siehe "Verlauf"),
 - bei Ereignissen ein Datum, Name oder eine Quelle, mit denen Writer nichts anfangen kann (siehe "Ereignisse").
+- eine Markdown-Datei mit mehr als 100.000 Tabellenzellen ("Die Datei hat mehr als 100.000 Tabellenzellen, Writer liest ihre Tabellen als Text.", siehe "Größengrenzen").
 
 Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
 

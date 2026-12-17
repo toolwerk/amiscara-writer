@@ -13,7 +13,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use writer_model::{SeriesFolder, StyleRules, one_line, shown, word_char, word_key, word_len};
+use writer_model::{
+    SeriesFolder, StyleRules, one_line, shown, word_char, word_key, word_len, words,
+};
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
@@ -79,8 +81,7 @@ pub fn name_words(folder: &SeriesFolder) -> HashSet<String> {
         .entries
         .iter()
         .flat_map(|entry| std::iter::once(&entry.name).chain(&entry.aliases))
-        .flat_map(|name| name.split(|c: char| !word_char(c)))
-        .filter(|part| !part.is_empty())
+        .flat_map(|name| words(name))
         .map(word_key)
         .collect()
 }

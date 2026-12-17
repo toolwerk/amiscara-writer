@@ -868,3 +868,18 @@ fn a_mark_joined_to_a_sign_does_not_shorten_a_rule() {
         [(FindingKind::StyleRule, Some(1))]
     );
 }
+
+#[test]
+fn a_mark_before_a_name_does_not_change_it() {
+    let root = series(
+        "  wortwiederholung: 20\n",
+        &[
+            (
+                "almanach/figuren/lene.md",
+                "---\nname: Lene\naliase: [\"\u{2764}\u{fe0f}Lenchen\"]\n---\n",
+            ),
+            (CHAPTER, "\u{2764}\u{fe0f}Lenchen kam, Lenchen ging.\n"),
+        ],
+    );
+    assert_eq!(findings(root.path()), Vec::new());
+}

@@ -47,22 +47,26 @@ pub const MAX_TABLE_CELLS: usize = 100_000;
 #[must_use]
 pub fn too_many_table_cells(text: &str) -> Option<usize> {
     let lines = split_lines(text);
+    // For each line the index of the next blank line from it on, or the end: each line is
+    // looked at once, also behind many delimiter rows.
+    let mut next_blank = vec![lines.len(); lines.len() + 1];
+    for i in (0..lines.len()).rev() {
+        next_blank[i] = if is_blank(lines[i]) {
+            i
+        } else {
+            next_blank[i + 1]
+        };
+    }
     let mut total: usize = 0;
-    let mut i = 0;
-    while i < lines.len() {
-        let Some(columns) = delimiter_columns(lines[i]) else {
-            i += 1;
+    for (i, line) in lines.iter().enumerate() {
+        let Some(columns) = delimiter_columns(line) else {
             continue;
         };
-        let rows = lines[i + 1..]
-            .iter()
-            .take_while(|line| !is_blank(line))
-            .count();
+        let rows = next_blank[i + 1] - (i + 1);
         total = total.saturating_add(columns.saturating_mul(rows.saturating_add(2)));
         if total > MAX_TABLE_CELLS {
             return Some(i + 1);
         }
-        i += 1;
     }
     None
 }
@@ -475,6 +479,18 @@ mod tests {
         text.push_str(&"x\n".repeat(500));
         assert_eq!(too_many_table_cells(&text), Some(2));
         assert!(parse(&text).tables.is_empty());
+    }
+
+    #[test]
+    fn many_delimiter_rows_before_a_long_line_are_counted_once() {
+        let mut text = String::from("a\n");
+        text.push_str(&":-\n".repeat(400));
+        text.push_str(&" ".repeat(4 * 1024 * 1024));
+        text.push_str("x\n");
+        let start = std::time::Instant::now();
+        assert_eq!(too_many_table_cells(&text), None);
+        // Reading the long line again for each delimiter row took seconds in a debug build.
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]

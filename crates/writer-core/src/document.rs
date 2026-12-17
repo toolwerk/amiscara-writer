@@ -1140,6 +1140,17 @@ mod tests {
         let err = doc.save("neu\n", false).expect_err("must fail");
         assert!(matches!(err, DocumentError::Write(_)), "{err:?}");
         assert_eq!(fs::read(&path).expect("read"), b"alt\n");
+
+        // Also through an open folder: no change from outside, but a refusal to write.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+        let open = crate::OpenDir::below(&dir.0, Path::new("")).expect("open");
+        let doc = Document::open(&path).expect("open");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).expect("chmod");
+        let err = doc
+            .save_in_dir(&open, "notiz.md", "neu\n")
+            .expect_err("must fail");
+        assert!(matches!(err, DocumentError::Write(_)), "{err:?}");
+        assert_eq!(fs::read(&path).expect("read"), b"alt\n");
     }
 
     #[test]

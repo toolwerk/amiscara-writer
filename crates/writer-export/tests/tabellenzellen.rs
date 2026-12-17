@@ -33,9 +33,10 @@ fn write(root: &Path, path: &str, text: impl AsRef<[u8]>) {
     fs::write(path, text).expect("file");
 }
 
-/// Tables of 1000 columns and 500 rows of one cell each, up to 192 KB.
+/// Tables of 1000 columns and 500 rows of one cell each, up to 192 KB, behind a
+/// reference without definition and a comment, so that every reader parses it.
 fn wide_tables() -> String {
-    let mut text = String::from("# Kapitel\n\n");
+    let mut text = String::from("# Kapitel\n\nSiehe [Hafen].\n\n<!-- Notiz -->\n\n");
     while text.len() < 192 * 1024 {
         text.push('|');
         text.push_str(&"a|".repeat(1000));
@@ -58,6 +59,17 @@ fn many_wide_tables_bind_bounded_memory() {
     assert!(!prose.blocks.iter().any(|b| matches!(b, Block::Table(_))));
     drop((manuscript, prose));
 
+    // The other readers of the core, each on its own.
+    allow(MAX_HELD);
+    let labels = writer_markdown::unresolved_labels(&chapter);
+    assert_eq!(labels, ["Hafen"]);
+    allow(MAX_HELD);
+    assert!(writer_markdown::reference_definitions(&chapter, &labels).is_empty());
+    allow(MAX_HELD);
+    assert_eq!(writer_markdown::hidden_blocks(&chapter).len(), 1);
+    allow(MAX_HELD);
+    assert!(writer_markdown::parse(&chapter).tables.is_empty());
+
     allow(usize::MAX / 2);
     let dir = tempfile::tempdir().expect("tempdir");
     write(dir.path(), "reihe.yml", "titel: R\n");
@@ -73,8 +85,12 @@ fn many_wide_tables_bind_bounded_memory() {
     drop(exported);
     allow(usize::MAX / 2);
 
-    // Ordinary tables stay tables.
-    let small = "# Kapitel\n\n|a|b|\n|-|-|\n|1|2|\n";
+    // Ordinary tables stay tables, in the export too: their cells are set apart by tabs.
+    let small = "# Kapitel\n\n|a|b|\n|-|-|\n|eins|zwei|\n";
     let prose = read_prose(&manuscript_text(small));
     assert!(prose.blocks.iter().any(|b| matches!(b, Block::Table(_))));
+    write(dir.path(), "baende/b/manuskript/01.md", small);
+    let series = load_series(dir.path()).expect("series");
+    let exported = export_chapter(&series, "b", "01.md", &options).expect("export");
+    assert!(exported.rtf.contains("eins\\tab zwei"), "{}", exported.rtf);
 }

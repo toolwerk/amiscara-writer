@@ -20,6 +20,10 @@ struct EntryFindingMark: Equatable {
 /// or screen, with "Sichern", and before the window closes or the app quits.
 /// If the core refuses a change or the file changed from outside, nothing
 /// is written, the input stays in the form and `problem` says why.
+///
+/// Saving the form and loading the almanac run one after the other in one
+/// queue, in the order they are asked for, so the file of the entry is never
+/// written and read at the same time.
 @MainActor
 @Observable
 final class AlmanacStore {
@@ -63,8 +67,8 @@ final class AlmanacStore {
     @ObservationIgnored private var document: EntryDocument?
     /// Set once the screen was shown: only then the almanac is loaded.
     @ObservationIgnored private var wanted = false
-    @ObservationIgnored private var runningFlush: Task<Bool, Never>?
-    @ObservationIgnored private var runningLoad: Task<Void, Never>?
+    /// Saving and loading, one at a time.
+    @ObservationIgnored private let fileWork = SerialWork()
     @ObservationIgnored private var openRequest = 0
 
     init(path: String) {
@@ -347,15 +351,7 @@ final class AlmanacStore {
     /// everything typed.
     @discardableResult
     func flush() async -> Bool {
-        while let running = runningFlush { _ = await running.value }
-        // The task clears the field itself, so nobody waits on a finished one.
-        let task = Task {
-            let saved = await self.flushNow()
-            self.runningFlush = nil
-            return saved
-        }
-        runningFlush = task
-        return await task.value
+        await fileWork.run { await self.flushNow() }
     }
 
     private func flushNow() async -> Bool {
@@ -364,12 +360,11 @@ final class AlmanacStore {
             if document != nil { problem = nil }
             return true
         }
-        // A load from outside finishes first, so it never reads the file
-        // while this writes it.
-        while let running = runningLoad { await running.value }
+        // Runs in the queue: no load reads the file while this writes it,
+        // and loads from here go straight, not through the queue.
         if document == nil, selection != nil {
             // The file could not be read before; it may be back by now.
-            await reload(reopen: true)
+            await reloadNow(reopen: true)
         }
         guard let typed = draft, let old = baseline else { return true }
         let changes = typed.changes(against: old)
@@ -413,19 +408,19 @@ final class AlmanacStore {
         if let content { take(content, form: form) }
         guard let failure else {
             problem = nil
-            await reload(reopen: false)
+            await reloadNow(reopen: false)
             return !hasUnsavedInput
         }
         if case EntryFailure.ChangedOnDisk = failure {
             // Read the version from outside; the input stays for another try.
-            await reload(reopen: true)
+            await reloadNow(reopen: true)
             if problem == nil {
                 problem = String(
                     localized: "Die Datei wurde außerhalb geändert. Writer hat sie neu gelesen und nichts überschrieben; deine Eingabe steht noch im Formular und ist nicht gesichert.")
             }
         } else {
             // The changes before the refused one are in the file: show them.
-            await reload(reopen: false)
+            await reloadNow(reopen: false)
             problem = entryFailureText(failure)
         }
         return false
@@ -438,25 +433,19 @@ final class AlmanacStore {
     /// the app comes to the front.
     func refresh() async {
         guard wanted else { return }
-        // Never read the file of the entry while the form writes it.
-        while let running = runningFlush { _ = await running.value }
-        await reload(reopen: !hasUnsavedInput)
+        // Whether the file is read again is decided when the load starts:
+        // input typed while it waited stays in the form.
+        await fileWork.run { await self.reloadNow(reopen: !self.hasUnsavedInput) }
+    }
+
+    /// Loads the almanac in the queue, after the saves and loads asked for before.
+    private func reload(reopen: Bool) async {
+        await fileWork.run { await self.reloadNow(reopen: reopen) }
     }
 
     /// Loads the almanac in the background. With `reopen` the file of the
     /// chosen entry is read again too; places of the form with open input
-    /// keep it.
-    private func reload(reopen: Bool) async {
-        while let running = runningLoad { await running.value }
-        // The task clears the field itself, so nobody waits on a finished one.
-        let task = Task {
-            await self.reloadNow(reopen: reopen)
-            self.runningLoad = nil
-        }
-        runningLoad = task
-        await task.value
-    }
-
+    /// keep it. Only from work in the queue.
     private func reloadNow(reopen: Bool) async {
         isLoading = true
         defer { isLoading = false }

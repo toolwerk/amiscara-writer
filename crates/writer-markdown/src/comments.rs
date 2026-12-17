@@ -14,7 +14,7 @@ const CLOSE: &str = "-->";
 
 /// The comments `<!-- ... -->` of `text`, ordered by their start and not overlapping. A
 /// comment on lines of its own reaches up to and including the next `-->`, without one up
-/// to the end of its block (the end of the text, its list item or its quote); text behind
+/// to the end of its block (the end of the text, its list item, its quote or its footnote); text behind
 /// `-->` on the same line is no comment, a further comment there reaches up to its own
 /// `-->`, also on later lines, but in a footnote no further than its end. Footnotes without
 /// a reference count too. A comment inside a paragraph, heading or table is one too. In code
@@ -391,14 +391,40 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                 let mut after_break = node.previous_sibling().is_none_or(|p| {
                     matches!(p.data().value, NodeValue::SoftBreak | NodeValue::LineBreak)
                 });
-                let last = byte(sp.end.line, sp.end.column);
+                // The block the node stands in: a code span ends in it.
+                let container = node.ancestors().find(|n| {
+                    matches!(
+                        n.data().value,
+                        NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell
+                    )
+                });
+                let in_cell =
+                    container.is_some_and(|c| matches!(c.data().value, NodeValue::TableCell));
+                let span_end = container.map_or(body.len(), |c| {
+                    content_end(body, index.byte_at(c.data().sourcepos.end.line, 1))
+                });
+                // In a table cell comrak counts each `\|` before the end one column short.
+                let mut column = sp.end.column;
+                if in_cell {
+                    let line = index.byte_at(sp.end.line, 1);
+                    loop {
+                        let at = index.byte_at(sp.end.line, column).max(line);
+                        let next = sp.end.column + body[line..at].matches("\\|").count();
+                        if next == column {
+                            break;
+                        }
+                        column = next;
+                    }
+                }
+                let last = byte(sp.end.line, column);
                 let node_end = body[last..]
                     .chars()
                     .next()
                     .map_or(last, |c| last + c.len_utf8());
+                let limits = (node_end, span_end.max(node_end));
                 let mut at = start;
                 for number in 0..closed_comments(literal) {
-                    let Some((open, close)) = next_comment(body, at, number == 0, node_end) else {
+                    let Some((open, close)) = next_comment(body, at, number == 0, limits) else {
                         break;
                     };
                     out.push(Found {
@@ -462,7 +488,8 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
 fn closed_comments(literal: &str) -> usize {
     let mut count = 0;
     let mut at = 0;
-    while let Some((_, close)) = next_comment(literal, at, count == 0, literal.len()) {
+    let end = literal.len();
+    while let Some((_, close)) = next_comment(literal, at, count == 0, (end, end)) {
         count += 1;
         at = close;
     }
@@ -474,9 +501,14 @@ fn closed_comments(literal: &str) -> usize {
 /// backslash that is not escaped itself stays text: comrak reads some inline comments up
 /// to a later `-->`, and what stands between them reads as in the paragraph.
 ///
-/// A comment that is not the first one ends no further than byte `limit`; a code span
-/// that starts before it may end behind it.
-fn next_comment(text: &str, at: usize, first: bool, limit: usize) -> Option<(usize, usize)> {
+/// A comment that is not the first one ends no further than the first byte of `limits`;
+/// a code span that starts before it may end behind it, up to the second byte.
+fn next_comment(
+    text: &str,
+    at: usize,
+    first: bool,
+    (limit, span_limit): (usize, usize),
+) -> Option<(usize, usize)> {
     let close_of = |open: usize| {
         let c = text[open + 2..].find(CLOSE)?;
         Some((open, open + 2 + c + CLOSE.len()))
@@ -503,7 +535,7 @@ fn next_comment(text: &str, at: usize, first: bool, limit: usize) -> Option<(usi
             // A code span ends with a run of as many backticks; without one they are text.
             let mut k = j + run;
             i = loop {
-                let Some(found) = text[k..].find('`') else {
+                let Some(found) = text[k..span_limit.max(k)].find('`') else {
                     break j + run;
                 };
                 let from = k + found;
@@ -521,7 +553,7 @@ fn next_comment(text: &str, at: usize, first: bool, limit: usize) -> Option<(usi
     }
 }
 
-/// For each footnote definition, by the line it starts on: the byte behind its last line
+/// For each footnote definition, by the byte it starts at: the byte behind its last line
 /// and the starts of the lines of further footnotes inside it, in their order.
 type FootnoteBounds = HashMap<usize, (usize, Vec<usize>)>;
 
@@ -538,7 +570,8 @@ fn footnote_end<'a>(
 ) -> Option<usize> {
     let footnote = node.ancestors().find(|n| is_footnote(n))?;
     let sp = footnote.data().sourcepos;
-    let (last, inner) = bounds.entry(sp.start.line).or_insert_with(|| {
+    let key = index.byte_at(sp.start.line, sp.start.column);
+    let (last, inner) = bounds.entry(key).or_insert_with(|| {
         let last = content_end(body, index.byte_at(sp.end.line, 1));
         let mut inner: Vec<usize> = footnote
             .descendants()
@@ -1776,6 +1809,16 @@ mod tests {
             "{:?}",
             cut(text)
         );
+        // A code span ends in its paragraph.
+        assert_eq!(
+            cut("Text<!-----> ` <!-- x --> z\n\nAbsatz mit ` Strich.\n"),
+            "Text `  z\n\nAbsatz mit ` Strich.\n"
+        );
+        // A link of another node on the line keeps its target.
+        assert_eq!(
+            cut("Text<!-----> <!-- x --> [l](<!-- y -->) z\n"),
+            "Text [l](<!-- y -->) z\n"
+        );
         // In a heading and a table cell too.
         assert_eq!(
             found("# Kopf <!-----> <!-- x --> z\n"),
@@ -1783,6 +1826,10 @@ mod tests {
         );
         assert_eq!(
             found("| a |\n|---|\n| <!-----> <!-- x --> b |\n"),
+            ["<!----->", "<!-- x -->"]
+        );
+        assert_eq!(
+            found("| a |\n|---|\n| \\| <!-----> <!-- x --> z |\n"),
             ["<!----->", "<!-- x -->"]
         );
         // An escaped backslash escapes nothing.
@@ -1823,6 +1870,30 @@ mod tests {
             cut("- a[^1]\n  <!-- x -->\n  [^1]: F.\n- b\n"),
             "- a[^1]\n  [^1]: F.\n- b\n"
         );
+        assert_eq!(
+            cut("1. a\n\n<!-- x -->\n\n[^1]: F.\n\n1. b\n"),
+            "1. a\n\n\n\n[^1]: F.\n\n1) b\n"
+        );
+        assert_eq!(
+            cut("- a\n  - b\n\n    <!-- x -->\n\n    [^1]: F.\n\n  - c\n"),
+            "- a\n  - b\n\n\n    [^1]: F.\n\n  - c\n"
+        );
+        // A footnote before a comment block is no block before it either.
+        assert_eq!(
+            cut("- [^1]: F.\n\n  <!-- x -->\n  Text[^1]\n"),
+            "- [^1]: F.\n\n  Text[^1]\n"
+        );
+        assert_eq!(
+            cut("Absatz[^1]\n\n[^1]: F.\n<!-- x -->\n- b\n"),
+            "Absatz[^1]\n\n[^1]: F.\n- b\n"
+        );
+        // Two footnotes on one line have bounds of their own.
+        let text =
+            "[^1]: [^2]: F\n        <!-- a --> b <!-- c\n\n    <!-- e --> f <!-- g\n    G --> d\n";
+        assert_eq!(
+            found(text),
+            ["<!-- a -->", "<!-- c", "<!-- e -->", "<!-- g\n    G -->"]
+        );
         // A footnote inside the footnote is the next one too.
         let text = "[^1]: Eins.\n    <!-- a --> b <!-- c\n    [^2]: Zwei --> d\n";
         assert_eq!(found(text), ["<!-- a -->", "<!-- c"]);
@@ -1832,6 +1903,17 @@ mod tests {
             found("<!-- a --> b <!-- c\n\nText --> d\n"),
             ["<!-- a -->", "<!-- c\n\nText -->"]
         );
+    }
+
+    #[test]
+    fn many_open_comments_in_a_footnote_take_no_long() {
+        let text = format!(
+            "T[^1]\n\n[^1]: Eins.\n{}",
+            "    <!-- a --> b <!-- c\n\n".repeat(16_000)
+        );
+        let start = std::time::Instant::now();
+        assert_eq!(comment_cuts(&text).len(), 16_000);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

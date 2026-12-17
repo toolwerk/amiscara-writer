@@ -571,6 +571,72 @@ do {
     check(pick.kept(snapshotIDs: []) == nil, "ohne Fassungen bleibt keine Wahl")
 }
 
+// Fassungen: was sich aus einem Vergleich wiederherstellen und löschen lässt
+do {
+    let fromOlder = VersionPick(older: .snapshot("a"), newer: .current)
+    let fromNewer = VersionPick(older: .current, newer: .snapshot("a"))
+    let two = VersionPick(older: .snapshot("a"), newer: .snapshot("b"))
+    check(fromOlder.restorable == "a" && fromNewer.restorable == "a",
+          "eine Fassung gegen den aktuellen Stand soll sich wiederherstellen lassen, gleich auf welcher Seite")
+    check(two.restorable == nil, "aus dem Vergleich zweier Fassungen wird nichts wiederhergestellt")
+    check(VersionPick(older: .current, newer: .current).restorable == nil, "ohne Fassung gibt es nichts wiederherzustellen")
+
+    check(fromOlder.holds(.changed) && fromOlder.holds(.removed) && !fromOlder.holds(.added),
+          "Fassung als ältere Seite: geänderte und entfernte Dateien liegen in ihr, neue nicht")
+    check(fromNewer.holds(.changed) && fromNewer.holds(.added) && !fromNewer.holds(.removed),
+          "Fassung als neuere Seite: geänderte und neue Dateien liegen in ihr, entfernte nicht")
+    check(!two.holds(.changed) && !two.holds(.added) && !two.holds(.removed),
+          "ohne wiederherstellbare Fassung lässt sich keine Datei wiederherstellen")
+
+    check(two.snapshotIDs == ["a", "b"], "beide Fassungen sollen zum Löschen angeboten werden, die ältere Seite zuerst")
+    check(fromNewer.snapshotIDs == ["a"], "der aktuelle Stand lässt sich nicht löschen")
+    check(VersionPick(older: .snapshot("a"), newer: .snapshot("a")).snapshotIDs == ["a"], "dieselbe Fassung steht nur einmal da")
+    check(VersionPick(older: .current, newer: .current).snapshotIDs.isEmpty, "ohne Fassung gibt es nichts zu löschen")
+}
+
+// Fassungen: Wiederherstellen überschreibt kein offenes Kapitel mit ungesichertem Text oder offenem Konflikt
+do {
+    let open = ChapterRef(bookFolder: "01-eins", file: "01-anfang.md")
+    let other = ChapterRef(bookFolder: "01-eins", file: "02-mitte.md")
+    let path = "baende/01-eins/manuskript/01-anfang.md"
+    check(open.path == path, "Pfad eines Kapitels wie im Kern")
+    check(RestoreTarget.file(path).touches(open) && !RestoreTarget.file(path).touches(other),
+          "eine Datei trifft nur ihr Kapitel")
+    check(!RestoreTarget.file("baende/01-eins/band.yml").touches(open), "band.yml trifft kein Kapitel")
+    check(RestoreTarget.scope(.series).touches(open), "die ganze Reihe trifft jedes Kapitel")
+    check(RestoreTarget.scope(.book("01-eins")).touches(open) && !RestoreTarget.scope(.book("02-zwei")).touches(open),
+          "ein Band trifft nur seine Kapitel")
+    check(RestoreTarget.scope(.chapter(open)).touches(open) && !RestoreTarget.scope(.chapter(other)).touches(open),
+          "ein Kapitel trifft nur sich selbst")
+
+    check(RestoreGate.refuses(open: open, needsAttention: true, target: .file(path)),
+          "das offene Kapitel mit ungesichertem Text oder Konflikt wird nicht überschrieben")
+    check(RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.series))
+          && RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("01-eins"))),
+          "auch nicht als Teil eines Bandes oder der Reihe")
+    check(!RestoreGate.refuses(open: open, needsAttention: true, target: .file(other.path))
+          && !RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("02-zwei"))),
+          "andere Dateien lassen sich trotzdem wiederherstellen")
+    check(!RestoreGate.refuses(open: open, needsAttention: false, target: .file(path))
+          && !RestoreGate.refuses(open: nil, needsAttention: false, target: .scope(.series)),
+          "ein gesichertes oder kein offenes Kapitel hält nichts auf")
+    check(RestoreGate.refuses(open: nil, needsAttention: true, target: .file("reihe.yml")),
+          "ungesicherter Text ohne bekanntes Kapitel hält alles auf")
+
+    // Der Zustand des Sicherns liefert, was das Tor braucht.
+    var saving = ChapterSaveState()
+    check(!RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)), "sauberes Kapitel")
+    _ = saving.changed(version: 1)
+    check(RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)), "ungesicherte Eingabe")
+    _ = saving.disk(.modified)
+    check(saving.phase == .conflict && RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)),
+          "offener Konflikt")
+    var missing = ChapterSaveState()
+    _ = missing.disk(.removed)
+    check(RestoreGate.refuses(open: open, needsAttention: missing.needsAttention, target: .file(path)),
+          "eine fehlende Datei wartet auf die Wahl des Autors")
+}
+
 // Fassungen: Texte der Liste
 check(VersionText.title(name: "Rohfassung", plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Band 1")
       == "Rohfassung · 12.12.2026 14:30 · Band 1", "Titel einer Fassung mit Namen")

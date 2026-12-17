@@ -168,13 +168,9 @@ struct FindingList: Equatable, Sendable {
             guard chapter.bookFolder == bookFolder, let file = names[chapter.file] else { return chapter }
             return ChapterRef(bookFolder: bookFolder, file: file)
         }
-        /// The path of a chapter file as the core writes it.
-        func path(_ chapter: ChapterRef) -> String {
-            "baende/\(chapter.bookFolder)/manuskript/\(chapter.file)"
-        }
         var paths: [String: String] = [:]
         for (old, new) in names {
-            paths[path(ChapterRef(bookFolder: bookFolder, file: old))] = path(ChapterRef(bookFolder: bookFolder, file: new))
+            paths[ChapterRef(bookFolder: bookFolder, file: old).path] = ChapterRef(bookFolder: bookFolder, file: new).path
         }
         func renamed(_ key: FindingKey) -> FindingKey {
             guard let new = paths[key.path] else { return key }

@@ -34,8 +34,9 @@ pub use chapter::{
 };
 pub use versions::{
     SnapshotInfo, SnapshotScope, VersionChangeKind, VersionComparison, VersionDiffLine,
-    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionSide,
-    compare_versions, create_snapshot, diff_version_file, list_snapshots,
+    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionRestored,
+    VersionSide, compare_versions, create_snapshot, delete_snapshot, diff_version_file,
+    list_snapshots, restore_snapshot,
 };
 
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};

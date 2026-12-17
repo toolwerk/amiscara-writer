@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The outline of a series as a tree: on top "Übersicht", the way back to
 /// the series overview, then the series, its books (open at
-/// first), their chapters and the scenes of chapters with more than one
+/// first), their chapters (a series without books and a book without
+/// chapters say so) and the scenes of chapters with more than one
 /// (closed at first), with stage and status in German. Chapters can be
 /// dragged to another place in their book and scenes to another place in
 /// their chapter; the context menu of a row moves it one place up or down.
@@ -28,8 +29,16 @@ struct OutlineSidebar: View {
             .buttonStyle(.plain)
             .help("Reihenübersicht zeigen")
             DisclosureGroup(isExpanded: $seriesExpanded) {
+                if outline.books.isEmpty {
+                    emptyRow("Noch keine Bände")
+                        .help("Bände liegen als Ordner unter baende/.")
+                }
                 ForEach(outline.books, id: \.folder) { book in
                     DisclosureGroup(isExpanded: expanded(book.folder)) {
+                        if book.chapters.isEmpty {
+                            emptyRow("Noch kein Kapitel")
+                                .help("Kapitel liegen als Markdown-Dateien im Ordner manuskript des Bandes.")
+                        }
                         ForEach(Array(book.chapters.enumerated()), id: \.element.file) { index, chapter in
                             chapterRow(chapter, ref: ChapterRef(bookFolder: book.folder, file: chapter.file))
                                 .moveDisabled(session.isReordering)
@@ -129,6 +138,13 @@ struct OutlineSidebar: View {
                     collapsedBooks.insert(folder)
                 }
             })
+    }
+
+    /// A row that says what is missing; it cannot be chosen.
+    private func emptyRow(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .foregroundStyle(.secondary)
+            .selectionDisabled()
     }
 
     private func row(_ label: String, detail: String?) -> some View {

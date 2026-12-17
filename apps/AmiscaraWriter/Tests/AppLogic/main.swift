@@ -7,8 +7,9 @@
 // Reihenübersicht (SeriesOverview), das Umordnen in der Gliederung
 // (OutlineReorder), die Lage der Einträge auf dem Zeitstrahl (Timeline),
 // den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
-// (AlmanacRules), die Fundliste (FindingList) und die Einstellungen
-// (SettingsRules). Aufruf über
+// (AlmanacRules), die Fundliste (FindingList), die Einstellungen
+// (SettingsRules), Notkopien für die Wiederherstellung und die Reihen der
+// letzten Sitzung (Recovery). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -1254,6 +1255,147 @@ do {
 check(AppearanceText.detail(linkLines: [16], source: true) == "Verweis in Zeile 16, Quelle", "ein Verweis mit Zeile und Quelle")
 check(AppearanceText.detail(linkLines: [3, 9, 12], source: false) == "3 Verweise", "mehrere Verweise als Anzahl")
 check(AppearanceText.detail(linkLines: [], source: true) == "Quelle", "nur Quelle")
+
+// Notkopien: je Kapitel und Fenster eine, übersteht einen neuen Start, nur die eigene Reihe
+do {
+    let folder = temp.appendingPathComponent("wiederherstellung")
+    try? FileManager.default.removeItem(at: folder)
+    let store = RecoveryStore(folder: folder)
+    let series = RecoveryStore.key("/reihe/a")
+    let early = Date(timeIntervalSince1970: 1_800_000_000)
+    let first = RecoveryEntry(series: series, bookFolder: "01-band", file: "01-anfang.md", text: "Erster Text", savedAt: early)
+    check(store.entries(forSeriesAt: "/reihe/a").isEmpty, "ohne Ordner gibt es keine Notkopie")
+    check(store.keep(first, run: "lauf1"), "Notkopie nicht geschrieben")
+    check(RecoveryStore(folder: folder).entries(forSeriesAt: "/reihe/a").map(\.entry) == [first], "die Notkopie übersteht einen neuen Start")
+    check(store.entries(forSeriesAt: "/reihe/a/../a/").map(\.entry) == [first], "Umwege im Pfad zählen als dieselbe Reihe")
+    check(store.entries(forSeriesAt: "/reihe/b").isEmpty, "eine andere Reihe sieht die Notkopie nicht")
+
+    // Dasselbe Kapitel im selben Fenster ersetzt, ein anderes Fenster und ein anderer Band kommen dazu
+    let newer = RecoveryEntry(
+        series: series, bookFolder: "01-band", file: "01-anfang.md", text: "Zweiter Text", savedAt: early.addingTimeInterval(60))
+    let later = RecoveryEntry(
+        series: series, bookFolder: "01-band", file: "01-anfang.md", text: "Späterer Lauf", savedAt: early.addingTimeInterval(90))
+    let other = RecoveryEntry(
+        series: series, bookFolder: "02-band", file: "01-anfang.md", text: "Anderer Band", savedAt: early.addingTimeInterval(30))
+    check(store.keep(newer, run: "lauf1") && store.keep(later, run: "lauf2") && store.keep(other, run: "lauf1"),
+          "weitere Notkopien nicht geschrieben")
+    let finds = store.entries(forSeriesAt: "/reihe/a")
+    check(finds.map(\.entry) == [other, newer, later], "je Kapitel und Fenster eine Notkopie, die älteste zuerst")
+    check(Set(finds.map(\.name)).count == 3, "jede Notkopie hat ihre Datei")
+    check(finds.allSatisfy { !$0.name.contains("anfang") && !$0.name.contains("reihe") }, "der Dateiname nennt keinen Pfad des Autors")
+    let mode = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(finds[0].name).path))?[.posixPermissions] as? NSNumber
+    check(mode?.intValue == 0o600, "die Notkopie liest nur der Autor")
+    check(RecoveryStore.newRun() != RecoveryStore.newRun() && RecoveryStore.newRun().count == 12, "jedes Fenster bekommt einen eigenen Namen")
+    check(!store.keep(first, run: "../weg") && !store.keep(first, run: ""), "ein Name mit Weg darin wird nicht geschrieben")
+
+    // Unverstandenes, Umbenanntes und Einträge mit Wegen nach draußen zählen nicht und bleiben liegen
+    let junk = folder.appendingPathComponent("kaputt.json")
+    try? Data("kein Eintrag".utf8).write(to: junk)
+    let stray = folder.appendingPathComponent("0000000000000000-lauf1.json")
+    try? FileManager.default.copyItem(at: folder.appendingPathComponent(finds[0].name), to: stray)
+    let outside = RecoveryEntry(series: series, bookFolder: "..", file: "01-anfang.md", text: "x", savedAt: early)
+    let nested = RecoveryEntry(series: series, bookFolder: "01-band", file: "../../weg.md", text: "x", savedAt: early)
+    check(store.keep(outside, run: "lauf3") && store.keep(nested, run: "lauf3"), "Einträge für den Test nicht geschrieben")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, newer, later],
+          "unverstandene, umbenannte und nach draußen zeigende Dateien zählen nicht")
+    check(FileManager.default.fileExists(atPath: junk.path), "eine unverstandene Datei bleibt liegen")
+    check(RecoveryStore.isPlainName("01-band") && !RecoveryStore.isPlainName("a/b") && !RecoveryStore.isPlainName("..")
+        && !RecoveryStore.isPlainName(".") && !RecoveryStore.isPlainName(""), "nur einfache Namen gelten")
+
+    // Verknüpfungen in der Ablage werden nicht gelesen
+    let linked = RecoveryEntry(series: series, bookFolder: "03-band", file: "01.md", text: "x", savedAt: early)
+    check(store.keep(linked, run: "lauf4"), "Eintrag für den Test nicht geschrieben")
+    let linkedName = store.entries(forSeriesAt: "/reihe/a").first { $0.entry == linked }?.name ?? ""
+    let elsewhere = temp.appendingPathComponent("woanders.json")
+    try? FileManager.default.moveItem(at: folder.appendingPathComponent(linkedName), to: elsewhere)
+    try? FileManager.default.createSymbolicLink(at: folder.appendingPathComponent(linkedName), withDestinationURL: elsewhere)
+    check(!linkedName.isEmpty && RecoveryStore.plainFile(at: folder.appendingPathComponent(linkedName)) == nil
+        && RecoveryStore.plainFile(at: elsewhere) != nil && RecoveryStore.plainFile(at: folder) == nil,
+          "nur gewöhnliche Dateien werden gelesen")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, newer, later], "eine Verknüpfung in der Ablage zählt nicht")
+    try? FileManager.default.removeItem(at: folder.appendingPathComponent(linkedName))
+
+    // Der Band eines Funds darf nicht aus der Reihe hinausführen
+    let seriesFolder = temp.appendingPathComponent("reihe-mit-link")
+    try? FileManager.default.createDirectory(
+        at: seriesFolder.appendingPathComponent("baende/01-band"), withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(
+        at: seriesFolder.appendingPathComponent("baende/hinaus"), withDestinationURL: temp)
+    check(RecoveryStore.bookLiesInSeries("01-band", seriesPath: seriesFolder.path), "ein gewöhnlicher Band liegt in der Reihe")
+    check(RecoveryStore.bookLiesInSeries("fehlt", seriesPath: seriesFolder.path), "ein fehlender Band führt nirgends hin")
+    check(!RecoveryStore.bookLiesInSeries("hinaus", seriesPath: seriesFolder.path), "ein Band als Verknüpfung führt hinaus")
+    check(!RecoveryStore.bookLiesInSeries("..", seriesPath: seriesFolder.path), "kein einfacher Name, kein Band")
+    try? FileManager.default.createDirectory(
+        at: seriesFolder.appendingPathComponent("baende/02-band"), withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(
+        at: seriesFolder.appendingPathComponent("baende/02-band/manuskript"), withDestinationURL: temp)
+    check(!RecoveryStore.bookLiesInSeries("02-band", seriesPath: seriesFolder.path), "ein Manuskript als Verknüpfung führt hinaus")
+
+    // Ein vorhandener Ordner mit weiten Rechten wird beim Schreiben enger
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+    check(store.keep(later, run: "lauf2"), "Notkopie in den vorhandenen Ordner nicht geschrieben")
+    let folderMode = (try? FileManager.default.attributesOfItem(atPath: folder.path))?[.posixPermissions] as? NSNumber
+    check(folderMode?.intValue == 0o700, "den Ordner der Notkopien liest nur der Autor")
+
+    // Löschen: das eigene Fenster nimmt nur seine Datei, ein Fund geht einzeln
+    store.drop(series: series, bookFolder: "01-band", file: "01-anfang.md", run: "lauf1")
+    store.drop(series: series, bookFolder: "01-band", file: "01-anfang.md", run: "lauf1")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, later],
+          "Löschen nimmt nur die Notkopie des eigenen Fensters, zweimal schadet nicht")
+    store.drop(finds[0])
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [later], "ein Fund geht einzeln")
+    // Eine Datei neben dem Ordner, auf die ein Name mit einem Weg zeigt.
+    let besideFolder = folder.deletingLastPathComponent().appendingPathComponent("kaputt.json")
+    try? Data("außerhalb".utf8).write(to: besideFolder)
+    store.drop(RecoveryFind(name: "../kaputt.json", entry: later))
+    check(FileManager.default.fileExists(atPath: besideFolder.path), "ein Fund mit einem Weg im Namen löscht nichts")
+
+    // Ohne Ordner und mit einem Ordner, der sich nicht anlegen lässt
+    let none = RecoveryStore(folder: nil)
+    check(!none.keep(first, run: "lauf1") && none.entries(forSeriesAt: "/reihe/a").isEmpty, "ohne Ordner wird nichts gehalten")
+    none.drop(finds[0])
+    let blocker = temp.appendingPathComponent("wiederherstellung-datei")
+    try? Data("x".utf8).write(to: blocker)
+    let blockedStore = RecoveryStore(folder: blocker.appendingPathComponent("unter"))
+    check(!blockedStore.keep(first, run: "lauf1"), "ein Ordner, der sich nicht anlegen lässt, meldet den Fehlschlag")
+    check(blockedStore.entries(forSeriesAt: "/reihe/a").isEmpty, "und liefert nichts")
+    try? FileManager.default.removeItem(at: temp)
+}
+
+// Notkopien: wann eine nötig ist und wann sie geht
+do {
+    check(RecoveryRule.needsCopy(phase: .missing, text: "a", fileText: "a"), "fehlt die Datei, braucht auch gleicher Text eine Notkopie")
+    check(RecoveryRule.needsCopy(phase: .conflict, text: "a", fileText: "b"), "Konflikt mit eigenem Text braucht eine Notkopie")
+    check(!RecoveryRule.needsCopy(phase: .conflict, text: "a", fileText: "a"), "Konflikt ohne eigenen Text braucht keine")
+    check(RecoveryRule.needsCopy(phase: .failed("voll"), text: "a", fileText: "b"), "gescheitertes Sichern braucht eine Notkopie")
+    check(!RecoveryRule.needsCopy(phase: .failed("voll"), text: "a", fileText: "a"), "gescheitertes Sichern ohne neuen Text braucht keine")
+    for phase in [ChapterSavePhase.clean, .dirty, .saving, .replacing] {
+        check(!RecoveryRule.needsCopy(phase: phase, text: "a", fileText: "b"), "\(phase) sichert sich selbst")
+    }
+    check(RecoveryRule.isSettled(phase: .clean, hasUnsavedInput: false), "gesichert heißt erledigt")
+    check(!RecoveryRule.isSettled(phase: .clean, hasUnsavedInput: true), "ungesicherte Eingabe hält die Notkopie")
+    check(!RecoveryRule.isSettled(phase: .conflict, hasUnsavedInput: false), "ein offener Konflikt hält die Notkopie")
+    check(RecoveryRule.isSuperseded(phase: .dirty), "gesichert und weiter getippt: die alte Notkopie geht")
+    check(RecoveryRule.isSuperseded(phase: .clean), "gesichert: die Notkopie geht")
+    check(!RecoveryRule.isSuperseded(phase: .conflict), "Konflikt nach dem Sichern hält die Notkopie")
+    check(!RecoveryRule.isSuperseded(phase: .missing), "fehlende Datei nach dem Sichern hält die Notkopie")
+    check(!RecoveryRule.isSuperseded(phase: .failed("x")), "gescheitertes Sichern hält die Notkopie")
+    check(!RecoveryRule.isSettled(phase: .failed("voll"), hasUnsavedInput: false), "gescheitertes Sichern hält die Notkopie")
+
+    let entry = RecoveryEntry(series: "/reihe/a", bookFolder: "01-band", file: "01.md", text: "Text", savedAt: Date())
+    check(RecoveryRule.isObsolete(entry, fileText: "Text"), "die Datei hält den Text schon")
+    check(RecoveryRule.isObsolete(entry, fileText: "\u{feff}Text"), "eine Marke am Anfang der Datei zählt nicht")
+    check(!RecoveryRule.isObsolete(entry, fileText: "Text."), "anderer Text in der Datei")
+    check(!RecoveryRule.isObsolete(entry, fileText: nil), "ohne lesbare Datei ist die Notkopie alles, was bleibt")
+}
+
+// Reihen der letzten Sitzung: was sich wieder öffnen lässt
+do {
+    let plan = RestorePlan.split(["/a", "/weg", "/b", "/a", "/weg"]) { $0 != "/weg" }
+    check(plan.open == ["/a", "/b"] && plan.gone == ["/weg"], "vorhandene öffnen, fehlende nennen, jede einmal")
+    let none = RestorePlan.split([]) { _ in true }
+    check(none.open.isEmpty && none.gone.isEmpty, "ohne Reihen nichts zu tun")
+}
 
 // Einstellungen: Start, Kalenderdatei, Auswahl der Reihe, Namen der Ordner
 do {

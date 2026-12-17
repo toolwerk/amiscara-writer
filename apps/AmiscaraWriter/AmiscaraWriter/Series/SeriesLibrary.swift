@@ -19,6 +19,9 @@ final class SeriesLibrary {
     private(set) var recentSeries: [String]
     /// Paths with an open window in this run, in the order they opened.
     private(set) var openSeries: [String] = []
+    /// Series open at the last quit whose folder is gone, for the start
+    /// window, until the author has seen them.
+    private(set) var missingAtRestore: [String] = []
 
     /// Opens the window of a series; set by the first window that appears.
     /// Paths that arrive before (an `amiscara-writer://` URL or a folder at
@@ -91,26 +94,29 @@ final class SeriesLibrary {
     }
 
     /// Opens the series open at the last quit, once per start, unless the
-    /// author switched that off in the settings (`SettingsRules.restoreKey`).
-    /// Paths without a folder leave both lists without a message.
+    /// author switched that off in the settings (`SettingsRules.restoreKey`);
+    /// after a crash these are the series open then. Paths without a folder
+    /// leave both lists, and the start window names them (`missingAtRestore`).
     func restore() {
         guard !restored else { return }
         restored = true
         let paths = SettingsRules.toRestore(toRestore, in: defaults)
         // With the switch off the list of the last quit stays until a window opens.
+        let (found, gone) = RestorePlan.split(paths, exists: Self.isFolder)
         toRestore = []
-        var gone: [String] = []
-        for path in paths {
-            if Self.isFolder(path) {
-                open(path: path, remember: false)
-            } else {
-                gone.append(path)
-            }
+        for path in found {
+            open(path: path, remember: false)
         }
         guard !gone.isEmpty else { return }
+        missingAtRestore = gone
         recentSeries.removeAll { gone.contains($0) }
         defaults.set(recentSeries, forKey: Self.recentKey)
         gone.forEach(forgetOpen)
+    }
+
+    /// The author has seen the series that are gone.
+    func dismissMissing() {
+        missingAtRestore = []
     }
 
     /// Takes `path` out of the series to open at the next start.
@@ -152,7 +158,13 @@ final class SeriesLibrary {
 
     func unregister(_ session: SeriesSession) {
         sessions.removeAll { $0.session == nil || $0.session === session }
+        // A closed window may still be writing or removing a copy for
+        // recovery; quitting waits for it too.
+        if let work = session.recoveryWork { closedRecoveryWork.append(work) }
     }
+
+    /// Work on the copies for recovery of windows already closed.
+    private var closedRecoveryWork: [Task<Void, Never>] = []
 
     private var liveSessions: [SeriesSession] {
         sessions.compactMap(\.session)
@@ -170,6 +182,18 @@ final class SeriesLibrary {
             failed.append(session)
         }
         return failed
+    }
+
+    /// Waits until every window, open or closed in this run, has finished
+    /// its work on the copies for recovery (`SeriesSession.finishRecoveryWork`).
+    func finishRecoveryWork() async {
+        for work in closedRecoveryWork {
+            await work.value
+        }
+        closedRecoveryWork = []
+        for session in liveSessions {
+            await session.finishRecoveryWork()
+        }
     }
 
     /// Compares every open chapter with its file.

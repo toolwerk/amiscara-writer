@@ -456,6 +456,28 @@ fn a_list_written_by_hand_is_read() {
     assert!(run(root.path()).findings[0].intended);
 }
 
+#[test]
+fn a_list_that_is_no_file_or_without_its_folder_is_reported() {
+    // `pruefung` is a file, not a folder.
+    let root = merle_series();
+    write(root.path(), REVIEW_FOLDER, "keine Liste\n");
+    let note = run(root.path()).note.expect("note");
+    assert!(note.ends_with("`pruefung` ist kein Ordner."), "{note}");
+
+    // `gewollt.yml` is a folder.
+    let root = merle_series();
+    fs::create_dir_all(root.path().join(STORE)).expect("folder");
+    let found = run(root.path());
+    let note = found.note.clone().expect("note");
+    assert!(note.ends_with("Sie ist keine Datei."), "{note}");
+    let error = set_intended(root.path(), &found.findings[0].mark, true).expect_err("refused");
+    assert!(matches!(error, ReviewError::Store(_)), "{error:?}");
+
+    // Without the folder there is no list and nothing to report.
+    let root = merle_series();
+    assert_eq!(run(root.path()).note, None);
+}
+
 #[cfg(unix)]
 #[test]
 fn links_are_neither_read_nor_written_through() {
@@ -469,7 +491,8 @@ fn links_are_neither_read_nor_written_through() {
     fs::create_dir_all(root.path().join(REVIEW_FOLDER)).expect("folder");
     symlink(&target, root.path().join(STORE)).expect("link");
     let found = run(root.path());
-    assert!(found.note.is_some());
+    let note = found.note.clone().expect("note");
+    assert!(note.ends_with("Die Datei ist eine Verknüpfung."), "{note}");
     let error = set_intended(root.path(), &found.findings[0].mark, true).expect_err("refused");
     assert!(matches!(error, ReviewError::Store(_)));
     assert_eq!(fs::read_to_string(&target).expect("target"), "[]\n");
@@ -478,7 +501,8 @@ fn links_are_neither_read_nor_written_through() {
     let root = merle_series();
     symlink(outside.path(), root.path().join(REVIEW_FOLDER)).expect("link");
     let found = run(root.path());
-    assert!(found.note.is_some());
+    let note = found.note.clone().expect("note");
+    assert!(note.ends_with("`pruefung` ist eine Verknüpfung."), "{note}");
     assert!(set_intended(root.path(), &found.findings[0].mark, true).is_err());
     assert!(!outside.path().join(INTENDED_FILE).exists());
 

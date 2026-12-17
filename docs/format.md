@@ -56,6 +56,8 @@ Ohne Meldung übergeht Writer:
 
 Verknüpfungen (symbolischen Links) innerhalb des Reihenordners folgt Writer nicht, er meldet sie an den Stellen, die er sonst lesen würde. Der Reihenordner selbst darf eine Verknüpfung sein.
 
+Beim Lesen einer Datei der Reihe (Laden, Prüfungen, Liste der gewollten Funde, Export) öffnet Writer auf Mac und Linux jeden Ordner auf dem Weg und die Datei selbst Schritt für Schritt vom Reihenordner aus, folgt dabei keiner Verknüpfung und prüft an der schon geöffneten Datei, ob sie eine gewöhnliche Datei ist. Tauscht jemand mit Schreibrecht im Reihenordner (etwa in einem geteilten Ordner) eine Datei oder einen Ordner während des Ladens gegen eine Verknüpfung oder eine Pipe, liest Writer sie nicht und wartet auch nicht an der Pipe. Auf anderen Systemen fehlen die nötigen Systemaufrufe; dort prüft Writer jeden Teil des Wegs unmittelbar vor dem Öffnen, ein Tausch genau dazwischen fällt dann nicht auf.
+
 ### Reihenfolge
 
 Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge ihrer Dateinamen. Einträge stehen nach Typ in der Reihenfolge der Tabelle unter "Typen und ihre Felder", je Typ nach Dateinamen. Es ist dieselbe Reihenfolge wie im Dateibaum: Ziffern im Namen zählen als Zahl (`2-ankunft` vor `10-abschied`), Groß- und Kleinschreibung spielt keine Rolle (`anhang` vor `Prolog`). Alles andere wird Zeichen für Zeichen nach dem Zeichencode verglichen. Verglichen wird der ganze Name samt Endung, deshalb steht `kapitel-2.md` vor `kapitel.md`. Sind zwei Namen so gleich, entscheidet die Schreibweise: `01` steht vor `1`, `Anhang` vor `anhang`.

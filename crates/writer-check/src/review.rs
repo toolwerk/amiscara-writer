@@ -13,13 +13,13 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Read as _};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use writer_core::{Document, DocumentError};
 use writer_model::{
-    ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_YAML_BYTES, SERIES_FILE, SeriesFolder,
-    Typography, one_line, read_series,
+    ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_YAML_BYTES, ReadRefused, SERIES_FILE,
+    SeriesFolder, Typography, one_line, read_series, read_text,
 };
 use yaml_rust2::parser::{Event, Parser};
 use yaml_rust2::scanner::TScalarStyle;
@@ -341,8 +341,7 @@ fn place(text: &str, suggestion: &Suggestion) -> Option<usize> {
 
 /// The typography of the series at `root`; `None` if its `reihe.yml` cannot be read.
 fn series_typography(root: &Path) -> Option<Typography> {
-    let file = plain_file(root, Path::new(SERIES_FILE))?;
-    let text = String::from_utf8(read_limited(&file, MAX_YAML_BYTES as u64).ok()??).ok()?;
+    let text = read_text(root, Path::new(SERIES_FILE), MAX_YAML_BYTES as u64).ok()?;
     Some(read_series(&text).value?.typography)
 }
 
@@ -395,18 +394,7 @@ fn plain_file(root: &Path, path: &Path) -> Option<PathBuf> {
 /// The text of the file at `path` below `root`, the way the loader reads files: no link,
 /// at most [`MAX_MARKDOWN_BYTES`], UTF-8. `None` otherwise.
 fn read_file(root: &Path, path: &Path) -> Option<String> {
-    let file = plain_file(root, path)?;
-    String::from_utf8(read_limited(&file, MAX_MARKDOWN_BYTES).ok()??).ok()
-}
-
-/// The bytes of the file at `path`; `None` if it holds more than `max` bytes. Never
-/// reads more than that, also if the file grew since it was looked at.
-fn read_limited(path: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(max.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    Ok((bytes.len() as u64 <= max).then_some(bytes))
+    read_text(root, path, MAX_MARKDOWN_BYTES).ok()
 }
 
 /// The lines of `text` without their line breaks (`\n`, `\r\n` or `\r`), counted the way
@@ -460,44 +448,41 @@ fn slashed(path: &Path) -> String {
         .join("/")
 }
 
-/// What lies at `path`, without following a link; `None` if nothing does.
-fn probe(path: &Path) -> Result<Option<fs::Metadata>, String> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => Ok(Some(meta)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
 /// The intended findings of the series at `root`; empty without the file. The error is
 /// the reason in German.
 fn read_store(root: &Path) -> Result<Vec<IntendedMark>, String> {
-    let folder = root.join(REVIEW_FOLDER);
-    match probe(&folder)? {
-        None => return Ok(Vec::new()),
-        Some(meta) if meta.file_type().is_symlink() => {
-            return Err(format!("`{REVIEW_FOLDER}` ist eine Verknüpfung."));
+    let path = Path::new(REVIEW_FOLDER).join(INTENDED_FILE);
+    // Kind and size are checked at the open file, so nothing can be swapped in between.
+    let text = match read_text(root, &path, MAX_INTENDED_BYTES) {
+        Ok(text) => text,
+        Err(ReadRefused::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
         }
-        Some(meta) if !meta.is_dir() => {
-            return Err(format!("`{REVIEW_FOLDER}` ist kein Ordner."));
+        // Only which of the two is meant is looked up afterwards, for the message.
+        Err(ReadRefused::Link) => {
+            return Err(if is_link(&root.join(REVIEW_FOLDER)) {
+                format!("`{REVIEW_FOLDER}` ist eine Verknüpfung.")
+            } else {
+                "Die Datei ist eine Verknüpfung.".to_owned()
+            });
         }
-        Some(_) => {}
-    }
-    let file = folder.join(INTENDED_FILE);
-    match probe(&file)? {
-        None => return Ok(Vec::new()),
-        Some(meta) if meta.file_type().is_symlink() => {
-            return Err("Die Datei ist eine Verknüpfung.".to_owned());
+        Err(ReadRefused::NotPlainFile) => {
+            return Err(if root.join(REVIEW_FOLDER).is_dir() {
+                "Sie ist keine Datei.".to_owned()
+            } else {
+                format!("`{REVIEW_FOLDER}` ist kein Ordner.")
+            });
         }
-        Some(meta) if !meta.is_file() => return Err("Sie ist keine Datei.".to_owned()),
-        Some(meta) if meta.len() > MAX_INTENDED_BYTES => return Err(too_large()),
-        Some(_) => {}
-    }
-    let bytes = read_limited(&file, MAX_INTENDED_BYTES)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(too_large)?;
-    let text = String::from_utf8(bytes).map_err(|_| "Die Datei ist kein UTF-8.".to_owned())?;
+        Err(ReadRefused::TooLarge) => return Err(too_large()),
+        Err(ReadRefused::NotUtf8) => return Err("Die Datei ist kein UTF-8.".to_owned()),
+        Err(ReadRefused::Unreadable(e)) => return Err(e.to_string()),
+    };
     parse_store(&text)
+}
+
+/// Whether a link lies at `path`.
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 fn too_large() -> String {
@@ -615,7 +600,7 @@ fn write_store(root: &Path, marks: &[IntendedMark]) -> Result<(), ReviewError> {
     // `read_store` refused links just before; a link put in place since then must not
     // lead the list out of the series either.
     for path in [folder.clone(), folder.join(INTENDED_FILE)] {
-        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        if is_link(&path) {
             return Err(ReviewError::Store(
                 "Eine Verknüpfung liegt im Weg.".to_owned(),
             ));
@@ -802,17 +787,5 @@ mod tests {
         assert!(parse_store(&deep).is_err());
         let deep = format!("- art: {}x\n", "- ".repeat(30_000));
         assert!(parse_store(&deep).is_err());
-    }
-
-    #[test]
-    fn reads_no_more_than_the_limit() {
-        let dir = tempfile::tempdir().expect("dir");
-        let file = dir.path().join("a");
-        fs::write(&file, b"12345").expect("write");
-        assert_eq!(
-            read_limited(&file, 5).expect("read"),
-            Some(b"12345".to_vec())
-        );
-        assert_eq!(read_limited(&file, 4).expect("read"), None);
     }
 }

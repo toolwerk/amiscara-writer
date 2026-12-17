@@ -4,13 +4,11 @@
 //! chapter: no headings, quotes, lists, code, comments or front matter, and inside a
 //! paragraph no inline code, link target or HTML tag.
 
-use std::fs::{self, File};
-use std::io::Read as _;
 use std::path::Path;
 
 use writer_markdown::{BlockKind, blocks};
 use writer_model::{
-    BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, SeriesFolder, read_workshop,
+    BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, SeriesFolder, read_text, read_workshop,
 };
 
 use crate::consistency::MAX_FINDINGS;
@@ -83,7 +81,10 @@ pub(crate) fn chapters_findings(
                 .join(&book.folder)
                 .join(MANUSCRIPT)
                 .join(&chapter.file);
-            let Some(text) = read(&folder.root.join(&path), MAX_MARKDOWN_BYTES.min(budget)) else {
+            // Read the way loading reads: no link on any part of the path, so a folder
+            // that became a link since loading is not followed either, and no pipe.
+            let Some(text) = read_text(&folder.root, &path, MAX_MARKDOWN_BYTES.min(budget)).ok()
+            else {
                 continue;
             };
             budget -= text.len() as u64;
@@ -94,24 +95,6 @@ pub(crate) fn chapters_findings(
     // Stable: the findings of a line stay in the order of `check`.
     findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     findings
-}
-
-/// The text of the ordinary file at `path` if it is at most `limit` bytes of UTF-8.
-fn read(path: &Path, limit: u64) -> Option<String> {
-    // A link is not followed, and opening a pipe would wait for someone to write.
-    if !fs::symlink_metadata(path).ok()?.file_type().is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > limit {
-        return None;
-    }
-    String::from_utf8(bytes).ok()
 }
 
 /// The end of the search for the end of a span that starts at `at`: at most [`MAX_SPAN`]

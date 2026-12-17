@@ -68,7 +68,7 @@ pub use entry_file::{EntryFile, EntryFileError, file_id};
 pub use event::{Named, SeriesEvent, SourcePlace};
 pub use folder::{
     ALMANAC, BOOK_FILE, BOOKS, BookFolder, ChapterFile, LoadError, MANUSCRIPT, MAX_MARKDOWN_BYTES,
-    MAX_SERIES_BYTES, Message, SERIES_FILE, SeriesFolder, load_series,
+    MAX_SERIES_BYTES, Message, ReadRefused, SERIES_FILE, SeriesFolder, load_series, read_text,
 };
 pub use form::{Form, FormField, Need, ValueKind};
 pub use goal::{GoalError, set_book_word_goal, set_daily_word_goal};

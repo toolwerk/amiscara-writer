@@ -71,11 +71,43 @@ pub const STANDARD_FILLERS: &[&str] = &[
 /// The entry in `fuellwoerter` that stands for [`STANDARD_FILLERS`].
 const STANDARD: &str = "standard";
 
-/// Whether `c` belongs to a word: a letter, a digit or a combining mark, so that a
-/// letter written as base letter plus mark (`u` and U+0308 for `ü`) stays one word.
+/// Whether `c` belongs to a word that has begun: a letter, a digit or a combining mark,
+/// so that a letter written as base letter plus mark (`u` and U+0308 for `ü`) stays one
+/// word. A word begins only with a letter or digit ([`word_len`]).
 #[must_use]
 pub fn word_char(c: char) -> bool {
     c.is_alphanumeric() || is_combining_mark(c)
+}
+
+/// Bytes of the word at the start of `text`: a letter or digit and the [word
+/// characters](word_char) behind it; 0 if `text` does not start with a word. A combining
+/// mark that stands in no word, as behind an emoji, is no word of its own.
+#[must_use]
+pub fn word_len(text: &str) -> usize {
+    let mut chars = text.char_indices();
+    if !chars.next().is_some_and(|(_, c)| c.is_alphanumeric()) {
+        return 0;
+    }
+    chars
+        .find(|&(_, c)| !word_char(c))
+        .map_or(text.len(), |(at, _)| at)
+}
+
+/// The words of `text` as [`word_len`] finds them; what stands between them is skipped.
+pub fn words(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        while let Some(c) = rest.chars().next() {
+            let len = word_len(rest);
+            if len > 0 {
+                let (word, behind) = rest.split_at(len);
+                rest = behind;
+                return Some(word);
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+        None
+    })
 }
 
 /// The form in which the style check compares a word: composed (NFC), in lower case
@@ -217,15 +249,16 @@ fn fillers(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<String> {
     };
     let mut not_a_word = None;
     for entry in f.list("fuellwoerter", d) {
-        let word = word_key(entry.trim());
-        if word.is_empty() {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
             continue;
         }
+        let word = word_key(trimmed);
         if word == STANDARD {
             for standard in STANDARD_FILLERS {
                 add(standard, &mut out);
             }
-        } else if word.chars().all(word_char) {
+        } else if word_len(trimmed) == trimmed.len() {
             add(&word, &mut out);
         } else if not_a_word.is_none() {
             not_a_word = Some(entry);
@@ -237,8 +270,8 @@ fn fillers(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<String> {
             "fuellwoerter",
             false,
             format!(
-                "Ein Füllwort ist ein einzelnes Wort aus Buchstaben und Ziffern; `{}` zählt \
-                 nicht. Mehrere Wörter und Zeichen gehören in eine Regel unter `regeln`.",
+                "Ein Füllwort ist ein einzelnes Wort aus Buchstaben und Ziffern, auch mit \
+                 Kombinationszeichen wie zerlegten Umlauten; `{}` zählt nicht. Mehrere Wörter und Zeichen gehören in eine Regel unter `regeln`.",
                 shown(&entry)
             ),
             d,
@@ -315,10 +348,7 @@ fn rules(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<StyleRule> {
             {
                 continue;
             }
-            let words = text
-                .split(|c: char| !word_char(c))
-                .filter(|word| !word.is_empty())
-                .count();
+            let words = words(&text).count();
             if text.chars().nth(MAX_FORBIDDEN_CHARS).is_some()
                 || words > MAX_FORBIDDEN_WORDS
                 || text.chars().any(char::is_control)
@@ -395,7 +425,7 @@ fn rules(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<StyleRule> {
 mod tests {
     use super::{
         DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_STYLE_RULES, STANDARD_FILLERS, StyleRule,
-        StyleRules, word_char, word_key,
+        StyleRules, word_char, word_key, word_len, words,
     };
     use crate::diagnostic::{Diagnostic, Severity};
     use crate::series::read_series;
@@ -650,6 +680,17 @@ mod tests {
         assert!(word_char('\u{307}'));
         assert!(!word_char('-'));
         assert!(!word_char(' '));
+    }
+
+    #[test]
+    fn a_word_begins_with_a_letter_or_digit() {
+        assert_eq!(word_len("fu\u{308}r dich"), "fu\u{308}r".len());
+        assert_eq!(word_len("\u{308}u"), 0);
+        assert_eq!(word_len("-a"), 0);
+        assert_eq!(
+            words("Ich \u{2764}\u{fe0f} dich, <\u{338}a").collect::<Vec<_>>(),
+            ["Ich", "dich", "a"]
+        );
     }
 
     #[test]

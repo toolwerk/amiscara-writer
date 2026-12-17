@@ -3,7 +3,8 @@
 //! Checked are the paragraphs directly below the document, up to the workshop of the
 //! chapter: no headings, quotes, lists, code, comments or front matter, and inside a
 //! paragraph no inline code, link target or HTML tag. A word is a run
-//! of letters, digits and combining marks ([`writer_model::word_char`]); a hyphen or
+//! of letters, digits and combining marks that begins with a letter or digit
+//! ([`writer_model::word_len`]); a hyphen or
 //! apostrophe between two of them belongs to it, and so does a point or comma between two
 //! digits. Words are compared in the form of [`writer_model::word_key`].
 //! Every rule is off unless `stil` in `reihe.yml` sets it
@@ -12,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use writer_model::{SeriesFolder, StyleRules, one_line, shown, word_char, word_key};
+use writer_model::{SeriesFolder, StyleRules, one_line, shown, word_char, word_key, word_len};
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
@@ -84,6 +85,23 @@ pub fn name_words(folder: &SeriesFolder) -> HashSet<String> {
         .collect()
 }
 
+/// Whether `text` begins and ends inside a word ([`word_len`]), so that it is searched
+/// as whole words.
+fn of_words(text: &str) -> bool {
+    let mut rest = text;
+    if word_len(rest) == 0 {
+        return false;
+    }
+    while let Some(c) = rest.chars().next() {
+        match word_len(rest) {
+            0 => rest = &rest[c.len_utf8()..],
+            len if len == rest.len() => return true,
+            len => rest = &rest[len..],
+        }
+    }
+    false
+}
+
 /// A forbidden text that is no whole word, searched as written in the prose of a chapter.
 struct Scan {
     rule: usize,
@@ -130,13 +148,13 @@ fn push_gap(gap: &mut String, c: char) {
 }
 
 impl Phrases {
-    /// Adds the forbidden text `forbidden`, which starts and ends with a word character.
+    /// Adds the forbidden text `forbidden`, which begins and ends inside a word
+    /// ([`of_words`]).
     fn add(&mut self, forbidden: &str, rule: usize, text: usize) {
-        let lower = word_key(forbidden);
         let (mut node, mut gap, mut key) = (None, String::new(), String::new());
-        let mut rest = lower.as_str();
+        let mut rest = forbidden;
         while !rest.is_empty() {
-            let end = rest.find(|c: char| !word_char(c)).unwrap_or(rest.len());
+            let end = word_len(rest);
             if end == 0 {
                 let mut chars = rest.chars();
                 if let Some(c) = chars.next() {
@@ -145,12 +163,13 @@ impl Phrases {
                 rest = chars.as_str();
                 continue;
             }
-            let word = &rest[..end];
+            // Each word on its own: NFC could join a mark to the character before the word.
+            let word = word_key(&rest[..end]);
             let fresh = self.nodes.len();
             let reached = match node {
-                None => *self.first.entry(word.to_owned()).or_insert(fresh),
+                None => *self.first.entry(word).or_insert(fresh),
                 Some(from) => {
-                    step(&mut key, &gap, word);
+                    step(&mut key, &gap, &word);
                     let from: &mut Node = &mut self.nodes[from];
                     *from.next.entry(key.clone()).or_insert(fresh)
                 }
@@ -208,8 +227,7 @@ impl<'a> Rules<'a> {
                     .collect(),
             );
             for (text, forbidden) in r.forbidden.iter().enumerate() {
-                let edge = |c: Option<char>| c.is_some_and(word_char);
-                if edge(forbidden.chars().next()) && edge(forbidden.chars().next_back()) {
+                if of_words(forbidden) {
                     phrases.add(forbidden, rule, text);
                 } else if !forbidden.bytes().any(|b| b == MASK) {
                     scans.push(Scan {
@@ -388,7 +406,7 @@ impl Chapter<'_> {
             let next = chars.peek().map(|&(_, n)| n);
             let joins = word.is_some()
                 && match c {
-                    '-' | '\'' | '’' => next.is_some_and(word_char),
+                    '-' | '\'' | '’' => next.is_some_and(char::is_alphanumeric),
                     // `2.5` and `1,5` are one number.
                     '.' | ',' => {
                         before.is_some_and(|b: char| b.is_ascii_digit())
@@ -397,7 +415,8 @@ impl Chapter<'_> {
                     _ => false,
                 };
             let behind = before.replace(c);
-            if word_char(c) || joins {
+            // A combining mark goes on a word, it begins none.
+            if c.is_alphanumeric() || (word.is_some() && word_char(c)) || joins {
                 // `3.5` and `z.B.` go on.
                 ended = false;
                 word.get_or_insert(i);
@@ -457,9 +476,9 @@ impl Chapter<'_> {
             );
         }
         if !rules.phrases.first.is_empty() {
-            let mut rest = lower.as_str();
+            let mut rest = word;
             while !rest.is_empty() && !self.full() {
-                let end = rest.find(|c: char| !word_char(c)).unwrap_or(rest.len());
+                let end = word_len(rest);
                 if end == 0 {
                     let mut chars = rest.chars();
                     if let Some(c) = chars.next() {
@@ -467,7 +486,7 @@ impl Chapter<'_> {
                     }
                     rest = chars.as_str();
                 } else {
-                    self.step(&rest[..end], at);
+                    self.step(&word_key(&rest[..end]), at);
                     rest = &rest[end..];
                 }
             }

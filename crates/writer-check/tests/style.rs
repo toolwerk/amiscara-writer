@@ -841,3 +841,30 @@ fn lines_stay_right_behind_decomposed_letters() {
     let text = "Ma\u{308}dchen und Bu\u{308}cher.\n\nU\u{308}ber Nacht, quasi.\n";
     assert_eq!(kinds(text, &rules), [(FindingKind::Filler, Some(3))]);
 }
+
+#[test]
+fn a_mark_outside_a_word_is_no_word() {
+    let rules = StyleRules {
+        sentence_words: Some(3),
+        ..StyleRules::default()
+    };
+    assert_eq!(
+        kinds("Ich \u{2764}\u{fe0f} dich \u{2764}\u{fe0f} sehr.\n", &rules),
+        []
+    );
+    assert_eq!(
+        kinds("Ich mag dich \u{2764}\u{fe0f} sehr.\n", &rules),
+        [(FindingKind::SentenceLength, Some(1))]
+    );
+}
+
+#[test]
+fn a_mark_joined_to_a_sign_does_not_shorten_a_rule() {
+    // NFC makes `<` and U+0338 one sign; the rule still needs it behind the word.
+    let rules = forbidding(&["a <\u{338}"]);
+    assert_eq!(kinds("Ein a hier.\n", &rules), []);
+    assert_eq!(
+        kinds("Hier a <\u{338} dort.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+}

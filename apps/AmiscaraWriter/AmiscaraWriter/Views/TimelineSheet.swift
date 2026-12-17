@@ -13,9 +13,7 @@ struct TimelineSheet: View {
     /// The placement of each view, computed once per load when first shown.
     /// Until the placement of a newer load is ready, the older one stays on
     /// the sheet with the timeline it belongs to.
-    @State private var placements: [TimelineAxis: Placed] = [:]
-    /// Counts the loads, so the placements follow the newest one.
-    @State private var loads = 0
+    @State private var placements = TimelinePlacements<Placed>()
 
     private enum LoadState {
         case loading
@@ -63,16 +61,16 @@ struct TimelineSheet: View {
             switch result {
             case .success(let timeline):
                 state = .loaded(timeline, timeline.items.map(TimelineEntry.init))
-                loads += 1
+                placements.loaded()
             case .failure(let problem):
                 state = .failed(problem.text)
             }
         }
         // Places the entries of the shown view once per load, away from the
         // main thread: a series with very many entries must not freeze the window.
-        .task(id: PlacementRequest(load: loads, axis: axis)) {
-            let request = PlacementRequest(load: loads, axis: axis)
-            guard case .loaded(let timeline, let entries) = state, placements[axis]?.load != loads else { return }
+        .task(id: PlacementRequest(load: placements.load, axis: axis)) {
+            let request = PlacementRequest(load: placements.load, axis: axis)
+            guard case .loaded(let timeline, let entries) = state, placements.needsPlacement(axis) else { return }
             let axis = axis
             let trackCount = timeline.tracks.count
             let slots = Int(timeline.slots)
@@ -80,8 +78,8 @@ struct TimelineSheet: View {
                 TimelineChart.placement(entries: entries, axis: axis, trackCount: trackCount, slots: slots)
             }.value
             // A newer load is under way; its placement counts.
-            guard !Task.isCancelled, loads == request.load else { return }
-            placements[axis] = Placed(load: request.load, timeline: timeline, entries: entries, placement: placement)
+            guard !Task.isCancelled else { return }
+            placements.store(Placed(timeline: timeline, entries: entries, placement: placement), axis: axis, load: request.load)
         }
     }
 
@@ -90,9 +88,8 @@ struct TimelineSheet: View {
         let axis: TimelineAxis
     }
 
-    /// A placement with the load it was computed for.
+    /// A placement with the timeline it was computed for.
     private struct Placed {
-        let load: Int
         let timeline: SeriesTimeline
         let entries: [TimelineEntry]
         let placement: TimelinePlacement
@@ -151,8 +148,8 @@ private struct TimelineChart: View {
 
     /// The part of the chart in the window, in points of the chart; only what
     /// lies in it, with a margin, is built.
-    @State private var visibleY: ClosedRange<CGFloat> = 0...3000
-    @State private var visibleX: ClosedRange<CGFloat> = 0...4000
+    @State private var visibleY: ClosedRange<Double> = 0...3000
+    @State private var visibleX: ClosedRange<Double> = 0...4000
 
     private static let nameWidth: CGFloat = 190
     private nonisolated static let axisHeight: CGFloat = 26
@@ -187,15 +184,15 @@ private struct TimelineChart: View {
                             chart(layout, tops: tops, width: width)
                                 .frame(width: width, height: height, alignment: .topLeading)
                         }
-                        .onScrollGeometryChange(for: ClosedRange<CGFloat>.self) { scroll in
-                            Self.band(offset: scroll.contentOffset.x, size: scroll.containerSize.width)
+                        .onScrollGeometryChange(for: ClosedRange<Double>.self) { scroll in
+                            TimelinePlacement.band(offset: scroll.contentOffset.x, size: scroll.containerSize.width)
                         } action: { _, band in
                             visibleX = band
                         }
                     }
                 }
-                .onScrollGeometryChange(for: ClosedRange<CGFloat>.self) { scroll in
-                    Self.band(offset: scroll.contentOffset.y, size: scroll.containerSize.height)
+                .onScrollGeometryChange(for: ClosedRange<Double>.self) { scroll in
+                    TimelinePlacement.band(offset: scroll.contentOffset.y, size: scroll.containerSize.height)
                 } action: { _, band in
                     visibleY = band
                 }
@@ -208,16 +205,9 @@ private struct TimelineChart: View {
         }
     }
 
-    /// The part of a scroll view in the window, with a margin of its own size
-    /// on both sides, so rolling does not show gaps.
-    private nonisolated static func band(offset: CGFloat, size: CGFloat) -> ClosedRange<CGFloat> {
-        let margin = max(size, 100)
-        return (offset - margin)...(offset + size + margin)
-    }
-
     /// The tracks in the visible part.
     private var visibleTracks: Range<Int> {
-        placement.tracks(fromY: Double(visibleY.lowerBound), toY: Double(visibleY.upperBound))
+        placement.tracks(fromY: visibleY.lowerBound, toY: visibleY.upperBound)
     }
 
     private func chartWidth(available: CGFloat) -> CGFloat {
@@ -277,8 +267,8 @@ private struct TimelineChart: View {
     private func visibleBars(width: CGFloat) -> [Int] {
         guard width > 0 else { return [] }
         return placement.bars(
-            fromY: Double(visibleY.lowerBound), toY: Double(visibleY.upperBound),
-            from: Double(visibleX.lowerBound / width), to: Double(visibleX.upperBound / width))
+            fromY: visibleY.lowerBound, toY: visibleY.upperBound,
+            from: visibleX.lowerBound / Double(width), to: visibleX.upperBound / Double(width))
     }
 
     private func bar(_ bar: TimelineBar, width: CGFloat) -> some View {

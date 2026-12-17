@@ -224,6 +224,13 @@ struct TimelinePlacement: Sendable {
         self.rowBars = rowBars
     }
 
+    /// The part of a scroll view in the window, in points of its content, with
+    /// a margin of the window's size on both sides, so rolling shows no gaps.
+    static func band(offset: Double, size: Double) -> ClosedRange<Double> {
+        let margin = max(size, 100)
+        return (offset - margin)...(offset + max(size, 0) + margin)
+    }
+
     /// The tracks that reach into the band from `top` to `bottom`.
     func tracks(fromY top: Double, toY bottom: Double) -> Range<Int> {
         let count = tops.count - 1
@@ -275,6 +282,41 @@ struct TimelinePlacement: Sendable {
             if isAfter(middle) { high = middle } else { low = middle + 1 }
         }
         return low
+    }
+}
+
+/// The placements of the two views, each with the load it was computed for.
+/// A view is placed once per load, when it is first shown. The placement of an
+/// older load stays until the newer one is ready, so a reload keeps the sheet
+/// and its scroll position; a placement that finishes after a newer load came
+/// is dropped, so the sheet never draws an old placement over new entries.
+struct TimelinePlacements<Value> {
+    /// Counts the loads.
+    private(set) var load = 0
+    private var stored: [TimelineAxis: (load: Int, value: Value)] = [:]
+
+    /// A new load of the timeline arrived.
+    mutating func loaded() {
+        load += 1
+    }
+
+    /// Whether `axis` has no placement of the newest load yet.
+    func needsPlacement(_ axis: TimelineAxis) -> Bool {
+        stored[axis]?.load != load
+    }
+
+    /// The newest placement of `axis` there is, perhaps of an older load.
+    subscript(axis: TimelineAxis) -> Value? {
+        stored[axis]?.value
+    }
+
+    /// Keeps `value` as the placement of `axis`, computed for `load`; a
+    /// placement of an older load is dropped. Says whether it was kept.
+    @discardableResult
+    mutating func store(_ value: Value, axis: TimelineAxis, load: Int) -> Bool {
+        guard load == self.load else { return false }
+        stored[axis] = (load, value)
+        return true
     }
 }
 

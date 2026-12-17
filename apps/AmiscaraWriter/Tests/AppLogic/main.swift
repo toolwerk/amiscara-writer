@@ -999,6 +999,25 @@ do {
           && placed.tracks(fromY: 500, toY: 900).isEmpty, "Spuren im Ausschnitt")
     check(shown(placed.bars(fromY: 0, toY: 1000, from: 0, to: 1)).sorted() == [0, 1, 2, 3, 4], "alles im ganzen Ausschnitt")
 
+    // Ausschnitt beim Rollen: Fenster samt Rand von einer Fenstergröße
+    check(TimelinePlacement.band(offset: 500, size: 400) == 100...1300, "Rand von einer Fenstergröße auf beiden Seiten")
+    check(TimelinePlacement.band(offset: 0, size: 0) == -100...100, "ohne Fenstergröße bleibt ein kleiner Rand")
+
+    // Lage je Laden und Sicht einmal; die ältere bleibt, bis die neue fertig ist
+    var cache = TimelinePlacements<String>()
+    cache.loaded()
+    check(cache.needsPlacement(.storyTime) && cache[.storyTime] == nil, "nach dem ersten Laden fehlt die Lage")
+    check(cache.store("erzählt 1", axis: .storyTime, load: 1), "die Lage des Ladens wird behalten")
+    check(!cache.needsPlacement(.storyTime) && cache.needsPlacement(.publication),
+          "eine Sicht wird je Laden einmal berechnet, die andere erst beim Umschalten")
+    cache.loaded()
+    check(cache.needsPlacement(.storyTime) && cache[.storyTime] == "erzählt 1",
+          "nach neuem Laden wird neu berechnet, bis dahin bleibt die alte Lage")
+    check(!cache.store("veraltet", axis: .storyTime, load: 1) && cache[.storyTime] == "erzählt 1",
+          "eine Lage aus einem älteren Laden wird verworfen")
+    check(cache.store("erzählt 2", axis: .storyTime, load: 2) && cache[.storyTime] == "erzählt 2" && !cache.needsPlacement(.storyTime),
+          "die Lage des neuen Ladens ersetzt die alte")
+
     // Viele Einträge an einem Tag auf einer Spur: schnell, keiner fehlt
     let crowd = (0..<50_000).map { _ in TimelineEntry(tracks: [0], days: 7...7, slot: 0, chapter: nil) }
     let began = Date()

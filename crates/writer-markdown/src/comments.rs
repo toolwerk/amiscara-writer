@@ -1207,11 +1207,23 @@ fn starts_html_block(text: &str) -> bool {
     {
         return true;
     }
-    // Any other tag starts a block only alone on its line; an autolink is no tag.
-    let trimmed = text.trim_end_matches([' ', '\t']);
-    ends && trimmed.ends_with('>')
-        && trimmed.matches('<').count() == 1
-        && trimmed.matches('>').count() == 1
+    // Any other tag starts a block only alone on its line; an autolink is no tag. Its
+    // end is the first `>` outside quoted values.
+    if !ends {
+        return false;
+    }
+    let mut quote = None;
+    for (i, c) in behind.char_indices() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '<') => return false,
+            (None, '>') => return is_blank(&behind[i + 1..]),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether `line` reads as a break: three or more of one of `-`, `*` and `_`, with
@@ -2142,6 +2154,14 @@ mod tests {
         // An HTML block or comment would start there.
         assert_eq!(cut("<!-- a --> <!-- b\nc --> <div>\n"), "\\<div>\n");
         assert_eq!(cut("<!-- a --> <!-- b\nc --> <br>\n"), "\\<br>\n");
+        assert_eq!(
+            cut("<!-- a --> <!-- b\nc --> <a title=\"1>0\">\nWeiter\n"),
+            "\\<a title=\"1>0\">\nWeiter\n"
+        );
+        assert_eq!(
+            cut("<!-- a --> <!-- b\nc --> <span title='a<b'>\n"),
+            "\\<span title='a<b'>\n"
+        );
         assert_eq!(cut("<!-- a --> <!-- b\nc --> 1 < 2\n"), "1 < 2\n");
         // Inline HTML and autolinks stay as they were.
         assert_eq!(

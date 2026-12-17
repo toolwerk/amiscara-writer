@@ -8,6 +8,12 @@ import Foundation
 struct ChapterRef: Hashable, Sendable {
     let bookFolder: String
     let file: String
+
+    /// The path of the chapter file in the series folder, parts joined with
+    /// `/`, as the core names it.
+    var path: String {
+        "baende/\(bookFolder)/manuskript/\(file)"
+    }
 }
 
 /// What is chosen in the outline: a chapter and, if it has scenes, maybe

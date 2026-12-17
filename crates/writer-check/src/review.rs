@@ -7,8 +7,9 @@
 //! `pruefung/gewollt.yml` in the series folder ([`set_intended`]), so the decision travels
 //! with the series. The mark holds kind, file, message and a fingerprint of the line: if
 //! the line changes, the finding is open again; if it only moves, it stays intended.
-//! [`apply_suggestion`] carries out the proposal of a finding. Nothing here writes unless
-//! the author asked for it. The file is described for authors in `docs/format.md`.
+//! [`apply_suggestion`] carries out the proposal of a finding: it changes the one place
+//! the proposal names and nothing if the file no longer reads the way the finding saw it.
+//! Nothing here writes unless the author asked for it. The file is described for authors in `docs/format.md`.
 
 use std::fmt;
 use std::fs;
@@ -16,13 +17,18 @@ use std::io::{self, Read as _};
 use std::path::{Component, Path, PathBuf};
 
 use writer_core::{Document, DocumentError};
-use writer_model::{ALMANAC, MAX_MARKDOWN_BYTES, SeriesFolder, one_line};
+use writer_model::{
+    ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_YAML_BYTES, SERIES_FILE, SeriesFolder,
+    Typography, one_line, read_series,
+};
 use yaml_rust2::parser::{Event, Parser};
 use yaml_rust2::scanner::TScalarStyle;
 
 use crate::consistency::{MAX_FINDINGS, check_consistency};
 use crate::finding::{Finding, Origin, Suggestion};
+use crate::prose::line_starts;
 use crate::style::check_style;
+use crate::typography::{check_chapter_typography, check_typography};
 
 /// Folder of the series that holds what the author decided about findings.
 pub const REVIEW_FOLDER: &str = "pruefung";
@@ -124,9 +130,10 @@ impl fmt::Display for ReviewError {
 
 impl std::error::Error for ReviewError {}
 
-/// The findings of every check on `folder`: consistency, then style, as long as there
-/// is room. Sorted by path, then by line, findings about a file as a whole first, those
-/// of consistency before those of style at the same place; at most [`MAX_FINDINGS`].
+/// The findings of every check on `folder`: consistency, then style, then typography, as
+/// long as there is room. Sorted by path, then by line, findings about a file as a whole
+/// first, those of an earlier check before those of a later one at the same place; at
+/// most [`MAX_FINDINGS`].
 #[must_use]
 pub fn all_findings(folder: &SeriesFolder) -> Vec<Finding> {
     let mut findings = check_consistency(folder);
@@ -134,6 +141,12 @@ pub fn all_findings(folder: &SeriesFolder) -> Vec<Finding> {
     if findings.len() < MAX_FINDINGS {
         let room = MAX_FINDINGS - findings.len();
         findings.extend(check_style(folder).into_iter().take(room));
+    }
+    // Last: an old text has a finding at every quotation mark, and they shall not take the
+    // room of the others.
+    if findings.len() < MAX_FINDINGS {
+        let room = MAX_FINDINGS - findings.len();
+        findings.extend(check_typography(folder).into_iter().take(room));
     }
     // Stable: the order of the checks holds at the same place.
     findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
@@ -213,21 +226,30 @@ pub fn set_intended(root: &Path, mark: &IntendedMark, intended: bool) -> Result<
 }
 
 /// Carries out the proposal `suggestion` of a finding about the file `path` (relative to
-/// the series folder `root`): replaces the age in the line of the history and saves.
-/// Everything else in the file stays, character by character.
+/// the series folder `root`) and saves. Everything else in the file stays, character by
+/// character.
+///
+/// A proposal without a column replaces the age in the line of the history of an entry.
+/// A proposal with a column replaces a quotation mark or a dash in a chapter: the file is
+/// checked again as it is now, and only if that check makes this very proposal at this
+/// very place is the one text replaced.
 ///
 /// # Errors
 ///
-/// [`ReviewError::Path`] if `path` is no entry file in `almanach/` of the series,
-/// [`ReviewError::Suggestion`] if the new value is no whole number,
-/// [`ReviewError::Changed`] if the line no longer holds the old value or the file changed
-/// while it was read, [`ReviewError::Read`] and [`ReviewError::Write`] if reading or
-/// saving fails. Nothing is written then.
+/// [`ReviewError::Path`] if `path` is no entry file in `almanach/` (or, with a column, no
+/// chapter file in the manuscript of a book) of the series, [`ReviewError::Suggestion`]
+/// if the new age is no whole number, [`ReviewError::Changed`] if the line no longer
+/// holds the old value, the check no longer makes the proposal or the file changed while
+/// it was read, [`ReviewError::Read`] and [`ReviewError::Write`] if reading or saving
+/// fails. Nothing is written then.
 pub fn apply_suggestion(
     root: &Path,
     path: &Path,
     suggestion: &Suggestion,
 ) -> Result<(), ReviewError> {
+    if suggestion.column.is_some() {
+        return apply_mark(root, path, suggestion);
+    }
     // Only a number goes into the file, never text that could add a cell or a line.
     if suggestion.new.is_empty() || !suggestion.new.chars().all(|c| c.is_ascii_digit()) {
         return Err(ReviewError::Suggestion);
@@ -259,6 +281,69 @@ pub fn apply_suggestion(
         DocumentError::Read(_) if !file.exists() => ReviewError::Changed,
         other => ReviewError::Write(other.to_string()),
     })
+}
+
+/// Carries out a proposal of the check of the typography, see [`apply_suggestion`].
+fn apply_mark(root: &Path, path: &Path, suggestion: &Suggestion) -> Result<(), ReviewError> {
+    // Only chapters are checked: `baende/<book>/manuskript/<file>`.
+    let parts: Vec<Component<'_>> = path.components().collect();
+    let is_chapter = matches!(
+        parts.as_slice(),
+        [Component::Normal(books), Component::Normal(_), Component::Normal(manuscript), Component::Normal(_)]
+            if *books == BOOKS && *manuscript == MANUSCRIPT
+    );
+    if !is_chapter {
+        return Err(ReviewError::Path);
+    }
+    let file = plain_file(root, path).ok_or(ReviewError::Path)?;
+    // The check reads no larger chapter, so no finding is about one.
+    if fs::metadata(&file)
+        .map_err(|e| ReviewError::Read(e.to_string()))?
+        .len()
+        > MAX_MARKDOWN_BYTES
+    {
+        return Err(ReviewError::Path);
+    }
+    // Without the rules of the series there is nothing to propose.
+    let typography = series_typography(root).ok_or(ReviewError::Changed)?;
+    let document = Document::open(&file).map_err(|e| ReviewError::Read(e.to_string()))?;
+    let text = document.text();
+    // What is written is what the check proposes for the text as it is now, never what
+    // the caller sent: the proposal only says which of the findings is meant.
+    let proposed = check_chapter_typography(&text, typography, path)
+        .into_iter()
+        .any(|finding| finding.suggestion.as_ref() == Some(suggestion));
+    if !proposed {
+        return Err(ReviewError::Changed);
+    }
+    let at = place(&text, suggestion).ok_or(ReviewError::Changed)?;
+    let mut changed = String::with_capacity(text.len() + suggestion.new.len());
+    changed.push_str(&text[..at]);
+    changed.push_str(&suggestion.new);
+    changed.push_str(&text[at + suggestion.old.len()..]);
+    document.save(&changed, false).map_err(|e| match e {
+        DocumentError::ChangedOnDisk => ReviewError::Changed,
+        DocumentError::Read(_) if !file.exists() => ReviewError::Changed,
+        other => ReviewError::Write(other.to_string()),
+    })
+}
+
+/// The byte offset in `text` at which the old text of `suggestion` stands, at its line
+/// and column; `None` if it does not stand there.
+fn place(text: &str, suggestion: &Suggestion) -> Option<usize> {
+    let starts = line_starts(text);
+    let start = *starts.get(suggestion.line.checked_sub(1)?)?;
+    let column = suggestion.column?.checked_sub(1)?;
+    let (offset, _) = text[start..].char_indices().nth(column)?;
+    let at = start + offset;
+    (!suggestion.old.is_empty() && text[at..].starts_with(suggestion.old.as_str())).then_some(at)
+}
+
+/// The typography of the series at `root`; `None` if its `reihe.yml` cannot be read.
+fn series_typography(root: &Path) -> Option<Typography> {
+    let file = plain_file(root, Path::new(SERIES_FILE))?;
+    let text = String::from_utf8(read_limited(&file, MAX_YAML_BYTES as u64).ok()??).ok()?;
+    Some(read_series(&text).value?.typography)
 }
 
 /// `line` of a history with the age `old` replaced by `new`: `- am <Datum> | Alter |

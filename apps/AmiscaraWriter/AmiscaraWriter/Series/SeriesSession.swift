@@ -228,6 +228,12 @@ final class SeriesSession {
         document != nil && saving.needsAttention
     }
 
+    /// The chapter whose file is open; `needsAttention` speaks of it. During
+    /// a switch it is still the chapter before, not the new `selection`.
+    var openChapter: ChapterRef? {
+        openSelection?.chapter
+    }
+
     /// Label of the open chapter for messages.
     var openChapterLabel: String {
         guard let ref = openSelection?.chapter else { return "" }

@@ -78,12 +78,32 @@ pub fn move_scene_out(
     let scene = bodies[index].clone();
 
     let notes = footnotes(source, &scene, target)?;
-    let mut cuts = vec![scene_cut(source, &bodies, index).ok_or(ReorderError::Scenes)?];
+    // Definitions that stay keep the blank lines on the side that stays with them.
+    let stay: Vec<Range<usize>> = notes
+        .left
+        .iter()
+        .map(|def| {
+            if index == 0 {
+                def.start
+                    ..def.end + (source[def.end..].len() - source[def.end..].trim_start().len())
+            } else {
+                block_cut(source, def)
+            }
+        })
+        .collect();
+    let stay = merged(stay);
+    let scene_cut = scene_cut(source, &bodies, index).ok_or(ReorderError::Scenes)?;
+    let mut cuts = difference(&scene_cut, &stay);
     cuts.extend(notes.carried.iter().map(|def| block_cut(source, def)));
     let cuts = merged(cuts);
     let new_source = without(source, 0..source.len(), &cuts);
 
-    let mut moved = relabeled(source, &scene, &notes.renames);
+    let mut moved: String = difference(&scene, &stay)
+        .iter()
+        .map(|piece| relabeled(source, piece, &notes.renames))
+        .collect::<String>()
+        .trim()
+        .to_owned();
     for def in &notes.carried {
         moved.push_str("\n\n");
         moved.push_str(&relabeled(source, def, &notes.renames));
@@ -91,21 +111,22 @@ pub fn move_scene_out(
     let new_target = inserted(target, &target_bodies, place, &moved);
 
     // Read again: the other scenes stay as they were, the moved one stands at its place,
-    // the chapters read as before, and no word and no footnote reference is lost.
+    // the chapters read as before, and no word and no footnote reference is lost. Where
+    // the definitions of footnotes stand is checked by their references.
     let texts = |text: &str| -> Vec<String> {
-        scene_bodies(text)
+        let text = without_definitions(text);
+        scene_bodies(&text)
             .into_iter()
             .map(|body| text[body].trim().to_owned())
             .collect()
     };
-    let kept: Vec<String> = bodies
-        .iter()
-        .enumerate()
-        .filter(|&(i, _)| i != index)
-        .map(|(_, body)| without(source, body.clone(), &cuts).trim().to_owned())
-        .collect();
+    let mut kept = texts(source);
+    if kept.len() != bodies.len() {
+        return Err(ReorderError::Scenes);
+    }
+    kept.remove(index);
     let mut wanted = texts(target);
-    wanted.insert(place, moved.trim().to_owned());
+    wanted.insert(place, without_definitions(&moved).trim().to_owned());
     let words = |a: &str, b: &str| manuscript_words(a) + manuscript_words(b);
     let references = |text: &str| -> usize {
         parse(text)
@@ -141,6 +162,9 @@ fn place_of(number: u32, count: usize) -> Result<usize, ReorderError> {
 struct Notes {
     /// Definitions outside the scene that go along, in the order of the text.
     carried: Vec<Range<usize>>,
+    /// Definitions within the scene that only other text uses: they stay (for example
+    /// footnotes collected at the end of a chapter, which belong to its last scene).
+    left: Vec<Range<usize>>,
     /// Places in the source (a reference or the label at the start of a definition) and
     /// what to write there in the moved scene.
     renames: Vec<(Range<usize>, String)>,
@@ -154,6 +178,7 @@ fn footnotes(source: &str, scene: &Range<usize>, target: &str) -> Result<Notes, 
     used.extend(labels(source));
     let mut notes = Notes {
         carried: Vec::new(),
+        left: Vec::new(),
         renames: Vec::new(),
     };
     for note in &model.footnotes {
@@ -164,7 +189,10 @@ fn footnotes(source: &str, scene: &Range<usize>, target: &str) -> Result<Notes, 
             .map(|r| r.bytes.start..r.bytes.end)
             .partition(|r| inside(r));
         let defined_inside = inside(&definition);
-        if !defined_inside && within.is_empty() {
+        if within.is_empty() {
+            if defined_inside && !elsewhere.is_empty() {
+                notes.left.push(definition);
+            }
             continue;
         }
         if !elsewhere.is_empty() {
@@ -272,6 +300,41 @@ fn block_cut(text: &str, range: &Range<usize>) -> Range<usize> {
     start..range.end
 }
 
+/// `range` without `holes` (in order, not overlapping), as the pieces left.
+fn difference(range: &Range<usize>, holes: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut pieces = Vec::new();
+    let mut start = range.start;
+    for hole in holes {
+        let (from, to) = (hole.start.max(range.start), hole.end.min(range.end));
+        if from >= to {
+            continue;
+        }
+        if from > start {
+            pieces.push(start..from);
+        }
+        start = start.max(to);
+    }
+    if start < range.end {
+        pieces.push(start..range.end);
+    }
+    pieces
+}
+
+/// `text` without the definitions of its footnotes.
+fn without_definitions(text: &str) -> String {
+    let cuts: Vec<Range<usize>> = parse(text)
+        .footnotes
+        .iter()
+        .map(|note| {
+            block_cut(
+                text,
+                &(note.definition.bytes.start..note.definition.bytes.end),
+            )
+        })
+        .collect();
+    without(text, 0..text.len(), &merged(cuts))
+}
+
 /// `cuts` in order, overlapping ones joined.
 fn merged(mut cuts: Vec<Range<usize>>) -> Vec<Range<usize>> {
     cuts.sort_by_key(|r| r.start);
@@ -316,7 +379,10 @@ fn inserted(target: &str, bodies: &[Range<usize>], place: usize, scene: &str) ->
     let (at, piece) = if let Some(next) = bodies.get(place) {
         (next.start, format!("{scene}\n\n{brk}\n\n"))
     } else if let Some(last) = bodies.last() {
-        (last.end, format!("\n\n{brk}\n\n{scene}"))
+        (
+            end_before_notes(target, &all, last),
+            format!("\n\n{brk}\n\n{scene}"),
+        )
     } else if let Some(last) = end.checked_sub(1) {
         (all[last].pos.bytes.end, format!("\n\n{scene}"))
     } else if let Some(first) = all.first() {
@@ -331,6 +397,29 @@ fn inserted(target: &str, bodies: &[Range<usize>], place: usize, scene: &str) ->
     out.push_str(&piece);
     out.push_str(&target[at..]);
     out
+}
+
+/// Where the scene `body` of `text` ends without the definitions of footnotes standing
+/// last in it (collected at the end of the chapter), which stay at the end.
+fn end_before_notes(text: &str, all: &[writer_markdown::Block], body: &Range<usize>) -> usize {
+    let definitions: BTreeSet<usize> = parse(text)
+        .footnotes
+        .iter()
+        .map(|note| note.definition.bytes.start)
+        .collect();
+    let inside: Vec<&writer_markdown::Block> = all
+        .iter()
+        .filter(|b| b.pos.bytes.start >= body.start && b.pos.bytes.end <= body.end)
+        .collect();
+    let notes = inside
+        .iter()
+        .rev()
+        .take_while(|b| definitions.contains(&b.pos.bytes.start))
+        .count();
+    if notes == 0 || notes == inside.len() {
+        return body.end;
+    }
+    inside[inside.len() - notes - 1].pos.bytes.end
 }
 
 /// Moves scene `from.scene` of the chapter `from` to place `to.scene` of the chapter `to`
@@ -572,11 +661,35 @@ mod tests {
             move_scene_out(source, 2, TARGET, 1),
             Err(ReorderError::Footnote("1".into()))
         );
-        // Defined in the scene, used by another one.
-        let defined = "Eins.[^x]\n\n---\n\nZwei.\n\n[^x]: Hier.\n";
+        // Used in the scene and defined in it, but used by another one too.
+        let defined = "Eins.[^x]\n\n---\n\nZwei.[^x]\n\n[^x]: Hier.\n";
         assert_eq!(
             move_scene_out(defined, 2, TARGET, 1),
             Err(ReorderError::Footnote("x".into()))
+        );
+    }
+
+    #[test]
+    fn footnotes_collected_in_the_last_scene_stay_unless_it_uses_them() {
+        let source =
+            "Eins.[^1]\n\n---\n\nZwei.\n\n---\n\nDrei.[^2]\n\n[^1]: Erste.\n\n[^2]: Zweite.\n";
+        let (rest, target) = move_scene_out(source, 3, "Hier.\n", 1).expect("move");
+        assert_eq!(rest, "Eins.[^1]\n\n---\n\nZwei.\n\n[^1]: Erste.\n");
+        assert_eq!(target, "Drei.[^2]\n\n[^2]: Zweite.\n\n---\n\nHier.\n");
+        // The first scene: the definition keeps the blank lines after it.
+        let first = "Zwei.\n\n[^1]: Erste.\n\n---\n\nEins.[^1]\n";
+        let (rest, target) = move_scene_out(first, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "[^1]: Erste.\n\nEins.[^1]\n");
+        assert_eq!(target, "Hier.\n\n---\n\nZwei.\n");
+    }
+
+    #[test]
+    fn at_the_end_the_scene_comes_before_collected_footnotes() {
+        let target = "Hier.[^1]\n\n---\n\nDa.\n\n[^1]: Note.\n";
+        let (_, moved) = move_scene_out(SOURCE, 2, target, 3).expect("move");
+        assert_eq!(
+            moved,
+            "Hier.[^1]\n\n---\n\nDa.\n\n---\n\nZwei.\n\n[^1]: Note.\n"
         );
     }
 
@@ -589,7 +702,7 @@ mod tests {
         assert_eq!(rest, "Eins.\n");
         assert_eq!(
             moved,
-            "Hier.[^1][^note][^3]\n\n[^1]: Schon da.\n\n[^note]: Auch da.\n\n[^3]: Drei.\n\n---\n\nZwei.[^4] und[^note-2]\n\n[^4]: Mit.\n\n[^note-2]: Auch.\n"
+            "Hier.[^1][^note][^3]\n\n---\n\nZwei.[^4] und[^note-2]\n\n[^4]: Mit.\n\n[^note-2]: Auch.\n\n[^1]: Schon da.\n\n[^note]: Auch da.\n\n[^3]: Drei.\n"
         );
     }
 

@@ -265,13 +265,17 @@ impl Scope {
 /// reached from it without following a link (see [`OpenDir`]). `root` itself may be a
 /// link.
 fn open_series(root: &Path) -> Result<OpenDir, VersionError> {
-    OpenDir::below(root, Path::new("")).map_err(|refusal| match refusal {
+    OpenDir::below(root, Path::new("")).map_err(|refusal| series_error(root, refusal))
+}
+
+fn series_error(root: &Path, refusal: OpenRefusal) -> VersionError {
+    match refusal {
         OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => read_error(root, &e),
         _ => VersionError::Read(format!(
             "{}: Der Reihenordner ist nicht da.",
             root.display()
         )),
-    })
+    }
 }
 
 fn versions_link() -> VersionError {
@@ -904,7 +908,7 @@ pub fn list(root: &Path) -> Result<Vec<Snapshot>, VersionError> {
         Err(OpenRefusal::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => {
             return Ok(Vec::new());
         }
-        Err(_) => open_series(root)?,
+        Err(refusal) => return Err(series_error(root, refusal)),
     };
     let Some(versions) = versions_of(&series)? else {
         return Ok(Vec::new());

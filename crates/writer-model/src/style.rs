@@ -6,6 +6,9 @@
 
 use std::collections::HashSet;
 
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
+
 use crate::diagnostic::{Diagnostic, push};
 use crate::yaml::{Fields, invisible, shown};
 
@@ -24,7 +27,7 @@ pub const MAX_FORBIDDEN: usize = 10;
 /// Most characters a forbidden text has.
 pub const MAX_FORBIDDEN_CHARS: usize = 100;
 
-/// Most words (runs of letters and digits) a forbidden text has.
+/// Most words (runs of [word characters](word_char)) a forbidden text has.
 pub const MAX_FORBIDDEN_WORDS: usize = 8;
 
 /// The filler words that the entry `standard` in `fuellwoerter` stands for.
@@ -68,12 +71,31 @@ pub const STANDARD_FILLERS: &[&str] = &[
 /// The entry in `fuellwoerter` that stands for [`STANDARD_FILLERS`].
 const STANDARD: &str = "standard";
 
+/// Whether `c` belongs to a word: a letter, a digit or a combining mark, so that a
+/// letter written as base letter plus mark (`u` and U+0308 for `ü`) stays one word.
+#[must_use]
+pub fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || is_combining_mark(c)
+}
+
+/// The form in which the style check compares a word: composed (NFC), in lower case
+/// without the rules of a language, and with the final sigma `ς` as `σ`.
+///
+/// `İ` becomes `i` plus U+0307 and stays so; it does not compare equal to `i`.
+#[must_use]
+pub fn word_key(word: &str) -> String {
+    word.nfc()
+        .collect::<String>()
+        .to_lowercase()
+        .replace('ς', "σ")
+}
+
 /// The style rules of a series; everything is off unless set.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StyleRules {
     /// `wortwiederholung`: the same word within this many words is a finding.
     pub repetition: Option<usize>,
-    /// `fuellwoerter`: in lower case, without doubles.
+    /// `fuellwoerter`: in the form of [`word_key`], without doubles.
     pub fillers: Vec<String>,
     /// `satzlaenge`: most words of a sentence.
     pub sentence_words: Option<usize>,
@@ -195,7 +217,7 @@ fn fillers(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<String> {
     };
     let mut not_a_word = None;
     for entry in f.list("fuellwoerter", d) {
-        let word = entry.trim().to_lowercase();
+        let word = word_key(entry.trim());
         if word.is_empty() {
             continue;
         }
@@ -203,7 +225,7 @@ fn fillers(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<String> {
             for standard in STANDARD_FILLERS {
                 add(standard, &mut out);
             }
-        } else if word.chars().all(char::is_alphanumeric) {
+        } else if word.chars().all(word_char) {
             add(&word, &mut out);
         } else if not_a_word.is_none() {
             not_a_word = Some(entry);
@@ -294,7 +316,7 @@ fn rules(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<StyleRule> {
                 continue;
             }
             let words = text
-                .split(|c: char| !c.is_alphanumeric())
+                .split(|c: char| !word_char(c))
                 .filter(|word| !word.is_empty())
                 .count();
             if text.chars().nth(MAX_FORBIDDEN_CHARS).is_some()
@@ -373,7 +395,7 @@ fn rules(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Vec<StyleRule> {
 mod tests {
     use super::{
         DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_STYLE_RULES, STANDARD_FILLERS, StyleRule,
-        StyleRules,
+        StyleRules, word_char, word_key,
     };
     use crate::diagnostic::{Diagnostic, Severity};
     use crate::series::read_series;
@@ -608,5 +630,42 @@ mod tests {
         let (style, d) = read("  lesbarkeit: 3\n");
         assert!(style.is_empty());
         assert_eq!(places(&d), vec![(Severity::Hint, 3, "stil.lesbarkeit")]);
+    }
+
+    #[test]
+    fn word_key_compares_composed_in_lower_case() {
+        assert_eq!(word_key("Fu\u{308}r"), "für");
+        assert_eq!(word_key("FÜR"), "für");
+        assert_eq!(word_key("İ"), "i\u{307}");
+        assert_ne!(word_key("İ"), word_key("i"));
+        assert_eq!(word_key("ΟΔΟΣ"), "οδοσ");
+        assert_eq!(word_key("οδος"), "οδοσ");
+    }
+
+    #[test]
+    fn a_combining_mark_belongs_to_the_word() {
+        assert!(word_char('u'));
+        assert!(word_char('7'));
+        assert!(word_char('\u{308}'));
+        assert!(word_char('\u{307}'));
+        assert!(!word_char('-'));
+        assert!(!word_char(' '));
+    }
+
+    #[test]
+    fn a_filler_may_be_written_decomposed() {
+        let (style, d) = read("  fuellwoerter: [\"fu\\u0308r\", \"Für\", \"İ\"]\n");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(style.fillers, vec!["für", "i\u{307}"]);
+    }
+
+    #[test]
+    fn a_decomposed_letter_counts_as_one_word_in_a_forbidden_text() {
+        let text = ["x"; 7].join(" ");
+        let (style, d) = read(&format!(
+            "  regeln:\n    - name: Lang\n      verboten: [\"{text} fu\\u0308r\"]\n"
+        ));
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(style.rules[0].forbidden.len(), 1);
     }
 }

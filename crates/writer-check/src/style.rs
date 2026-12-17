@@ -3,15 +3,16 @@
 //! Checked are the paragraphs directly below the document, up to the workshop of the
 //! chapter: no headings, quotes, lists, code, comments or front matter, and inside a
 //! paragraph no inline code, link target or HTML tag. A word is a run
-//! of letters and digits; a hyphen or apostrophe between two of them belongs to it, and
-//! so does a point or comma between two digits.
+//! of letters, digits and combining marks ([`writer_model::word_char`]); a hyphen or
+//! apostrophe between two of them belongs to it, and so does a point or comma between two
+//! digits. Words are compared in the form of [`writer_model::word_key`].
 //! Every rule is off unless `stil` in `reihe.yml` sets it
 //! ([`writer_model::StyleRules`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use writer_model::{SeriesFolder, StyleRules, one_line, shown};
+use writer_model::{SeriesFolder, StyleRules, one_line, shown, word_char, word_key};
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
@@ -51,8 +52,8 @@ pub fn check_style(folder: &SeriesFolder) -> Vec<Finding> {
 
 /// Checks the text of one chapter file against `rules`.
 ///
-/// `names` are words that never count as a repetition, in lower case
-/// ([`name_words`]); `path` is the path of the findings. The findings are sorted by line,
+/// `names` are words that never count as a repetition, in the form of
+/// [`word_key`] ([`name_words`]); `path` is the path of the findings. The findings are sorted by line,
 /// the one about the chapter as a whole first; there are at most [`MAX_FINDINGS`].
 #[must_use]
 pub fn check_chapter_style(
@@ -69,16 +70,17 @@ pub fn check_chapter_style(
     findings
 }
 
-/// The words of the names and aliases of all entries of `folder`, in lower case.
+/// The words of the names and aliases of all entries of `folder`, in the form of
+/// [`word_key`].
 #[must_use]
 pub fn name_words(folder: &SeriesFolder) -> HashSet<String> {
     folder
         .entries
         .iter()
         .flat_map(|entry| std::iter::once(&entry.name).chain(&entry.aliases))
-        .flat_map(|name| name.split(|c: char| !c.is_alphanumeric()))
+        .flat_map(|name| name.split(|c: char| !word_char(c)))
         .filter(|part| !part.is_empty())
-        .map(str::to_lowercase)
+        .map(word_key)
         .collect()
 }
 
@@ -93,7 +95,7 @@ struct Scan {
 /// walking it word by word, whatever the number of forbidden texts.
 #[derive(Default)]
 struct Phrases {
-    /// The node behind each first word, in lower case.
+    /// The node behind each first word, in the form of [`word_key`].
     first: HashMap<String, usize>,
     nodes: Vec<Node>,
 }
@@ -128,15 +130,13 @@ fn push_gap(gap: &mut String, c: char) {
 }
 
 impl Phrases {
-    /// Adds the forbidden text `forbidden`, which starts and ends with a letter or digit.
+    /// Adds the forbidden text `forbidden`, which starts and ends with a word character.
     fn add(&mut self, forbidden: &str, rule: usize, text: usize) {
-        let lower = forbidden.to_lowercase();
+        let lower = word_key(forbidden);
         let (mut node, mut gap, mut key) = (None, String::new(), String::new());
         let mut rest = lower.as_str();
         while !rest.is_empty() {
-            let end = rest
-                .find(|c: char| !c.is_alphanumeric())
-                .unwrap_or(rest.len());
+            let end = rest.find(|c: char| !word_char(c)).unwrap_or(rest.len());
             if end == 0 {
                 let mut chars = rest.chars();
                 if let Some(c) = chars.next() {
@@ -208,7 +208,7 @@ impl<'a> Rules<'a> {
                     .collect(),
             );
             for (text, forbidden) in r.forbidden.iter().enumerate() {
-                let edge = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+                let edge = |c: Option<char>| c.is_some_and(word_char);
                 if edge(forbidden.chars().next()) && edge(forbidden.chars().next_back()) {
                     phrases.add(forbidden, rule, text);
                 } else if !forbidden.bytes().any(|b| b == MASK) {
@@ -230,10 +230,10 @@ impl<'a> Rules<'a> {
         }
     }
 
-    /// Whether `word` (in lower case) is a name: each of its parts is a word of a name,
-    /// also with an `s` behind it.
+    /// Whether `word` (in the form of [`word_key`]) is a name: each of its parts is a word
+    /// of a name, also with an `s` behind it.
     fn is_name(&self, word: &str) -> bool {
-        word.split(|c: char| !c.is_alphanumeric()).all(|part| {
+        word.split(|c: char| !word_char(c)).all(|part| {
             self.names.contains(part)
                 || part
                     .strip_suffix('s')
@@ -323,7 +323,8 @@ struct Chapter<'a> {
     words: usize,
     /// Those of them in quotation marks.
     spoken: usize,
-    /// Where each word that can repeat stood last: its number and byte offset.
+    /// Where each word that can repeat stood last, by [`word_key`]: its number and byte
+    /// offset.
     last: HashMap<String, (usize, usize)>,
     walk: Walk,
     out: Vec<Finding>,
@@ -387,7 +388,7 @@ impl Chapter<'_> {
             let next = chars.peek().map(|&(_, n)| n);
             let joins = word.is_some()
                 && match c {
-                    '-' | '\'' | '’' => next.is_some_and(char::is_alphanumeric),
+                    '-' | '\'' | '’' => next.is_some_and(word_char),
                     // `2.5` and `1,5` are one number.
                     '.' | ',' => {
                         before.is_some_and(|b: char| b.is_ascii_digit())
@@ -396,7 +397,7 @@ impl Chapter<'_> {
                     _ => false,
                 };
             let behind = before.replace(c);
-            if c.is_alphanumeric() || joins {
+            if word_char(c) || joins {
                 // `3.5` and `z.B.` go on.
                 ended = false;
                 word.get_or_insert(i);
@@ -446,7 +447,7 @@ impl Chapter<'_> {
         sentence.words += 1;
         sentence.start.get_or_insert(at);
         let rules = self.rules;
-        let lower = word.to_lowercase();
+        let lower = word_key(word);
         if rules.fillers.contains(lower.as_str()) {
             let line = self.line(at);
             self.find(
@@ -458,9 +459,7 @@ impl Chapter<'_> {
         if !rules.phrases.first.is_empty() {
             let mut rest = lower.as_str();
             while !rest.is_empty() && !self.full() {
-                let end = rest
-                    .find(|c: char| !c.is_alphanumeric())
-                    .unwrap_or(rest.len());
+                let end = rest.find(|c: char| !word_char(c)).unwrap_or(rest.len());
                 if end == 0 {
                     let mut chars = rest.chars();
                     if let Some(c) = chars.next() {
@@ -530,8 +529,8 @@ impl Chapter<'_> {
         walk.broken = c == char::from(MASK) || walk.breaks > 1 || walk.gap.len() > MAX_GAP;
     }
 
-    /// Reads `word`, a run of letters and digits in lower case in the word at the byte
-    /// offset `at` of the file, for the forbidden phrases: every phrase that has begun
+    /// Reads `word`, a run of word characters in the form of [`word_key`] in the word at
+    /// the byte offset `at` of the file, for the forbidden phrases: every phrase that has begun
     /// goes on with it or ends, and a new one may begin.
     fn step(&mut self, word: &str, at: usize) {
         let rules = self.rules;

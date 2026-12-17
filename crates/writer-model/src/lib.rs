@@ -83,7 +83,7 @@ pub use stats::{count_words, manuscript_words};
 pub use story::StorySpan;
 pub use style::{
     DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_FORBIDDEN_CHARS, MAX_FORBIDDEN_WORDS,
-    MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules,
+    MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules, word_char, word_key,
 };
 pub use timeline::{
     ItemKind, MAX_TICKS, REST_TRACK, Timeline, TimelineBook, TimelineItem, TimelineTick,

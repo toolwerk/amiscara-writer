@@ -698,3 +698,146 @@ fn many_rules_do_not_slow_down_a_chapter() {
     assert_eq!(found, Vec::new());
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
+
+/// Kind and line of each finding of `text` against `rules`.
+fn kinds(text: &str, rules: &StyleRules) -> Vec<(FindingKind, Option<usize>)> {
+    check_chapter_style(text, rules, &HashSet::new(), Path::new("k.md"))
+        .iter()
+        .map(|f| (f.kind, f.line))
+        .collect()
+}
+
+fn forbidding(forbidden: &[&str]) -> StyleRules {
+    StyleRules {
+        rules: vec![StyleRule {
+            name: "Regel".to_owned(),
+            forbidden: forbidden.iter().map(|&f| f.to_owned()).collect(),
+            hint: None,
+        }],
+        ..StyleRules::default()
+    }
+}
+
+#[test]
+fn a_dotted_capital_i_is_no_plain_i() {
+    let rules = forbidding(&["İ"]);
+    assert_eq!(kinds("Ein i und ein I.\n", &rules), []);
+    assert_eq!(
+        kinds("Das İ steht da.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+
+    let rules = forbidding(&["i"]);
+    assert_eq!(kinds("Nach İstanbul.\n", &rules), []);
+    assert_eq!(
+        kinds("Ein i.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+}
+
+#[test]
+fn a_rule_counts_its_words_like_the_check() {
+    // `İ` in lower case carries a combining mark; it stays one word in both.
+    let root = series(
+        "  regeln:\n    - name: Drei\n      verboten: [\"İ İ İ\"]\n",
+        &[(CHAPTER, "Da: İ İ İ.\n")],
+    );
+    let found = findings(root.path());
+    assert_eq!(
+        found.iter().map(|f| (f.kind, f.line)).collect::<Vec<_>>(),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+}
+
+#[test]
+fn a_decomposed_umlaut_is_the_composed_one() {
+    let composed = StyleRules {
+        fillers: vec!["für".to_owned()],
+        ..StyleRules::default()
+    };
+    assert_eq!(
+        kinds("Das ist fu\u{308}r dich.\n", &composed),
+        [(FindingKind::Filler, Some(1))]
+    );
+    let found = in_chapter("  fuellwoerter: [\"fu\\u0308r\"]\n", "Das ist für dich.\n");
+    assert_eq!(
+        short(&found),
+        [(FindingKind::Filler, Some(1), "Füllwort „für“.")]
+    );
+
+    let repetition = StyleRules {
+        repetition: Some(5),
+        ..StyleRules::default()
+    };
+    assert_eq!(
+        kinds("Das Mädchen und das Ma\u{308}dchen.\n", &repetition),
+        [(FindingKind::Repetition, Some(1))]
+    );
+    // A decomposed `ä` is one letter: `Bäume` has five.
+    assert_eq!(
+        kinds("Ba\u{308}ume und Bäume.\n", &repetition),
+        [(FindingKind::Repetition, Some(1))]
+    );
+
+    let rules = forbidding(&["schön blöd"]);
+    assert_eq!(
+        kinds("Das ist scho\u{308}n blo\u{308}d.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+}
+
+#[test]
+fn both_forms_of_sigma_are_one_letter() {
+    let rules = forbidding(&["ΟΔΟΣ ΜΟΥ"]);
+    assert_eq!(
+        kinds("Er sagte οδος μου.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+
+    let rules = forbidding(&["ΟΔΟΣ"]);
+    assert_eq!(
+        kinds("Ein ΟΔΟΣ-ΧΧ dort.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+    assert_eq!(
+        kinds("Die οδοσ und die οδος.\n", &rules),
+        [
+            (FindingKind::StyleRule, Some(1)),
+            (FindingKind::StyleRule, Some(1))
+        ]
+    );
+}
+
+#[test]
+fn a_name_written_decomposed_is_no_repetition() {
+    let root = series(
+        "  wortwiederholung: 20\n",
+        &[
+            (
+                "almanach/figuren/joerg.md",
+                "---\nname: Jörg Lauber\naliase: [\"Bru\u{308}ckner\"]\n---\n",
+            ),
+            (
+                CHAPTER,
+                "Bru\u{308}ckner ging, Bru\u{308}ckner blieb. Ma\u{308}dchen sah, Mädchen ging.\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        findings(root.path())
+            .iter()
+            .map(|f| (f.kind, f.line))
+            .collect::<Vec<_>>(),
+        [(FindingKind::Repetition, Some(1))]
+    );
+}
+
+#[test]
+fn lines_stay_right_behind_decomposed_letters() {
+    let rules = StyleRules {
+        fillers: vec!["quasi".to_owned()],
+        ..StyleRules::default()
+    };
+    let text = "Ma\u{308}dchen und Bu\u{308}cher.\n\nU\u{308}ber Nacht, quasi.\n";
+    assert_eq!(kinds(text, &rules), [(FindingKind::Filler, Some(3))]);
+}

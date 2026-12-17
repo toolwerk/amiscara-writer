@@ -258,13 +258,3 @@ struct ReorderHistory: Equatable, Sendable {
         }
     }
 }
-
-/// The latest renaming of chapter files, for views that keep chapters by name.
-struct ChapterRenames: Equatable, Sendable {
-    let bookFolder: String
-    let names: [String: String]
-
-    func applied(to chapters: Set<ChapterRef>) -> Set<ChapterRef> {
-        Set(chapters.map { $0.renamed(inBook: bookFolder, names) })
-    }
-}

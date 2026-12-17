@@ -12,7 +12,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Local, NaiveDateTime};
@@ -128,9 +128,9 @@ pub trait DiskListener: Send + Sync {
 pub struct ChapterDocument {
     document: Document,
     /// The folder of the band, opened with the chapter when it lies in its
-    /// `manuskript` folder: conflict copies go there, never through a path swapped
-    /// meanwhile.
-    book: Option<OpenDir>,
+    /// `manuskript` folder, and where its path led then: conflict copies go there,
+    /// never through a path swapped meanwhile, and only while the band is still there.
+    book: Option<(OpenDir, PathBuf)>,
     watch: Mutex<Option<Watch>>,
 }
 
@@ -180,7 +180,10 @@ impl ChapterDocument {
             Some(book_path) => {
                 let book = OpenDir::below(book_path, Path::new("")).map_err(refused)?;
                 let dir = book.folder(MANUSCRIPT).map_err(refused)?;
-                (Some(book), dir)
+                let resolved = fs::canonicalize(book_path).map_err(|e| DocumentFailure::Read {
+                    reason: e.to_string(),
+                })?;
+                (Some((book, resolved)), dir)
             }
             None => (
                 None,
@@ -297,6 +300,8 @@ impl ChapterDocument {
     pub fn take_theirs(&self, text: String) -> Result<String, DocumentFailure> {
         let path = self.document.path();
         refuse_link(&path, read_link_failure)?;
+        // Only a version on disk that can be read is taken; else no copy is made.
+        self.document.open_again()?;
         let copy = self.conflict_copy(&text, Local::now().naive_local())?;
         self.document.reload()?;
         Ok(copy)
@@ -364,8 +369,24 @@ impl ChapterDocument {
 
 impl ChapterDocument {
     fn conflict_copy(&self, text: &str, now: NaiveDateTime) -> Result<String, DocumentFailure> {
-        let book = self.book.as_ref().ok_or_else(not_in_book)?;
-        let stem = chapter_stem(&self.document.path())?;
+        let (book, resolved) = self.book.as_ref().ok_or_else(not_in_book)?;
+        let chapter = self.document.path();
+        // A band folder moved elsewhere (e.g. to the bin) gets no copy: it would look
+        // saved but lie outside the series.
+        let book_path = chapter
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(not_in_book)?;
+        let still_there = !fs::symlink_metadata(book_path)
+            .is_ok_and(|m| m.file_type().is_symlink())
+            && OpenDir::below(book_path, Path::new(""))
+                .ok()
+                .is_some_and(|now| book.is_same_folder(&now).unwrap_or(false))
+            && fs::canonicalize(book_path).ok().as_ref() == Some(resolved);
+        if !still_there {
+            return Err(book_gone());
+        }
+        let stem = chapter_stem(&chapter)?;
         conflict_copy_in(book, &stem, text, now)
     }
 
@@ -414,11 +435,15 @@ fn write_conflict_copy_at(
         OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => {
             DocumentFailure::write(&e)
         }
-        _ => DocumentFailure::Write {
-            reason: "Der Ordner des Bandes ist nicht mehr da.".into(),
-        },
+        _ => book_gone(),
     })?;
     conflict_copy_in(&book, &stem, text, now)
+}
+
+fn book_gone() -> DocumentFailure {
+    DocumentFailure::Write {
+        reason: "Der Ordner des Bandes ist nicht mehr da.".into(),
+    }
 }
 
 fn not_in_book() -> DocumentFailure {
@@ -707,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn conflict_copies_go_to_the_band_folder_opened_with_the_chapter() {
+    fn conflict_copies_go_only_to_the_band_folder_opened_with_the_chapter() {
         let (dir, path) = chapter(b"alt\n");
         let doc = open(&path);
         let band = dir.path().join("baende/01-eins");
@@ -717,13 +742,33 @@ mod tests {
         fs::rename(&band, dir.path().join("weg")).expect("move");
         std::os::unix::fs::symlink(&outside, &band).expect("link");
 
-        let copy = doc.take_theirs("meins\n".into()).map(|_| ());
-        let direct = doc.write_conflict_copy("meins\n".into()).expect("copy");
-        assert!(direct.contains("werkstatt/konflikte"));
+        assert!(doc.take_theirs("meins\n".into()).is_err());
+        assert!(matches!(
+            doc.write_conflict_copy("meins\n".into()),
+            Err(DocumentFailure::Write { .. })
+        ));
         assert!(!outside.join("werkstatt").exists());
-        assert_eq!(names(&dir.path().join("weg/werkstatt/konflikte")).len(), 2);
-        // The chapter is gone from its path, so taking theirs cannot read it.
-        assert!(copy.is_err());
+        assert!(!dir.path().join("weg/werkstatt").exists());
+
+        // Moved without a link: no copy in the moved band either.
+        fs::remove_file(&band).expect("unlink");
+        assert!(doc.write_conflict_copy("meins\n".into()).is_err());
+        assert!(!dir.path().join("weg/werkstatt").exists());
+
+        // Back in place: the copy goes to the band.
+        fs::rename(dir.path().join("weg"), &band).expect("back");
+        let copy = doc.write_conflict_copy("meins\n".into()).expect("copy");
+        assert_eq!(fs::read_to_string(&copy).expect("copy"), "meins\n");
+        assert_eq!(names(&conflicts(&dir)).len(), 1);
+    }
+
+    #[test]
+    fn take_theirs_of_an_unreadable_file_makes_no_copy() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        fs::remove_file(&path).expect("remove");
+        assert!(doc.take_theirs("meins\n".into()).is_err());
+        assert!(names(&conflicts(&dir)).is_empty());
     }
 
     #[test]

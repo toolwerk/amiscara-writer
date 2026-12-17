@@ -259,6 +259,25 @@ pub struct ImportPlan {
     pub skipped: Vec<Skipped>,
     /// Number of everything left out, also what is not listed.
     pub skipped_total: usize,
+    /// Wiki-links in the text of the new entries that lead to no entry, at most
+    /// [`MAX_LISTED`], in the order of the entries.
+    pub open_links: Vec<OpenLink>,
+    /// Number of all such links, also those not listed.
+    pub open_links_total: usize,
+}
+
+/// A wiki-link in the text of a new entry that leads to no entry after the import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenLink {
+    /// The source and the line of the link in it.
+    pub file: String,
+    pub line: usize,
+    /// Name of the new entry whose text holds it.
+    pub entry: String,
+    /// The name as written, without `#…` and `|…`.
+    pub target: String,
+    /// Whether it fits several entries rather than none.
+    pub ambiguous: bool,
 }
 
 /// The numbers of one source.

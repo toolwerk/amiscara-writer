@@ -53,9 +53,9 @@ pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_dail
 pub use import::{
     ImportColumn, ImportColumnTarget, ImportConflict, ImportContent, ImportEntry, ImportFailure,
     ImportGroup, ImportKindTargets, ImportLabel, ImportLabelMapping, ImportLabelPart,
-    ImportMapping, ImportOutline, ImportPreview, ImportResult, ImportSkipped, ImportSource,
-    ImportSourceSummary, ImportTarget, ImportTargetField, ImportTargets, import_apply,
-    import_inspect, import_plan, import_targets,
+    ImportMapping, ImportOpenLink, ImportOutline, ImportPreview, ImportResult, ImportSkipped,
+    ImportSource, ImportSourceSummary, ImportTarget, ImportTargetField, ImportTargets,
+    import_apply, import_inspect, import_plan, import_targets,
 };
 pub use reorder::{
     ChapterRename, ReorderFailure, ScenePlace, TextStep, move_scene, move_scene_back,

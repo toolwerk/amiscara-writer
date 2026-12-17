@@ -325,6 +325,10 @@ pub struct ImportPreview {
     /// The first parts left out; `skipped_total` counts all.
     pub skipped: Vec<ImportSkipped>,
     pub skipped_total: u64,
+    /// The first wiki-links of new entries that lead to no entry; `open_links_total`
+    /// counts all.
+    pub open_links: Vec<ImportOpenLink>,
+    pub open_links_total: u64,
 }
 
 /// The numbers of one source, mirrors `writer_model::import::SourceSummary`.
@@ -384,6 +388,20 @@ pub struct ImportSkipped {
     /// A name, a heading or the start of a text, shortened.
     pub what: String,
     pub reason: String,
+}
+
+/// A wiki-link of a new entry that leads to no entry, mirrors
+/// `writer_model::import::OpenLink`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportOpenLink {
+    pub file: String,
+    pub line: u64,
+    /// Name of the new entry whose text holds it.
+    pub entry: String,
+    /// The name as written, without `#…` and `|…`.
+    pub target: String,
+    /// Whether it fits several entries rather than none.
+    pub ambiguous: bool,
 }
 
 /// What an import did, mirrors `writer_model::import::ImportReport`.
@@ -533,6 +551,18 @@ pub fn import_plan(
         fingerprint: plan.fingerprint,
         conflicts_total: plan.conflicts_total as u64,
         skipped_total: plan.skipped_total as u64,
+        open_links_total: plan.open_links_total as u64,
+        open_links: plan
+            .open_links
+            .into_iter()
+            .map(|l| ImportOpenLink {
+                file: l.file,
+                line: l.line as u64,
+                entry: l.entry,
+                target: l.target,
+                ambiguous: l.ambiguous,
+            })
+            .collect(),
         sources: plan
             .sources
             .into_iter()
@@ -825,5 +855,33 @@ mod tests {
         let names: Vec<_> = preview.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Merle", "Ada", "Bo"]);
         assert!(preview.entries[1].text.contains("stand: entwurf"));
+    }
+
+    #[test]
+    fn open_links_come_with_their_place() {
+        let root = tempfile::tempdir().expect("dir");
+        fs::write(root.path().join("reihe.yml"), "titel: Probe\n").expect("reihe.yml");
+        let series = root.path().to_string_lossy().into_owned();
+        let file = root.path().join("figuren.md");
+        fs::write(&file, "# Figuren\n\n### Ada - Katze\n\nKennt [[Nirgends]].\n\n### Bo\n\nFreund von [[Ada - Katze]].\n").expect("md");
+        let path = file.to_string_lossy().into_owned();
+        let mapping = import_inspect(path.clone(), None)
+            .expect("inspect")
+            .suggestion;
+        let preview = import_plan(series, vec![ImportSource { path, mapping }]).expect("plan");
+        assert_eq!(preview.open_links_total, 1);
+        let link = &preview.open_links[0];
+        assert_eq!(
+            (
+                link.file.as_str(),
+                link.line,
+                link.entry.as_str(),
+                link.target.as_str(),
+                link.ambiguous
+            ),
+            ("figuren.md", 5, "Ada", "Nirgends", false)
+        );
+        let bo = preview.entries.iter().find(|e| e.name == "Bo").expect("Bo");
+        assert!(bo.text.contains("[[Ada]]"), "{}", bo.text);
     }
 }

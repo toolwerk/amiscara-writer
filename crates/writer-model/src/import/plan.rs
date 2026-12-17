@@ -8,14 +8,16 @@ use std::path::Path;
 use super::source::{self, Document, Source, Title, takes_text};
 use super::{
     ColumnTarget, Conflict, ConflictValue, ImportError, ImportPlan, LabelPart, MAX_FIELD_CHARS,
-    MAX_IMPORT_ENTRIES, MAX_LISTED, MAX_SOURCES, MappedSource, Mapping, PlanStatus, PlannedEntry,
-    Skipped, SourceSummary, Target, fingerprint,
+    MAX_IMPORT_ENTRIES, MAX_LISTED, MAX_SOURCES, MappedSource, Mapping, OpenLink, PlanStatus,
+    PlannedEntry, Skipped, SourceSummary, Target, fingerprint,
 };
 use crate::entry::{Entry, EntryKind, read_entry};
 use crate::entry_edit::{self, FieldValue};
 use crate::entry_file::{file_id, taken_name};
 use crate::folder::{ALMANAC, MAX_MARKDOWN_BYTES, load_series};
 use crate::form::{FormField, ValueKind};
+use crate::wiki::{Resolution, Resolver};
+use writer_markdown::relink::{TargetKind, targets};
 
 /// Most notes one entry carries.
 const MAX_NOTES: usize = 20;
@@ -145,14 +147,68 @@ struct Draft {
     source: usize,
     /// Field, value and where the value stands.
     fields: Vec<(&'static FormField, FieldValue, String)>,
-    sections: Vec<(&'static str, String)>,
-    /// Paragraphs of the prose: as written into the entry, and the words of the source
-    /// in them, which is what another source is compared with.
-    prose: Vec<(String, String)>,
+    sections: Vec<Section>,
+    prose: Vec<Prose>,
     places: Vec<String>,
     notes: Vec<String>,
     /// Whether every source names it only in a paragraph with a bold start: a draft.
     paragraph: bool,
+}
+
+/// A paragraph of the prose of a draft.
+struct Prose {
+    /// As written into the entry.
+    written: String,
+    /// The words of the source in it, which is what another source is compared with.
+    said: String,
+    /// Where it stands in its source.
+    origin: Origin,
+}
+
+/// The text of a section of a draft, from one or more sources.
+struct Section {
+    title: &'static str,
+    text: String,
+    /// Lines of `text`.
+    lines: usize,
+    /// Where the parts of `text` stand: first line of the part within `text`, rising,
+    /// and its source.
+    origins: Vec<(usize, Origin)>,
+}
+
+/// Where the lines of a text of a draft stand in a source.
+#[derive(Debug, Clone)]
+enum Lines {
+    /// All at this line, as a cell of a table.
+    Fixed(usize),
+    /// Line n at this line plus n - 1.
+    From(usize),
+    /// Line n at the n-th of these.
+    Each(Vec<usize>),
+}
+
+/// The source of a text of a draft and its lines there.
+#[derive(Debug, Clone)]
+struct Origin {
+    /// Index of the source.
+    source: usize,
+    lines: Lines,
+}
+
+impl Origin {
+    fn new(source: usize, lines: Lines) -> Self {
+        Self { source, lines }
+    }
+
+    /// The line in the source of line `n` of the text, counted from 1.
+    fn line(&self, n: usize) -> usize {
+        let n = n.max(1);
+        match &self.lines {
+            Lines::Fixed(line) => *line,
+            Lines::From(first) => first + n - 1,
+            Lines::Each(lines) => lines.get(n - 1).or(lines.last()).copied().unwrap_or(0),
+        }
+    }
 }
 
 impl Draft {
@@ -171,6 +227,37 @@ impl Draft {
         }
     }
 
+    /// Adds a paragraph of prose, as written and as the source says it, from `origin`.
+    fn add_prose(&mut self, written: String, said: String, origin: Origin) {
+        self.prose.push(Prose {
+            written,
+            said,
+            origin,
+        });
+    }
+
+    /// The wiki-links of its prose and sections: name as written, index of the source
+    /// and line there, by source and line.
+    fn links(&self) -> Vec<(String, usize, usize)> {
+        let mut found = Vec::new();
+        for part in &self.prose {
+            for (n, target) in crate::wiki::links_in(&part.written) {
+                found.push((target, part.origin.source, part.origin.line(n)));
+            }
+        }
+        for section in &self.sections {
+            let origins = &section.origins;
+            for (n, target) in crate::wiki::links_in(&section.text) {
+                let at = origins.partition_point(|(start, _)| *start <= n);
+                if let Some((start, origin)) = at.checked_sub(1).map(|i| &origins[i]) {
+                    found.push((target, origin.source, origin.line(n - start + 1)));
+                }
+            }
+        }
+        found.sort_by_key(|(_, source, line)| (*source, *line));
+        found
+    }
+
     /// Adds a note for the author; beyond [`MAX_NOTES`] only one that says so.
     fn note(&mut self, note: String) {
         match self.notes.len() {
@@ -184,12 +271,8 @@ impl Draft {
 
     /// Bytes of its texts, to notice an entry that grows beyond what a file may hold.
     fn text_bytes(&self) -> usize {
-        self.prose.iter().map(|(text, _)| text.len()).sum::<usize>()
-            + self
-                .sections
-                .iter()
-                .map(|(_, text)| text.len())
-                .sum::<usize>()
+        self.prose.iter().map(|p| p.written.len()).sum::<usize>()
+            + self.sections.iter().map(|s| s.text.len()).sum::<usize>()
     }
 
     /// Sets `field` unless it has a value; says whether it was set.
@@ -201,14 +284,33 @@ impl Draft {
         true
     }
 
-    fn add_section(&mut self, title: &'static str, text: &str) {
-        match self.sections.iter_mut().find(|(t, _)| *t == title) {
-            Some((_, present)) => {
-                present.push_str("\n\n");
-                present.push_str(text);
-            }
-            None => self.sections.push((title, text.to_owned())),
-        }
+    /// Adds `text` to the section `title`, with where its parts stand counted from its
+    /// own first line.
+    fn add_section(&mut self, title: &'static str, text: &str, origins: Vec<(usize, Origin)>) {
+        let lines = text.matches('\n').count() + 1;
+        let Some(section) = self.sections.iter_mut().find(|s| s.title == title) else {
+            self.sections.push(Section {
+                title,
+                text: text.to_owned(),
+                lines,
+                origins,
+            });
+            return;
+        };
+        section.text.push_str("\n\n");
+        section.text.push_str(text);
+        let start = section.lines + 2;
+        section.lines = start + lines - 1;
+        section.origins.extend(
+            origins
+                .into_iter()
+                .map(|(from, origin)| (start + from - 1, origin)),
+        );
+    }
+
+    /// Adds `text` from `origin` to the section `title`.
+    fn add_section_from(&mut self, title: &'static str, text: &str, origin: Origin) {
+        self.add_section(title, text, vec![(1, origin)]);
     }
 
     /// What it says in text so far, paragraph by paragraph and each text as a whole.
@@ -216,8 +318,8 @@ impl Draft {
         Said::new(
             self.prose
                 .iter()
-                .flat_map(|(written, said)| [written.as_str(), said.as_str()])
-                .chain(self.sections.iter().map(|(_, text)| text.as_str()))
+                .flat_map(|p| [p.written.as_str(), p.said.as_str()])
+                .chain(self.sections.iter().map(|s| s.text.as_str()))
                 .flat_map(|text| text.split("\n\n").chain(std::iter::once(text))),
         )
     }
@@ -274,6 +376,9 @@ struct Run<'a> {
     conflicts_total: usize,
     /// Conflicts beyond the list, by entry.
     unlisted: HashMap<(EntryKind, String), usize>,
+    /// Headings whose entry has a shorter name, folded, with kind and file name of the
+    /// entry; `None` where one heading stands for two entries.
+    retitled: HashMap<String, Option<(EntryKind, String)>>,
 }
 
 impl Run<'_> {
@@ -417,8 +522,8 @@ impl Run<'_> {
         let new_prose = draft
             .prose
             .iter()
-            .any(|(written, source)| !said.holds(written) && !said.holds(source));
-        if new_prose || draft.sections.iter().any(|(_, text)| !said.holds(text)) {
+            .any(|p| !said.holds(&p.written) && !said.holds(&p.said));
+        if new_prose || draft.sections.iter().any(|s| !said.holds(&s.text)) {
             more.push("Text");
         }
         if more.is_empty() {
@@ -476,14 +581,14 @@ impl Run<'_> {
                 }),
             }
         }
-        for (title, text) in draft.sections {
-            if !said.holds(&text) {
-                target.add_section(title, &text);
+        for section in draft.sections {
+            if !said.holds(&section.text) {
+                target.add_section(section.title, &section.text, section.origins);
                 added = true;
             }
         }
         for part in draft.prose {
-            if !said.holds(&part.1) {
+            if !said.holds(&part.said) {
                 target.prose.push(part);
                 added = true;
             }
@@ -670,11 +775,18 @@ fn markdown(
                 .is_none_or(|(taken, _)| taken.key != field.key)
         });
         let name = crate::one_line(&title.name(dash.is_none(), brackets.is_none()));
+        let heading = raw.title.trim();
+        // A heading longer than the name of its entry, noted once the entry is taken.
+        let retitle = file_id(name.trim())
+            .filter(|_| name.trim() != heading)
+            .map(|id| (crate::wiki::fold(heading), (kind, id)));
         let mut draft = Draft::new(kind, name.trim().to_owned(), index, at.clone());
         for (field, value) in dash.into_iter().chain(brackets) {
             draft.set(field, value, &at);
         }
         let mut kept: Vec<&str> = Vec::new();
+        // The line in the source of each line kept.
+        let mut kept_lines: Vec<usize> = Vec::new();
         // Whether a line was taken out since the last one kept.
         let mut gap = false;
         for line in &raw.body {
@@ -698,7 +810,13 @@ fn markdown(
                             set
                         }),
                         Some(Target::Section(title)) => section_of(kind, title)
-                            .map(|title| draft.add_section(title, value))
+                            .map(|title| {
+                                draft.add_section_from(
+                                    title,
+                                    value,
+                                    Origin::new(index, Lines::Fixed(line.line)),
+                                );
+                            })
                             .is_some(),
                         Some(Target::Prose) | None => false,
                     });
@@ -710,6 +828,7 @@ fn markdown(
             let blank = line.text.trim().is_empty();
             if !(blank && gap && kept.last().is_none_or(|l| l.trim().is_empty())) {
                 kept.push(line.text);
+                kept_lines.push(line.line);
             }
             gap = false;
         }
@@ -727,10 +846,14 @@ fn markdown(
                 "Die Überschrift steht über Absätzen mit fettem Anfang, die eigene Einträge sind.",
             );
         } else {
+            // The prose leaves out blank lines at its start.
+            let lead = kept.iter().take_while(|l| l.trim().is_empty()).count();
+            let origin = Origin::new(index, Lines::Each(kept_lines.split_off(lead)));
+            let left_out = summary.not_imported;
             added |= heading_entry(
                 run,
                 draft,
-                kept,
+                (kept, origin),
                 raw,
                 &parts.groups,
                 kind,
@@ -738,6 +861,17 @@ fn markdown(
                 &mut seen,
                 summary,
             )?;
+            if let Some((heading, found)) = retitle.filter(|_| summary.not_imported == left_out) {
+                let found = Some(found);
+                run.retitled
+                    .entry(heading)
+                    .and_modify(|known| {
+                        if *known != found {
+                            *known = None;
+                        }
+                    })
+                    .or_insert(found);
+            }
         }
         while let Some((p, kind)) = paragraphs.next_if(|(p, _)| p.inside == Some(index_of_raw)) {
             added |= run.take(
@@ -764,7 +898,7 @@ fn markdown(
 fn heading_entry(
     run: &mut Run<'_>,
     mut draft: Draft,
-    kept: Vec<&str>,
+    (kept, origin): (Vec<&str>, Origin),
     raw: &source::RawEntry<'_>,
     groups: &[super::GroupOutline],
     kind: EntryKind,
@@ -777,7 +911,7 @@ fn heading_entry(
     set_category(&mut draft, kind, &groups[raw.group].title, at);
     let prose = crate::entry::without_blank_edges(&kept.join("\n")).to_owned();
     if !prose.is_empty() {
-        draft.prose.push((prose.clone(), prose));
+        draft.add_prose(prose.clone(), prose, origin);
     }
     run.take(draft, raw.line, seen, summary)
 }
@@ -795,7 +929,11 @@ fn paragraph_draft(
     let mut draft = Draft::new(kind, p.name.trim().to_owned(), index, at.clone());
     draft.paragraph = true;
     set_category(&mut draft, kind, group, &at);
-    draft.prose.push((p.text.clone(), p.text.clone()));
+    draft.add_prose(
+        p.text.clone(),
+        p.text.clone(),
+        Origin::new(index, Lines::From(p.text_line)),
+    );
     draft
 }
 
@@ -870,15 +1008,23 @@ fn csv(
                     set
                 }),
                 ColumnTarget::Section(title) => section_of(kind, title)
-                    .map(|title| draft.add_section(title, cell))
+                    .map(|title| {
+                        draft.add_section_from(
+                            title,
+                            cell,
+                            Origin::new(index, Lines::Fixed(row.line)),
+                        );
+                    })
                     .is_some(),
                 ColumnTarget::Prose => false,
             };
             if !taken {
                 let glue = if cell.contains('\n') { "\n\n" } else { " " };
-                draft
-                    .prose
-                    .push((format!("**{header}:**{glue}{cell}"), cell.clone()));
+                draft.add_prose(
+                    format!("**{header}:**{glue}{cell}"),
+                    cell.clone(),
+                    Origin::new(index, Lines::Fixed(row.line)),
+                );
             }
         }
         added |= run.take(draft, row.line, &mut seen, summary)?;
@@ -886,9 +1032,12 @@ fn csv(
     Ok(added)
 }
 
+/// The text of an entry, its notes and the entry as Writer reads it.
+type Rendered = (String, Vec<String>, Entry);
+
 /// The text of the file of `draft`, built field by field with the functions the form
 /// uses, so that the file reads back as what the plan shows.
-fn render(draft: &Draft) -> Result<(String, Vec<String>), String> {
+fn render(draft: &Draft) -> Result<Rendered, String> {
     let kind = draft.kind;
     let unreadable = |_| "Aus dem Eintrag wird kein Text, den Writer wieder lesen kann.".to_owned();
     let mut text = format!("---\nname: {}\n---\n", entry_edit::name_value(&draft.name));
@@ -903,7 +1052,7 @@ fn render(draft: &Draft) -> Result<(String, Vec<String>), String> {
     if draft.paragraph {
         notes.push("Aus einem Absatz mit fettem Anfang, angelegt als Entwurf.".to_owned());
     }
-    let mut prose: Vec<String> = draft.prose.iter().map(|(text, _)| text.clone()).collect();
+    let mut prose: Vec<String> = draft.prose.iter().map(|p| p.written.clone()).collect();
     for (field, value, _) in &draft.fields {
         match entry_edit::set_field(kind, &text, field.key, value.clone()) {
             Ok(changed) => text = changed,
@@ -916,7 +1065,12 @@ fn render(draft: &Draft) -> Result<(String, Vec<String>), String> {
             }
         }
     }
-    for (title, section) in &draft.sections {
+    for Section {
+        title,
+        text: section,
+        ..
+    } in &draft.sections
+    {
         match entry_edit::set_section(kind, &text, title, section) {
             Ok(changed) => text = changed,
             Err(_) => {
@@ -935,14 +1089,141 @@ fn render(draft: &Draft) -> Result<(String, Vec<String>), String> {
         return Err("Der Eintrag wäre größer, als Writer Dateien liest.".into());
     }
     let read = read_entry(kind, &draft.id, &text);
-    let kept = read
-        .value
-        .as_ref()
-        .is_some_and(|entry| entry.name == draft.name);
-    if !kept || read.has_errors() {
-        return Err("Aus dem Eintrag wird kein Text, den Writer wieder lesen kann.".into());
+    let has_errors = read.has_errors();
+    match read.value {
+        Some(entry) if entry.name == draft.name && !has_errors => Ok((text, notes, entry)),
+        _ => Err("Aus dem Eintrag wird kein Text, den Writer wieder lesen kann.".into()),
     }
-    Ok((text, notes))
+}
+
+/// `text` with the name of every wiki-link in `new` replaced by its new name; the
+/// section after `#` and the text after `|` stay.
+fn relink(text: &str, new: &HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for target in targets(text) {
+        let Some(name) = (target.kind == TargetKind::WikiLink)
+            .then(|| new.get(&target.raw))
+            .flatten()
+        else {
+            continue;
+        };
+        let span = target.path.bytes;
+        if span.start < at || text.get(span.start..span.end) != Some(target.raw.as_str()) {
+            continue;
+        }
+        out.push_str(&text[at..span.start]);
+        out.push_str(name);
+        at = span.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// What the links of `draft` lead to after the import, among the entries `resolver`
+/// knows: the new names of links to a heading whose entry has a shorter name, and the
+/// links that lead to no entry, at most `room` of them as [`OpenLink`] with `files`
+/// naming the sources, and how many there are.
+fn check_links(
+    draft: &Draft,
+    resolver: &Resolver<'_>,
+    retitled: &HashMap<String, Option<(EntryKind, String)>>,
+    files: &[String],
+    room: usize,
+) -> (HashMap<String, String>, Vec<OpenLink>, usize) {
+    let mut new: HashMap<String, String> = HashMap::new();
+    let mut open = Vec::new();
+    let mut count = 0;
+    for (target, source, line) in draft.links() {
+        if new.contains_key(&target) {
+            continue;
+        }
+        let ambiguous = match resolver.resolve(&target) {
+            Resolution::Entry { .. } => continue,
+            Resolution::Ambiguous(_) => true,
+            Resolution::Missing => false,
+        };
+        let renamed = retitled
+            .get(&crate::wiki::fold(target.trim()))
+            .cloned()
+            .flatten()
+            .filter(|_| !ambiguous)
+            .and_then(|(kind, id)| {
+                let entry = resolver.entry(kind, &id)?;
+                let wanted = Resolution::Entry {
+                    kind,
+                    id: entry.id.clone(),
+                };
+                // The name if it leads there alone and reads as a name in a link, else
+                // the path.
+                let plain = !entry.name.contains(['|', '#', '[', ']', '\n']);
+                Some(if plain && resolver.resolve(&entry.name) == wanted {
+                    entry.name.clone()
+                } else {
+                    format!("{}/{}", kind.folder(), entry.id)
+                })
+            });
+        if let Some(name) = renamed {
+            new.insert(target, name);
+            continue;
+        }
+        count += 1;
+        if open.len() < room {
+            open.push(OpenLink {
+                file: files.get(source).cloned().unwrap_or_default(),
+                line,
+                entry: draft.name.clone(),
+                target,
+                ambiguous,
+            });
+        }
+    }
+    (new, open, count)
+}
+
+/// Checks the links of a draft that renders and renames those to a shortened heading,
+/// as [`check_links`] does. Returns the draft rendered again after a rename, the open
+/// links up to `room` and their number. When the renamed draft does not render, it is
+/// left as it was and its renamed links count as open.
+fn relink_draft(
+    draft: &mut Draft,
+    resolver: &Resolver<'_>,
+    retitled: &HashMap<String, Option<(EntryKind, String)>>,
+    files: &[String],
+    room: usize,
+) -> (Option<Rendered>, Vec<OpenLink>, usize) {
+    let (new, open, count) = check_links(draft, resolver, retitled, files, room);
+    if new.is_empty() {
+        return (None, open, count);
+    }
+    let prose: Vec<String> = draft.prose.iter().map(|p| p.written.clone()).collect();
+    let sections: Vec<String> = draft.sections.iter().map(|s| s.text.clone()).collect();
+    let notes = draft.notes.len();
+    let mut renamed: Vec<_> = new.iter().collect();
+    renamed.sort();
+    for (old, name) in renamed {
+        draft.note(format!(
+            "Der Verweis [[{old}]] heißt jetzt [[{name}]], weil der Import den Namen gekürzt hat."
+        ));
+    }
+    for part in &mut draft.prose {
+        part.written = relink(&part.written, &new);
+    }
+    for section in &mut draft.sections {
+        section.text = relink(&section.text, &new);
+    }
+    if let Ok(again) = render(draft) {
+        return (Some(again), open, count);
+    }
+    for (part, written) in draft.prose.iter_mut().zip(prose) {
+        part.written = written;
+    }
+    for (section, text) in draft.sections.iter_mut().zip(sections) {
+        section.text = text;
+    }
+    draft.notes.truncate(notes);
+    let (_, open, count) = check_links(draft, resolver, &HashMap::new(), files, room);
+    (None, open, count)
 }
 
 pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, ImportError> {
@@ -963,6 +1244,7 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
         skipped_total: 0,
         conflicts_total: 0,
         unlisted: HashMap::new(),
+        retitled: HashMap::new(),
     };
     let mut prints: Vec<String> = Vec::new();
     let mut paths: HashSet<&Path> = HashSet::new();
@@ -1005,10 +1287,42 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
         run.summaries.push(summary);
     }
 
+    // Every draft once, to know the entries after the import.
+    let first: Vec<_> = run.drafts.iter().map(render).collect();
+    let resolver = Resolver::new(
+        folder.entries.iter().chain(
+            first
+                .iter()
+                .filter_map(|r| r.as_ref().ok().map(|(.., e)| e)),
+        ),
+    );
+    let files: Vec<String> = run.summaries.iter().map(|s| s.file.clone()).collect();
+    let order = |kind: EntryKind| EntryKind::ALL.iter().position(|k| *k == kind);
+    // Open links by kind, in the order the entries are shown.
+    let mut open_by_kind: Vec<Vec<OpenLink>> = vec![Vec::new(); EntryKind::ALL.len()];
+    let mut open_links_total = 0;
+    let mut checked = Vec::with_capacity(first.len());
+    for (draft, rendered) in run.drafts.iter_mut().zip(first.iter()) {
+        if rendered.is_err() {
+            checked.push(None);
+            continue;
+        }
+        let list = order(draft.kind).and_then(|at| open_by_kind.get_mut(at));
+        let room = list
+            .as_ref()
+            .map_or(0, |l| MAX_LISTED.saturating_sub(l.len()));
+        let (again, open, count) = relink_draft(draft, &resolver, &run.retitled, &files, room);
+        open_links_total += count;
+        if let Some(list) = list {
+            list.extend(open);
+        }
+        checked.push(again);
+    }
     let mut entries: Vec<PlannedEntry> = Vec::new();
-    for draft in run.drafts {
-        match render(&draft) {
-            Ok((text, mut notes)) => {
+    for ((draft, rendered), again) in run.drafts.into_iter().zip(first).zip(checked) {
+        let rendered = again.map_or(rendered, Ok);
+        match rendered {
+            Ok((text, mut notes, _)) => {
                 notes.splice(0..0, draft.notes.iter().cloned());
                 entries.push(PlannedEntry {
                     kind: draft.kind,
@@ -1059,8 +1373,9 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
         }
     }
     entries.extend(run.existing);
-    let order = |kind: EntryKind| EntryKind::ALL.iter().position(|k| *k == kind);
     entries.sort_by_key(|e| order(e.kind));
+    let mut open_links: Vec<OpenLink> = open_by_kind.into_iter().flatten().collect();
+    open_links.truncate(MAX_LISTED);
 
     let mut parts: Vec<&str> = prints.iter().map(String::as_str).collect();
     for entry in &entries {
@@ -1080,5 +1395,7 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
         conflicts_total: run.conflicts_total,
         skipped: run.skipped,
         skipped_total: run.skipped_total,
+        open_links,
+        open_links_total,
     })
 }

@@ -5,7 +5,7 @@
 //! what it leads to, [`crate::SeriesFolder::backlinks`] the links that lead to an entry.
 //! The rules are described for authors in `docs/format.md`, section "Verweise".
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use unicode_normalization::UnicodeNormalization;
@@ -85,55 +85,102 @@ pub(crate) fn links_in(text: &str) -> Vec<(usize, String)> {
 /// first of these with a match decides. A `.md` at the end is left out.
 #[must_use]
 pub fn resolve(entries: &[Entry], target: &str) -> Resolution {
-    let wanted = fold(target.trim());
-    let wanted = strip_markdown(&wanted);
-    let found: Vec<&Entry> = if wanted.contains('/') {
-        let path = wanted
-            .strip_prefix(ALMANAC)
-            .and_then(|rest| rest.strip_prefix('/'))
-            .unwrap_or(wanted);
-        let Some((folder, id)) = path.split_once('/') else {
-            return Resolution::Missing;
+    Resolver::new(entries).resolve(target)
+}
+
+/// The entries by id, name and alias, so that many links are resolved without going
+/// through all entries for each; [`Resolver::resolve`] follows the rules of [`resolve`].
+pub(crate) struct Resolver<'a> {
+    entries: Vec<&'a Entry>,
+    /// Folded id, name and alias, each with the positions of its entries in order.
+    ids: HashMap<String, Vec<usize>>,
+    names: HashMap<String, Vec<usize>>,
+    aliases: HashMap<String, Vec<usize>>,
+}
+
+impl<'a> Resolver<'a> {
+    pub(crate) fn new(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
+        let mut resolver = Self {
+            entries: entries.into_iter().collect(),
+            ids: HashMap::new(),
+            names: HashMap::new(),
+            aliases: HashMap::new(),
         };
-        let Some(kind) = EntryKind::from_folder(folder) else {
-            return Resolution::Missing;
-        };
-        entries
-            .iter()
-            .filter(|e| e.kind == kind && fold(&e.id) == id)
-            .collect()
-    } else {
-        let stages: [&dyn Fn(&Entry) -> bool; 3] = [
-            &|e| fold(&e.id) == wanted,
-            &|e| fold(&e.name) == wanted,
-            &|e| e.aliases.iter().any(|a| fold(a) == wanted),
-        ];
-        stages
-            .iter()
-            .map(|matches| entries.iter().filter(|e| matches(e)).collect::<Vec<_>>())
-            .find(|found| !found.is_empty())
-            .unwrap_or_default()
-    };
-    let mut seen = HashSet::new();
-    let mut keys: Vec<(EntryKind, String)> = Vec::new();
-    for entry in found {
-        if seen.insert((entry.kind, entry.id.as_str())) {
-            keys.push((entry.kind, entry.id.clone()));
+        for (at, entry) in resolver.entries.iter().enumerate() {
+            resolver.ids.entry(fold(&entry.id)).or_default().push(at);
+            resolver
+                .names
+                .entry(fold(&entry.name))
+                .or_default()
+                .push(at);
+            for alias in &entry.aliases {
+                resolver.aliases.entry(fold(alias)).or_default().push(at);
+            }
         }
+        resolver
     }
-    match keys.len() {
-        0 => Resolution::Missing,
-        1 => {
-            let (kind, id) = keys.remove(0);
-            Resolution::Entry { kind, id }
+
+    /// The entry of `kind` with the file name `id`, without regard to case.
+    pub(crate) fn entry(&self, kind: EntryKind, id: &str) -> Option<&'a Entry> {
+        self.ids
+            .get(&fold(id))?
+            .iter()
+            .map(|at| self.entries[*at])
+            .find(|entry| entry.kind == kind)
+    }
+
+    /// What a link to `target` leads to; see [`resolve`].
+    pub(crate) fn resolve(&self, target: &str) -> Resolution {
+        let wanted = fold(target.trim());
+        let wanted = strip_markdown(&wanted);
+        let none = Vec::new();
+        let found: Vec<usize> = if wanted.contains('/') {
+            let path = wanted
+                .strip_prefix(ALMANAC)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .unwrap_or(wanted);
+            let Some((folder, id)) = path.split_once('/') else {
+                return Resolution::Missing;
+            };
+            let Some(kind) = EntryKind::from_folder(folder) else {
+                return Resolution::Missing;
+            };
+            self.ids
+                .get(id)
+                .unwrap_or(&none)
+                .iter()
+                .copied()
+                .filter(|at| self.entries[*at].kind == kind)
+                .collect()
+        } else {
+            [&self.ids, &self.names, &self.aliases]
+                .iter()
+                .map(|stage| stage.get(wanted).unwrap_or(&none))
+                .find(|found| !found.is_empty())
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut seen = HashSet::new();
+        let mut keys: Vec<(EntryKind, String)> = Vec::new();
+        for entry in found.into_iter().map(|at| self.entries[at]) {
+            if seen.insert((entry.kind, entry.id.as_str())) {
+                keys.push((entry.kind, entry.id.clone()));
+            }
         }
-        _ => Resolution::Ambiguous(keys.into()),
+        match keys.len() {
+            0 => Resolution::Missing,
+            1 => {
+                let (kind, id) = keys.remove(0);
+                Resolution::Entry { kind, id }
+            }
+            _ => Resolution::Ambiguous(keys.into()),
+        }
     }
 }
 
 /// `text` in NFC and lower case, so that names compare without regard to case and to
 /// how an umlaut is stored.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     text.nfc().flat_map(char::to_lowercase).collect()
 }
 

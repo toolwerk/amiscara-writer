@@ -1721,3 +1721,283 @@ fn a_block_of_chosen_paragraphs_is_no_text_without_entry() {
     assert_eq!(found.sources[0].text_blocks, 0);
     assert!(!found.skipped.iter().any(|s| s.what.contains("Ada")));
 }
+
+fn links_source() -> MappedSource {
+    let path = notes("verweise.md");
+    let mapping = inspect(&path, None).expect("inspect").suggestion;
+    MappedSource { path, mapping }
+}
+
+#[test]
+fn links_to_a_shortened_heading_take_the_new_name() {
+    let root = series();
+    write(
+        root.path(),
+        "almanach/orte/ostmole.md",
+        "---\nname: Ostmole\n---\n",
+    );
+    write(
+        root.path(),
+        "almanach/lexikon/ostmole.md",
+        "---\nname: Ostmole\n---\n",
+    );
+    let found = plan(root.path(), &[figures(), links_source()]).expect("plan");
+    let entry = |name: &str| {
+        found
+            .entries
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{name}: {:?}",
+                    found.entries.iter().map(|e| &e.name).collect::<Vec<_>>()
+                )
+            })
+    };
+    let ole = entry("Ole Harms");
+    assert!(
+        ole.text.contains("Ole bringt [[Merle Fanholt]] jeden"),
+        "{}",
+        ole.text
+    );
+    assert!(
+        ole.text
+            .contains("[[Kai Brandes#Hafenbuch|den Hafenmeister]]"),
+        "{}",
+        ole.text
+    );
+    assert!(
+        ole.notes
+            .iter()
+            .any(|n| n.contains("[[Merle Fanholt - Lotsin]] heißt jetzt [[Merle Fanholt]]")),
+        "{:?}",
+        ole.notes
+    );
+    // Links that lead nowhere stay as written.
+    assert!(ole.text.contains("[[Weltkarte]]") && ole.text.contains("[[figuren]]"));
+    let grete = entry("Grete Harms");
+    assert!(grete.text.contains("[[Ole Harms]]"), "{}", grete.text);
+    assert!(grete.text.contains("[[Tomke]]"));
+
+    let open: Vec<_> = found
+        .open_links
+        .iter()
+        .map(|l| {
+            (
+                l.entry.as_str(),
+                l.target.as_str(),
+                l.file.as_str(),
+                l.line,
+                l.ambiguous,
+            )
+        })
+        .collect();
+    assert_eq!(
+        open,
+        [
+            ("Ole Harms", "Weltkarte", "verweise.md", 10, false),
+            ("Ole Harms", "figuren", "verweise.md", 10, false),
+            ("Grete Harms", "Ostmole", "verweise.md", 16, true),
+        ]
+    );
+    assert_eq!(found.open_links_total, 3);
+
+    // A link to an entry the series has is no open link.
+    fs::remove_file(root.path().join("almanach/lexikon/ostmole.md")).expect("remove");
+    let found = plan(root.path(), &[figures(), links_source()]).expect("plan");
+    assert_eq!(found.open_links_total, 2);
+    assert!(!found.open_links.iter().any(|l| l.target == "Ostmole"));
+}
+
+#[test]
+fn links_are_only_listed_up_to_the_limit() {
+    let root = series();
+    let mut text = String::from("# Figuren\n\n### Ada\n\n");
+    for n in 0..=MAX_LISTED {
+        text.push_str(&format!("[[Nirgends {n}]]\n"));
+    }
+    let path = write(root.path(), "quellen/viele.md", &text);
+    let mapping = inspect(&path, None).expect("inspect").suggestion;
+    let found = plan(root.path(), &[MappedSource { path, mapping }]).expect("plan");
+    assert_eq!(found.open_links.len(), MAX_LISTED);
+    assert_eq!(found.open_links_total, MAX_LISTED + 1);
+    assert_eq!(found.open_links[0].line, 5);
+}
+
+fn markdown_source(root: &Path, file: &str, text: &str) -> MappedSource {
+    let path = write(root, file, text);
+    let mut mapping = inspect(&path, Some(3)).expect("inspect").suggestion;
+    mapping.groups = vec![Some(EntryKind::Figure); mapping.groups.len()];
+    MappedSource { path, mapping }
+}
+
+fn open_links(found: &ImportPlan) -> Vec<(&str, &str, usize)> {
+    found
+        .open_links
+        .iter()
+        .map(|l| (l.entry.as_str(), l.target.as_str(), l.line))
+        .collect()
+}
+
+#[test]
+fn open_links_stand_at_their_line_in_order() {
+    let root = series();
+    // A section value above the prose, and the second name of a bold paragraph.
+    let text = "## Figuren\n\n### Merle\n**Eigenarten:** pfeift [[B]]\n\nText [[A]].\n\n**Ada** sitzt \u{b7}\n**Bo** kennt [[Weltkarte]].\n";
+    let mut source = markdown_source(root.path(), "quellen/zeilen.md", text);
+    source.mapping.labels.push(label(
+        LabelPart::Line,
+        "Eigenarten",
+        Target::Section("Eigenarten".into()),
+    ));
+    source.mapping.paragraphs = vec![true];
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(
+        open_links(&found),
+        [("Merle", "B", 4), ("Merle", "A", 6), ("Bo", "Weltkarte", 9)]
+    );
+}
+
+#[test]
+fn a_link_comes_once_from_text_two_sources_share() {
+    let root = series();
+    let a = markdown_source(
+        root.path(),
+        "quellen/a.md",
+        "## Figuren\n\n### Ada\n\nAda kennt [[Weltkarte]] gut.\n",
+    );
+    let b = markdown_source(
+        root.path(),
+        "quellen/b.md",
+        "## Figuren\n\n### Ada\n**Beruf:** Lotsin\n\nAda kennt [[Weltkarte]] gut.\n",
+    );
+    let found = plan(root.path(), &[a, b]).expect("plan");
+    let open: Vec<_> = found
+        .open_links
+        .iter()
+        .map(|l| (l.file.as_str(), l.line))
+        .collect();
+    assert_eq!(open, [("a.md", 5)]);
+}
+
+#[test]
+fn only_a_heading_that_was_taken_renames_its_links() {
+    let root = series();
+    let text = "## Figuren\n\n### Ada - Katze\n\nText.\n\n### Ada - Hund\n\nAnders.\n\n### Bo\n\n[[Ada - Hund]] und [[Ada - Katze]].\n";
+    let found = plan(
+        root.path(),
+        &[markdown_source(root.path(), "quellen/ada.md", text)],
+    )
+    .expect("plan");
+    let bo = found.entries.iter().find(|e| e.name == "Bo").expect("Bo");
+    assert!(
+        bo.text.contains("[[Ada - Hund]] und [[Ada]]."),
+        "{}",
+        bo.text
+    );
+    assert_eq!(open_links(&found), [("Bo", "Ada - Hund", 13)]);
+
+    // A name that cannot stand in a link is written as path.
+    write(
+        root.path(),
+        "almanach/figuren/ada.md",
+        "---\nname: \"A|da\"\n---\n",
+    );
+    let found = plan(
+        root.path(),
+        &[markdown_source(root.path(), "quellen/ada.md", text)],
+    )
+    .expect("plan");
+    let bo = found.entries.iter().find(|e| e.name == "Bo").expect("Bo");
+    assert!(bo.text.contains("[[figuren/ada]]."), "{}", bo.text);
+}
+
+#[test]
+fn a_link_in_a_table_stands_at_the_line_of_its_row() {
+    let root = series();
+    let path = write(
+        root.path(),
+        "quellen/figuren.csv",
+        "Name,Notiz,Eigenarten\nAda,\"Kennt [[Weltkarte]]\nund mehr\",ruhig\nBo,still,\"pfeift\n[[B]]\"\n",
+    );
+    let mut mapping = inspect(&path, None).expect("inspect").suggestion;
+    mapping.csv_kind = Some(EntryKind::Figure);
+    mapping.columns = vec![
+        ColumnTarget::Name,
+        ColumnTarget::Prose,
+        ColumnTarget::Section("Eigenarten".into()),
+    ];
+    let found = plan(root.path(), &[MappedSource { path, mapping }]).expect("plan");
+    assert_eq!(
+        open_links(&found),
+        [("Ada", "Weltkarte", 2), ("Bo", "B", 4)]
+    );
+}
+
+#[test]
+fn a_section_from_a_second_source_keeps_the_lines_there() {
+    let root = series();
+    let section = |mut source: MappedSource| {
+        source.mapping.labels.push(label(
+            LabelPart::Line,
+            "Eigenarten",
+            Target::Section("Eigenarten".into()),
+        ));
+        source
+    };
+    let a = section(markdown_source(
+        root.path(),
+        "quellen/a.md",
+        "## Figuren\n\n### Ada\n**Eigenarten:** pfeift [[A]]\n",
+    ));
+    let b = section(markdown_source(
+        root.path(),
+        "quellen/b.md",
+        "## Figuren\n\n### Ada\n\n**Eigenarten:** summt\n**Eigenarten:** kennt [[B]]\n",
+    ));
+    let found = plan(root.path(), &[a, b]).expect("plan");
+    let open: Vec<_> = found
+        .open_links
+        .iter()
+        .map(|l| (l.target.as_str(), l.file.as_str(), l.line))
+        .collect();
+    assert_eq!(open, [("A", "a.md", 4), ("B", "b.md", 6)]);
+}
+
+#[test]
+fn a_shortened_heading_of_two_entries_renames_no_link() {
+    let root = series();
+    // A figure takes its role, a place its kind from the part after the dash.
+    let figures = markdown_source(
+        root.path(),
+        "quellen/a.md",
+        "## Figuren\n\n### Ada - Hund\n",
+    );
+    let mut places = markdown_source(
+        root.path(),
+        "quellen/b.md",
+        "## Orte\n\n### Ada - Hund\n\n### Bo\n\nBo kennt [[Ada - Hund]].\n",
+    );
+    places.mapping.groups = vec![Some(EntryKind::Place)];
+    places
+        .mapping
+        .labels
+        .retain(|l| l.part != LabelPart::HeadingDash);
+    places.mapping.labels.push(label(
+        LabelPart::HeadingDash,
+        "",
+        Target::Field("art".into()),
+    ));
+    let found = plan(root.path(), &[figures, places]).expect("plan");
+    let names: Vec<_> = found
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.name.as_str()))
+        .collect();
+    assert!(names.contains(&(EntryKind::Figure, "Ada")), "{names:?}");
+    assert!(names.contains(&(EntryKind::Place, "Ada")), "{names:?}");
+    assert_eq!(open_links(&found), [("Bo", "Ada - Hund", 7)]);
+    let bo = found.entries.iter().find(|e| e.name == "Bo").expect("Bo");
+    assert!(bo.text.contains("[[Ada - Hund]]"), "{}", bo.text);
+    assert!(bo.notes.iter().all(|n| !n.contains("heißt jetzt")));
+}

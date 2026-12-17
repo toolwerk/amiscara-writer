@@ -1782,6 +1782,18 @@ do {
           "der Bericht nennt beide Werte eines Widerspruchs mit Fundstelle")
     check(report.contains("- figuren.md, Zeile 6: Stand: Text ohne Eintrag\n- figuren.md: Grund\n"),
           "der Bericht nennt nicht Übernommenes mit Fundstelle")
+    let nowhere = ImportOpenLinkRow(file: "verweise.md", line: 10, entry: "Ole Harms", target: "Weltkarte", ambiguous: false)
+    let twice = ImportOpenLinkRow(file: "verweise.md", line: 16, entry: "Grete Harms", target: "Ostmole", ambiguous: true)
+    check(ImportRules.place(of: nowhere) == "verweise.md, Zeile 10", "ein offener Verweis steht mit Datei und Zeile")
+    check(ImportRules.reason(of: nowhere) == "in Ole Harms · führt zu keinem Eintrag", "ein offener Verweis nennt seinen Eintrag")
+    check(ImportRules.reason(of: twice) == "in Grete Harms · passt zu mehreren Einträgen",
+          "ein mehrdeutiger Verweis sagt, dass er zu mehreren passt")
+    let linked = ImportRules.report(
+        summaries: [first], new: [], existing: [], conflicts: [], conflictsTotal: 0, skipped: [], skippedTotal: 0,
+        openLinks: [nowhere, twice], openLinksTotal: 3)
+    check(linked.contains("\nVerweise ohne Ziel (3)\n- verweise.md, Zeile 10: [[Weltkarte]] in Ole Harms · führt zu keinem Eintrag\n"),
+          "der Bericht nennt offene Verweise mit Fundstelle")
+    check(!report.contains("Verweise ohne Ziel"), "ohne offene Verweise fehlt die Liste im Bericht")
 }
 
 // Almanach: ein Fund in einem Eintrag

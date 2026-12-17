@@ -365,6 +365,14 @@ final class ImportStore {
         }
     }
 
+    var openLinks: [ImportOpenLinkRow] {
+        (preview?.openLinks ?? []).map {
+            ImportOpenLinkRow(
+                file: $0.file, line: Int($0.line), entry: $0.entry, target: $0.target, ambiguous: $0.ambiguous)
+        }
+    }
+
+    var openLinksTotal: Int { Int(preview?.openLinksTotal ?? 0) }
     var conflictsTotal: Int { Int(preview?.conflictsTotal ?? 0) }
     var skippedTotal: Int { Int(preview?.skippedTotal ?? 0) }
 
@@ -375,6 +383,6 @@ final class ImportStore {
         return ImportRules.report(
             summaries: summaries, new: entries.filter { !$0.exists }.map(named),
             existing: entries.filter(\.exists).map(named), conflicts: conflicts, conflictsTotal: conflictsTotal,
-            skipped: skipped, skippedTotal: skippedTotal)
+            skipped: skipped, skippedTotal: skippedTotal, openLinks: openLinks, openLinksTotal: openLinksTotal)
     }
 }

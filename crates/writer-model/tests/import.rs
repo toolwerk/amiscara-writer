@@ -1665,6 +1665,12 @@ fn paragraphs_of_sections_left_off_do_not_crowd_out_the_chosen() {
     assert!(found.entries.iter().any(|e| e.name == "Ada"));
     assert!(found.entries.iter().any(|e| e.name == "Merle"));
 
+    // A section without kind takes none, even when chosen.
+    let mut source = paragraphs_of(root.path(), "quellen/viele.md", &text, &[true, true]);
+    source.mapping.groups[0] = None;
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert!(found.entries.iter().any(|e| e.name == "Ada"));
+
     let source = paragraphs_of(root.path(), "quellen/viele.md", &text, &[true, true]);
     assert!(matches!(
         plan(root.path(), &[source]),

@@ -455,33 +455,30 @@ fn list_item(line: &str) -> Option<&str> {
         .map(str::trim_start)
 }
 
+/// Bytes of a part `**Name** (bracket)` before a comma, beyond which it is no name alone.
+const MAX_NAME_PART: usize = 500;
+
 /// The bold names of a paragraph and the part of it each begins: a name stands at the
 /// start or after `·` or a comma. The parts are taken from the paragraph as written,
 /// without the separator after them.
 pub(crate) fn split_bold(paragraph: &str) -> Vec<(String, String)> {
     let mut starts: Vec<(usize, String)> = Vec::new();
-    // The start whose part was found to be more than a name: it grows from there and
-    // stays more than a name, so it is not read again.
-    let mut more_than_a_name: Option<usize> = None;
+    // Where the text begins after the blank and the list marker at the start.
+    let lead = paragraph.len() - list_item(paragraph).unwrap_or(paragraph.trim_start()).len();
     let mut from = 0;
     while let Some(i) = paragraph[from..].find("**").map(|i| from + i) {
         let Some(end) = paragraph[i + 2..].find("**").map(|e| i + 2 + e) else {
             break;
         };
         let before = paragraph[..i].trim_end();
-        let at_start = before.is_empty() || ["-", "*", "+"].contains(&before.trim());
+        let at_start = i == lead;
         // After a comma only if the part before is a name alone, perhaps with brackets:
-        // `**Bo**, **Cy**`, not a sentence that names something in bold.
+        // `**Bo**, **Cy**`, not a sentence that names something in bold. A longer part
+        // is no name alone and is not read, so that each comma costs little.
         let after_name = before.strip_suffix(',').is_some_and(|before| {
             starts.last().is_some_and(|(start, _)| {
-                if more_than_a_name == Some(*start) {
-                    return false;
-                }
-                let alone = only_a_name(&paragraph[*start..before.len()]);
-                if !alone {
-                    more_than_a_name = Some(*start);
-                }
-                alone
+                before.len() - start <= MAX_NAME_PART
+                    && only_a_name(&paragraph[*start..before.len()])
             })
         });
         if at_start || before.ends_with('\u{b7}') || after_name {
@@ -493,10 +490,7 @@ pub(crate) fn split_bold(paragraph: &str) -> Vec<(String, String)> {
         from = end + 2;
     }
     // Without a name at the start the paragraph is no entry, whatever follows.
-    if starts.first().is_none_or(|(i, _)| {
-        let before = paragraph[..*i].trim();
-        !(before.is_empty() || ["-", "*", "+"].contains(&before))
-    }) {
+    if starts.first().is_none_or(|(i, _)| *i != lead) {
         return Vec::new();
     }
     starts
@@ -1086,12 +1080,22 @@ mod tests {
         );
         assert!(split_bold("Ein Satz mit **fett** darin.").is_empty());
         assert!(split_bold("**** leer").is_empty());
-        // Once the part is more than a name, no later comma begins one.
         assert_eq!(split_bold("**A** (x) (z), **b** (y), **c**").len(), 1);
-        // A long line of such commas is read once, not once per comma.
-        let long = format!("**A** (x) (z){}", ", **b** (y)".repeat(100_000));
+        // A bracket may hold a comma and a bold word.
+        assert_eq!(split_bold("**Bo** (Katze, **Cy**), **Dy**").len(), 2);
+        // Long lines cost no more than their length.
         let started = std::time::Instant::now();
-        assert_eq!(split_bold(&long).len(), 1);
+        for long in [
+            format!("**A** (x) (z){}", ", **b** (y)".repeat(100_000)),
+            format!("**A** (x){}", ", ****)".repeat(150_000)),
+            format!(
+                "{}**A**{}",
+                "\u{3000}".repeat(100_000),
+                " **x**".repeat(100_000)
+            ),
+        ] {
+            assert_eq!(split_bold(&long).len(), 1);
+        }
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 

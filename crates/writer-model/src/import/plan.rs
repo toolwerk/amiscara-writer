@@ -563,7 +563,11 @@ fn markdown(
         ));
     }
     let document = Document::new(&source.text);
-    let parts = document.parts_taking(mapping.entry_level, Some(&mapping.paragraphs));
+    // Only paragraphs of sections with a kind become entries.
+    let take: Vec<bool> = (mapping.paragraphs.iter().zip(&mapping.groups))
+        .map(|(on, kind)| *on && kind.is_some())
+        .collect();
+    let parts = document.parts_taking(mapping.entry_level, Some(&take));
     source::check_groups(source, &parts)?;
     if parts.groups.len() != mapping.groups.len() {
         return Err(mapping_error(

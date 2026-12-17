@@ -30,9 +30,21 @@ pub fn options() -> Options<'static> {
 /// The tree of `body` as comrak reads it, with [`trim_closing_line`] applied first. Line
 /// numbers and the columns up to the closing `---` stay those of `body`.
 pub(crate) fn tree<'a>(arena: &'a Arena<'a>, body: &str) -> &'a AstNode<'a> {
+    tree_with(arena, body, &options())
+}
+
+/// [`tree`] with the footnote definitions where they stand, also those without a
+/// reference, instead of at the end of the tree or left out.
+pub(crate) fn tree_in_place<'a>(arena: &'a Arena<'a>, body: &str) -> &'a AstNode<'a> {
+    let mut options = options();
+    options.parse.leave_footnote_definitions = true;
+    tree_with(arena, body, &options)
+}
+
+fn tree_with<'a>(arena: &'a Arena<'a>, body: &str, options: &Options) -> &'a AstNode<'a> {
     // The callers have passed over one byte order mark already, comrak passes over one more.
     let trimmed = trim_behind(body, fields_start_behind(body, 1));
-    parse_document(arena, &trimmed, &options())
+    parse_document(arena, &trimmed, options)
 }
 
 /// `markdown` without the blanks and tabs behind the closing line `---` of its front

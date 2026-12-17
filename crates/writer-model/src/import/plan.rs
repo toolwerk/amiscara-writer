@@ -160,6 +160,8 @@ struct Draft {
     /// Where the texts in `sections` stand: title, first line of the text within the
     /// section, and its source.
     section_origins: Vec<(&'static str, usize, Origin)>,
+    /// Lines of each text in `sections`, in the same order.
+    section_lines: Vec<usize>,
 }
 
 /// Where the lines of a text of a draft stand in a source.
@@ -212,6 +214,7 @@ impl Draft {
             paragraph: false,
             prose_origins: Vec::new(),
             section_origins: Vec::new(),
+            section_lines: Vec::new(),
         }
     }
 
@@ -231,13 +234,15 @@ impl Draft {
             }
         }
         for (title, text) in &self.sections {
+            // Texts are only appended to a section, so their first lines rise.
+            let origins: Vec<_> = self
+                .section_origins
+                .iter()
+                .filter(|(t, ..)| t == title)
+                .collect();
             for (n, target) in crate::wiki::links_in(text) {
-                let origin = self
-                    .section_origins
-                    .iter()
-                    .filter(|(t, start, _)| t == title && *start <= n)
-                    .max_by_key(|(_, start, _)| *start);
-                if let Some((_, start, origin)) = origin {
+                let at = origins.partition_point(|(_, start, _)| *start <= n);
+                if let Some((_, start, origin)) = at.checked_sub(1).map(|i| origins[i]) {
                     found.push((target, origin.source, origin.line(n - start + 1)));
                 }
             }
@@ -278,15 +283,19 @@ impl Draft {
 
     /// Adds `text` to the section `title`; says at which line of the section it begins.
     fn add_section(&mut self, title: &'static str, text: &str) -> usize {
-        match self.sections.iter_mut().find(|(t, _)| *t == title) {
-            Some((_, present)) => {
-                let start = present.matches('\n').count() + 3;
+        let lines = text.matches('\n').count() + 1;
+        match self.sections.iter().position(|(t, _)| *t == title) {
+            Some(i) => {
+                let present = &mut self.sections[i].1;
                 present.push_str("\n\n");
                 present.push_str(text);
+                let start = self.section_lines[i] + 2;
+                self.section_lines[i] = start + lines - 1;
                 start
             }
             None => {
                 self.sections.push((title, text.to_owned()));
+                self.section_lines.push(lines);
                 1
             }
         }
@@ -1249,6 +1258,7 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
         let room = list
             .as_ref()
             .map_or(0, |l| MAX_LISTED.saturating_sub(l.len()));
+        let listed = list.as_ref().map_or(0, |l| l.len());
         let (new, open, count) = check_links(draft, &resolver, &run.retitled, &files, room);
         open_links_total += count;
         if let Some(list) = list {
@@ -1285,28 +1295,12 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
                     *text = written;
                 }
                 draft.notes.truncate(notes_before);
+                // Its links once more without renaming, so that they stay in order.
                 let list = order(draft.kind).and_then(|at| open_by_kind.get_mut(at));
-                let mut room = list
-                    .as_ref()
-                    .map_or(0, |l| MAX_LISTED.saturating_sub(l.len()));
-                let mut open = Vec::new();
-                for (target, source, line) in draft.links() {
-                    if !new.contains_key(&target) {
-                        continue;
-                    }
-                    open_links_total += 1;
-                    if room > 0 {
-                        room -= 1;
-                        open.push(OpenLink {
-                            file: files.get(source).cloned().unwrap_or_default(),
-                            line,
-                            entry: draft.name.clone(),
-                            target,
-                            ambiguous: false,
-                        });
-                    }
-                }
+                let (_, open, again) = check_links(draft, &resolver, &HashMap::new(), &files, room);
+                open_links_total = open_links_total - count + again;
                 if let Some(list) = list {
+                    list.truncate(listed);
                     list.extend(open);
                 }
                 checked.push(None);

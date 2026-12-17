@@ -387,13 +387,19 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                 // following lines; the source holds the `-->` that closed it. In table
                 // cells with `\|` the column lies before the comment, so it is searched.
                 // The literal may hold several comments right behind one another: as
-                // many as it closes are searched in the source, each one found.
+                // many as it closes are searched in the source, each one found, those
+                // behind the first one no further than the last line of the node.
                 let mut after_break = node.previous_sibling().is_none_or(|p| {
                     matches!(p.data().value, NodeValue::SoftBreak | NodeValue::LineBreak)
                 });
+                let node_end = content_end(body, index.byte_at(sp.end.line, 1));
                 let mut at = start;
                 for number in 0..closed_comments(literal) {
-                    let Some((open, close)) = next_comment(body, at, number == 0) else {
+                    let source = if number == 0 { body } else { &body[..node_end] };
+                    if at > source.len() {
+                        break;
+                    }
+                    let Some((open, close)) = next_comment(source, at, number == 0) else {
                         break;
                     };
                     out.push(Found {
@@ -1716,6 +1722,24 @@ mod tests {
             found("Text<!-- a ---> ``a` <!-- g --> z\n"),
             ["<!-- a --->", "<!-- g -->"]
         );
+        // The search for further ones ends with the node.
+        let text = "Text<!-----> `a <!-- x --> b` z\n\n    <!-- y -->\n";
+        assert_eq!(found(text), ["<!----->"]);
+        assert!(cut(text).contains("    <!-- y -->"), "{:?}", cut(text));
+        let text =
+            "Text<!-----> `a <!-- x --> z\n\nAbsatz ` <!-- n` endet.\n\nViel Text.\n\nEnde -->\n";
+        let out = cut(text);
+        assert!(out.contains("Viel Text."), "{out:?}");
+        assert!(out.contains("Ende -->"), "{out:?}");
+        // In a heading and a table cell too.
+        assert_eq!(
+            found("# Kopf <!-----> <!-- x --> z\n"),
+            ["<!----->", "<!-- x -->"]
+        );
+        assert_eq!(
+            found("| a |\n|---|\n| <!-----> <!-- x --> b |\n"),
+            ["<!----->", "<!-- x -->"]
+        );
         // An escaped backslash escapes nothing.
         assert_eq!(
             found("Text<!-----> \\\\<!-- g --> z\n"),
@@ -1740,6 +1764,10 @@ mod tests {
         let out = cut(text);
         assert!(out.contains("[^2]: Zwei --> d"), "{out:?}");
         assert!(!out.contains("<!-- c"), "{out:?}");
+        // A footnote between two lists parts them already: the second keeps its mark.
+        let out = cut("- a\n\n[^1]: F.\n\n<!-- x -->\n\n- b\n");
+        assert!(out.ends_with("\n- b\n"), "{out:?}");
+        assert!(!out.contains("* b"), "{out:?}");
         // A footnote inside the footnote is the next one too.
         let text = "[^1]: Eins.\n    <!-- a --> b <!-- c\n    [^2]: Zwei --> d\n";
         assert_eq!(found(text), ["<!-- a -->", "<!-- c"]);

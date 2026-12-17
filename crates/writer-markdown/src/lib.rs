@@ -39,7 +39,10 @@ pub use hidden::{HiddenBlock, hidden_blocks};
 pub use lint::{LintHint, LintRule, LintRules, lint};
 pub use meta::front_matter_title;
 pub use model::{Alignment, Footnote, FrontMatter, Heading, Link, LinkKind, Model, Table};
-pub use parse::{fields_start, options, parse, trim_closing_line};
+pub use parse::{
+    MAX_TABLE_CELLS, fields_start, options, options_for, parse, too_many_table_cells,
+    trim_closing_line,
+};
 pub use position::{Pos, Span};
 pub use references::{reference_definitions, unresolved_labels};
 pub use section::section_at;

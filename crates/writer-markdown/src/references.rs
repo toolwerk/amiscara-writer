@@ -8,7 +8,7 @@ use comrak::nodes::NodeValue;
 use comrak::options::{BrokenLinkCallback, BrokenLinkReference};
 use comrak::{Arena, ResolvedReference, parse_document};
 
-use crate::parse::options;
+use crate::parse::options_for;
 
 /// Collects the labels of references without a definition.
 #[derive(Default)]
@@ -39,10 +39,10 @@ pub fn unresolved_labels(text: &str) -> Vec<String> {
         return Vec::new();
     }
     let missing = Arc::new(Missing::default());
-    let mut o = options();
+    let trimmed = crate::parse::trim_closing_line(body);
+    let mut o = options_for(&trimmed);
     o.parse.broken_link_callback = Some(missing.clone());
     let arena = Arena::new();
-    let trimmed = crate::parse::trim_closing_line(body);
     parse_document(&arena, &trimmed, &o);
     let labels = missing
         .labels
@@ -81,7 +81,7 @@ pub fn reference_definitions(text: &str, labels: &[String]) -> Vec<String> {
         probe.push_str("]\n\n");
     }
     probe.push_str(body);
-    let mut o = options();
+    let mut o = options_for(&probe);
     o.extension.front_matter_delimiter = None;
     let arena = Arena::new();
     let root = parse_document(&arena, &probe, &o);

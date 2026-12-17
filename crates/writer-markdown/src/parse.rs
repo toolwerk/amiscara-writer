@@ -27,6 +27,103 @@ pub fn options() -> Options<'static> {
     o
 }
 
+/// The most table cells a text may give; above, Writer reads its tables as text. Each
+/// cell costs some 225 bytes in the tree, so a text at the limit binds about 25 MB, while
+/// a few hundred KB of wide tables with short rows would bind gigabytes (#215).
+pub const MAX_TABLE_CELLS: usize = 100_000;
+
+/// Whether `text` may give more than [`MAX_TABLE_CELLS`] table cells, and if so the
+/// 1-based line of the delimiter row with which the count passes the limit. `None` up to
+/// the limit.
+///
+/// The count is an upper bound and never reads Markdown: each line that could be the
+/// delimiter row of a table (behind blanks, tabs and `>` only `|`, `-`, `:`, blanks and
+/// tabs, with at least one `-`) counts its `|` plus one as columns, times the lines up to
+/// the next blank line or the end plus two. A line is blank if it holds only blanks,
+/// tabs and `>`, so that a blank line in a quote ends the table too. Lines end with
+/// `\n`, `\r\n` or a single `\r`, as for comrak.
+#[must_use]
+pub fn too_many_table_cells(text: &str) -> Option<usize> {
+    let lines = split_lines(text);
+    let mut total: usize = 0;
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(columns) = delimiter_columns(lines[i]) else {
+            i += 1;
+            continue;
+        };
+        let rows = lines[i + 1..]
+            .iter()
+            .take_while(|line| !is_blank(line))
+            .count();
+        total = total.saturating_add(columns.saturating_mul(rows.saturating_add(2)));
+        if total > MAX_TABLE_CELLS {
+            return Some(i + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// [`options`] for reading `text`: without tables if `text` may give more than
+/// [`MAX_TABLE_CELLS`] cells ([`too_many_table_cells`]).
+#[must_use]
+pub fn options_for(text: &str) -> Options<'static> {
+    let mut o = options();
+    limit_tables(&mut o, text);
+    o
+}
+
+/// Switches tables off in `options` if `text` may give too many cells.
+fn limit_tables(options: &mut Options<'_>, text: &str) {
+    if too_many_table_cells(text).is_some() {
+        options.extension.table = false;
+    }
+}
+
+/// The lines of `text` without their line breaks `\n`, `\r\n` or `\r`.
+fn split_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => {
+                lines.push(&text[start..i]);
+                start = i + 1;
+            }
+            b'\r' => {
+                lines.push(&text[start..i]);
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if start < bytes.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
+/// Whether a line holds only blanks, tabs and `>`.
+fn is_blank(line: &str) -> bool {
+    line.bytes().all(|b| matches!(b, b' ' | b'\t' | b'>'))
+}
+
+/// The columns, `|` plus one, if `line` could be the delimiter row of a table.
+fn delimiter_columns(line: &str) -> Option<usize> {
+    let rest = line.trim_start_matches([' ', '\t', '>']);
+    let only = rest
+        .bytes()
+        .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'));
+    (only && rest.contains('-')).then(|| rest.bytes().filter(|&b| b == b'|').count() + 1)
+}
+
 /// The tree of `body` as comrak reads it, with [`trim_closing_line`] applied first. Line
 /// numbers and the columns up to the closing `---` stay those of `body`.
 pub(crate) fn tree<'a>(arena: &'a Arena<'a>, body: &str) -> &'a AstNode<'a> {
@@ -44,7 +141,9 @@ pub(crate) fn tree_in_place<'a>(arena: &'a Arena<'a>, body: &str) -> &'a AstNode
 fn tree_with<'a>(arena: &'a Arena<'a>, body: &str, options: &Options) -> &'a AstNode<'a> {
     // The callers have passed over one byte order mark already, comrak passes over one more.
     let trimmed = trim_behind(body, fields_start_behind(body, 1));
-    parse_document(arena, &trimmed, options)
+    let mut options = options.clone();
+    limit_tables(&mut options, &trimmed);
+    parse_document(arena, &trimmed, &options)
 }
 
 /// `markdown` without the blanks and tabs behind the closing line `---` of its front
@@ -299,5 +398,76 @@ fn add_sections(headings: &mut [Heading], index: &LineIndex<'_>) {
             .find(|h| h.level <= level)
             .map_or(total, |h| index.line_start(h.pos.bytes.start - base));
         headings[i].section = index.pos(start, end.max(start));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_TABLE_CELLS, options_for, parse, too_many_table_cells};
+
+    /// A table of `columns` columns and `rows` rows of one cell each.
+    fn table(columns: usize, rows: usize, brk: &str) -> String {
+        let mut t = format!("|{}{brk}", "a|".repeat(columns));
+        t.push_str(&format!("|{}{brk}", "-|".repeat(columns)));
+        for _ in 0..rows {
+            t.push_str(&format!("x{brk}"));
+        }
+        t
+    }
+
+    #[test]
+    fn small_tables_stay_tables() {
+        let text = format!("# Kapitel\n\n{}\nText\n", table(3, 4, "\n"));
+        assert_eq!(too_many_table_cells(&text), None);
+        assert!(options_for(&text).extension.table);
+        assert_eq!(parse(&text).tables.len(), 1);
+    }
+
+    #[test]
+    fn counts_up_to_the_limit_and_names_the_line_beyond() {
+        // `|-|-|-|` counts 5 columns (4 `|` plus one), times (rows + 2).
+        let rows = MAX_TABLE_CELLS / 5 - 2;
+        let at_limit = table(3, rows, "\n");
+        assert_eq!(too_many_table_cells(&at_limit), None);
+        let beyond = format!("{at_limit}\n# Mehr\n\n{}", table(3, 0, "\n"));
+        // The second delimiter row: lines of the first table, the blank, heading, blank,
+        // header row.
+        assert_eq!(too_many_table_cells(&beyond), Some(rows + 2 + 4 + 1));
+        assert!(!options_for(&beyond).extension.table);
+        assert!(parse(&beyond).tables.is_empty());
+    }
+
+    #[test]
+    fn wide_tables_with_short_rows_are_read_as_text() {
+        let mut text = String::from("# Kapitel\n\n");
+        while text.len() < 192 * 1024 {
+            text.push_str(&table(1000, 500, "\n"));
+            text.push('\n');
+        }
+        assert_eq!(too_many_table_cells(&text), Some(4));
+        assert!(parse(&text).tables.is_empty());
+    }
+
+    #[test]
+    fn every_line_break_counts() {
+        for brk in ["\r\n", "\r"] {
+            let text = table(99, 1000, brk);
+            assert_eq!(too_many_table_cells(&text), Some(2), "{brk:?}");
+        }
+    }
+
+    #[test]
+    fn a_blank_line_in_a_quote_ends_the_table() {
+        let rows = MAX_TABLE_CELLS / 100;
+        let mut text = String::from("> |a|\n> |-|\n> x\n>\n");
+        for _ in 0..rows {
+            text.push_str("> y\n");
+        }
+        assert_eq!(too_many_table_cells(&text), None);
+        let mut text = String::from("> |a|\n> |-|\n");
+        for _ in 0..MAX_TABLE_CELLS / 2 {
+            text.push_str("> y\n");
+        }
+        assert_eq!(too_many_table_cells(&text), Some(2));
     }
 }

@@ -65,7 +65,7 @@ pub enum Inline {
 /// front matter: a `---` on its first line is a scene break.
 #[must_use]
 pub fn read_prose(manuscript: &str) -> Prose {
-    let mut options = writer_markdown::options();
+    let mut options = writer_markdown::options_for(manuscript);
     options.extension.front_matter_delimiter = None;
     let arena = Arena::new();
     let root = parse_document(&arena, manuscript, &options);

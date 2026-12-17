@@ -22,7 +22,7 @@ use super::{
     one_sentence, open_chapter, save_chapter,
 };
 use crate::chapter::read_chapter;
-use crate::scene::{ends_scenes, scene_bodies, workshop_start};
+use crate::scene::{bare_workshop_start, scene_bodies, workshop_start};
 use crate::stats::count_words;
 
 /// The break written where a chapter has none to copy.
@@ -373,12 +373,12 @@ fn without(text: &str, range: Range<usize>, cuts: &[Range<usize>]) -> String {
 /// `target` with `scene` at place `place` of its scenes `bodies`.
 fn inserted(target: &str, bodies: &[Range<usize>], place: usize, scene: &str) -> String {
     let all = blocks(target);
-    // Without a scene, a workshop heading counts even with no paragraph before it.
     let end = workshop_start(&all)
         .or_else(|| {
-            all.iter().position(
-                |b| matches!(&b.kind, BlockKind::Heading { level: 2, text } if ends_scenes(text)),
-            )
+            bodies
+                .is_empty()
+                .then(|| bare_workshop_start(&all))
+                .flatten()
         })
         .unwrap_or(all.len());
     let brk = all[..end]
@@ -704,6 +704,16 @@ mod tests {
         assert_eq!(target, "# T\n\nZwei.\n\n## Werkstatt\n\n- x\n");
         let (_, only) = move_scene_out(SOURCE, 2, "## Werkstatt\n\n- x\n", 1).expect("move");
         assert_eq!(only, "Zwei.\n\n## Werkstatt\n\n- x\n");
+    }
+
+    #[test]
+    fn a_workshop_heading_before_the_text_does_not_hide_the_breaks() {
+        let target = "## Werkstatt\n\nHafen.\n\n***\n\nLetztes Mal.\n";
+        let (_, moved) = move_scene_out(SOURCE, 2, target, 3).expect("move");
+        assert_eq!(
+            moved,
+            "## Werkstatt\n\nHafen.\n\n***\n\nLetztes Mal.\n\n***\n\nZwei.\n"
+        );
     }
 
     #[test]

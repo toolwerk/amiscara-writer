@@ -825,6 +825,39 @@ mod swapped {
     }
 
     #[test]
+    fn taking_back_does_not_write_through_a_link_put_in_place_meanwhile() {
+        let dir = four_chapters();
+        let outside = tempfile::tempdir().expect("temp");
+        let target = outside.path().join("fremd.md");
+        let foreign = "---\ntitel: Ankunft\nkapitel: 2 # eins\n---\nAnkunft.\n";
+        fs::write(&target, foreign).expect("write");
+        let to = target.clone();
+        // After the numbers are saved: a chapter that got a new number becomes a link, and
+        // the first rename fails, so taking back would save the old number into it.
+        let result = reorder_swapping(dir.path().to_path_buf(), Stage::Saved, move |folder| {
+            fs::remove_file(folder.join("01-ankunft.md")).expect("remove");
+            symlink(&to, folder.join("01-ankunft.md")).expect("link");
+            fs::write(folder.join("00-abschied.md"), "Im Weg.\n").expect("write");
+        });
+        assert_eq!(
+            result,
+            Err(ReorderError::Partial {
+                reason: "Der Name „00-abschied.md“ ist im Ordner „manuskript“ schon vergeben. Nichts wurde geändert"
+                    .into(),
+                files: vec!["01-ankunft.md".into()],
+            })
+        );
+        assert_eq!(fs::read_to_string(&target).expect("read"), foreign);
+        let folder = manuscript(dir.path());
+        assert!(folder.join("01-ankunft.md").is_symlink());
+        // The other renumbered chapter got its old number back.
+        assert_eq!(
+            read(&folder, "03-abschied.md"),
+            "---\nkapitel: 2\ntags: [a]\n---\nAbschied.\n"
+        );
+    }
+
+    #[test]
     fn a_scene_chapter_swapped_before_saving_is_not_written() {
         let outside = tempfile::tempdir().expect("temp");
         let target = outside.path().join("fremd.md");

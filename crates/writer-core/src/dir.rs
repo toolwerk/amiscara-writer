@@ -12,8 +12,9 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use crate::open::OpenRefusal;
+use crate::open::{OpenRefusal, WriteRefusal};
 
 /// What lies at a name in an [`OpenDir`], without following a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,29 @@ pub enum DirEntryKind {
     /// A pipe, a device or anything else.
     Other,
 }
+
+/// What lies at a name in an [`OpenDir`], without following a link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntryInfo {
+    /// What lies there.
+    pub kind: DirEntryKind,
+    /// Size in bytes; for a link the length of what it points to as text.
+    pub len: u64,
+    /// When it last changed, if the system says.
+    pub modified: Option<SystemTime>,
+}
+
+/// How [`OpenDir`] opens a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    Read,
+    ReadWrite,
+    /// Only for writing: a file without the right to read it can still be replaced.
+    Write,
+}
+
+/// Longest way down [`OpenDir::remove_tree`] goes before it gives up.
+const MAX_REMOVE_DEPTH: usize = 256;
 
 /// Why [`OpenDir::replace`] wrote nothing.
 #[derive(Debug)]
@@ -49,9 +73,15 @@ pub struct OpenDir {
 }
 
 /// Whether `name` is a single plain name of an entry: not empty, no `.` or `..`, no
-/// separator, no NUL.
+/// separator, no NUL. A backslash separates only on Windows; elsewhere it may stand in a
+/// name.
 fn plain(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+    let separators: &[char] = if cfg!(windows) {
+        &['/', '\\', '\0']
+    } else {
+        &['/', '\0']
+    };
+    !name.is_empty() && name != "." && name != ".." && !name.contains(separators)
 }
 
 impl OpenDir {
@@ -65,6 +95,16 @@ impl OpenDir {
     /// part that is no folder or a path that leaves `root`, else
     /// [`OpenRefusal::Unreadable`].
     pub fn below(root: &Path, relative: &Path) -> Result<Self, OpenRefusal> {
+        Self::root(root)?.folder_below(relative)
+    }
+
+    /// Opens the folder at `relative` below this one, part by part, without following a
+    /// link; empty means this folder again. The same rules as with [`OpenDir::below`].
+    ///
+    /// # Errors
+    ///
+    /// As [`OpenDir::below`].
+    pub fn folder_below(&self, relative: &Path) -> Result<Self, OpenRefusal> {
         let mut parts = Vec::new();
         for part in relative.components() {
             let std::path::Component::Normal(part) = part else {
@@ -72,11 +112,27 @@ impl OpenDir {
             };
             parts.push(part.to_str().ok_or(OpenRefusal::NotPlainFile)?);
         }
-        let mut dir = Self::root(root)?;
+        let mut dir: Option<Self> = None;
         for part in parts {
-            dir = dir.folder(part)?;
+            dir = Some(dir.as_ref().unwrap_or(self).folder(part)?);
         }
-        Ok(dir)
+        match dir {
+            Some(dir) => Ok(dir),
+            None => self.try_clone().map_err(OpenRefusal::Unreadable),
+        }
+    }
+
+    /// A second handle on the same open folder.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system.
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+            fd: self.fd.try_clone()?,
+            path: self.path.clone(),
+        })
     }
 
     /// The path the folder was opened at, for messages. After a swap it may lead
@@ -114,7 +170,7 @@ impl OpenDir {
     pub fn read(&self, name: &str, limit: u64) -> Result<Vec<u8>, OpenRefusal> {
         use std::io::Read as _;
 
-        let file = self.open_file(name, false)?;
+        let file = self.open_file(name, Access::Read)?;
         let mut bytes = Vec::new();
         // One byte more than allowed, so the size cannot change between check and read.
         file.take(limit.saturating_add(1))
@@ -124,6 +180,16 @@ impl OpenDir {
             return Err(OpenRefusal::TooLarge);
         }
         Ok(bytes)
+    }
+
+    /// Opens the ordinary file `name` of this folder for reading, without following a
+    /// link; the kind is checked at the open file, and a pipe is refused without waiting.
+    ///
+    /// # Errors
+    ///
+    /// As [`OpenDir::read`], without [`OpenRefusal::TooLarge`].
+    pub fn open(&self, name: &str) -> Result<std::fs::File, OpenRefusal> {
+        self.open_file(name, Access::Read)
     }
 
     /// The names in this folder with what lies there, in no particular order; names that
@@ -174,6 +240,34 @@ impl OpenDir {
         }
     }
 
+    /// What lies at `name` in this folder, its size and when it changed, without
+    /// following a link; `None` if nothing.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system, also for a name that is no plain name.
+    pub fn info(&self, name: &str) -> io::Result<Option<EntryInfo>> {
+        if !plain(name) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        {
+            unix::info(&self.fd, name)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        {
+            match std::fs::symlink_metadata(self.path.join(name)) {
+                Ok(meta) => Ok(Some(EntryInfo {
+                    kind: kind_of(meta.file_type()),
+                    len: meta.len(),
+                    modified: meta.modified().ok(),
+                })),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+    }
+
     /// Replaces the ordinary file `name` with `bytes`, if what it holds now passes
     /// `unchanged` (read up to `limit` bytes; a larger file counts as changed). The new
     /// text goes to a temporary file `.<name>.<random>.amiscara-tmp` in this folder that
@@ -200,7 +294,9 @@ impl OpenDir {
 
         // Opened for writing: a write-protected file is refused, as replacing it would
         // bypass that.
-        let mut file = self.open_file(name, true).map_err(ReplaceError::Refused)?;
+        let mut file = self
+            .open_file(name, Access::ReadWrite)
+            .map_err(ReplaceError::Refused)?;
         let mut current = Vec::new();
         (&mut file)
             .take(limit.saturating_add(1))
@@ -211,14 +307,110 @@ impl OpenDir {
         }
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
-            unix::replace(&self.fd, name, &file, bytes).map_err(ReplaceError::Write)
+            unix::put(&self.fd, name, Some(&file), bytes).map_err(ReplaceError::Write)
         }
         #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             drop(file);
-            crate::document::write_atomic(&self.path.join(name), bytes)
-                .map_err(|e| ReplaceError::Write(io::Error::other(e.to_string())))
+            put_by_path(&self.path.join(name), bytes).map_err(ReplaceError::Write)
         }
+    }
+
+    /// Replaces the ordinary file `name` with `bytes`, or creates it. The new content
+    /// goes into a temporary file `.<name>.<random>.amiscara-tmp` in this folder that
+    /// then takes the place of the file in one step, so a reader never sees half of it.
+    /// Group, owner (where allowed), rights (without setuid, setgid and sticky bit) and
+    /// extended attributes of an existing file are kept; a new file gets `rw-r--r--`. A
+    /// write-protected file is not replaced. Without the right to create files in the
+    /// folder an existing file is written in place: not in one step, a failure midway
+    /// (disk full) can cut it short.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteRefusal::Link`] for a link at `name`, [`WriteRefusal::NotPlainFile`] for
+    /// anything that is no ordinary file or a name that is no plain name, else
+    /// [`WriteRefusal::Failed`] with the error of the system. Nothing is written then.
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), WriteRefusal> {
+        let existing = match self.kind(name) {
+            Err(_) if !plain(name) => return Err(WriteRefusal::NotPlainFile),
+            Err(e) => return Err(WriteRefusal::Failed(e)),
+            Ok(None) => None,
+            Ok(Some(DirEntryKind::Link)) => return Err(WriteRefusal::Link),
+            Ok(Some(DirEntryKind::File)) => {
+                // Opened for writing: a write-protected file is refused, as replacing it
+                // would bypass that.
+                Some(self.open_file(name, Access::Write)?)
+            }
+            Ok(Some(_)) => return Err(WriteRefusal::NotPlainFile),
+        };
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        {
+            unix::put(&self.fd, name, existing.as_ref(), bytes).map_err(WriteRefusal::Failed)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        {
+            drop(existing);
+            put_by_path(&self.path.join(name), bytes).map_err(WriteRefusal::Failed)
+        }
+    }
+
+    /// Creates the folder `name` in this folder and opens it. Without `exclusive` a
+    /// folder already there is opened as well; with it that gives
+    /// [`WriteRefusal::Failed`] with [`io::ErrorKind::AlreadyExists`].
+    ///
+    /// # Errors
+    ///
+    /// [`WriteRefusal::Link`] if a link lies at `name`, [`WriteRefusal::NotPlainFile`]
+    /// for anything else that is no folder or a name that is no plain name, else
+    /// [`WriteRefusal::Failed`].
+    pub fn create_folder(&self, name: &str, exclusive: bool) -> Result<Self, WriteRefusal> {
+        if !plain(name) {
+            return Err(WriteRefusal::NotPlainFile);
+        }
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        let made = rustix::fs::mkdirat(&self.fd, name, rustix::fs::Mode::from_raw_mode(0o755))
+            .map_err(io::Error::from);
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        let made = std::fs::create_dir(self.path.join(name));
+        match made {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && !exclusive => {}
+            Err(e) => return Err(WriteRefusal::Failed(e)),
+        }
+        // What lies there now must be a folder, no link.
+        Ok(self.folder(name)?)
+    }
+
+    /// Creates the file `name` in this folder with `bytes` and writes it to disk; an
+    /// entry already there gives [`io::ErrorKind::AlreadyExists`] and stays. If writing
+    /// fails, the new file is removed again.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system.
+    pub fn create_file(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write as _;
+
+        if !plain(name) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        let mut file = std::fs::File::from(unix::create_new(
+            &self.fd,
+            name,
+            rustix::fs::Mode::from_bits_truncate(0o644),
+        )?);
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.path.join(name))?;
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        if written.is_err() {
+            drop(file);
+            let _ = self.remove_file(name);
+        }
+        written
     }
 
     /// Renames `from` to `to` in this folder and never replaces what lies at `to`: a
@@ -296,6 +488,71 @@ impl OpenDir {
         }
     }
 
+    /// Removes the empty folder `name` from this folder.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system, also if the folder is not empty or `name` is a link.
+    pub fn remove_folder(&self, name: &str) -> io::Result<()> {
+        if !plain(name) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        {
+            rustix::fs::unlinkat(&self.fd, name, rustix::fs::AtFlags::REMOVEDIR).map_err(Into::into)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        {
+            if self.kind(name)? != Some(DirEntryKind::Folder) {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            std::fs::remove_dir(self.path.join(name))
+        }
+    }
+
+    /// Removes the folder `name` of this folder with everything in it. A link inside is
+    /// removed itself, never followed; nothing outside the folder is touched. Names that
+    /// are no valid UTF-8 cannot be removed and make it fail.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::InvalidInput`] if `name` is no folder (also a link) or no plain
+    /// name, an error if the folders go deeper than 256 levels, else the error of the
+    /// system. What was removed until then stays removed.
+    pub fn remove_tree(&self, name: &str) -> io::Result<()> {
+        self.remove_tree_at(name, 0)
+    }
+
+    fn remove_tree_at(&self, name: &str, depth: usize) -> io::Result<()> {
+        if self.kind(name)? != Some(DirEntryKind::Folder) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if depth >= MAX_REMOVE_DEPTH {
+            return Err(io::Error::other("the folders go too deep"));
+        }
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        {
+            let folder = self.folder(name).map_err(|refusal| match refusal {
+                OpenRefusal::Unreadable(e) => e,
+                _ => io::ErrorKind::InvalidInput.into(),
+            })?;
+            for (entry, kind) in folder.entries()? {
+                if kind == DirEntryKind::Folder {
+                    folder.remove_tree_at(&entry, depth + 1)?;
+                } else {
+                    folder.remove_file(&entry)?;
+                }
+            }
+            drop(folder);
+            self.remove_folder(name)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        {
+            // Removes links themselves, never what they point to.
+            std::fs::remove_dir_all(self.path.join(name))
+        }
+    }
+
     fn root(root: &Path) -> Result<Self, OpenRefusal> {
         Self {
             #[cfg(any(target_vendor = "apple", target_os = "linux"))]
@@ -325,14 +582,14 @@ impl OpenDir {
         Ok(self)
     }
 
-    /// Opens the ordinary file `name`, for reading or for reading and writing.
-    fn open_file(&self, name: &str, write: bool) -> Result<std::fs::File, OpenRefusal> {
+    /// Opens the ordinary file `name` as `access` says.
+    fn open_file(&self, name: &str, access: Access) -> Result<std::fs::File, OpenRefusal> {
         if !plain(name) {
             return Err(OpenRefusal::NotPlainFile);
         }
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
-            unix::open_file(&self.fd, name, write)
+            unix::open_file(&self.fd, name, access)
         }
         #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
@@ -345,8 +602,8 @@ impl OpenDir {
                 return Err(OpenRefusal::NotPlainFile);
             }
             let file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(write)
+                .read(access != Access::Write)
+                .write(access != Access::Read)
                 .open(&path)
                 .map_err(OpenRefusal::Unreadable)?;
             if !file.metadata().map_err(OpenRefusal::Unreadable)?.is_file() {
@@ -355,6 +612,102 @@ impl OpenDir {
             Ok(file)
         }
     }
+}
+
+/// Puts `bytes` in the place of the file at `target`, or creates it, on systems that
+/// cannot work in an open folder; the caller has checked the way. The same rules as
+/// [`OpenDir::write`]: a temporary file in the same folder takes the place of the file,
+/// rights (without setuid, setgid and sticky bit), group, owner where allowed and
+/// extended attributes stay, a new file gets `rw-r--r--`, a write-protected file is
+/// refused, and without the right to create files the file is written in place. A link
+/// at `target` is followed.
+#[cfg(any(test, not(any(target_vendor = "apple", target_os = "linux"))))]
+pub(crate) fn put_by_path(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+
+    let existing = std::fs::metadata(target).ok();
+    if existing.is_some() {
+        // Respect a write-protected file: replacing it would bypass that.
+        std::fs::OpenOptions::new().append(true).open(target)?;
+    }
+    let folder = match target.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = tempfile::Builder::new()
+        .prefix(&format!(".{name}."))
+        .suffix(".amiscara-tmp")
+        .tempfile_in(folder);
+    let mut temp = match temp {
+        Ok(temp) => temp,
+        // No right to create files in the folder: write in place. Not in one step.
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied && existing.is_some() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                // A file with more than one name is not written in place: another name
+                // may lie outside the folder.
+                if existing.as_ref().is_some_and(|meta| meta.nlink() > 1) {
+                    return Err(e);
+                }
+            }
+            std::fs::write(target, bytes)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                // Without setuid, setgid and sticky bit, as with a replaced file.
+                if let Ok(meta) = std::fs::metadata(target)
+                    && meta.permissions().mode() & 0o7000 != 0
+                {
+                    let mode = meta.permissions().mode() & 0o777;
+                    let _ = std::fs::set_permissions(target, std::fs::Permissions::from_mode(mode));
+                }
+            }
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    match &existing {
+        Some(meta) => {
+            #[allow(unused_mut, reason = "changed on Unix only")]
+            let mut rights = meta.permissions();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+                // Group and owner where allowed (owner only works as root); before the
+                // mode, since changing them may clear setuid bits.
+                let _ = std::os::unix::fs::chown(temp.path(), None, Some(meta.gid()));
+                let _ = std::os::unix::fs::chown(temp.path(), Some(meta.uid()), None);
+                // Without setuid, setgid and sticky bit: the new file belongs to whoever
+                // writes it.
+                rights.set_mode(rights.mode() & 0o777);
+                if let Ok(names) = xattr::list(target) {
+                    for attribute in names {
+                        if let Ok(Some(value)) = xattr::get(target, &attribute) {
+                            let _ = xattr::set(temp.path(), &attribute, &value);
+                        }
+                    }
+                }
+            }
+            std::fs::set_permissions(temp.path(), rights)?;
+        }
+        None => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                // tempfile creates 0o600; a new file gets the usual rights.
+                std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o644))?;
+            }
+        }
+    }
+    temp.persist(target).map_err(|e| e.error)?;
+    Ok(())
 }
 
 #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
@@ -370,6 +723,17 @@ fn kind_of(kind: std::fs::FileType) -> DirEntryKind {
     }
 }
 
+/// Gives `path` the rights `rw-r-----` with setuid, setgid and, where the system allows
+/// it on a file, the sticky bit; whether one of the three stuck. For tests only.
+#[cfg(all(test, unix))]
+pub(crate) fn mark_special(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    let marked = [0o7640, 0o6640, 0o4640]
+        .into_iter()
+        .any(|mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).is_ok());
+    marked && std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o7000 != 0)
+}
+
 /// The calls of macOS and Linux behind [`OpenDir`], shared with [`crate::open_below`].
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub(crate) mod unix {
@@ -378,6 +742,8 @@ pub(crate) mod unix {
     use std::os::fd::{AsFd, OwnedFd};
     use std::path::Path;
 
+    use std::time::{Duration, SystemTime};
+
     use rustix::fs::{
         AtFlags, FileType, Gid, Mode, OFlags, RenameFlags, Uid, fchmod, fchown, fcntl_getfl,
         fcntl_setfl, fstat, ftruncate, open, openat, renameat, renameat_with, statat, unlinkat,
@@ -385,7 +751,7 @@ pub(crate) mod unix {
     use rustix::io::Errno;
     use rustix::path::Arg;
 
-    use super::DirEntryKind;
+    use super::{Access, DirEntryKind, EntryInfo};
     use crate::open::OpenRefusal;
 
     fn unreadable(e: Errno) -> OpenRefusal {
@@ -431,9 +797,13 @@ pub(crate) mod unix {
     pub(crate) fn open_file(
         dir: impl AsFd,
         name: impl Arg,
-        write: bool,
+        access: Access,
     ) -> Result<File, OpenRefusal> {
-        let access = if write { OFlags::RDWR } else { OFlags::RDONLY };
+        let access = match access {
+            Access::Read => OFlags::RDONLY,
+            Access::ReadWrite => OFlags::RDWR,
+            Access::Write => OFlags::WRONLY,
+        };
         // Without `NONBLOCK` opening a pipe would wait for someone to write into it.
         let flags = access | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let file = match openat(dir, name, flags, Mode::empty()) {
@@ -464,6 +834,23 @@ pub(crate) mod unix {
     pub(crate) fn kind(dir: impl AsFd, name: &str) -> io::Result<Option<DirEntryKind>> {
         match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(stat) => Ok(Some(kind_of(FileType::from_raw_mode(stat.st_mode)))),
+            Err(Errno::NOENT) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub(crate) fn info(dir: impl AsFd, name: &str) -> io::Result<Option<EntryInfo>> {
+        match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => {
+                let seconds = u64::try_from(stat.st_mtime).ok();
+                let nanos = u32::try_from(stat.st_mtime_nsec).unwrap_or(0);
+                Ok(Some(EntryInfo {
+                    kind: kind_of(FileType::from_raw_mode(stat.st_mode)),
+                    len: u64::try_from(stat.st_size).unwrap_or(0),
+                    modified: seconds
+                        .and_then(|s| SystemTime::UNIX_EPOCH.checked_add(Duration::new(s, nanos))),
+                }))
+            }
             Err(Errno::NOENT) => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -518,9 +905,14 @@ pub(crate) mod unix {
     }
 
     /// Writes `bytes` to a new file in `dir` that then takes the place of `name`, whose
-    /// open file is `old`.
-    pub(crate) fn replace(dir: &OwnedFd, name: &str, old: &File, bytes: &[u8]) -> io::Result<()> {
-        let stat = fstat(old)?;
+    /// open file is `old` if there is one; see [`super::OpenDir::write`].
+    pub(crate) fn put(
+        dir: &OwnedFd,
+        name: &str,
+        old: Option<&File>,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        let stat = old.map(fstat).transpose()?;
         let mut temp = None;
         for _ in 0..16 {
             let candidate = format!(".{name}.{}.amiscara-tmp", uuid::Uuid::new_v4().simple());
@@ -532,8 +924,13 @@ pub(crate) mod unix {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 // No right to create files in the folder: write in place, through the
                 // file that is already open. Not in one step.
+                // A file with more than one name is not written in place: another name
+                // may lie outside the folder.
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                    return in_place(old, bytes);
+                    return match (old, &stat) {
+                        (Some(old), Some(stat)) if stat.st_nlink <= 1 => in_place(old, bytes),
+                        _ => Err(e),
+                    };
                 }
                 Err(e) => return Err(e),
             }
@@ -544,12 +941,19 @@ pub(crate) mod unix {
         let written = (|| -> io::Result<()> {
             temp.write_all(bytes)?;
             temp.sync_all()?;
-            // Keep group and owner where allowed (owner only works as root); before the
-            // mode, since chown may clear setuid bits.
-            let _ = fchown(&temp, None, Some(Gid::from_raw(stat.st_gid)));
-            let _ = fchown(&temp, Some(Uid::from_raw(stat.st_uid)), None);
-            fchmod(&temp, Mode::from_raw_mode(stat.st_mode & 0o7777))?;
-            copy_xattrs(old, &temp);
+            match (old, &stat) {
+                (Some(old), Some(stat)) => {
+                    // Keep group and owner where allowed (owner only works as root);
+                    // before the mode, since chown may clear setuid bits.
+                    let _ = fchown(&temp, None, Some(Gid::from_raw(stat.st_gid)));
+                    let _ = fchown(&temp, Some(Uid::from_raw(stat.st_uid)), None);
+                    // Without setuid, setgid and sticky bit: the new file belongs to
+                    // whoever writes it.
+                    fchmod(&temp, Mode::from_raw_mode(stat.st_mode & 0o777))?;
+                    copy_xattrs(old, &temp);
+                }
+                _ => fchmod(&temp, Mode::from_raw_mode(0o644))?,
+            }
             renameat(dir, temp_name.as_str(), dir, name)?;
             Ok(())
         })();
@@ -566,7 +970,14 @@ pub(crate) mod unix {
         file.seek(SeekFrom::Start(0))?;
         ftruncate(old, 0)?;
         file.write_all(bytes)?;
-        file.sync_all()
+        file.sync_all()?;
+        // As with a replaced file: without setuid, setgid and sticky bit. May fail for a
+        // file of somebody else; the system clears setuid and setgid on writing then.
+        let mode = fstat(old)?.st_mode;
+        if mode & 0o7000 != 0 {
+            let _ = fchmod(old, Mode::from_raw_mode(mode & 0o777));
+        }
+        Ok(())
     }
 
     /// Copies extended attributes (Finder tags, ...); failures are ignored.
@@ -589,7 +1000,7 @@ mod tests {
     use std::path::Path;
 
     use super::{DirEntryKind, OpenDir, ReplaceError};
-    use crate::open::OpenRefusal;
+    use crate::open::{OpenRefusal, WriteRefusal};
 
     fn folder() -> (tempfile::TempDir, OpenDir) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -712,6 +1123,97 @@ mod tests {
         assert!(!dir.path().join("a/b/probe").exists());
     }
 
+    #[test]
+    fn a_file_is_written_whole_once_and_a_folder_made_once() {
+        let (dir, open) = folder();
+        open.create_file("neu.md", b"Neu.\n").expect("create");
+        assert_eq!(
+            open.create_file("neu.md", b"X").expect_err("exists").kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            fs::read(dir.path().join("a/b/neu.md")).expect("read"),
+            b"Neu.\n"
+        );
+        let made = open.create_folder("c", false).expect("folder");
+        made.create_file("d.md", b"D").expect("file");
+        assert!(dir.path().join("a/b/c/d.md").is_file());
+        open.create_folder("c", false).expect("there already");
+        assert!(matches!(
+            open.create_folder("c", true),
+            Err(WriteRefusal::Failed(e)) if e.kind() == io::ErrorKind::AlreadyExists
+        ));
+        assert!(matches!(
+            open.create_folder("eins.md", false),
+            Err(WriteRefusal::NotPlainFile)
+        ));
+        let info = open.info("neu.md").expect("info").expect("there");
+        assert_eq!(info.kind, DirEntryKind::File);
+        assert_eq!(info.len, 5);
+        assert!(info.modified.is_some());
+        assert_eq!(open.info("fehlt").expect("info"), None);
+    }
+
+    #[test]
+    fn write_replaces_or_creates() {
+        let (dir, open) = folder();
+        open.write("eins.md", b"Anders.\n").expect("replace");
+        open.write("zwei.md", b"Zwei.\n").expect("create");
+        assert_eq!(
+            fs::read(dir.path().join("a/b/eins.md")).expect("read"),
+            b"Anders.\n"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("a/b/zwei.md")).expect("read"),
+            b"Zwei.\n"
+        );
+        assert!(leftovers(&dir.path().join("a/b")).is_empty());
+        open.create_folder("ordner", false).expect("folder");
+        assert!(matches!(
+            open.write("ordner", b"X"),
+            Err(WriteRefusal::NotPlainFile)
+        ));
+        assert!(matches!(
+            open.write("..", b"X"),
+            Err(WriteRefusal::NotPlainFile)
+        ));
+    }
+
+    #[test]
+    fn a_tree_is_removed_and_an_empty_folder_only_when_empty() {
+        let (dir, open) = folder();
+        let tree = open.create_folder("baum", false).expect("folder");
+        tree.create_folder("ast", false)
+            .and_then(|ast| ast.create_folder("zweig", false))
+            .expect("folders");
+        tree.create_file("blatt.md", b"x").expect("file");
+        assert!(open.remove_folder("baum").is_err());
+        drop(tree);
+        open.remove_tree("baum").expect("removed");
+        assert!(!dir.path().join("a/b/baum").exists());
+        assert_eq!(
+            open.remove_tree("eins.md").expect_err("no folder").kind(),
+            io::ErrorKind::InvalidInput
+        );
+        open.create_folder("leer", false).expect("folder");
+        open.remove_folder("leer").expect("removed");
+        assert!(!dir.path().join("a/b/leer").exists());
+    }
+
+    #[test]
+    fn a_handle_opens_folders_below_it_and_itself_again() {
+        let (dir, _) = folder();
+        let root = OpenDir::below(dir.path(), Path::new("")).expect("open");
+        let inner = root.folder_below(Path::new("a/b")).expect("below");
+        assert_eq!(inner.read("eins.md", 100).expect("read"), b"Eins.\n");
+        let again = inner.folder_below(Path::new("")).expect("itself");
+        assert_eq!(again.read("eins.md", 100).expect("read"), b"Eins.\n");
+        assert!(matches!(
+            root.folder_below(Path::new("a/../a")),
+            Err(OpenRefusal::NotPlainFile)
+        ));
+    }
+
     #[cfg(unix)]
     mod unix {
         use std::fs;
@@ -723,7 +1225,7 @@ mod tests {
 
         use super::super::{DirEntryKind, OpenDir, ReplaceError};
         use super::folder;
-        use crate::open::OpenRefusal;
+        use crate::open::{OpenRefusal, WriteRefusal};
 
         fn mkfifo(path: &Path) {
             let made = std::process::Command::new("mkfifo")
@@ -831,15 +1333,125 @@ mod tests {
         }
 
         #[test]
+        fn a_folder_swapped_for_a_link_keeps_new_files_and_folders_in_the_open_one() {
+            let (dir, open) = folder();
+            let outside = tempfile::tempdir().expect("tempdir");
+            fs::rename(dir.path().join("a/b"), dir.path().join("a/weg")).expect("move");
+            symlink(outside.path(), dir.path().join("a/b")).expect("link");
+            open.create_folder("neu", false)
+                .and_then(|neu| {
+                    neu.create_file("datei.md", b"x")
+                        .map_err(WriteRefusal::Failed)
+                })
+                .expect("made");
+            open.write("zwei.md", b"Zwei.\n").expect("written");
+            assert!(dir.path().join("a/weg/neu/datei.md").is_file());
+            assert!(dir.path().join("a/weg/zwei.md").is_file());
+            assert_eq!(
+                fs::read_dir(outside.path()).expect("read").count(),
+                0,
+                "nothing lands outside"
+            );
+        }
+
+        #[test]
+        fn links_are_refused_as_folders_to_make_and_removed_without_following() {
+            let (dir, open) = folder();
+            let outside = tempfile::tempdir().expect("tempdir");
+            fs::write(outside.path().join("fremd.md"), "Fremd.\n").expect("file");
+            symlink(outside.path(), dir.path().join("a/b/hinaus")).expect("link");
+            assert!(matches!(
+                open.create_folder("hinaus", false),
+                Err(WriteRefusal::Link)
+            ));
+            assert!(matches!(
+                open.write("hinaus", b"X"),
+                Err(WriteRefusal::Link)
+            ));
+            assert_eq!(
+                open.remove_tree("hinaus").expect_err("a link").kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+            let tree = open.create_folder("baum", false).expect("folder");
+            symlink(outside.path(), dir.path().join("a/b/baum/verweis")).expect("link");
+            symlink(
+                outside.path().join("fremd.md"),
+                dir.path().join("a/b/baum/datei.md"),
+            )
+            .expect("link");
+            drop(tree);
+            open.remove_tree("baum").expect("removed");
+            assert!(!dir.path().join("a/b/baum").exists());
+            assert_eq!(
+                fs::read(outside.path().join("fremd.md")).expect("read"),
+                b"Fremd.\n"
+            );
+        }
+
+        #[test]
+        fn a_file_with_a_second_name_is_not_written_in_place() {
+            let (dir, open) = folder();
+            let outside = tempfile::tempdir().expect("tempdir");
+            let other = outside.path().join("fremd.md");
+            fs::write(&other, "Fremd.\n").expect("file");
+            fs::remove_file(dir.path().join("a/b/eins.md")).expect("remove");
+            if fs::hard_link(&other, dir.path().join("a/b/eins.md")).is_err() {
+                // Another volume; nothing to test.
+                return;
+            }
+            let folder = dir.path().join("a/b");
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("chmod");
+            let written = open.write("eins.md", b"Neu.\n");
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("chmod");
+            // Refused; as root a temporary file can be made anyway and only the name in
+            // the folder is replaced. Either way the other name keeps its text.
+            drop(written);
+            assert_eq!(fs::read(&other).expect("read"), b"Fremd.\n");
+        }
+
+        #[test]
+        fn a_file_without_the_right_to_read_it_is_still_written() {
+            let (dir, open) = folder();
+            let path = dir.path().join("a/b/eins.md");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).expect("chmod");
+            let written = open.write("eins.md", b"Neu.\n");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+            written.expect("written");
+            assert_eq!(fs::read(&path).expect("read"), b"Neu.\n");
+        }
+
+        #[test]
+        fn setuid_setgid_and_sticky_bit_are_dropped_on_replace() {
+            let (dir, open) = folder();
+            let path = dir.path().join("a/b/eins.md");
+            if !crate::dir::mark_special(&path) {
+                // The system refused the bits; nothing to test.
+                return;
+            }
+            open.replace("eins.md", b"Neu.\n", 100, |_| true)
+                .expect("replace");
+            let mode = fs::metadata(&path).expect("meta").permissions().mode();
+            assert_eq!(mode & 0o7777, 0o640);
+        }
+
+        #[test]
         fn without_the_right_to_create_files_the_file_is_written_in_place() {
             let (dir, open) = folder();
             let folder = dir.path().join("a/b");
             fs::write(folder.join("eins.md"), "Ein längerer Text.\n").expect("file");
+            let special = crate::dir::mark_special(&folder.join("eins.md"));
             fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("chmod");
             let replaced = open.replace("eins.md", b"Kurz.\n", 100, |_| true);
             fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("chmod");
             replaced.expect("replace in place");
             assert_eq!(fs::read(folder.join("eins.md")).expect("read"), b"Kurz.\n");
+            if special {
+                let mode = fs::metadata(folder.join("eins.md"))
+                    .expect("meta")
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o7777, 0o640);
+            }
             assert!(super::leftovers(&folder).is_empty());
         }
 

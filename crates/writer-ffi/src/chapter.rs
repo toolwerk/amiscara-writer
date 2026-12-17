@@ -603,7 +603,7 @@ mod tests {
     #[test]
     fn a_chapter_above_the_limit_is_not_opened() {
         let (_dir, path) = chapter(b"");
-        let size = u64::try_from(writer_model::MAX_MARKDOWN_BYTES).expect("size") + 1;
+        let size = writer_model::MAX_MARKDOWN_BYTES + 1;
         fs::File::options()
             .write(true)
             .open(&path)

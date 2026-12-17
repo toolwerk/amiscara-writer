@@ -551,10 +551,16 @@ fn indented(line: &str) -> Option<&str> {
 
 /// Level (1 or 2) and text of a heading written with `#`, without a closing run of `#`.
 fn heading(line: &str) -> Option<(usize, &str)> {
+    heading_up_to(line, 2)
+}
+
+/// Level (1 to `deepest`) and text of a heading written with `#`, without a closing run
+/// of `#`. The import reads headings with it as entries do.
+pub(crate) fn heading_up_to(line: &str, deepest: usize) -> Option<(usize, &str)> {
     let text = indented(line)?;
     let rest = text.trim_start_matches('#');
     let level = text.len() - rest.len();
-    if !(1..=2).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+    if !(1..=deepest).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
         return None;
     }
     let title = rest.trim();

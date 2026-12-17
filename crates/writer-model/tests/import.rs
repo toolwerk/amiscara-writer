@@ -1,0 +1,1379 @@
+//! Importing Markdown and CSV files into the almanac: the invented notes in
+//! `testdaten/import` and small cases written here.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use writer_model::import::{
+    ColumnTarget, ImportError, ImportPlan, LabelMapping, LabelPart, MAX_GROUPS, MAX_IMPORT_ENTRIES,
+    MAX_LISTED, MAX_SOURCES, MappedSource, Mapping, OutlineContent, PlanStatus, Target, apply,
+    inspect, plan,
+};
+use writer_model::{EntryKind, MAX_MARKDOWN_BYTES, load_series};
+
+fn notes(file: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdaten/import")
+        .join(file)
+}
+
+/// An empty series in a new folder.
+fn series() -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("dir");
+    fs::write(
+        root.path().join("reihe.yml"),
+        "titel: Küstenreihe\nsprache: de\n",
+    )
+    .expect("reihe.yml");
+    root
+}
+
+fn write(root: &Path, path: &str, text: &str) -> PathBuf {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    fs::write(&path, text).expect("write");
+    path
+}
+
+fn label(part: LabelPart, label: &str, target: Target) -> LabelMapping {
+    LabelMapping {
+        part,
+        label: label.to_owned(),
+        target,
+    }
+}
+
+/// The figures file with the mapping an author would choose.
+fn figures() -> MappedSource {
+    let path = notes("figuren.md");
+    let mut mapping = inspect(&path, None).expect("inspect").suggestion;
+    mapping.groups[2] = None;
+    mapping.labels.extend([
+        label(
+            LabelPart::Line,
+            "Alter",
+            Target::Field("alter_angabe".into()),
+        ),
+        label(
+            LabelPart::HeadingBrackets,
+            "",
+            Target::Field("aliase".into()),
+        ),
+    ]);
+    MappedSource { path, mapping }
+}
+
+fn table() -> MappedSource {
+    let path = notes("figuren.csv");
+    let mut mapping = inspect(&path, None).expect("inspect").suggestion;
+    mapping.columns[2] = ColumnTarget::Field("alter_angabe".into());
+    mapping.columns[4] = ColumnTarget::Prose;
+    MappedSource { path, mapping }
+}
+
+fn lexicon() -> MappedSource {
+    let path = notes("lexikon.md");
+    let mapping = inspect(&path, None).expect("inspect").suggestion;
+    MappedSource { path, mapping }
+}
+
+fn new_ids(plan: &ImportPlan) -> Vec<(EntryKind, &str)> {
+    plan.entries
+        .iter()
+        .filter(|e| e.status == PlanStatus::New)
+        .map(|e| (e.kind, e.id.as_str()))
+        .collect()
+}
+
+/// Every file under `root` with its text, sorted.
+fn files(root: &Path) -> Vec<(PathBuf, String)> {
+    fn walk(folder: &Path, root: &Path, found: &mut Vec<(PathBuf, String)>) {
+        for child in fs::read_dir(folder).expect("read").flatten() {
+            let path = child.path();
+            if path.is_dir() {
+                walk(&path, root, found);
+            } else {
+                let text = fs::read_to_string(&path).expect("text");
+                found.push((path.strip_prefix(root).expect("inside").to_owned(), text));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, root, &mut found);
+    found.sort();
+    found
+}
+
+#[test]
+fn a_markdown_file_is_read_into_sections_entries_and_field_names() {
+    let outline = inspect(&notes("figuren.md"), None).expect("inspect");
+    assert_eq!(outline.file, "figuren.md");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown erwartet");
+    };
+    assert_eq!(markdown.heading_counts, [1, 3, 5, 0, 0, 0]);
+    assert_eq!(markdown.entry_level, 3);
+    let groups: Vec<_> = markdown
+        .groups
+        .iter()
+        .map(|g| (g.title.as_str(), g.entries))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("Hauptfiguren", 2),
+            ("Nebenfiguren", 2),
+            ("Offene Fragen", 1)
+        ]
+    );
+    let labels: Vec<_> = markdown
+        .labels
+        .iter()
+        .map(|l| (l.part, l.label.as_str(), l.count))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            (LabelPart::Line, "Art", 2),
+            (LabelPart::Line, "Beruf", 3),
+            (LabelPart::Line, "Wohnort", 1),
+            (LabelPart::Line, "Alter", 2),
+            (LabelPart::Line, "Eigenarten", 1),
+            (LabelPart::HeadingDash, "", 2),
+            (LabelPart::HeadingBrackets, "", 1),
+        ]
+    );
+    assert_eq!(markdown.text_blocks, 1);
+
+    // Names that say what is meant are mapped, the others stay prose.
+    let suggestion = &outline.suggestion;
+    assert_eq!(suggestion.fingerprint, outline.fingerprint);
+    assert_eq!(suggestion.entry_level, 3);
+    assert_eq!(suggestion.groups, [Some(EntryKind::Figure); 3]);
+    assert_eq!(
+        suggestion.labels,
+        [
+            label(LabelPart::Line, "Art", Target::Field("art".into())),
+            label(LabelPart::Line, "Beruf", Target::Field("beruf".into())),
+            label(LabelPart::Line, "Wohnort", Target::Field("wohnort".into())),
+            label(
+                LabelPart::Line,
+                "Eigenarten",
+                Target::Section("Eigenarten".into())
+            ),
+            label(LabelPart::HeadingDash, "", Target::Field("rolle".into())),
+        ]
+    );
+
+    // Another level gives other entries.
+    let OutlineContent::Markdown(by_two) = inspect(&notes("figuren.md"), Some(2))
+        .expect("inspect")
+        .content
+    else {
+        panic!("Markdown erwartet");
+    };
+    let groups: Vec<_> = by_two
+        .groups
+        .iter()
+        .map(|g| (g.title.as_str(), g.entries))
+        .collect();
+    assert_eq!(groups, [("Figuren", 3)]);
+}
+
+#[test]
+fn a_csv_file_is_read_into_columns() {
+    let outline = inspect(&notes("figuren.csv"), None).expect("inspect");
+    let OutlineContent::Csv(csv) = &outline.content else {
+        panic!("CSV erwartet");
+    };
+    assert_eq!(csv.delimiter, ',');
+    assert_eq!(csv.rows, 4);
+    let columns: Vec<_> = csv
+        .columns
+        .iter()
+        .map(|c| (c.header.as_str(), c.filled))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("Name", 3),
+            ("Art", 3),
+            ("Alter", 2),
+            ("Beruf", 3),
+            ("Geschichte", 2)
+        ]
+    );
+    assert_eq!(outline.suggestion.csv_kind, Some(EntryKind::Figure));
+    assert_eq!(
+        outline.suggestion.columns,
+        [
+            ColumnTarget::Name,
+            ColumnTarget::Field("art".into()),
+            ColumnTarget::Skip,
+            ColumnTarget::Field("beruf".into()),
+            ColumnTarget::Skip,
+        ]
+    );
+}
+
+#[test]
+fn the_plan_shows_entries_numbers_and_what_is_left_out() {
+    let root = series();
+    let found = plan(root.path(), &[figures(), table(), lexicon()]).expect("plan");
+    assert_eq!(
+        new_ids(&found),
+        [
+            (EntryKind::Figure, "merle-fanholt"),
+            (EntryKind::Figure, "kai-brandes"),
+            (EntryKind::Figure, "tomke"),
+            (EntryKind::Place, "alte-mole"),
+            (EntryKind::Place, "leuchtturm-fanholt-lf"),
+            (EntryKind::Term, "hafenbuch"),
+            (EntryKind::Rule, "lotsenpflicht"),
+        ]
+    );
+    let numbers: Vec<_> = found
+        .sources
+        .iter()
+        .map(|s| {
+            (
+                s.file.as_str(),
+                (s.entries, s.new_entries, s.merged, s.existing),
+                (s.not_imported, s.left_out, s.text_blocks),
+                s.adds_nothing,
+            )
+        })
+        .collect();
+    assert_eq!(
+        numbers,
+        [
+            ("figuren.md", (4, 3, 0, 0), (1, 1, 1), false),
+            ("figuren.csv", (3, 0, 3, 0), (0, 1, 0), false),
+            ("lexikon.md", (4, 4, 0, 0), (0, 0, 0), false),
+        ]
+    );
+
+    let merle = &found.entries[0];
+    assert_eq!(
+        merle.text,
+        "---\nname: Merle Fanholt\nrolle: Lotsin\nart: Robbenvolk\nberuf: Lotsin\nwohnort: Alte Mole\n\
+         alter_angabe: 41 Jahre\nstand: importiert\nkategorie: Hauptfiguren\n---\n\n\
+         Merle kennt jede Sandbank vor der Küste. Sie redet wenig und hört viel.\n\n\
+         **Familie:** eine Schwester im Binnenland, zu der sie\nseit Jahren keinen Kontakt hat\n\n\
+         ## Eigenarten\n\nzählt beim Nachdenken die Wellen\n"
+    );
+    assert_eq!(
+        merle.places,
+        ["figuren.md, Zeile 10", "figuren.csv, Zeile 2"]
+    );
+    // The table adds a text to Kai and an alias comes from the brackets of a heading.
+    let kai = &found.entries[1];
+    assert!(
+        kai.text.ends_with(
+            "Kai führt das Hafenbuch seit dreißig Jahren.\n\n**Geschichte:**\n\n\
+             Kai stammt aus dem Binnenland.\nEr kam als Junge an die Küste.\n"
+        ),
+        "{}",
+        kai.text
+    );
+    assert!(
+        found.entries[2]
+            .text
+            .contains("name: Tomke\naliase: [Tom]\n")
+    );
+
+    // Two sources, two ages: the first stays, both are shown with their place.
+    assert_eq!(found.conflicts.len(), 1);
+    let conflict = &found.conflicts[0];
+    assert_eq!(
+        (
+            conflict.name.as_str(),
+            conflict.field.as_str(),
+            conflict.kept.value.as_str(),
+            conflict.kept.place.as_str(),
+            conflict.other.value.as_str(),
+            conflict.other.place.as_str(),
+        ),
+        (
+            "Merle Fanholt",
+            "Altersangabe",
+            "41 Jahre",
+            "figuren.md, Zeile 15",
+            "43 Jahre",
+            "figuren.csv, Zeile 2"
+        )
+    );
+
+    let skipped: Vec<_> = found
+        .skipped
+        .iter()
+        .map(|s| (s.file.as_str(), s.line, s.what.as_str()))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            (
+                "figuren.md",
+                Some(6),
+                "Stand der Notizen: nach dem zweiten Band…"
+            ),
+            ("figuren.md", Some(39), "Merle Fanholt"),
+            ("figuren.md", Some(45), "Wer hat das Leuchtfeuer gelöscht?"),
+            ("figuren.csv", Some(6), ""),
+        ]
+    );
+    assert!(found.skipped[1].reason.contains("weiter oben"));
+
+    // Planning writes nothing.
+    assert_eq!(files(root.path()).len(), 1);
+}
+
+#[test]
+fn the_import_creates_the_entries_and_a_second_run_changes_nothing() {
+    let root = series();
+    let sources = [figures(), table(), lexicon()];
+    let before: Vec<_> = sources
+        .iter()
+        .map(|s| fs::read(&s.path).expect("source"))
+        .collect();
+    let found = plan(root.path(), &sources).expect("plan");
+    let report = apply(root.path(), &sources, &found.fingerprint).expect("apply");
+    assert_eq!(report.failure, None);
+    assert_eq!(report.skipped, Vec::<PathBuf>::new());
+    assert_eq!(report.created.len(), 7);
+    assert_eq!(
+        report.created[0],
+        Path::new("almanach/figuren/merle-fanholt.md")
+    );
+    for entry in &found.entries {
+        let path = root
+            .path()
+            .join("almanach")
+            .join(entry.kind.folder())
+            .join(format!("{}.md", entry.id));
+        assert_eq!(fs::read_to_string(path).expect("entry"), entry.text);
+    }
+    // No helper file stays behind.
+    assert_eq!(files(root.path()).len(), 8);
+
+    // The series loads what was written, without errors.
+    let folder = load_series(root.path()).expect("series");
+    assert_eq!(folder.entries.len(), 7);
+    let errors: Vec<_> = folder
+        .messages
+        .iter()
+        .filter(|m| m.severity == writer_model::Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let merle = folder
+        .entries
+        .iter()
+        .find(|e| e.id == "merle-fanholt")
+        .expect("Merle");
+    assert_eq!(merle.stage, Some(writer_model::EntryStage::Imported));
+    assert_eq!(merle.category.as_deref(), Some("Hauptfiguren"));
+    assert_eq!(merle.sections.len(), 1);
+
+    // The sources are only read.
+    let after: Vec<_> = sources
+        .iter()
+        .map(|s| fs::read(&s.path).expect("source"))
+        .collect();
+    assert_eq!(before, after);
+
+    // The plan of the first run no longer holds, and a new one creates nothing.
+    let written = files(root.path());
+    assert_eq!(
+        apply(root.path(), &sources, &found.fingerprint),
+        Err(ImportError::PlanChanged)
+    );
+    let again = plan(root.path(), &sources).expect("plan");
+    assert_eq!(new_ids(&again), []);
+    assert_eq!(again.entries.len(), 7);
+    assert!(again.sources.iter().all(|s| s.new_entries == 0));
+    // A source with an entry it leaves out (the second Merle of the notes) or with a
+    // value that differs from the series (the age in the table) is no copy, also on a
+    // second run; only the lexicon repeats what is there.
+    let copies: Vec<_> = again
+        .sources
+        .iter()
+        .map(|s| (s.file.as_str(), s.adds_nothing))
+        .collect();
+    assert_eq!(
+        copies,
+        [
+            ("figuren.md", false),
+            ("figuren.csv", false),
+            ("lexikon.md", true)
+        ]
+    );
+    assert_eq!(again.conflicts_total, 1);
+    assert_eq!(again.conflicts[0].field, "Altersangabe");
+    let report = apply(root.path(), &sources, &again.fingerprint).expect("apply");
+    assert_eq!((report.created.len(), report.failure), (0, None));
+    assert_eq!(files(root.path()), written);
+}
+
+#[test]
+fn an_entry_of_the_series_is_never_changed_and_its_differences_are_listed() {
+    let root = series();
+    let present = "---\nname: Merle Fanholt\nberuf: Fischerin\n---\nAlter Text.\n";
+    let path = write(root.path(), "almanach/figuren/Merle-Fanholt.md", present);
+    // A file that does not load counts as there too.
+    let broken = write(root.path(), "almanach/figuren/tomke.md", "kein Eintrag\n");
+
+    let sources = [figures()];
+    let found = plan(root.path(), &sources).expect("plan");
+    assert_eq!(new_ids(&found), [(EntryKind::Figure, "kai-brandes")]);
+    let merle = found
+        .entries
+        .iter()
+        .find(|e| e.name == "Merle Fanholt")
+        .expect("Merle");
+    assert_eq!(
+        (merle.status, merle.text.as_str()),
+        (PlanStatus::Existing, "")
+    );
+    assert!(merle.notes[0].contains("nennt mehr"), "{:?}", merle.notes);
+    let tomke = found
+        .entries
+        .iter()
+        .find(|e| e.id == "tomke")
+        .expect("Tomke");
+    assert_eq!(tomke.status, PlanStatus::Existing);
+    assert!(tomke.notes[0].contains("nicht laden"), "{:?}", tomke.notes);
+
+    assert_eq!(found.conflicts.len(), 1);
+    let conflict = &found.conflicts[0];
+    assert_eq!(
+        (
+            conflict.field.as_str(),
+            conflict.kept.value.as_str(),
+            conflict.kept.place.as_str(),
+            conflict.other.value.as_str(),
+            conflict.other.place.as_str(),
+        ),
+        (
+            "Beruf",
+            "Fischerin",
+            "almanach/figuren/Merle-Fanholt.md",
+            "Lotsin",
+            "figuren.md, Zeile 13"
+        )
+    );
+    assert_eq!(found.sources[0].existing, 2);
+    assert!(!found.sources[0].adds_nothing);
+
+    let report = apply(root.path(), &sources, &found.fingerprint).expect("apply");
+    assert_eq!(
+        report.created,
+        [Path::new("almanach/figuren/kai-brandes.md")]
+    );
+    assert_eq!(fs::read_to_string(path).expect("kept"), present);
+    assert_eq!(fs::read_to_string(broken).expect("kept"), "kein Eintrag\n");
+}
+
+#[test]
+fn a_source_that_only_repeats_the_others_is_named_as_a_copy() {
+    let root = series();
+    let copy = write(
+        root.path(),
+        "quellen/figuren.csv",
+        "Name;Art;Beruf;Notiz\nMerle Fanholt;Robbenvolk;Lotsin;Sie redet wenig und hört viel.\nKai Brandes;Mensch;;\n",
+    );
+    let mut mapping = inspect(&copy, None).expect("inspect").suggestion;
+    assert_eq!(mapping.csv_kind, Some(EntryKind::Figure));
+    mapping.columns[3] = ColumnTarget::Prose;
+    let found = plan(
+        root.path(),
+        &[
+            figures(),
+            MappedSource {
+                path: copy,
+                mapping,
+            },
+        ],
+    )
+    .expect("plan");
+    let summary = &found.sources[1];
+    assert_eq!(
+        (summary.entries, summary.merged, summary.adds_nothing),
+        (2, 2, true)
+    );
+    assert!(!found.sources[0].adds_nothing);
+    assert!(found.conflicts.is_empty());
+}
+
+#[test]
+fn a_changed_source_or_series_stops_the_import_before_it_writes() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/orte.md",
+        "# Orte\n\n## Mole\n\nAlt.\n",
+    );
+    let mapping = inspect(&source, None).expect("inspect").suggestion;
+    assert_eq!(mapping.groups, [Some(EntryKind::Place)]);
+    let sources = [MappedSource {
+        path: source.clone(),
+        mapping,
+    }];
+    let found = plan(root.path(), &sources).expect("plan");
+    assert_eq!(new_ids(&found), [(EntryKind::Place, "mole")]);
+
+    // The series gets an entry of the name meanwhile: the plan is another one.
+    let own = write(
+        root.path(),
+        "almanach/orte/mole.md",
+        "---\nname: Mole\n---\n",
+    );
+    assert_eq!(
+        apply(root.path(), &sources, &found.fingerprint),
+        Err(ImportError::PlanChanged)
+    );
+    assert_eq!(
+        fs::read_to_string(&own).expect("kept"),
+        "---\nname: Mole\n---\n"
+    );
+    fs::remove_file(own).expect("remove");
+
+    // The source changes: the mapping was made for another text.
+    fs::write(&source, "# Orte\n\n## Mole\n\nNeu.\n").expect("write");
+    assert_eq!(
+        plan(root.path(), &sources),
+        Err(ImportError::SourceChanged("orte.md".into()))
+    );
+    assert_eq!(
+        apply(root.path(), &sources, &found.fingerprint),
+        Err(ImportError::SourceChanged("orte.md".into()))
+    );
+    assert_eq!(
+        fs::read_dir(root.path().join("almanach/orte"))
+            .expect("read")
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn files_that_are_no_plain_text_files_are_refused() {
+    let root = series();
+    let reason = |path: &Path| match inspect(path, None) {
+        Err(ImportError::Source { reason, .. }) => reason,
+        other => panic!("abgelehnt erwartet, gefunden {other:?}"),
+    };
+    let folder = root.path().join("ordner.md");
+    fs::create_dir(&folder).expect("dir");
+    assert!(reason(&folder).contains("keine Datei"));
+    assert!(reason(&root.path().join("fehlt.md")).contains("nicht lesbar"));
+
+    let binary = root.path().join("latin.md");
+    fs::write(&binary, b"# K\xfcste\n").expect("write");
+    assert!(reason(&binary).contains("UTF-8"));
+
+    let plain = write(root.path(), "ohne.md", "Nur Text.\n");
+    assert!(reason(&plain).contains("keine Überschriften"));
+
+    let large = root.path().join("gross.md");
+    let size = usize::try_from(MAX_MARKDOWN_BYTES).expect("size") + 1;
+    fs::write(&large, vec![b'a'; size]).expect("write");
+    assert!(reason(&large).contains("größer als 4 MB"));
+
+    #[cfg(unix)]
+    {
+        let target = write(root.path(), "ziel.md", "# A\n\n## B\n");
+        let link = root.path().join("link.md");
+        std::os::unix::fs::symlink(&target, &link).expect("link");
+        assert!(reason(&link).contains("Verknüpfung"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_linked_folder() {
+    let root = series();
+    let elsewhere = tempfile::tempdir().expect("dir");
+    std::os::unix::fs::symlink(elsewhere.path(), root.path().join("almanach")).expect("link");
+    let sources = [lexicon()];
+    let found = plan(root.path(), &sources).expect("plan");
+    assert_eq!(new_ids(&found).len(), 4);
+    let report = apply(root.path(), &sources, &found.fingerprint).expect("apply");
+    assert!(report.created.is_empty());
+    let failure = report.failure.expect("failure");
+    assert!(failure.contains("Verknüpfung"), "{failure}");
+    assert_eq!(fs::read_dir(elsewhere.path()).expect("read").count(), 0);
+}
+
+#[test]
+fn text_the_form_would_read_as_a_section_is_not_imported() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/figuren.md",
+        "# Merle\n\nText.\n\n## Aussehen\n\nGroß.\n\n# Kai\n\n## Notizen\n\nEigene Überschrift.\n",
+    );
+    let mapping = inspect(&source, Some(1)).expect("inspect").suggestion;
+    assert_eq!(mapping.groups, [Some(EntryKind::Figure)]);
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    // A heading the form does not know stays prose, one it knows would move the text.
+    assert_eq!(new_ids(&found), [(EntryKind::Figure, "kai")]);
+    assert!(
+        found.entries[0]
+            .text
+            .ends_with("## Notizen\n\nEigene Überschrift.\n")
+    );
+    let skipped = &found.skipped[0];
+    assert_eq!(skipped.what, "Merle");
+    assert!(skipped.reason.contains("Abschnitt"), "{}", skipped.reason);
+    assert_eq!(
+        (found.sources[0].new_entries, found.sources[0].not_imported),
+        (1, 1)
+    );
+}
+
+#[test]
+fn values_that_fit_no_field_stay_in_the_prose() {
+    let root = series();
+    let long = "x".repeat(1001);
+    let source = write(
+        root.path(),
+        "quellen/orte.csv",
+        &format!(
+            "Name,Art,Liegt in\n\"Alte: Mole\",{long},Hafen\n???,Kai,\n{},,\n",
+            "n".repeat(201)
+        ),
+    );
+    let mut mapping = inspect(&source, None).expect("inspect").suggestion;
+    assert_eq!(mapping.csv_kind, Some(EntryKind::Place));
+    assert_eq!(
+        mapping.columns,
+        [
+            ColumnTarget::Name,
+            ColumnTarget::Field("art".into()),
+            ColumnTarget::Field("liegt_in".into())
+        ]
+    );
+    // A field of another kind is none of this form.
+    mapping.columns[2] = ColumnTarget::Field("beruf".into());
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    assert_eq!(new_ids(&found), [(EntryKind::Place, "alte-mole")]);
+    assert_eq!(
+        found.entries[0].text,
+        format!(
+            "---\nname: \"Alte: Mole\"\nstand: importiert\n---\n\n**Art:** {long}\n\n**Liegt in:** Hafen\n"
+        )
+    );
+    let reasons: Vec<_> = found.skipped.iter().map(|s| s.reason.as_str()).collect();
+    assert!(reasons[0].contains("kein Dateiname"), "{reasons:?}");
+    assert!(reasons[1].contains("länger als 200"), "{reasons:?}");
+}
+
+#[test]
+fn a_mapping_that_does_not_fit_is_refused() {
+    let root = series();
+    let csv = write(
+        root.path(),
+        "quellen/figuren.csv",
+        "Name,Art\nMerle,Robbe\n",
+    );
+    let base = inspect(&csv, None).expect("inspect").suggestion;
+    let refused = |mapping: Mapping| match plan(
+        root.path(),
+        &[MappedSource {
+            path: csv.clone(),
+            mapping,
+        }],
+    ) {
+        Err(ImportError::Mapping { reason, .. }) => reason,
+        other => panic!("abgelehnt erwartet, gefunden {other:?}"),
+    };
+    let mut none = base.clone();
+    none.columns[0] = ColumnTarget::Skip;
+    assert!(refused(none).contains("Genau eine Spalte"));
+    let mut two = base.clone();
+    two.columns[1] = ColumnTarget::Name;
+    assert!(refused(two).contains("Genau eine Spalte"));
+    let mut kindless = base.clone();
+    kindless.csv_kind = None;
+    assert!(refused(kindless).contains("kein Typ"));
+    let mut short = base.clone();
+    short.columns.pop();
+    assert!(refused(short).contains("Spalten"));
+
+    let source = MappedSource {
+        path: csv,
+        mapping: base,
+    };
+    assert_eq!(
+        plan(root.path(), &[source.clone(), source.clone()]),
+        Err(ImportError::SameSourceTwice("figuren.csv".into()))
+    );
+    assert_eq!(
+        plan(root.path(), &vec![source; MAX_SOURCES + 1]),
+        Err(ImportError::TooManySources)
+    );
+    assert!(matches!(
+        plan(&root.path().join("fehlt"), &[]),
+        Err(ImportError::Series(_))
+    ));
+}
+
+#[test]
+fn an_import_takes_no_more_entries_than_its_limit() {
+    let root = series();
+    let mut text = String::from("# Orte\n");
+    for i in 0..=MAX_IMPORT_ENTRIES {
+        text.push_str(&format!("## Ort {i}\n"));
+    }
+    let source = write(root.path(), "quellen/orte.md", &text);
+    let mapping = inspect(&source, None).expect("inspect").suggestion;
+    assert_eq!(
+        plan(
+            root.path(),
+            &[MappedSource {
+                path: source,
+                mapping
+            }]
+        ),
+        Err(ImportError::TooManyEntries)
+    );
+}
+
+/// A Markdown file and a table about the same figures in a new series, with the
+/// suggested mappings changed by `adjust`.
+fn two_sources(
+    root: &Path,
+    markdown: &str,
+    table: &str,
+    adjust: impl FnOnce(&mut Mapping, &mut Mapping),
+) -> ImportPlan {
+    let first = write(root, "quellen/figuren.md", markdown);
+    let second = write(root, "quellen/tabelle-figuren.csv", table);
+    let mut notes = inspect(&first, None).expect("inspect").suggestion;
+    let mut rows = inspect(&second, None).expect("inspect").suggestion;
+    adjust(&mut notes, &mut rows);
+    plan(
+        root,
+        &[
+            MappedSource {
+                path: first,
+                mapping: notes,
+            },
+            MappedSource {
+                path: second,
+                mapping: rows,
+            },
+        ],
+    )
+    .expect("plan")
+}
+
+#[test]
+fn a_short_value_is_not_lost_because_a_sentence_holds_its_letters() {
+    let root = series();
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n\nMerle ist sture Lotsin, alt geworden.\n",
+        "Name,Eigenarten,Notiz,Satz\nMerle,stur,alt,\"sture Lotsin, alt geworden\"\n",
+        |_, rows| {
+            assert_eq!(rows.columns[1], ColumnTarget::Section("Eigenarten".into()));
+            rows.columns[2] = ColumnTarget::Prose;
+            rows.columns[3] = ColumnTarget::Prose;
+        },
+    );
+    // `stur` and `alt` stand in the sentence only as letters or as one word of it; the
+    // last cell repeats four whole words of it and adds nothing.
+    assert_eq!(
+        found.entries[0].text,
+        "---\nname: Merle\nstand: importiert\nkategorie: Figuren\n---\n\n\
+         Merle ist sture Lotsin, alt geworden.\n\n**Notiz:** alt\n\n## Eigenarten\n\nstur\n"
+    );
+    assert!(!found.sources[1].adds_nothing);
+}
+
+#[test]
+fn a_source_that_contradicts_or_is_left_out_is_no_copy() {
+    let root = series();
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n\n**Beruf:** Lotsin\n",
+        "Name,Beruf\nMerle,Fischerin\n",
+        |_, _| {},
+    );
+    assert_eq!((found.conflicts.len(), found.conflicts_total), (1, 1));
+    assert_eq!(found.sources[1].merged, 1);
+    assert!(!found.sources[1].adds_nothing);
+
+    let root = series();
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n",
+        "Name,Beruf\n???,Lotsin\n",
+        |_, _| {},
+    );
+    assert_eq!(found.sources[1].not_imported, 1);
+    assert!(!found.sources[1].adds_nothing);
+}
+
+#[test]
+fn a_mapped_value_that_stays_in_the_prose_is_noted() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/figuren.md",
+        "# Figuren\n\n## Tomke (Tom)\n\n**Aliase:** Tomi\n\n**Beruf:** Netzflickerin\n",
+    );
+    let mut mapping = inspect(&source, None).expect("inspect").suggestion;
+    mapping.labels.push(label(
+        LabelPart::HeadingBrackets,
+        "",
+        Target::Field("aliase".into()),
+    ));
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    let entry = &found.entries[0];
+    assert!(entry.text.contains("aliase: [Tom]\n"), "{}", entry.text);
+    assert!(
+        entry.text.contains("\n**Aliase:** Tomi\n"),
+        "{}",
+        entry.text
+    );
+    assert_eq!(entry.notes.len(), 1);
+    assert!(
+        entry.notes[0].contains("`Aliase` aus figuren.md, Zeile 5 bleibt im Freitext"),
+        "{:?}",
+        entry.notes
+    );
+}
+
+#[test]
+fn a_second_run_knows_short_texts_of_a_table_too() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/figuren.csv",
+        "Name,Geschichte,Eigenarten\nMerle,Kurz gesagt,stur\n",
+    );
+    let mut mapping = inspect(&source, None).expect("inspect").suggestion;
+    mapping.columns[1] = ColumnTarget::Prose;
+    let sources = [MappedSource {
+        path: source,
+        mapping,
+    }];
+    let found = plan(root.path(), &sources).expect("plan");
+    apply(root.path(), &sources, &found.fingerprint).expect("apply");
+    let again = plan(root.path(), &sources).expect("plan");
+    assert_eq!(again.entries[0].status, PlanStatus::Existing);
+    assert_eq!(again.entries[0].notes, Vec::<String>::new());
+    assert!(again.sources[0].adds_nothing);
+}
+
+#[test]
+fn two_parts_of_a_heading_for_one_field_lose_nothing() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/figuren.md",
+        "# Figuren\n\n## Merle Fanholt - Lotsin (MF)\n",
+    );
+    let mut mapping = inspect(&source, None).expect("inspect").suggestion;
+    mapping.labels = vec![
+        label(LabelPart::HeadingDash, "", Target::Field("rolle".into())),
+        label(
+            LabelPart::HeadingBrackets,
+            "",
+            Target::Field("rolle".into()),
+        ),
+    ];
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    assert!(
+        found.entries[0]
+            .text
+            .starts_with("---\nname: Merle Fanholt (MF)\nrolle: Lotsin\n"),
+        "{}",
+        found.entries[0].text
+    );
+}
+
+#[test]
+fn notes_heads_and_lines_have_limits() {
+    let root = series();
+    // Many lines for one field: the first fills it, the notes about the others end.
+    let mut text = String::from("# Figuren\n\n## Merle\n\n");
+    for i in 0..100 {
+        text.push_str(&format!("**Beruf:** Lotsin {i}\n"));
+    }
+    let source = write(root.path(), "quellen/figuren.md", &text);
+    let mapping = inspect(&source, None).expect("inspect").suggestion;
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    let entry = &found.entries[0];
+    assert!(entry.text.contains("beruf: Lotsin 0\n"));
+    assert!(entry.text.contains("**Beruf:** Lotsin 99\n"));
+    assert_eq!(entry.notes.len(), 21);
+    assert!(entry.notes[20].contains("Weitere Hinweise"));
+
+    // The head of a column is cut, however long the file makes it.
+    let table = write(
+        root.path(),
+        "quellen/orte.csv",
+        &format!("Name,{}\nMole,x\n", "k".repeat(5000)),
+    );
+    let OutlineContent::Csv(csv) = inspect(&table, None).expect("inspect").content else {
+        panic!("CSV erwartet");
+    };
+    assert_eq!(csv.columns[1].header.chars().count(), 80);
+    let hidden = write(
+        root.path(),
+        "quellen/leer.csv",
+        "Name,\u{200b}\u{200b}\nMole,x\n",
+    );
+    let OutlineContent::Csv(csv) = inspect(&hidden, None).expect("inspect").content else {
+        panic!("CSV erwartet");
+    };
+    assert_eq!(csv.columns[1].header, "Spalte 2");
+
+    let long = write(
+        root.path(),
+        "quellen/lang.md",
+        &format!("# Orte\n## Mole\n{}", "\n".repeat(200_000)),
+    );
+    match inspect(&long, None) {
+        Err(ImportError::Source { reason, .. }) => {
+            assert!(reason.contains("mehr als 200000 Zeilen"), "{reason}");
+        }
+        other => panic!("abgelehnt erwartet, gefunden {other:?}"),
+    }
+}
+
+#[test]
+fn two_files_of_one_name_are_refused() {
+    let root = series();
+    let first = write(root.path(), "a/Orte.md", "# Orte\n\n## Mole\n");
+    let second = write(root.path(), "b/orte.md", "# Orte\n\n## Kai\n");
+    let sources: Vec<_> = [first, second]
+        .into_iter()
+        .map(|path| MappedSource {
+            mapping: inspect(&path, None).expect("inspect").suggestion,
+            path,
+        })
+        .collect();
+    assert_eq!(
+        plan(root.path(), &sources),
+        Err(ImportError::SameName("orte.md".into()))
+    );
+}
+
+#[test]
+fn large_files_cost_no_more_than_their_limits() {
+    let root = series();
+    // Sections without a kind count as entries of the import too.
+    let mut text = String::from("# Orte\n");
+    for i in 0..=MAX_IMPORT_ENTRIES {
+        text.push_str(&format!("## Ort {i}\n"));
+    }
+    let source = write(root.path(), "quellen/viele.md", &text);
+    let mut mapping = inspect(&source, None).expect("inspect").suggestion;
+    mapping.groups[0] = None;
+    assert_eq!(
+        plan(
+            root.path(),
+            &[MappedSource {
+                path: source,
+                mapping
+            }]
+        ),
+        Err(ImportError::TooManyEntries)
+    );
+
+    // More sections than a mapping holds.
+    let mut text = String::new();
+    for i in 0..=MAX_GROUPS {
+        text.push_str(&format!(
+            "# Abschnitt {i}\n## Eintrag {i}\n## Zweiter {i}\n"
+        ));
+    }
+    let source = write(root.path(), "quellen/abschnitte.md", &text);
+    match inspect(&source, None) {
+        Err(ImportError::Source { reason, .. }) => {
+            assert!(reason.contains("mehr als 500 Abschnitte"), "{reason}");
+        }
+        other => panic!("abgelehnt erwartet, gefunden {other:?}"),
+    }
+
+    // What is left out is counted, but listed only up to a limit.
+    let mut text = String::from("# Orte\n");
+    for i in 0..MAX_LISTED + 10 {
+        text.push_str(&format!("Text {i}\n# Orte\n"));
+    }
+    text.push_str("## Mole\n");
+    let source = write(root.path(), "quellen/bloecke.md", &text);
+    let outline = inspect(&source, Some(2)).expect("inspect");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown erwartet");
+    };
+    assert_eq!(markdown.text_blocks, MAX_LISTED + 10);
+    let mapping = outline.suggestion;
+    assert_eq!(mapping.groups, [Some(EntryKind::Place)]);
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    assert_eq!(found.skipped.len(), MAX_LISTED);
+    assert_eq!(found.skipped_total, MAX_LISTED + 10);
+    assert_eq!(found.sources[0].text_blocks, MAX_LISTED + 10);
+    assert_eq!(new_ids(&found), [(EntryKind::Place, "mole")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn names_of_files_and_fields_reach_the_author_on_one_line() {
+    let root = series();
+    let source = write(
+        root.path(),
+        "quellen/or\u{202e}te.md",
+        "# Orte\n\n## Mole\n\n**Art\u{202e}:** Hafen\n\n**Lage:** Nord\n",
+    );
+    let outline = inspect(&source, None).expect("inspect");
+    assert_eq!(outline.file, "or te.md");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown erwartet");
+    };
+    // A name with a character that turns the text is no field name.
+    let labels: Vec<_> = markdown.labels.iter().map(|l| l.label.as_str()).collect();
+    assert_eq!(labels, ["Lage"]);
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: source,
+            mapping: outline.suggestion,
+        }],
+    )
+    .expect("plan");
+    assert_eq!(found.entries[0].places, ["or te.md, Zeile 3"]);
+    assert_eq!(found.sources[0].file, "or te.md");
+}
+
+/// Imports the Markdown and CSV files of the folder named by `WRITER_IMPORT_PROBE` into
+/// an empty series with the suggested mappings and prints numbers, no text of the files.
+/// For trying real notes: copy them into a temporary folder first, then
+/// `WRITER_IMPORT_PROBE=<folder> cargo test -p writer-model --test import probe -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs a folder with sources in WRITER_IMPORT_PROBE"]
+fn probe_of_real_notes() {
+    let folder = std::env::var("WRITER_IMPORT_PROBE").expect("WRITER_IMPORT_PROBE");
+    let mut paths: Vec<PathBuf> = fs::read_dir(&folder)
+        .expect("folder")
+        .flatten()
+        .map(|child| child.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("csv"))
+        })
+        .collect();
+    // Markdown first, so a table is compared with the notes it was made from.
+    paths.sort_by_key(|path| {
+        (
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("csv")),
+            path.clone(),
+        )
+    });
+    let before: Vec<_> = paths.iter().map(|p| fs::read(p).expect("source")).collect();
+    let mut sources = Vec::new();
+    for path in &paths {
+        let outline = inspect(path, None).expect("inspect");
+        match &outline.content {
+            OutlineContent::Markdown(markdown) => println!(
+                "{}: Ebene {}, {} Abschnitte ({} ohne Typ), {} Feldnamen ({} zugeordnet)",
+                outline.file,
+                markdown.entry_level,
+                markdown.groups.len(),
+                outline
+                    .suggestion
+                    .groups
+                    .iter()
+                    .filter(|g| g.is_none())
+                    .count(),
+                markdown.labels.len(),
+                outline.suggestion.labels.len(),
+            ),
+            OutlineContent::Csv(csv) => println!(
+                "{}: {} Zeilen, {} Spalten, Typ {:?}",
+                outline.file,
+                csv.rows,
+                csv.columns.len(),
+                outline.suggestion.csv_kind
+            ),
+        }
+        sources.push(MappedSource {
+            path: path.clone(),
+            mapping: outline.suggestion,
+        });
+    }
+    let root = series();
+    let found = plan(root.path(), &sources).expect("plan");
+    for s in &found.sources {
+        println!(
+            "{}: {} Einträge, {} neu, {} zusammengeführt, {} vorhanden, {} nicht übernommen, {} ohne Typ oder Namen, {} Textblöcke, nichts Neues: {}",
+            s.file,
+            s.entries,
+            s.new_entries,
+            s.merged,
+            s.existing,
+            s.not_imported,
+            s.left_out,
+            s.text_blocks,
+            s.adds_nothing
+        );
+    }
+    for kind in EntryKind::ALL {
+        let count = found.entries.iter().filter(|e| e.kind == kind).count();
+        println!("{}: {count}", kind.folder());
+    }
+    println!(
+        "Widersprüche: {}, nicht übernommen: {}",
+        found.conflicts.len(),
+        found.skipped.len()
+    );
+    // Kind, field and places of each conflict, without the values.
+    for c in &found.conflicts {
+        println!(
+            "Widerspruch: {} {}, Feld {}: bleibt {}, nicht übernommen {}",
+            c.kind.folder(),
+            c.id,
+            c.field,
+            c.kept.place,
+            c.other.place
+        );
+    }
+    let report = apply(root.path(), &sources, &found.fingerprint).expect("apply");
+    assert_eq!(report.failure, None);
+    println!("angelegt: {}", report.created.len());
+    let loaded = load_series(root.path()).expect("series");
+    assert_eq!(loaded.entries.len(), report.created.len());
+    let errors = loaded
+        .messages
+        .iter()
+        .filter(|m| m.severity == writer_model::Severity::Error)
+        .count();
+    println!("Fehlermeldungen beim Laden: {errors}");
+    let again = plan(root.path(), &sources).expect("plan");
+    assert_eq!(new_ids(&again), []);
+    let after: Vec<_> = paths.iter().map(|p| fs::read(p).expect("source")).collect();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn the_value_of_the_file_chosen_first_stays_whichever_it_is() {
+    let root = series();
+    let sources = [table(), figures()];
+    let found = plan(root.path(), &sources).expect("plan");
+    let conflict = found
+        .conflicts
+        .iter()
+        .find(|c| c.field == "Altersangabe")
+        .expect("Altersangabe");
+    assert_eq!(
+        (
+            conflict.kept.value.as_str(),
+            conflict.kept.place.as_str(),
+            conflict.other.value.as_str(),
+            conflict.other.place.as_str(),
+        ),
+        (
+            "43 Jahre",
+            "figuren.csv, Zeile 2",
+            "41 Jahre",
+            "figuren.md, Zeile 15"
+        )
+    );
+    let merle = found
+        .entries
+        .iter()
+        .find(|e| e.id == "merle-fanholt")
+        .expect("Merle");
+    assert!(
+        merle.text.contains("alter_angabe: 43 Jahre\n"),
+        "{}",
+        merle.text
+    );
+}
+
+#[test]
+fn a_paragraph_of_the_first_source_is_known_to_a_later_one() {
+    let root = series();
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n\nSie lebt am Hafen.\n\nAlt.\n",
+        "Name,Notiz\nMerle,Alt.\n",
+        |_, rows| rows.columns[1] = ColumnTarget::Prose,
+    );
+    assert!(
+        !found.entries[0].text.contains("**Notiz:**"),
+        "{}",
+        found.entries[0].text
+    );
+    assert!(found.sources[1].adds_nothing);
+}
+
+#[test]
+fn two_sections_for_one_entry_are_a_conflict_of_its_category() {
+    let root = series();
+    let first = write(root.path(), "quellen/a.md", "# Hauptfiguren\n\n## Merle\n");
+    let second = write(root.path(), "quellen/b.md", "# Nebenfiguren\n\n## Merle\n");
+    let sources: Vec<_> = [first, second]
+        .into_iter()
+        .map(|path| {
+            let mapping = inspect(&path, None).expect("inspect").suggestion;
+            MappedSource { path, mapping }
+        })
+        .collect();
+    let found = plan(root.path(), &sources).expect("plan");
+    assert_eq!(found.conflicts_total, 1);
+    let conflict = &found.conflicts[0];
+    assert_eq!(
+        (
+            conflict.field.as_str(),
+            conflict.kept.value.as_str(),
+            conflict.kept.place.as_str(),
+            conflict.other.value.as_str(),
+            conflict.other.place.as_str(),
+        ),
+        (
+            "Kategorie",
+            "Hauptfiguren",
+            "a.md, Zeile 3",
+            "Nebenfiguren",
+            "b.md, Zeile 3"
+        )
+    );
+    assert!(found.entries[0].text.contains("kategorie: Hauptfiguren\n"));
+
+    // An entry of the series with another category: listed, not changed.
+    let root = series();
+    write(
+        root.path(),
+        "almanach/figuren/merle.md",
+        "---\nname: Merle\nkategorie: Gäste\n---\n",
+    );
+    let found = plan(root.path(), &sources[..1]).expect("plan");
+    assert_eq!(found.conflicts_total, 1);
+    assert_eq!(
+        (
+            found.conflicts[0].field.as_str(),
+            found.conflicts[0].kept.value.as_str(),
+            found.conflicts[0].other.value.as_str()
+        ),
+        ("Kategorie", "Gäste", "Hauptfiguren")
+    );
+}
+
+#[test]
+fn a_mark_of_the_byte_order_and_windows_line_ends_are_read() {
+    let root = series();
+    let table = write(
+        root.path(),
+        "quellen/orte.csv",
+        "\u{feff}Name;Art\r\n\"Alte\r\nMole\";Hafen\r\nDüne;Strand\r\n",
+    );
+    let outline = inspect(&table, None).expect("inspect");
+    let OutlineContent::Csv(csv) = &outline.content else {
+        panic!("CSV erwartet");
+    };
+    assert_eq!(csv.columns[0].header, "Name");
+    assert_eq!(outline.suggestion.columns[0], ColumnTarget::Name);
+    let mut mapping = outline.suggestion;
+    mapping.csv_kind = Some(EntryKind::Place);
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: table,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    let places: Vec<_> = found
+        .entries
+        .iter()
+        .flat_map(|e| e.places.iter().map(String::as_str))
+        .collect();
+    assert_eq!(places, ["orte.csv, Zeile 2", "orte.csv, Zeile 4"]);
+
+    let notes = write(
+        root.path(),
+        "quellen/figuren.md",
+        "\u{feff}---\r\ntitel: Notizen\r\n---\r\n# Figuren\r\n\r\n## Merle\r\n\r\n**Beruf:** Lotsin\r\n",
+    );
+    let outline = inspect(&notes, None).expect("inspect");
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: notes,
+            mapping: outline.suggestion,
+        }],
+    )
+    .expect("plan");
+    assert_eq!(new_ids(&found), [(EntryKind::Figure, "merle")]);
+    assert!(
+        found.entries[0].text.contains("beruf: Lotsin\n"),
+        "{}",
+        found.entries[0].text
+    );
+}
+
+#[test]
+fn an_entry_that_cannot_be_written_counts_as_not_imported_in_every_source() {
+    let root = series();
+    // The table adds a paragraph the form would read as a section.
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n\nText.\n",
+        "Name,Notiz\nMerle,\"Vorher.\n\n## Aussehen\n\nGroß.\"\n",
+        |_, rows| rows.columns[1] = ColumnTarget::Prose,
+    );
+    assert_eq!(new_ids(&found), []);
+    let counts: Vec<_> = found
+        .sources
+        .iter()
+        .map(|s| (s.new_entries, s.merged, s.not_imported, s.adds_nothing))
+        .collect();
+    assert_eq!(counts, [(0, 0, 1, false), (0, 0, 1, false)]);
+}

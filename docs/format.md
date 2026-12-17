@@ -942,3 +942,54 @@ Im Blatt "Fassungen vergleichen" lässt sich eine Fassung zurückholen, wenn sie
 Jede Datei schreibt Writer erst vollständig unter dem Namen `.<dateiname>.wiederherstellen` neben das Ziel und benennt sie dann um. Bricht er dabei ab, kann eine solche Datei liegen bleiben; sie zählt nicht als Kapitel und wird beim nächsten Wiederherstellen ersetzt.
 
 Löschen entfernt nach Rückfrage den Ordner der Fassung endgültig, nicht in den Papierkorb. Writer löscht nur einen Ordner direkt unter `fassungen/`, den er als Fassung liest, folgt dabei keiner Verknüpfung und fasst außerhalb von `fassungen/` nichts an. Der Ordner heißt währenddessen `.weg-<ordnername>`.
+
+## Import
+
+"Ablage > Dateien importieren …" macht aus vorhandenen Markdown- und CSV-Dateien Einträge im Almanach. Der Assistent hat drei Schritte: Dateien wählen, zuordnen, Vorschau. Erst der Knopf am Ende der Vorschau schreibt, und er legt nur neue Dateien an. Die gewählten Dateien werden nur gelesen.
+
+### Was Writer liest
+
+| Datei | Einträge | Angaben |
+|---|---|---|
+| Markdown (jede Endung außer `.csv`) | Überschriften einer Ebene, die Ebene wählt man je Datei (Vorschlag: die mit den meisten Überschriften) | Zeilen der Form `**Name:** Wert` oder `**Name**: Wert`, auch als Listenpunkt |
+| CSV (`.csv`) | jede Zeile unter der Kopfzeile | die Spalten |
+
+- Ein Abschnitt ist die nächste Überschrift einer höheren Ebene über einem Eintrag. Je Abschnitt wählt man den Typ seiner Einträge oder "nicht übernehmen".
+- Eine Feldzeile zählt nur, wenn ihr Wert mit der Zeile endet. Folgt direkt darunter weiterer Text, bleibt sie Freitext.
+- Aus der Überschrift eines Eintrags lassen sich zwei Teile in ein Feld legen: der Zusatz nach ` - ` und die Klammer am Ende. Ohne Zuordnung bleiben sie im Namen; sind beide demselben Feld zugeordnet, füllt der Zusatz das Feld und die Klammer bleibt im Namen.
+- Front Matter am Anfang einer Markdown-Datei überspringt Writer. Überschriften in Code-Blöcken und Kommentaren zählen nicht.
+- CSV: Trennzeichen ist Komma, Semikolon oder Tabulator, je nachdem, was in der Kopfzeile am häufigsten steht. Zellen in Anführungszeichen dürfen das Trennzeichen und Zeilenumbrüche enthalten, `""` steht für ein Anführungszeichen. Genau eine Spalte ist der Name, alle Zeilen einer Datei haben denselben Typ.
+
+### Zuordnung
+
+| Ziel | Wirkung |
+|---|---|
+| Feld | Der Wert kommt ins Feld des Formulars, bei Listen (`aliase`, `beteiligte`) an Komma und Semikolon getrennt. Zur Wahl stehen die Felder der gewählten Typen außer `name`, `stand` und `typ_pruefen`. |
+| Abschnitt | Der Wert kommt in den Abschnitt (`Aussehen`, `Stimme`, `Eigenarten`). `Verlauf` steht nicht zur Wahl, seine Zeilen haben eine eigene Form. |
+| Freitext | Die Zeile bleibt wortgleich im Text des Eintrags; eine CSV-Zelle wird zum Absatz, der mit dem Spaltennamen beginnt. |
+| nicht übernehmen | Der Abschnitt oder die Spalte entfällt. |
+
+Hat der Typ eines Eintrags das gewählte Feld nicht, ist das Feld schon belegt, ist der Wert länger als 1000 Zeichen oder lehnt das Feld ihn ab, bleibt er im Freitext. Bleibt ein zugeordneter Wert im Freitext, obwohl der Typ das Feld hat, steht das in der Vorschau als Hinweis am Eintrag (höchstens 20 Hinweise je Eintrag). Jeder neue Eintrag bekommt `stand: importiert` und als `kategorie` die Überschrift seines Abschnitts, wenn keine Zeile die Kategorie nennt. Die Kategorie zählt wie ein Feld: Steht derselbe Eintrag in zwei Dateien unter verschiedenen Abschnitten oder hat der vorhandene Eintrag eine andere Kategorie, ist das ein Widerspruch.
+
+### Vorschau
+
+Die Vorschau nennt je Datei, wie viele Einträge sie enthält und was aus ihnen wird, und führt vier Listen:
+
+- **Neu**: Einträge, die angelegt werden, jeder mit dem ganzen Text seiner Datei.
+- **Schon vorhanden**: Im Almanach gibt es eine Datei mit diesem Namen. Sie bleibt, wie sie ist.
+- **Widersprüche**: Zwei Stellen nennen für dasselbe Feld Verschiedenes. Es bleibt der Wert des Almanachs, sonst der Wert der zuerst gewählten Datei. Beide Werte stehen mit Datei und Zeile da.
+- **Nicht übernommen**: Einträge aus Abschnitten ohne Typ, Zeilen ohne Namen, Text unter keiner Überschrift der Eintragsebene, ein Name, der im selben Typ zweimal in einer Datei steht, und Einträge, deren Text Writer als Abschnitt des Formulars lesen würde.
+
+Nennen mehrere Dateien denselben Eintrag (gleicher Typ, gleicher Dateiname), führt Writer sie zusammen: Leere Felder werden gefüllt, Text kommt nur dazu, wenn er noch nicht dasteht. Als schon vorhanden gilt ein Text, der einem ganzen Absatz oder Abschnitt gleicht oder mit mindestens vier Wörtern Wort für Wort in einem steht; ein kurzer Wert wie `alt` kommt deshalb immer dazu. Bringt eine Datei nichts, was die Dateien vor ihr oder der Almanach nicht schon enthalten, nennt die Vorschau sie eine Kopie ("nichts Neues"). Eine Datei, aus der etwas nicht übernommen wird oder die einen Widerspruch bringt, ist keine Kopie, auch nicht beim zweiten Import derselben Dateien.
+
+"Bericht kopieren" legt die Zahlen und Listen als Text in die Zwischenablage. Writer schreibt keinen Bericht in den Reihenordner.
+
+### Grenzen und Sicherheit
+
+- Je Datei höchstens 4 MB, nur UTF-8. Je Import höchstens 20 Dateien und 5000 Einträge (Überschriften der Eintragsebene zählen auch in Abschnitten ohne Typ), je Markdown-Datei höchstens 200 000 Zeilen und 500 Abschnitte, je CSV-Datei höchstens 10 000 Zeilen und 200 Spalten; ein Spaltenkopf wird nach 80 Zeichen abgeschnitten. Die Listen der Widersprüche und des nicht Übernommenen zeigen je höchstens 2000 Zeilen und nennen die Gesamtzahl.
+- Zwei Dateien mit demselben Namen nimmt ein Import nicht zusammen an, weil die Vorschau Fundstellen mit dem Dateinamen nennt.
+- Ein Feldname mit Steuerzeichen oder Zeichen, die die Schreibrichtung ändern, gilt nicht als Feldzeile.
+- Verknüpfungen folgt Writer nicht: Eine gewählte Datei, die eine Verknüpfung ist, lehnt er ab, und in einen Ordner `almanach` oder einen Typ-Ordner, der eine Verknüpfung ist, schreibt er nicht. Gegen ein Programm, das im selben Augenblick Ordner gegen Verknüpfungen tauscht, ist das kein Schutz.
+- Ändert sich zwischen Vorschau und Anlegen eine gewählte Datei oder der Almanach, schreibt Writer nichts und verlangt eine neue Vorschau.
+- Jede Datei entsteht ganz oder gar nicht: Writer schreibt sie zuerst unter einem Hilfsnamen (`.<dateiname>.<prozessnummer>-<versuch>.import`, zum Beispiel `.merle.4711-0.import`) und gibt ihr dann in einem Schritt ihren Namen. Bricht der Import ab, sind die schon angelegten Einträge vollständig; ein neuer Import führt sie als "schon vorhanden". Wird Writer mitten im Schreiben beendet, kann eine Hilfsdatei liegen bleiben; Writer liest sie nicht, man kann sie löschen. Nur auf Datenträgern ohne harte Verknüpfungen (zum Beispiel exFAT) legt Writer die Datei direkt an; dort kann ein Absturz im Augenblick des Schreibens eine unvollständige Datei hinterlassen.
+- Wiki-Links in den Texten bleiben, wie sie sind. Was auf keinen Eintrag zeigt, melden die üblichen Meldungen der Reihe.

@@ -2,8 +2,8 @@
 // Argument ist, und prüft Gliederung (samt Erzählzeit und letzter Änderung), Typografie und Fehler, dazu Sichern,
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele,
 // das Umordnen von Kapiteln und Szenen, den Zeitstrahl, den Figurenverlauf und den Almanach (Formulare,
-// Beziehungen, Auftritte, Eintrag anlegen und ändern) und die Fundliste mit
-// "gewollt" und Annehmen. Aufruf über
+// Beziehungen, Auftritte, Eintrag anlegen und ändern), den Import einer Tabelle
+// und die Fundliste mit "gewollt" und Annehmen. Aufruf über
 // scripts/ffi-smoke.sh.
 import Foundation
 
@@ -475,6 +475,51 @@ do {
 } catch {
     fail("Figurenverlauf: unerwarteter Fehler \(error)")
 }
+
+// Import: eine Tabelle ansehen, zuordnen, planen und anlegen; ein anderer Plan wird abgelehnt.
+let importRoot = FileManager.default.temporaryDirectory.appendingPathComponent("writer-ffi-import-\(UUID().uuidString)")
+do {
+    try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: true)
+    try Data("titel: Probe\n".utf8).write(to: importRoot.appendingPathComponent("reihe.yml"))
+    let table = importRoot.appendingPathComponent("orte.csv")
+    try Data("Name;Art;Notiz\nAlte Mole;Hafen;Am Wasser.\n".utf8).write(to: table)
+    let inspected = try importInspect(path: table.path, entryLevel: nil)
+    guard case .csv(let delimiter, let columns, let rows) = inspected.content, delimiter == ";", columns.count == 3, rows == 1
+    else { fail("Import: Tabelle weicht ab: \(inspected.content)") }
+    var mapping = inspected.suggestion
+    guard mapping.csvKind == .place, mapping.columns == [.name, .field(key: "art"), .skip] else {
+        fail("Import: Vorschlag weicht ab: \(mapping)")
+    }
+    mapping.columns[2] = .prose
+    let sources = [ImportSource(path: table.path, mapping: mapping)]
+    let preview = try importPlan(seriesPath: importRoot.path, sources: sources)
+    guard preview.entries.map(\.id) == ["alte-mole"], preview.entries[0].exists == false, preview.conflicts.isEmpty else {
+        fail("Import: Vorschau weicht ab: \(preview)")
+    }
+    do {
+        _ = try importApply(seriesPath: importRoot.path, sources: sources, fingerprint: "anders")
+        fail("Import mit anderem Plan ging durch")
+    } catch ImportFailure.Changed(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim geänderten Plan") }
+    }
+    let result = try importApply(seriesPath: importRoot.path, sources: sources, fingerprint: preview.fingerprint)
+    guard result.created == ["almanach/orte/alte-mole.md"], result.failure == nil else {
+        fail("Import: Ergebnis weicht ab: \(result)")
+    }
+    guard try loadAlmanac(path: importRoot.path).entries.map(\.stage) == ["importiert"] else {
+        fail("importierter Eintrag fehlt im Almanach")
+    }
+    do {
+        _ = try importInspect(path: importRoot.appendingPathComponent("fehlt.md").path, entryLevel: nil)
+        fail("fehlende Datei gelesen")
+    } catch ImportFailure.Source(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei fehlender Datei") }
+    }
+} catch {
+    try? FileManager.default.removeItem(at: importRoot)
+    fail("Import: unerwarteter Fehler \(error)")
+}
+try? FileManager.default.removeItem(at: importRoot)
 
 let chapters = outline.books.reduce(0) { $0 + $1.chapters.count }
 let scenes = outline.books.reduce(0) { $0 + $1.chapters.reduce(0) { $0 + $1.scenes.count } }

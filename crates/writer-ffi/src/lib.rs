@@ -10,9 +10,10 @@
 //! `writer_model::timeline`, `course` the course of a figure through the books of
 //! `writer_model::course`. `almanac` passes on the forms of the entries, the entries
 //! with their relations and appearances, and the file of an entry open for the changes
-//! of its form. `review` passes on the list of findings of `writer-check` and what
-//! the author decides about a finding. `settings` passes on the settings a series
-//! keeps in its `reihe.yml` (typography, calendar file).
+//! of its form. `import` passes on the import of Markdown and CSV files into the almanac
+//! of `writer_model::import`. `review` passes on the list of findings of `writer-check`
+//! and what the author decides about a finding. `settings` passes on the settings a
+//! series keeps in its `reihe.yml` (typography, calendar file).
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -21,6 +22,7 @@ mod almanac;
 mod chapter;
 mod course;
 mod goals;
+mod import;
 mod reorder;
 mod review;
 mod settings;
@@ -48,6 +50,12 @@ pub use course::{
     FigureCourse, FigureCourses, load_figure_course,
 };
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
+pub use import::{
+    ImportColumn, ImportColumnTarget, ImportConflict, ImportContent, ImportEntry, ImportFailure,
+    ImportGroup, ImportLabel, ImportLabelMapping, ImportLabelPart, ImportMapping, ImportOutline,
+    ImportPreview, ImportResult, ImportSkipped, ImportSource, ImportSourceSummary, ImportTarget,
+    import_apply, import_inspect, import_plan,
+};
 pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
 pub use review::{
     FindingChapter, FindingMark, FindingSuggestion, ReviewFailure, ReviewFinding, SeriesReview,

@@ -126,7 +126,7 @@ fn field_of(kind: EntryKind, key: &str) -> Option<&'static FormField> {
     kind.form()
         .fields
         .iter()
-        .find(|f| f.key == key && f.key != "name")
+        .find(|f| f.key == key && super::not_the_name(f))
 }
 
 fn section_of(kind: EntryKind, title: &str) -> Option<&'static str> {

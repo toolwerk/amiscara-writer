@@ -416,7 +416,7 @@ pub fn targets(kind: EntryKind) -> KindTargets {
         fields: form
             .fields
             .iter()
-            .filter(|f| f.key != "name" && source::takes_text(f.value))
+            .filter(|f| not_the_name(f) && source::takes_text(f.value))
             .collect(),
         sections: form
             .sections
@@ -425,6 +425,12 @@ pub fn targets(kind: EntryKind) -> KindTargets {
             .filter(|s| *s != HISTORY_SECTION)
             .collect(),
     }
+}
+
+/// Whether a source may name `field` as its target: any field but the name, which comes
+/// from the heading or the column of names.
+pub(crate) fn not_the_name(field: &FormField) -> bool {
+    field.key != "name"
 }
 
 /// Largest file an import reads, in megabytes, for messages.

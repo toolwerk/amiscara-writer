@@ -18,11 +18,12 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Read as _};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::NaiveDateTime;
+use writer_core::{DirEntryKind, OpenDir, OpenRefusal, WriteRefusal};
 use writer_model::{
     ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, yaml_quoted as quoted,
 };
@@ -260,49 +261,84 @@ impl Scope {
     }
 }
 
-fn is_real_dir(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
+/// Opens the series folder `root` once; every file of the series and of `fassungen/` is
+/// reached from it without following a link (see [`OpenDir`]). `root` itself may be a
+/// link.
+fn open_series(root: &Path) -> Result<OpenDir, VersionError> {
+    OpenDir::below(root, Path::new("")).map_err(|refusal| match refusal {
+        OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => read_error(root, &e),
+        _ => VersionError::Read(format!(
+            "{}: Der Reihenordner ist nicht da.",
+            root.display()
+        )),
+    })
 }
 
-/// What the last part of a path has to be.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    File,
-    Folder,
+fn versions_link() -> VersionError {
+    invalid(format!(
+        "„{VERSIONS}“ ist eine Verknüpfung, Writer legt dort nichts ab und liest dort nichts."
+    ))
 }
 
-/// Whether `relative` below `base` is a plain file or folder (as `kind` says) and every
-/// part on the way to it a plain folder. A link anywhere below `base` makes it `false`,
-/// so nothing is read from outside `base`.
-fn is_plain(base: &Path, relative: &Path, kind: Kind) -> bool {
-    let mut path = base.to_owned();
-    let mut parts = relative.components().peekable();
-    if parts.peek().is_none() {
-        return false;
+/// `fassungen/` of the open series folder, `None` if it is not there. A link there is
+/// refused: Writer follows no link out of the series, as the loader does not either.
+fn versions_of(root: &OpenDir) -> Result<Option<OpenDir>, VersionError> {
+    let path = root.path().join(VERSIONS);
+    match root.folder(VERSIONS) {
+        Ok(versions) => Ok(Some(versions)),
+        Err(OpenRefusal::Link) => Err(versions_link()),
+        Err(OpenRefusal::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(OpenRefusal::Unreadable(e)) => Err(read_error(&path, &e)),
+        Err(_) => Err(VersionError::Read(format!(
+            "{}: Das ist kein Ordner.",
+            path.display()
+        ))),
     }
-    while let Some(part) = parts.next() {
-        if !matches!(part, Component::Normal(_)) {
-            return false;
-        }
-        path.push(part);
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            return false;
-        };
-        let wanted = if parts.peek().is_some() {
-            Kind::Folder
-        } else {
-            kind
-        };
-        let found = meta.file_type();
-        let fits = match wanted {
-            Kind::File => found.is_file(),
-            Kind::Folder => found.is_dir(),
-        };
-        if !fits {
-            return false;
-        }
+}
+
+/// The folder part of `relative` and its file name, if the name is valid UTF-8.
+fn split(relative: &Path) -> Option<(&Path, &str)> {
+    Some((relative.parent()?, relative.file_name()?.to_str()?))
+}
+
+/// Reads the file `relative` below `base`, at most `limit` bytes, without following a
+/// link on the way or at the file.
+fn read_file(base: &OpenDir, relative: &Path, limit: u64) -> Result<Vec<u8>, OpenRefusal> {
+    let (way, name) = split(relative).ok_or(OpenRefusal::NotPlainFile)?;
+    base.folder_below(way)?.read(name, limit)
+}
+
+/// The error for a file `relative` below `base` that cannot be read: gone (also a link
+/// or no plain file now), or the error of the system.
+fn unreadable(base: &OpenDir, relative: &Path, refusal: OpenRefusal) -> VersionError {
+    let path = base.path().join(relative);
+    match refusal {
+        OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => read_error(&path, &e),
+        _ => VersionError::Read(format!("{}: Die Datei ist nicht mehr da.", path.display())),
     }
-    true
+}
+
+/// The folder `way` below `dir`, each missing part made on the way; a link or anything
+/// else that is no folder is refused.
+fn make_dirs(dir: &OpenDir, way: &Path) -> Result<OpenDir, WriteRefusal> {
+    let mut current = dir.try_clone().map_err(WriteRefusal::Failed)?;
+    for part in way.components() {
+        let Component::Normal(part) = part else {
+            return Err(WriteRefusal::NotPlainFile);
+        };
+        let part = part.to_str().ok_or(WriteRefusal::NotPlainFile)?;
+        current = current.create_folder(part, false)?;
+    }
+    Ok(current)
+}
+
+/// What a [`WriteRefusal`] means for a message.
+fn refusal_error(refusal: WriteRefusal) -> io::Error {
+    match refusal {
+        WriteRefusal::Link => io::Error::other("Dort liegt eine Verknüpfung"),
+        WriteRefusal::NotPlainFile => io::Error::other("Dort liegt kein Ordner"),
+        WriteRefusal::Failed(e) => e,
+    }
 }
 
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
@@ -311,23 +347,13 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
         .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
-/// The names in `folder` that do not start with a dot and are valid UTF-8; none if the
-/// folder is missing.
-fn children(folder: &Path) -> Result<Vec<String>, VersionError> {
-    let listing = match fs::read_dir(folder) {
-        Ok(listing) => listing,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(read_error(folder, &e)),
-    };
-    let mut names = Vec::new();
-    for item in listing {
-        let item = item.map_err(|e| read_error(folder, &e))?;
-        if let Ok(name) = item.file_name().into_string()
-            && !name.starts_with('.')
-        {
-            names.push(name);
-        }
-    }
+/// The names in `folder` that do not start with a dot and are valid UTF-8, with what
+/// lies there.
+fn children(folder: &OpenDir) -> Result<Vec<(String, DirEntryKind)>, VersionError> {
+    let mut names = folder
+        .entries()
+        .map_err(|e| read_error(folder.path(), &e))?;
+    names.retain(|(name, _)| !name.starts_with('.'));
     Ok(names)
 }
 
@@ -335,46 +361,64 @@ fn children(folder: &Path) -> Result<Vec<String>, VersionError> {
 /// folder: both have the same layout. Paths are relative to `base`. Links are never
 /// followed or taken.
 struct Collector<'a> {
-    base: &'a Path,
+    base: &'a OpenDir,
     files: BTreeSet<PathBuf>,
 }
 
 impl Collector<'_> {
-    fn file(&mut self, relative: PathBuf) {
-        if is_plain(self.base, &relative, Kind::File) {
+    /// The folder `relative` below the base, if it is a plain folder all the way.
+    fn folder(&self, relative: &Path) -> Option<OpenDir> {
+        self.base.folder_below(relative).ok()
+    }
+
+    /// Takes `relative` if its last part is a plain file in `folder`.
+    fn file(&mut self, folder: &OpenDir, relative: PathBuf) {
+        let plain = split(&relative)
+            .is_some_and(|(_, name)| matches!(folder.kind(name), Ok(Some(DirEntryKind::File))));
+        if plain {
             self.files.insert(relative);
         }
     }
 
     fn book(&mut self, book: &str) -> Result<(), VersionError> {
-        let folder = Path::new(BOOKS).join(book);
-        if !is_plain(self.base, &folder, Kind::Folder) {
+        let relative = Path::new(BOOKS).join(book);
+        let Some(folder) = self.folder(&relative) else {
             return Ok(());
-        }
-        self.file(folder.join(BOOK_FILE));
-        let manuscript = folder.join(MANUSCRIPT);
-        if !is_plain(self.base, &manuscript, Kind::Folder) {
+        };
+        self.file(&folder, relative.join(BOOK_FILE));
+        let Ok(manuscript) = folder.folder(MANUSCRIPT) else {
             return Ok(());
-        }
-        for name in children(&self.base.join(&manuscript))? {
-            let chapter = manuscript.join(name);
-            if has_extension(&chapter, &["md"]) {
-                self.file(chapter);
+        };
+        for (name, kind) in children(&manuscript)? {
+            let chapter = relative.join(MANUSCRIPT).join(name);
+            if kind == DirEntryKind::File && has_extension(&chapter, &["md"]) {
+                self.files.insert(chapter);
             }
         }
         Ok(())
     }
 
-    fn almanac(&mut self, folder: &Path, depth: usize) -> Result<(), VersionError> {
-        if depth > MAX_ALMANAC_DEPTH || !is_plain(self.base, folder, Kind::Folder) {
+    fn almanac(
+        &mut self,
+        folder: &OpenDir,
+        relative: &Path,
+        depth: usize,
+    ) -> Result<(), VersionError> {
+        if depth > MAX_ALMANAC_DEPTH {
             return Ok(());
         }
-        for name in children(&self.base.join(folder))? {
-            let child = folder.join(name);
-            if is_plain(self.base, &child, Kind::Folder) {
-                self.almanac(&child, depth + 1)?;
-            } else if has_extension(&child, &["md", "yml", "yaml"]) {
-                self.file(child);
+        for (name, kind) in children(folder)? {
+            let child = relative.join(&name);
+            match kind {
+                DirEntryKind::Folder => {
+                    if let Ok(inner) = folder.folder(&name) {
+                        self.almanac(&inner, &child, depth + 1)?;
+                    }
+                }
+                DirEntryKind::File if has_extension(&child, &["md", "yml", "yaml"]) => {
+                    self.files.insert(child);
+                }
+                _ => {}
             }
         }
         Ok(())
@@ -384,26 +428,29 @@ impl Collector<'_> {
         match scope {
             Scope::Chapter { book, file } => {
                 let manuscript = Path::new(BOOKS).join(book).join(MANUSCRIPT);
-                if is_plain(self.base, &manuscript, Kind::Folder) {
-                    self.file(manuscript.join(file));
+                if let Some(folder) = self.folder(&manuscript) {
+                    self.file(&folder, manuscript.join(file));
                 }
             }
             Scope::Book { book } => self.book(book)?,
             Scope::Series => {
-                self.file(PathBuf::from(SERIES_FILE));
-                if is_plain(self.base, Path::new(BOOKS), Kind::Folder) {
-                    for book in children(&self.base.join(BOOKS))? {
+                let base = self.base;
+                self.file(base, PathBuf::from(SERIES_FILE));
+                if let Some(books) = self.folder(Path::new(BOOKS)) {
+                    for (book, _) in children(&books)? {
                         self.book(&book)?;
                     }
                 }
-                self.almanac(Path::new(ALMANAC), 0)?;
+                if let Some(almanac) = self.folder(Path::new(ALMANAC)) {
+                    self.almanac(&almanac, Path::new(ALMANAC), 0)?;
+                }
             }
         }
         Ok(())
     }
 }
 
-fn files_of(base: &Path, scope: &Scope) -> Result<BTreeSet<PathBuf>, VersionError> {
+fn files_of(base: &OpenDir, scope: &Scope) -> Result<BTreeSet<PathBuf>, VersionError> {
     let mut collector = Collector {
         base,
         files: BTreeSet::new(),
@@ -584,36 +631,14 @@ fn parse_version_file(id: &str, text: &str) -> Option<Snapshot> {
     })
 }
 
-/// The folder `fassungen/` of `root`. A link there is refused: Writer follows no link
-/// out of the series, as the loader does not either.
-fn versions_folder(root: &Path) -> Result<PathBuf, VersionError> {
-    let folder = root.join(VERSIONS);
-    if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(invalid(format!(
-            "„{VERSIONS}“ ist eine Verknüpfung, Writer legt dort nichts ab und liest dort nichts."
-        )));
-    }
-    Ok(folder)
-}
-
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
 /// Makes a snapshot of `scope` in the series folder `root`, with `name` if the author
 /// gave one, at the local time `now`.
 ///
 /// The snapshot is the folder `fassungen/<JJJJ-MM-TT-HHMMSS>[-<name>]`, with `-2`, `-3` …
 /// if that exists. It appears only when it is whole: it is written under a name that
-/// starts with a dot and renamed at the end. Never overwrites a file.
+/// starts with a dot and renamed at the end. Never overwrites a file. The series folder
+/// is opened once and every folder and file below it reached from there without
+/// following a link.
 ///
 /// # Errors
 ///
@@ -628,13 +653,18 @@ pub fn create(
 ) -> Result<Snapshot, VersionError> {
     scope.check()?;
     let name = clean_name(name)?;
-    if !fs::metadata(root).is_ok_and(|m| m.is_dir()) {
-        return Err(VersionError::Read(format!(
-            "{}: Der Reihenordner ist nicht da.",
-            root.display()
-        )));
-    }
-    let files = files_of(root, scope)?;
+    let series = open_series(root)?;
+    create_in(&series, scope, name, now)
+}
+
+/// [`create`] in the open series folder, with a name already cleaned.
+fn create_in(
+    series: &OpenDir,
+    scope: &Scope,
+    name: Option<String>,
+    now: NaiveDateTime,
+) -> Result<Snapshot, VersionError> {
+    let files = files_of(series, scope)?;
     if files.is_empty() {
         return Err(invalid(match scope {
             Scope::Chapter { .. } => "Die Kapiteldatei ist nicht da.",
@@ -643,50 +673,54 @@ pub fn create(
         }));
     }
 
-    store(root, scope, name, &files, now, SystemTime::now())
+    store(series, scope, name, &files, now, SystemTime::now())
 }
 
 /// Writes the snapshot of `files` for [`create`]; `clock` is the time leftovers are
 /// measured against. If it fails and `fassungen/` was made for it, `fassungen/` is
 /// removed again when it is empty.
 fn store(
-    root: &Path,
+    root: &OpenDir,
     scope: &Scope,
     name: Option<String>,
     files: &BTreeSet<PathBuf>,
     now: NaiveDateTime,
     clock: SystemTime,
 ) -> Result<Snapshot, VersionError> {
-    let versions = versions_folder(root)?;
-    let missing =
-        fs::symlink_metadata(&versions).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
-    fs::create_dir_all(&versions).map_err(|e| write_error(&versions, &e))?;
+    let path = root.path().join(VERSIONS);
+    let missing = match root.kind(VERSIONS) {
+        Ok(None) => true,
+        Ok(Some(DirEntryKind::Link)) => return Err(versions_link()),
+        Ok(Some(_)) => false,
+        Err(e) => return Err(write_error(&path, &e)),
+    };
+    let versions = root
+        .create_folder(VERSIONS, false)
+        .map_err(|refusal| match refusal {
+            WriteRefusal::Link => versions_link(),
+            refusal => write_error(&path, &refusal_error(refusal)),
+        })?;
     let stored = store_in(root, &versions, scope, name, files, now, clock);
     if stored.is_err() && missing {
+        drop(versions);
         // Removes only an empty folder, never one that holds anything.
-        let _ = fs::remove_dir(&versions);
+        let _ = root.remove_folder(VERSIONS);
     }
     stored
 }
 
-/// The part of [`store`] after `fassungen/` exists: checks it, cleans up leftovers and
-/// writes the snapshot. Split off so that [`store`] can undo making `fassungen/` after
-/// any error here.
+/// The part of [`store`] after `fassungen/` is open: cleans up leftovers and writes the
+/// snapshot. Split off so that [`store`] can undo making `fassungen/` after any error
+/// here.
 fn store_in(
-    root: &Path,
-    versions: &Path,
+    root: &OpenDir,
+    versions: &OpenDir,
     scope: &Scope,
     name: Option<String>,
     files: &BTreeSet<PathBuf>,
     now: NaiveDateTime,
     clock: SystemTime,
 ) -> Result<Snapshot, VersionError> {
-    // A link put in place meanwhile would lead out of the series.
-    if !versions_inside(versions, root) {
-        return Err(invalid(format!(
-            "„{VERSIONS}“ führt aus der Reihe hinaus, Writer legt dort nichts ab."
-        )));
-    }
     clean_up(versions, clock);
 
     let mut base = now.format("%Y-%m-%d-%H%M%S").to_string();
@@ -699,18 +733,23 @@ fn store_in(
         } else {
             format!("{base}-{n}")
         };
-        let target = versions.join(&id);
-        if fs::symlink_metadata(&target).is_ok() {
+        let target = versions.path().join(&id);
+        if !matches!(versions.kind(&id), Ok(None)) {
             continue;
         }
-        let unfinished = versions.join(format!("{UNFINISHED}{id}"));
-        match fs::create_dir(&unfinished) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(write_error(&unfinished, &e)),
-        }
+        let unfinished_name = format!("{UNFINISHED}{id}");
+        let unfinished = match versions.create_folder(&unfinished_name, true) {
+            Ok(unfinished) => unfinished,
+            Err(WriteRefusal::Failed(e)) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(refusal) => {
+                return Err(write_error(
+                    &versions.path().join(&unfinished_name),
+                    &refusal_error(refusal),
+                ));
+            }
+        };
         let snapshot = Snapshot {
-            id,
+            id: id.clone(),
             name,
             scope: scope.clone(),
             created: now,
@@ -718,16 +757,22 @@ fn store_in(
         };
         let written = fill(root, files, &unfinished, &snapshot).and_then(|()| {
             // A folder that appeared meanwhile is never replaced.
-            if fs::symlink_metadata(&target).is_ok() {
-                return Err(VersionError::Write(format!(
-                    "{}: Der Ordner ist inzwischen belegt.",
-                    target.display()
-                )));
-            }
-            fs::rename(&unfinished, &target).map_err(|e| write_error(&target, &e))
+            versions
+                .rename_exclusive(&unfinished_name, &id)
+                .map_err(|e| {
+                    if e.kind() == io::ErrorKind::AlreadyExists {
+                        VersionError::Write(format!(
+                            "{}: Der Ordner ist inzwischen belegt.",
+                            target.display()
+                        ))
+                    } else {
+                        write_error(&target, &e)
+                    }
+                })
         });
         if let Err(e) = written {
-            let _ = fs::remove_dir_all(&unfinished);
+            drop(unfinished);
+            let _ = versions.remove_tree(&unfinished_name);
             return Err(e);
         }
         return Ok(snapshot);
@@ -735,131 +780,114 @@ fn store_in(
     unreachable!("u32 names run out")
 }
 
-/// The latest change time of `path` and, for a folder, of everything in it; links are
-/// not followed, their own time counts. `None` if anything cannot be read or the
-/// folders go deeper than Writer ever writes.
-fn newest_change(path: &Path, depth: usize) -> Option<SystemTime> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    let mut newest = meta.modified().ok()?;
-    if meta.file_type().is_dir() {
+/// The latest change time of `name` in `dir` and, for a folder, of everything in it;
+/// links are not followed, their own time counts. `None` if anything cannot be read or
+/// the folders go deeper than Writer ever writes.
+fn newest_change(dir: &OpenDir, name: &str, depth: usize) -> Option<SystemTime> {
+    let info = dir.info(name).ok()??;
+    let mut newest = info.modified?;
+    if info.kind == DirEntryKind::Folder {
         if depth > MAX_LEFTOVER_DEPTH {
             return None;
         }
-        for item in fs::read_dir(path).ok()? {
-            let item = item.ok()?;
-            newest = newest.max(newest_change(&item.path(), depth + 1)?);
+        let inner = dir.folder(name).ok()?;
+        for (child, _) in inner.entries().ok()? {
+            newest = newest.max(newest_change(&inner, &child, depth + 1)?);
         }
     }
     Some(newest)
 }
 
-/// Removes the folders of snapshots and deletions under `versions` that broke off: those
+/// Removes the folders of snapshots and deletions in `versions` that broke off: those
 /// unchanged for [`STALE_AFTER`] before `clock`. Anything newer, or with a time after
 /// `clock` or one that cannot be read, stays, so a snapshot still being written here or
 /// on another device is never touched. Links and files are left alone; errors are passed
 /// over, the next snapshot tries again.
-fn clean_up(versions: &Path, clock: SystemTime) {
-    let Ok(listing) = fs::read_dir(versions) else {
+fn clean_up(versions: &OpenDir, clock: SystemTime) {
+    let Ok(listing) = versions.entries() else {
         return;
     };
-    for item in listing.flatten() {
-        let Ok(name) = item.file_name().into_string() else {
-            continue;
-        };
+    for (name, kind) in listing {
         if !name.starts_with(UNFINISHED) && !name.starts_with(DELETING) {
             continue;
         }
-        let path = item.path();
-        if !is_real_dir(&path) {
+        if kind != DirEntryKind::Folder {
             continue;
         }
-        let stale = newest_change(&path, 0)
+        let stale = newest_change(versions, &name, 0)
             .and_then(|changed| clock.duration_since(changed).ok())
             .is_some_and(|age| age >= STALE_AFTER);
         if stale {
             // Removes links themselves, never what they point to.
-            let _ = fs::remove_dir_all(&path);
+            let _ = versions.remove_tree(&name);
         }
     }
 }
 
-/// Copies `files` of `root` into the folder `into` and writes its `fassung.yml` last.
+/// Copies `files` of `root` into the open folder `into` and writes its `fassung.yml`
+/// last.
 fn fill(
-    root: &Path,
+    root: &OpenDir,
     files: &BTreeSet<PathBuf>,
-    into: &Path,
+    into: &OpenDir,
     snapshot: &Snapshot,
 ) -> Result<(), VersionError> {
     let mut budget = MAX_SERIES_BYTES;
     for relative in files {
-        let source = root.join(relative);
-        let too_large = || {
-            invalid(format!(
-                "Die Reihe ist zu groß für eine Fassung (über {MAX_SERIES_MB} MB)."
-            ))
+        // Read with the budget as limit: a huge file is never taken into memory, and a
+        // link put on the way since is not followed.
+        let bytes = match read_file(root, relative, budget) {
+            Ok(bytes) => bytes,
+            Err(OpenRefusal::TooLarge) => {
+                return Err(invalid(format!(
+                    "Die Reihe ist zu groß für eine Fassung (über {MAX_SERIES_MB} MB)."
+                )));
+            }
+            Err(refusal) => return Err(unreadable(root, relative, refusal)),
         };
-        // Collected as a plain file; a link put on the way since is not followed.
-        let size = fs::symlink_metadata(&source)
-            .ok()
-            .filter(|_| is_plain(root, relative, Kind::File))
-            .map(|meta| meta.len())
-            .ok_or_else(|| {
-                VersionError::Read(format!(
-                    "{}: Die Datei ist nicht mehr da.",
-                    source.display()
-                ))
-            })?;
-        // Before reading: a huge file is never taken into memory.
-        if size > budget {
-            return Err(too_large());
-        }
-        let bytes = fs::read(&source).map_err(|e| read_error(&source, &e))?;
-        budget = budget
-            .checked_sub(bytes.len() as u64)
-            .ok_or_else(too_large)?;
-        let target = into.join(relative);
-        write_new(&target, &bytes).map_err(|e| write_error(&target, &e))?;
+        budget = budget.saturating_sub(bytes.len() as u64);
+        let target = into.path().join(relative);
+        let (way, name) = split(relative)
+            .ok_or_else(|| write_error(&target, &io::Error::other("kein Dateiname")))?;
+        let folder = make_dirs(into, way).map_err(|r| write_error(&target, &refusal_error(r)))?;
+        folder
+            .create_file(name, &bytes)
+            .map_err(|e| write_error(&target, &e))?;
     }
-    let target = into.join(VERSION_FILE);
-    write_new(&target, version_file(snapshot).as_bytes()).map_err(|e| write_error(&target, &e))
+    into.create_file(VERSION_FILE, version_file(snapshot).as_bytes())
+        .map_err(|e| write_error(&into.path().join(VERSION_FILE), &e))
 }
 
-fn read_snapshot(versions: &Path, id: &str) -> Option<Snapshot> {
-    let folder = versions.join(id);
-    if !is_real_dir(&folder) {
-        return None;
-    }
-    let file = folder.join(VERSION_FILE);
-    let meta = fs::symlink_metadata(&file).ok()?;
-    if !meta.file_type().is_file() || meta.len() > MAX_VERSION_FILE_BYTES {
-        return None;
-    }
-    parse_version_file(id, &fs::read_to_string(&file).ok()?)
+fn read_snapshot(versions: &OpenDir, id: &str) -> Option<Snapshot> {
+    let folder = versions.folder(id).ok()?;
+    let bytes = folder.read(VERSION_FILE, MAX_VERSION_FILE_BYTES).ok()?;
+    parse_version_file(id, &String::from_utf8(bytes).ok()?)
 }
 
 /// The snapshots of the series folder `root`, the newest first. Folders under
 /// `fassungen/` without a readable `fassung.yml` are passed over; without `fassungen/`
-/// there are none. Writes nothing.
+/// or the series folder there are none. Writes nothing.
 ///
 /// # Errors
 ///
 /// `Read` if `fassungen/` cannot be read, `Invalid` if it is a link.
 pub fn list(root: &Path) -> Result<Vec<Snapshot>, VersionError> {
-    let versions = versions_folder(root)?;
+    let series = match OpenDir::below(root, Path::new("")) {
+        Ok(series) => series,
+        Err(OpenRefusal::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        Err(_) => open_series(root)?,
+    };
+    let Some(versions) = versions_of(&series)? else {
+        return Ok(Vec::new());
+    };
     let mut snapshots: Vec<Snapshot> = children(&versions)?
         .iter()
-        .filter_map(|id| read_snapshot(&versions, id))
+        .filter_map(|(id, _)| read_snapshot(&versions, id))
         .collect();
     snapshots.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
     Ok(snapshots)
-}
-
-/// Whether `fassungen/` lies inside the series folder once links are resolved.
-fn versions_inside(versions: &Path, root: &Path) -> bool {
-    match (fs::canonicalize(versions), fs::canonicalize(root)) {
-        (Ok(versions), Ok(root)) => versions.starts_with(root),
-        _ => false,
-    }
 }
 
 /// The narrowest scope that holds the file `relative` of a snapshot with `scope`: its
@@ -886,74 +914,58 @@ fn scope_of_file(relative: &Path, scope: &Scope) -> Scope {
 /// Whether the file `relative` can be written below `root` without following a link:
 /// every part of the way that exists is a plain folder, and the file itself, if it
 /// exists, a plain file. `Ok(true)` if the file exists.
-fn check_target(root: &Path, relative: &Path) -> Result<bool, VersionError> {
+fn check_target(root: &OpenDir, relative: &Path) -> Result<bool, VersionError> {
     let refused = || {
         invalid(format!(
             "{}: Am Ziel liegt eine Verknüpfung oder etwas anderes als eine Datei, Writer überschreibt es nicht.",
             shown(relative)
         ))
     };
-    let mut path = root.to_owned();
-    let mut parts = relative.components().peekable();
-    while let Some(part) = parts.next() {
-        if !matches!(part, Component::Normal(_)) {
+    let (way, name) = split(relative).ok_or_else(refused)?;
+    let mut dir = root.try_clone().map_err(|e| read_error(root.path(), &e))?;
+    for part in way.components() {
+        let Component::Normal(part) = part else {
             return Err(refused());
-        }
-        path.push(part);
-        let last = parts.peek().is_none();
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if last && meta.file_type().is_file() => return Ok(true),
-            Ok(meta) if !last && meta.file_type().is_dir() => {}
-            Ok(_) => return Err(refused()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(read_error(&path, &e)),
-        }
+        };
+        let part = part.to_str().ok_or_else(refused)?;
+        dir = match dir.folder(part) {
+            Ok(next) => next,
+            Err(OpenRefusal::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(false);
+            }
+            Err(OpenRefusal::Unreadable(e)) => return Err(read_error(&dir.path().join(part), &e)),
+            Err(_) => return Err(refused()),
+        };
     }
-    Err(refused())
+    match dir.kind(name) {
+        Ok(Some(DirEntryKind::File)) => Ok(true),
+        Ok(None) => Ok(false),
+        Ok(Some(_)) => Err(refused()),
+        Err(e) => Err(read_error(&dir.path().join(name), &e)),
+    }
 }
 
-/// Puts `bytes` in the place of the file `relative` below `root`: written whole beside
-/// it first, then renamed onto it, so the file holds the old or the new content at any
-/// moment. Folders on the way that are missing are made.
-fn write_back(root: &Path, relative: &Path, bytes: &[u8]) -> io::Result<()> {
-    let target = root.join(relative);
-    let name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| io::Error::other("kein Dateiname"))?;
-    let folder = target
-        .parent()
-        .ok_or_else(|| io::Error::other("kein Ordner"))?;
-    // A link put on the way since the first check is not written through.
-    if check_target(root, relative).is_err() {
-        return Err(io::Error::other(
-            "Am Ziel liegt inzwischen eine Verknüpfung",
-        ));
+/// Puts `bytes` in the place of the file `relative` below `root` with
+/// [`OpenDir::write`]: written whole into a temporary file beside it first, which then
+/// takes its place, so the file holds the old or the new content at any moment. Folders
+/// on the way that are missing are made; none of them is reached through a link.
+fn write_back(root: &OpenDir, relative: &Path, bytes: &[u8]) -> io::Result<()> {
+    let link = || io::Error::other("Am Ziel liegt inzwischen eine Verknüpfung");
+    let (way, name) = split(relative).ok_or_else(|| io::Error::other("kein Dateiname"))?;
+    let folder = make_dirs(root, way).map_err(|refusal| match refusal {
+        WriteRefusal::Failed(e) => e,
+        _ => link(),
+    })?;
+    // Left over from a restore that broke off in an earlier version of Writer; it is
+    // Writer's own.
+    let beside = format!(".{name}{RESTORING}");
+    if folder.kind(&beside)? == Some(DirEntryKind::File) {
+        folder.remove_file(&beside)?;
     }
-    fs::create_dir_all(folder)?;
-    let beside = folder.join(format!(".{name}{RESTORING}"));
-    // Left over from a run that broke off; it is Writer's own.
-    if fs::symlink_metadata(&beside).is_ok_and(|m| m.file_type().is_file()) {
-        fs::remove_file(&beside)?;
-    }
-    // The file keeps the rights it had.
-    let rights = fs::symlink_metadata(&target).ok().map(|m| m.permissions());
-    match write_new(&beside, bytes) {
-        Ok(()) => {}
-        // Something else lies there (a link, a folder): not Writer's own, it stays.
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
-        Err(e) => {
-            let _ = fs::remove_file(&beside);
-            return Err(e);
-        }
-    }
-    let moved = rights
-        .map_or(Ok(()), |rights| fs::set_permissions(&beside, rights))
-        .and_then(|()| fs::rename(&beside, &target));
-    if moved.is_err() {
-        let _ = fs::remove_file(&beside);
-    }
-    moved
+    folder.write(name, bytes).map_err(|refusal| match refusal {
+        WriteRefusal::Failed(e) => e,
+        _ => link(),
+    })
 }
 
 /// Writes the files of the snapshot `id` back into the series folder `root`: the one
@@ -965,7 +977,7 @@ fn write_back(root: &Path, relative: &Path, bytes: &[u8]) -> io::Result<()> {
 /// [`BACKUP_NAME`], made at `now`: of the chapter or the book of `file`, else of the
 /// scope of the snapshot. So no text is lost. No file is removed: what the series has
 /// and the snapshot does not stays as it is and is counted in [`Restored::left`]. No
-/// link is followed or replaced.
+/// link is followed or replaced, and a write-protected file is not replaced.
 ///
 /// # Errors
 ///
@@ -980,7 +992,8 @@ pub fn restore(
     file: Option<&str>,
     now: NaiveDateTime,
 ) -> Result<Restored, VersionError> {
-    let (folder, scope) = resolve(root, &Side::Snapshot(id.to_owned()))?;
+    let series = open_series(root)?;
+    let (folder, scope) = resolve(&series, &Side::Snapshot(id.to_owned()))?;
     let Some(scope) = scope else {
         return Err(VersionError::Missing(id.to_owned()));
     };
@@ -1010,15 +1023,13 @@ pub fn restore(
     let mut existing = Vec::new();
     let mut size: u64 = 0;
     for relative in wanted {
-        if check_target(root, &relative)? {
-            if same_content(&folder, root, &relative)? {
+        if check_target(&series, &relative)? {
+            if same_content(&folder, &series, &relative)? {
                 continue;
             }
             existing.push(relative.clone());
         }
-        let source = folder.join(&relative);
-        let meta = fs::symlink_metadata(&source).map_err(|e| read_error(&source, &e))?;
-        size = size.saturating_add(meta.len());
+        size = size.saturating_add(size_of(&folder, &relative)?);
         differing.push(relative);
     }
     if size > MAX_SERIES_BYTES {
@@ -1027,7 +1038,7 @@ pub fn restore(
         )));
     }
     let left = match file {
-        None => files_of(root, &scope)?.difference(&held).count(),
+        None => files_of(&series, &scope)?.difference(&held).count(),
         Some(_) => 0,
     };
     if differing.is_empty() {
@@ -1042,7 +1053,7 @@ pub fn restore(
         [only] if file.is_some() => scope_of_file(only, &scope),
         _ => scope.clone(),
     };
-    let current = files_of(root, &backup_scope)?;
+    let current = files_of(&series, &backup_scope)?;
     if let Some(outside) = existing.iter().find(|path| !current.contains(*path)) {
         return Err(invalid(format!(
             "{}: Writer kann den aktuellen Stand dieser Datei nicht festhalten und überschreibt sie deshalb nicht. Das kommt vor, wenn sich seit der Fassung nur die Groß- und Kleinschreibung des Namens geändert hat.",
@@ -1052,7 +1063,12 @@ pub fn restore(
     let backup = if current.is_empty() {
         None
     } else {
-        Some(create(root, &backup_scope, Some(BACKUP_NAME), now)?)
+        Some(create_in(
+            &series,
+            &backup_scope,
+            Some(BACKUP_NAME.to_owned()),
+            now,
+        )?)
     };
 
     let before = backup.as_ref().map_or_else(String::new, |b| {
@@ -1061,7 +1077,6 @@ pub fn restore(
     let mut budget = MAX_SERIES_BYTES;
     let mut restored = 0;
     for relative in &differing {
-        let source = folder.join(relative);
         let failed = |reason: String| {
             VersionError::Restore(format!(
                 "{}: {reason}. {restored} von {} Dateien sind wiederhergestellt.{before}",
@@ -1069,19 +1084,20 @@ pub fn restore(
                 differing.len()
             ))
         };
-        let size = fs::symlink_metadata(&source)
-            .ok()
-            .filter(|_| is_plain(&folder, relative, Kind::File))
-            .map(|meta| meta.len())
-            .ok_or_else(|| failed("Die Datei ist nicht mehr in der Fassung".to_owned()))?;
-        if size > budget {
-            return Err(failed(format!(
-                "Die Fassung ist zu groß (über {MAX_SERIES_MB} MB)"
-            )));
-        }
-        let bytes = fs::read(&source).map_err(|e| failed(e.to_string()))?;
+        let bytes = match read_file(&folder, relative, budget) {
+            Ok(bytes) => bytes,
+            Err(OpenRefusal::TooLarge) => {
+                return Err(failed(format!(
+                    "Die Fassung ist zu groß (über {MAX_SERIES_MB} MB)"
+                )));
+            }
+            Err(OpenRefusal::Unreadable(e)) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(failed(e.to_string()));
+            }
+            Err(_) => return Err(failed("Die Datei ist nicht mehr in der Fassung".to_owned())),
+        };
         budget = budget.saturating_sub(bytes.len() as u64);
-        write_back(root, relative, &bytes).map_err(|e| failed(e.to_string()))?;
+        write_back(&series, relative, &bytes).map_err(|e| failed(e.to_string()))?;
         restored += 1;
     }
     Ok(Restored {
@@ -1091,6 +1107,20 @@ pub fn restore(
     })
 }
 
+/// The size of the plain file `relative` below `base`, without following a link.
+fn size_of(base: &OpenDir, relative: &Path) -> Result<u64, VersionError> {
+    let gone = || unreadable(base, relative, OpenRefusal::NotPlainFile);
+    let (way, name) = split(relative).ok_or_else(gone)?;
+    let folder = base
+        .folder_below(way)
+        .map_err(|refusal| unreadable(base, relative, refusal))?;
+    match folder.info(name) {
+        Ok(Some(info)) if info.kind == DirEntryKind::File => Ok(info.len),
+        Ok(_) => Err(gone()),
+        Err(e) => Err(read_error(&base.path().join(relative), &e)),
+    }
+}
+
 /// Removes the snapshot `id` of the series folder `root` with everything in it. Only a
 /// folder directly under `fassungen/` that [`list`] shows is removed, no link is
 /// followed, and no file of the series outside `fassungen/` is touched. The snapshot
@@ -1098,68 +1128,75 @@ pub fn restore(
 ///
 /// # Errors
 ///
-/// `Missing` if there is no such snapshot, `Invalid` if `fassungen/` is a link or leads
-/// out of the series, `Delete` if the folder cannot be removed. If only emptying it
-/// failed, the snapshot is gone from the list and the message names what is left.
+/// `Missing` if there is no such snapshot, `Invalid` if `fassungen/` is a link, `Delete`
+/// if the folder cannot be removed. If only emptying it failed, the snapshot is gone
+/// from the list and the message names what is left.
 pub fn delete(root: &Path, id: &str) -> Result<(), VersionError> {
-    let (folder, _) = resolve(root, &Side::Snapshot(id.to_owned()))?;
-    let versions = versions_folder(root)?;
-    if !versions_inside(&versions, root) {
-        return Err(invalid(format!(
-            "„{VERSIONS}“ führt aus der Reihe hinaus, Writer löscht dort nichts."
-        )));
-    }
+    let series = open_series(root)?;
+    let (folder, _) = resolve(&series, &Side::Snapshot(id.to_owned()))?;
+    drop(folder);
+    let versions = versions_of(&series)?.ok_or_else(|| VersionError::Missing(id.to_owned()))?;
     let failed = |path: &Path, e: &io::Error| {
         VersionError::Delete(format!(
             "Die Fassung wurde nicht gelöscht: {}: {e}",
             path.display()
         ))
     };
-    let going = versions.join(format!("{DELETING}{id}"));
-    match fs::symlink_metadata(&going) {
+    let going_name = format!("{DELETING}{id}");
+    let going = versions.path().join(&going_name);
+    match versions.kind(&going_name) {
         // Left over from a deletion that broke off; it is Writer's own.
-        Ok(meta) if meta.file_type().is_dir() => {
-            fs::remove_dir_all(&going).map_err(|e| failed(&going, &e))?;
+        Ok(Some(DirEntryKind::Folder)) => {
+            versions
+                .remove_tree(&going_name)
+                .map_err(|e| failed(&going, &e))?;
         }
-        Ok(_) => {
+        Ok(Some(_)) => {
             return Err(VersionError::Delete(format!(
                 "Die Fassung wurde nicht gelöscht: {}: Der Name ist belegt.",
                 going.display()
             )));
         }
-        Err(_) => {}
+        Ok(None) | Err(_) => {}
     }
-    fs::rename(&folder, &going).map_err(|e| failed(&folder, &e))?;
+    versions
+        .rename_exclusive(id, &going_name)
+        .map_err(|e| failed(&versions.path().join(id), &e))?;
     // Removes links themselves, never what they point to.
-    fs::remove_dir_all(&going).map_err(|e| {
+    versions.remove_tree(&going_name).map_err(|e| {
         VersionError::Delete(format!(
             "Die Fassung ist gelöscht und steht nicht mehr in der Liste, ein Rest ihres Ordners liegt aber noch unter {VERSIONS}/{DELETING}{id}: {e}"
         ))
     })
 }
 
-/// Where the files of `side` lie, and the scope of a snapshot.
-fn resolve(root: &Path, side: &Side) -> Result<(PathBuf, Option<Scope>), VersionError> {
+/// The open folder that holds the files of `side`, and the scope of a snapshot.
+fn resolve(root: &OpenDir, side: &Side) -> Result<(OpenDir, Option<Scope>), VersionError> {
     match side {
-        Side::Current => Ok((root.to_owned(), None)),
+        Side::Current => Ok((
+            root.try_clone().map_err(|e| read_error(root.path(), &e))?,
+            None,
+        )),
         Side::Snapshot(id) => {
-            let versions = versions_folder(root)?;
+            let missing = || VersionError::Missing(id.clone());
+            let versions = versions_of(root)?.ok_or_else(missing)?;
             let snapshot = is_single(id)
                 .then(|| read_snapshot(&versions, id))
                 .flatten()
-                .ok_or_else(|| VersionError::Missing(id.clone()))?;
-            Ok((versions.join(id), Some(snapshot.scope)))
+                .ok_or_else(missing)?;
+            let folder = versions.folder(id).map_err(|_| missing())?;
+            Ok((folder, Some(snapshot.scope)))
         }
     }
 }
 
 struct Pair {
-    older: PathBuf,
-    newer: PathBuf,
+    older: OpenDir,
+    newer: OpenDir,
     scope: Scope,
 }
 
-fn pair(root: &Path, older: &Side, newer: &Side) -> Result<Pair, VersionError> {
+fn pair(root: &OpenDir, older: &Side, newer: &Side) -> Result<Pair, VersionError> {
     let (older, older_scope) = resolve(root, older)?;
     let (newer, newer_scope) = resolve(root, newer)?;
     let scope = match (older_scope, newer_scope) {
@@ -1196,7 +1233,8 @@ fn shown(path: &Path) -> String {
 /// `Missing` if a snapshot does not exist, `Invalid` if both sides are the current state
 /// or share no scope, `Read` if a file cannot be read.
 pub fn compare(root: &Path, older: &Side, newer: &Side) -> Result<Comparison, VersionError> {
-    let pair = pair(root, older, newer)?;
+    let series = open_series(root)?;
+    let pair = pair(&series, older, newer)?;
     let old_files = files_of(&pair.older, &pair.scope)?;
     let new_files = files_of(&pair.newer, &pair.scope)?;
     let mut changes = Vec::new();
@@ -1241,16 +1279,13 @@ fn read_full(file: &mut fs::File, buffer: &mut [u8]) -> io::Result<usize> {
 
 /// Whether the file `relative` holds the same bytes below `older` and `newer`. Reads
 /// piece by piece, so the size of the files does not matter.
-fn same_content(older: &Path, newer: &Path, relative: &Path) -> Result<bool, VersionError> {
-    let open = |base: &Path| {
-        let path = base.join(relative);
-        if !is_plain(base, relative, Kind::File) {
-            return Err(VersionError::Read(format!(
-                "{}: Die Datei ist nicht mehr da.",
-                path.display()
-            )));
-        }
-        let file = fs::File::open(&path).map_err(|e| read_error(&path, &e))?;
+fn same_content(older: &OpenDir, newer: &OpenDir, relative: &Path) -> Result<bool, VersionError> {
+    let open = |base: &OpenDir| {
+        let path = base.path().join(relative);
+        let file = split(relative)
+            .ok_or(OpenRefusal::NotPlainFile)
+            .and_then(|(way, name)| base.folder_below(way)?.open(name))
+            .map_err(|refusal| unreadable(base, relative, refusal))?;
         let size = file.metadata().map_err(|e| read_error(&path, &e))?.len();
         Ok((path, file, size))
     };
@@ -1274,25 +1309,20 @@ fn same_content(older: &Path, newer: &Path, relative: &Path) -> Result<bool, Ver
 }
 
 /// The text of the file `relative` below `base`; empty if `present` says it is not there.
-fn text_of(base: &Path, relative: &Path, present: bool) -> Result<String, VersionError> {
+fn text_of(base: &OpenDir, relative: &Path, present: bool) -> Result<String, VersionError> {
     if !present {
         return Ok(String::new());
     }
-    let path = base.join(relative);
-    if !is_plain(base, relative, Kind::File) {
-        return Err(VersionError::Read(format!(
-            "{}: Die Datei ist nicht mehr da.",
-            path.display()
-        )));
-    }
-    let meta = fs::symlink_metadata(&path).map_err(|e| read_error(&path, &e))?;
-    if meta.len() > MAX_MARKDOWN_BYTES {
-        return Err(invalid(format!(
-            "{}: Die Datei ist zu groß für den Vergleich.",
-            shown(relative)
-        )));
-    }
-    let bytes = fs::read(&path).map_err(|e| read_error(&path, &e))?;
+    let bytes = match read_file(base, relative, MAX_MARKDOWN_BYTES) {
+        Ok(bytes) => bytes,
+        Err(OpenRefusal::TooLarge) => {
+            return Err(invalid(format!(
+                "{}: Die Datei ist zu groß für den Vergleich.",
+                shown(relative)
+            )));
+        }
+        Err(refusal) => return Err(unreadable(base, relative, refusal)),
+    };
     String::from_utf8(bytes).map_err(|_| {
         invalid(format!(
             "{}: Die Datei ist kein UTF-8-Text und lässt sich nicht vergleichen.",
@@ -1316,7 +1346,8 @@ pub fn diff(
     newer: &Side,
     path: &str,
 ) -> Result<Vec<DiffLine>, VersionError> {
-    let pair = pair(root, older, newer)?;
+    let series = open_series(root)?;
+    let pair = pair(&series, older, newer)?;
     let not_there = || {
         invalid(format!(
             "{path}: Die Datei gehört nicht zu diesem Vergleich."
@@ -1405,13 +1436,14 @@ pub fn diff_text(old: &str, new: &str) -> Vec<DiffLine> {
 mod tests {
     use super::{
         MAX_LEFTOVER_DEPTH, STALE_AFTER, Scope, Snapshot, clean_name, clean_up, newest_change,
-        parse_version_file, scalar, slug, store, version_file,
+        parse_version_file, scalar, slug, store, store_in, version_file,
     };
     use chrono::NaiveDate;
     use std::collections::BTreeSet;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
+    use writer_core::OpenDir;
 
     fn now() -> chrono::NaiveDateTime {
         NaiveDate::from_ymd_opt(2026, 12, 12)
@@ -1581,6 +1613,10 @@ mod tests {
         assert_eq!(Scope::Series.common(&Scope::Series), Some(Scope::Series));
     }
 
+    fn open(path: &Path) -> OpenDir {
+        OpenDir::below(path, Path::new("")).expect("open")
+    }
+
     fn set_time(path: &Path, time: SystemTime) {
         fs::File::open(path)
             .and_then(|f| f.set_modified(time))
@@ -1621,7 +1657,7 @@ mod tests {
         fs::write(versions.join(".neu-datei"), "x").expect("file");
         set_time(&versions.join(".neu-datei"), old);
 
-        clean_up(&versions, clock);
+        clean_up(&open(&versions), clock);
 
         assert!(!unfinished.exists());
         assert!(!deleting.exists());
@@ -1647,7 +1683,10 @@ mod tests {
         std::os::unix::fs::symlink(&target, stale.join("verweis")).expect("link");
 
         // A day later everything above is old, the links included.
-        clean_up(&versions, now + STALE_AFTER + Duration::from_secs(3600));
+        clean_up(
+            &open(&versions),
+            now + STALE_AFTER + Duration::from_secs(3600),
+        );
 
         assert!(!stale.exists());
         assert!(
@@ -1668,9 +1707,12 @@ mod tests {
         }
         fs::create_dir_all(&path).expect("folders");
         let now = SystemTime::now();
-        assert_eq!(newest_change(&deep, 0), None);
+        assert_eq!(newest_change(&open(&versions), ".neu-tief", 0), None);
 
-        clean_up(&versions, now + STALE_AFTER + Duration::from_secs(3600));
+        clean_up(
+            &open(&versions),
+            now + STALE_AFTER + Duration::from_secs(3600),
+        );
 
         assert!(path.is_dir());
     }
@@ -1685,10 +1727,53 @@ mod tests {
         let unfinished = leftover(&versions, ".neu-x", old);
         let files = BTreeSet::from([PathBuf::from("reihe.yml")]);
 
-        let made = store(dir.path(), &Scope::Series, None, &files, now(), clock).expect("made");
+        let made = store(
+            &open(dir.path()),
+            &Scope::Series,
+            None,
+            &files,
+            now(),
+            clock,
+        )
+        .expect("made");
 
         assert!(!unfinished.exists());
         assert!(versions.join(&made.id).join("reihe.yml").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_versions_folder_swapped_for_a_link_meanwhile_keeps_the_snapshot_inside() {
+        let dir = tempfile::tempdir().expect("dir");
+        fs::write(dir.path().join("reihe.yml"), "titel: Reihe\n").expect("file");
+        fs::create_dir(dir.path().join("fassungen")).expect("folder");
+        let root = open(dir.path());
+        let versions = root.folder("fassungen").expect("versions");
+        // Another program moves `fassungen` away and puts a link out of the series there.
+        let outside = tempfile::tempdir().expect("outside");
+        fs::rename(dir.path().join("fassungen"), dir.path().join("weg")).expect("move");
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("fassungen")).expect("link");
+        let files = BTreeSet::from([PathBuf::from("reihe.yml")]);
+
+        let made = store_in(
+            &root,
+            &versions,
+            &Scope::Series,
+            None,
+            &files,
+            now(),
+            SystemTime::now(),
+        )
+        .expect("made");
+
+        assert!(
+            dir.path()
+                .join("weg")
+                .join(&made.id)
+                .join("reihe.yml")
+                .is_file()
+        );
+        assert_eq!(fs::read_dir(outside.path()).expect("read").count(), 0);
     }
 
     fn series() -> (tempfile::TempDir, BTreeSet<PathBuf>) {
@@ -1703,7 +1788,7 @@ mod tests {
     fn a_failed_first_snapshot_leaves_no_versions_folder() {
         let (dir, files) = series();
         let made = store(
-            dir.path(),
+            &open(dir.path()),
             &Scope::Series,
             None,
             &files,
@@ -1720,7 +1805,7 @@ mod tests {
         let versions = dir.path().join("fassungen");
         fs::create_dir(&versions).expect("folder");
         let made = store(
-            dir.path(),
+            &open(dir.path()),
             &Scope::Series,
             None,
             &files,

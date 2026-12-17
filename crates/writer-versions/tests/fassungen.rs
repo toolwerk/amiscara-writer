@@ -1002,11 +1002,15 @@ fn a_restore_that_fails_on_the_way_says_where_the_state_before_lies() {
         "baende/02-zwei/manuskript/01-start.md",
         "Neuer Start.\n",
     );
-    // The second book cannot be written to.
-    let locked = root.join("baende/02-zwei/manuskript");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).expect("lock");
+    // The chapter of the second book is write-protected; Writer does not replace it.
+    let locked = root.join("baende/02-zwei/manuskript/01-start.md");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o444)).expect("lock");
+    // Root may write anyway.
+    if fs::OpenOptions::new().append(true).open(&locked).is_ok() {
+        return;
+    }
     let result = restore(root, &snapshot.id, None, at(15, 0));
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).expect("unlock");
 
     let Err(VersionError::Restore(reason)) = result else {
         panic!("{result:?}");
@@ -1292,16 +1296,13 @@ fn a_restored_file_keeps_its_rights_and_a_foreign_leftover_stays() {
         .mode();
     assert_eq!(mode & 0o777, 0o600);
 
-    // A link under the name Writer writes to first is not Writer's own: it is neither
-    // written through nor removed, and the chapter keeps its text.
+    // A link under the name of an old leftover is not Writer's own: it is neither
+    // written through nor removed, and the chapter is restored beside it.
     let outside = TempDir::new().expect("outside");
     write(outside.path(), "ziel.md", "außerhalb");
     let beside = root.join("baende/01-eins/manuskript/.02-mitte.md.wiederherstellen");
     symlink(outside.path().join("ziel.md"), &beside).expect("link");
-    assert!(matches!(
-        restore(root, &snapshot.id, Some(SECOND), at(15, 1)),
-        Err(VersionError::Restore(_))
-    ));
+    restore(root, &snapshot.id, Some(SECOND), at(15, 1)).expect("restore");
     assert!(
         fs::symlink_metadata(&beside)
             .expect("meta")
@@ -1309,7 +1310,7 @@ fn a_restored_file_keeps_its_rights_and_a_foreign_leftover_stays() {
             .is_symlink()
     );
     assert_eq!(read(outside.path(), "ziel.md"), "außerhalb");
-    assert_eq!(read(root, SECOND), "Neue Mitte.\n");
+    assert_ne!(read(root, SECOND), "Neue Mitte.\n");
 }
 
 #[test]

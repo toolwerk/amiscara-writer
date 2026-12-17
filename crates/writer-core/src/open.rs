@@ -172,8 +172,9 @@ fn open_checked(root: &Path, parts: &[&OsStr]) -> Result<File, OpenRefusal> {
 /// consist of normal parts only. The new content goes into a temporary file in the same
 /// folder, which then takes the place of the file, so a reader never sees half of it.
 /// Group, owner (where allowed), rights (without setuid, setgid and sticky bit) and
-/// extended attributes of an existing file are kept; a new file gets the rights `rw-r--r--`. A write-protected file is not replaced.
-/// Without the right to create files in the folder an existing file is written in place.
+/// extended attributes of an existing file are kept; a new file gets the rights
+/// `rw-r--r--`. A write-protected file is not replaced. Without the right to create files
+/// in the folder an existing file is written in place.
 ///
 /// # Errors
 ///
@@ -410,7 +411,15 @@ fn replace_checked(root: &Path, parts: &[&OsStr], bytes: &[u8]) -> Result<(), Wr
         temporary.write_all(bytes)?;
         temporary.sync_all()?;
         if let Some(meta) = &existing {
-            temporary.set_permissions(meta.permissions())?;
+            #[allow(unused_mut, reason = "changed on Unix only")]
+            let mut rights = meta.permissions();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                // Without setuid, setgid and sticky bit, as on macOS and Linux.
+                rights.set_mode(rights.mode() & 0o777);
+            }
+            temporary.set_permissions(rights)?;
         }
         drop(temporary);
         std::fs::rename(&path, &target)
@@ -811,6 +820,74 @@ mod tests {
                 create_folder_below(dir.path(), Path::new("datei")),
                 Err(WriteRefusal::NotPlainFile)
             ));
+        }
+
+        #[test]
+        fn setuid_setgid_and_sticky_bit_are_dropped() {
+            let dir = series();
+            let file = dir.path().join("baende/b/manuskript/01.md");
+            let path = Path::new("baende/b/manuskript/01.md");
+            let parts = normal_parts(path).expect("parts");
+            for replace in [
+                |root: &Path, parts: &[&std::ffi::OsStr]| {
+                    replace_below(root, &parts.iter().collect::<std::path::PathBuf>(), b"X")
+                },
+                |root: &Path, parts: &[&std::ffi::OsStr]| replace_checked(root, parts, b"X"),
+            ] {
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o4640)).expect("mode");
+                if mode(&file) != 0o4640 {
+                    // The system refused the bit; nothing to test.
+                    return;
+                }
+                replace(dir.path(), &parts).expect("replaced");
+                assert_eq!(mode(&file), 0o640);
+            }
+        }
+
+        #[test]
+        fn group_and_extended_attributes_are_kept() {
+            use std::os::unix::fs::MetadataExt as _;
+
+            let dir = series();
+            let file = dir.path().join("baende/b/manuskript/01.md");
+            let gid = fs::metadata(&file).expect("metadata").gid();
+            // Not every file system keeps extended attributes.
+            let tagged = xattr::set(&file, "user.amiscara.test", b"rot").is_ok();
+            replace_below(dir.path(), Path::new("baende/b/manuskript/01.md"), b"X")
+                .expect("replaced");
+            assert_eq!(fs::metadata(&file).expect("metadata").gid(), gid);
+            if tagged {
+                assert_eq!(
+                    xattr::get(&file, "user.amiscara.test").expect("read"),
+                    Some(b"rot".to_vec())
+                );
+            }
+        }
+
+        #[test]
+        fn without_the_right_to_create_files_the_file_is_written_in_place() {
+            let dir = series();
+            let folder = dir.path().join("baende/b/manuskript");
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("mode");
+            // Root may create files anyway.
+            let probe = folder.join("probe");
+            if fs::write(&probe, "").is_ok() {
+                let _ = fs::remove_file(&probe);
+                fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("mode");
+                return;
+            }
+            let path = Path::new("baende/b/manuskript/01.md");
+            let written = replace_below(dir.path(), path, b"Zwei.\n");
+            let parts = normal_parts(path).expect("parts");
+            let checked = replace_checked(dir.path(), &parts, b"Drei.\n");
+            let text = fs::read_to_string(folder.join("01.md")).expect("read");
+            let new = replace_below(dir.path(), Path::new("baende/b/manuskript/02.md"), b"X");
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("mode");
+            written.expect("written in place");
+            checked.expect("written in place");
+            assert_eq!(text, "Drei.\n");
+            assert!(matches!(new, Err(WriteRefusal::Failed(_))));
+            assert!(leftovers(&folder).is_empty());
         }
     }
 }

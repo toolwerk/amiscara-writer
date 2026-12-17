@@ -104,6 +104,9 @@ pub struct ImportGroup {
     pub title: String,
     pub line: Option<u64>,
     pub entries: u64,
+    /// Names that begin a paragraph or list item in bold in the section: entries of
+    /// their own, as drafts, if `ImportMapping::paragraphs` says so.
+    pub paragraphs: u64,
 }
 
 /// Where a named value of an entry stands, mirrors `writer_model::import::LabelPart`.
@@ -163,6 +166,9 @@ pub struct ImportMapping {
     /// Markdown: the kind of every section, in the order of the outline; `None` leaves
     /// its entries out.
     pub groups: Vec<Option<EntryType>>,
+    /// Markdown: for every section, in the order of the outline, whether its paragraphs
+    /// with a bold start are entries; empty for none.
+    pub paragraphs: Vec<bool>,
     /// Markdown: where named values go; one that is not listed stays where it is.
     pub labels: Vec<ImportLabelMapping>,
     /// CSV: the kind of every row.
@@ -217,6 +223,7 @@ impl From<Mapping> for ImportMapping {
                 .into_iter()
                 .map(|kind| kind.map(Into::into))
                 .collect(),
+            paragraphs: mapping.paragraphs,
             labels: mapping
                 .labels
                 .into_iter()
@@ -256,6 +263,7 @@ impl From<ImportMapping> for Mapping {
                 .into_iter()
                 .map(|kind| kind.map(Into::into))
                 .collect(),
+            paragraphs: mapping.paragraphs,
             labels: mapping
                 .labels
                 .into_iter()
@@ -418,6 +426,7 @@ pub fn import_inspect(
                     title: group.title,
                     line: group.line.map(|l| l as u64),
                     entries: group.entries as u64,
+                    paragraphs: group.paragraphs as u64,
                 })
                 .collect(),
             labels: markdown
@@ -789,5 +798,32 @@ mod tests {
                 .iter()
                 .all(|k| !k.sections.iter().any(|s| s == "Verlauf"))
         );
+    }
+
+    #[test]
+    fn paragraphs_with_a_bold_start_go_both_ways() {
+        let root = tempfile::tempdir().expect("dir");
+        fs::write(root.path().join("reihe.yml"), "titel: Probe\n").expect("reihe.yml");
+        let series = root.path().to_string_lossy().into_owned();
+        let file = root.path().join("figuren.md");
+        fs::write(
+            &file,
+            "## Haupt\n\n### Merle\n\nText.\n\n## Nebenbei\n\n**Ada** (Katze) \u{b7} **Bo**\n",
+        )
+        .expect("md");
+        let path = file.to_string_lossy().into_owned();
+        let outline = import_inspect(path.clone(), Some(3)).expect("inspect");
+        let ImportContent::Markdown { groups, .. } = &outline.content else {
+            panic!("Markdown erwartet");
+        };
+        let counts: Vec<_> = groups.iter().map(|g| (g.entries, g.paragraphs)).collect();
+        assert_eq!(counts, [(1, 0), (0, 2)]);
+        let mut mapping = outline.suggestion;
+        assert_eq!(mapping.paragraphs, [false, false]);
+        mapping.paragraphs = vec![false, true];
+        let preview = import_plan(series, vec![ImportSource { path, mapping }]).expect("plan");
+        let names: Vec<_> = preview.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Merle", "Ada", "Bo"]);
+        assert!(preview.entries[1].text.contains("stand: entwurf"));
     }
 }

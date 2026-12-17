@@ -188,34 +188,31 @@ impl<'a> Document<'a> {
 
     /// The file with the headings of `level` as entries.
     pub(crate) fn parts(&self, level: u8) -> Parts<'a> {
-        let mut parts = Parts::default();
+        self.parts_taking(level, None)
+    }
+
+    /// Like [`Self::parts`], but keeps the paragraphs with a bold start only of the
+    /// sections chosen in `take`, by index of the section; `None` keeps those of all.
+    pub(crate) fn parts_taking(&self, level: u8, take: Option<&[bool]>) -> Parts<'a> {
+        let mut parts = Parts {
+            take: take.map(<[bool]>::to_vec),
+            ..Parts::default()
+        };
         // Row of the nearest heading above with a lower level, and its group once it has one.
         let mut above: Option<usize> = None;
         let mut group_of_above: Option<usize> = None;
         let mut open: Option<RawEntry<'a>> = None;
-        // Whether the loose text since the last heading has a block already.
-        let mut in_block = false;
+        // Rows of the loose text since the last heading of the entry level or above.
+        let mut loose: Vec<usize> = Vec::new();
         for (i, row) in self.rows.iter().enumerate() {
             let line = self.first_line + i;
             match self.headings[i] {
                 Some((found, title)) if found == level => {
+                    self.loose_text(&loose, &mut parts, above, &mut group_of_above);
+                    loose.clear();
                     parts.keep(open.take());
                     parts.entries_total += 1;
-                    let group = *group_of_above.get_or_insert_with(|| {
-                        // Beyond the limit the file is refused; until then every
-                        // further section counts into the last one.
-                        if parts.groups.len() > MAX_GROUPS {
-                            return parts.groups.len() - 1;
-                        }
-                        parts.groups.push(GroupOutline {
-                            title: above
-                                .and_then(|row| self.headings[row])
-                                .map_or_else(String::new, |(_, t)| crate::one_line(t)),
-                            line: above.map(|row| self.first_line + row),
-                            entries: 0,
-                        });
-                        parts.groups.len() - 1
-                    });
+                    let group = parts.group_of(self, above, &mut group_of_above);
                     parts.groups[group].entries += 1;
                     open = Some(RawEntry {
                         group,
@@ -223,13 +220,13 @@ impl<'a> Document<'a> {
                         line,
                         body: Vec::new(),
                     });
-                    in_block = false;
                 }
                 Some((found, _)) if found < level => {
+                    self.loose_text(&loose, &mut parts, above, &mut group_of_above);
+                    loose.clear();
                     parts.keep(open.take());
                     above = Some(i);
                     group_of_above = None;
-                    in_block = false;
                 }
                 _ => match open.as_mut() {
                     Some(entry) => entry.body.push(BodyLine {
@@ -237,23 +234,160 @@ impl<'a> Document<'a> {
                         line,
                         field: None,
                     }),
-                    None => {
-                        if !row.trim().is_empty() && !in_block {
-                            in_block = true;
-                            parts.blocks_total += 1;
-                            if parts.blocks.len() < MAX_LISTED {
-                                parts.blocks.push((line, crate::shown(row.trim())));
-                            }
-                        }
-                    }
+                    None => loose.push(i),
                 },
             }
         }
+        self.loose_text(&loose, &mut parts, above, &mut group_of_above);
         parts.keep(open.take());
-        for entry in &mut parts.entries {
-            self.mark_fields(entry);
+        for index in 0..parts.entries.len() {
+            let mut entry = std::mem::replace(
+                &mut parts.entries[index],
+                RawEntry {
+                    group: 0,
+                    title: "",
+                    line: 0,
+                    body: Vec::new(),
+                },
+            );
+            self.mark_fields(&mut entry);
+            self.bold_in_entry(&entry, index, &mut parts);
+            parts.entries[index] = entry;
         }
+        // Loose paragraphs were found before those within entries; the plan takes them
+        // in the order of the file.
+        parts.paragraphs.sort_by_key(|p| p.line);
         parts
+    }
+
+    /// Reads the loose text `rows` between two headings: its paragraphs with a bold
+    /// start belong to the section above, the rest is one block of text without entry.
+    fn loose_text(
+        &self,
+        rows: &[usize],
+        parts: &mut Parts<'a>,
+        above: Option<usize>,
+        group_of_above: &mut Option<usize>,
+    ) {
+        let mut block: Option<Block> = None;
+        for unit in self.units(rows) {
+            let first = unit[0];
+            let line = self.first_line + first;
+            let found = self.bold_unit(&unit);
+            let block = block.get_or_insert_with(|| Block {
+                line,
+                shown: crate::shown(self.rows[first].trim()),
+                group: None,
+                rest: None,
+            });
+            if found.is_empty() {
+                block
+                    .rest
+                    .get_or_insert_with(|| (line, crate::shown(self.rows[first].trim())));
+                continue;
+            }
+            let group = parts.group_of(self, above, group_of_above);
+            block.group = Some(group);
+            parts.add_paragraphs(
+                group,
+                None,
+                line,
+                self.first_line + unit[unit.len() - 1],
+                found,
+            );
+        }
+        if let Some(block) = block {
+            parts.blocks_total += 1;
+            if parts.blocks.len() < MAX_LISTED {
+                parts.blocks.push(block);
+            } else if let (Some(group), None) = (block.group, &block.rest) {
+                if parts.unlisted_paragraphs_only.len() <= group {
+                    parts.unlisted_paragraphs_only.resize(group + 1, 0);
+                }
+                parts.unlisted_paragraphs_only[group] += 1;
+            }
+        }
+    }
+
+    /// The paragraphs with a bold start in the text of the entry at `index`; field lines
+    /// are none.
+    fn bold_in_entry(&self, entry: &RawEntry<'a>, index: usize, parts: &mut Parts<'a>) {
+        let first_row = entry.line + 1 - self.first_line;
+        let rows: Vec<usize> = entry
+            .body
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.field.is_none())
+            .map(|(i, _)| first_row + i)
+            .collect();
+        for unit in self.units(&rows) {
+            // Within an entry `**Name:** value` is a note of the entry, even where it
+            // is no field line because text follows or the value begins on the next line.
+            if label_start(self.rows[unit[0]]) {
+                continue;
+            }
+            let found = self.bold_unit(&unit);
+            if !found.is_empty() {
+                let (first, last) = (unit[0], unit[unit.len() - 1]);
+                parts.add_paragraphs(
+                    entry.group,
+                    Some(index),
+                    self.first_line + first,
+                    self.first_line + last,
+                    found,
+                );
+            }
+        }
+    }
+
+    /// Whether `row` is a unit of its own that never begins with a bold name: a hidden
+    /// row or a heading below the entry level.
+    fn apart(&self, row: usize) -> bool {
+        self.hidden.holds(row) || self.headings[row].is_some()
+    }
+
+    /// `rows` in paragraphs and list items: a blank row, a gap, a hidden row or a heading
+    /// ends one, a row that begins a list item starts a new one. Hidden rows and
+    /// headings are units of their own.
+    fn units(&self, rows: &[usize]) -> Vec<Vec<usize>> {
+        let mut units: Vec<Vec<usize>> = Vec::new();
+        let mut current: Vec<usize> = Vec::new();
+        for &row in rows {
+            let text = self.rows[row];
+            let ends = text.trim().is_empty()
+                || self.apart(row)
+                || current.last().is_some_and(|last| last + 1 != row)
+                || list_item(text).is_some()
+                || current.first().is_some_and(|first| self.apart(*first));
+            if ends && !current.is_empty() {
+                units.push(std::mem::take(&mut current));
+            }
+            if !text.trim().is_empty() {
+                current.push(row);
+            }
+        }
+        if !current.is_empty() {
+            units.push(current);
+        }
+        units
+    }
+
+    /// The names and their parts of `unit`, if it begins with a bold name.
+    fn bold_unit(&self, unit: &[usize]) -> Vec<(String, String)> {
+        if unit.iter().any(|row| self.apart(*row)) {
+            return Vec::new();
+        }
+        let text = unit
+            .iter()
+            .map(|row| self.rows[*row])
+            .collect::<Vec<_>>()
+            .join("\n");
+        let start = text.len() - text.trim_start().len();
+        let body = list_item(&text).unwrap_or(&text[start..]);
+        if !body.starts_with("**") {
+            return Vec::new();
+        }
+        split_bold(&text)
     }
 
     /// Finds the field lines of `entry`: a line `**Name:** value` whose value ends with
@@ -288,13 +422,7 @@ impl<'a> Document<'a> {
 
 /// Name and value of a line `**Name:** value` or `**Name**: value`, also as a list item.
 fn field_line(line: &str) -> Option<(&str, &str)> {
-    let mut text = line.trim_start();
-    for marker in ["- ", "* ", "+ "] {
-        if let Some(rest) = text.strip_prefix(marker) {
-            text = rest.trim_start();
-            break;
-        }
-    }
+    let text = list_item(line).unwrap_or(line.trim_start());
     let inner = text.strip_prefix("**")?;
     let end = inner.find("**")?;
     let (name, rest) = (&inner[..end], &inner[end + 2..]);
@@ -312,18 +440,149 @@ fn field_line(line: &str) -> Option<(&str, &str)> {
     fits.then_some((name, value))
 }
 
+/// Whether `line` begins with a label `**Name:**`, `**Name**:` or `**Name** (…):`, also
+/// as a list item and with the value on the next line.
+fn label_start(line: &str) -> bool {
+    let text = list_item(line).unwrap_or(line.trim_start());
+    let Some(inner) = text.strip_prefix("**") else {
+        return false;
+    };
+    let Some(end) = inner.find("**") else {
+        return false;
+    };
+    if inner[..end].trim_end().ends_with(':') {
+        return true;
+    }
+    let rest = inner[end + 2..].trim_start();
+    let rest = match rest.strip_prefix('(') {
+        Some(bracket) => bracket.find(')').map_or("", |close| &bracket[close + 1..]),
+        None => rest,
+    };
+    rest.trim_start().starts_with(':')
+}
+
+/// The text of a list item without its marker.
+fn list_item(line: &str) -> Option<&str> {
+    let text = line.trim_start();
+    ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|marker| text.strip_prefix(marker))
+        .map(str::trim_start)
+}
+
+/// Bytes of a part `**Name** (bracket)` before a comma, beyond which it is no name alone.
+const MAX_NAME_PART: usize = 500;
+
+/// The bold names of a paragraph and the part of it each begins: a name stands at the
+/// start or after `·` or a comma. The parts are taken from the paragraph as written,
+/// without the separator after them.
+pub(crate) fn split_bold(paragraph: &str) -> Vec<(String, String)> {
+    let mut starts: Vec<(usize, String)> = Vec::new();
+    // Where the text begins after the blank and the list marker at the start.
+    let lead = paragraph.len() - list_item(paragraph).unwrap_or(paragraph.trim_start()).len();
+    let mut from = 0;
+    while let Some(i) = paragraph[from..].find("**").map(|i| from + i) {
+        let Some(end) = paragraph[i + 2..].find("**").map(|e| i + 2 + e) else {
+            break;
+        };
+        let before = paragraph[..i].trim_end();
+        let at_start = i == lead;
+        // After a comma only if the part before is a name alone, perhaps with brackets:
+        // `**Bo**, **Cy**`, not a sentence that names something in bold. A longer part
+        // is no name alone and is not read, so that each comma costs little.
+        let after_name = before.strip_suffix(',').is_some_and(|before| {
+            starts.last().is_some_and(|(start, _)| {
+                before.len() - start <= MAX_NAME_PART
+                    && only_a_name(&paragraph[*start..before.len()])
+            })
+        });
+        if at_start || before.ends_with('\u{b7}') || after_name {
+            let name = paragraph[i + 2..end].trim().trim_end_matches(':').trim();
+            if !name.is_empty() && !name.contains('*') {
+                starts.push((i, crate::one_line(name)));
+            }
+        }
+        from = end + 2;
+    }
+    // Without a name at the start the paragraph is no entry, whatever follows.
+    if starts.first().is_none_or(|(i, _)| *i != lead) {
+        return Vec::new();
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, (i, name))| {
+            let to = starts.get(n + 1).map_or(paragraph.len(), |s| s.0);
+            let part = paragraph[*i..to]
+                .trim_end()
+                .trim_end_matches(['\u{b7}', ','])
+                .trim_end();
+            (name.clone(), part.to_owned())
+        })
+        .collect()
+}
+
+/// Whether `part` is `**Name**`, perhaps as a list item and followed by one bracket,
+/// and nothing else.
+fn only_a_name(part: &str) -> bool {
+    let text = part.trim();
+    let text = list_item(text).unwrap_or(text);
+    let Some(inner) = text.strip_prefix("**") else {
+        return false;
+    };
+    let Some(end) = inner.find("**") else {
+        return false;
+    };
+    let after = inner[end + 2..].trim();
+    after.is_empty()
+        || (after.starts_with('(') && after.ends_with(')') && after.matches('(').count() == 1)
+}
+
+/// A block of text outside the entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Block {
+    /// Line and shortened first line.
+    pub line: usize,
+    pub shown: String,
+    /// The section its paragraphs with a bold start belong to, if it has any.
+    pub group: Option<usize>,
+    /// Line and shortened start of its first other text; `None` if it has none.
+    pub rest: Option<(usize, String)>,
+}
+
+/// A name with its part of a paragraph with a bold start.
+pub(crate) struct BoldParagraph {
+    /// Index in [`Parts::groups`].
+    pub group: usize,
+    /// Index in [`Parts::entries`] of the entry whose text holds it; `None` for loose text.
+    pub inside: Option<usize>,
+    /// First and last line of the paragraph.
+    pub line: usize,
+    pub last_line: usize,
+    pub name: String,
+    /// Its part of the paragraph, as written.
+    pub text: String,
+}
+
 /// A Markdown file taken apart for one entry level.
 #[derive(Default)]
 pub(crate) struct Parts<'a> {
     pub groups: Vec<GroupOutline>,
     /// The entries, at most one more than an import takes.
     pub entries: Vec<RawEntry<'a>>,
-    /// Line and shortened first line of the blocks of text outside the entries, at most
-    /// [`MAX_LISTED`].
-    pub blocks: Vec<(usize, String)>,
+    /// The blocks of text outside the entries, at most [`MAX_LISTED`].
+    pub blocks: Vec<Block>,
+    /// The names of paragraphs with a bold start of the sections kept, at most one more
+    /// than an import takes.
+    pub paragraphs: Vec<BoldParagraph>,
     /// Number of all entries and of all such blocks.
     pub entries_total: usize,
     pub blocks_total: usize,
+    /// By section, the number of blocks beyond those listed that hold nothing but
+    /// paragraphs with a bold start.
+    pub unlisted_paragraphs_only: Vec<usize>,
+    /// The sections whose paragraphs are kept; `None` for all.
+    take: Option<Vec<bool>>,
 }
 
 impl<'a> Parts<'a> {
@@ -332,6 +591,58 @@ impl<'a> Parts<'a> {
     fn keep(&mut self, entry: Option<RawEntry<'a>>) {
         if self.entries.len() <= MAX_IMPORT_ENTRIES {
             self.entries.extend(entry);
+        }
+    }
+
+    /// The group of the section under the heading at row `above`, made on first use.
+    fn group_of(
+        &mut self,
+        document: &Document<'a>,
+        above: Option<usize>,
+        group_of_above: &mut Option<usize>,
+    ) -> usize {
+        *group_of_above.get_or_insert_with(|| {
+            // Beyond the limit the file is refused; until then every further section
+            // counts into the last one.
+            if self.groups.len() > MAX_GROUPS {
+                return self.groups.len() - 1;
+            }
+            self.groups.push(GroupOutline {
+                title: above
+                    .and_then(|row| document.headings[row])
+                    .map_or_else(String::new, |(_, t)| crate::one_line(t)),
+                line: above.map(|row| document.first_line + row),
+                entries: 0,
+                paragraphs: 0,
+            });
+            self.groups.len() - 1
+        })
+    }
+
+    fn add_paragraphs(
+        &mut self,
+        group: usize,
+        inside: Option<usize>,
+        line: usize,
+        last_line: usize,
+        found: Vec<(String, String)>,
+    ) {
+        self.groups[group].paragraphs += found.len();
+        let kept = self
+            .take
+            .as_ref()
+            .is_none_or(|take| take.get(group) == Some(&true));
+        for (name, text) in found {
+            if kept && self.paragraphs.len() <= MAX_IMPORT_ENTRIES {
+                self.paragraphs.push(BoldParagraph {
+                    group,
+                    inside,
+                    line,
+                    last_line,
+                    name,
+                    text,
+                });
+            }
         }
     }
 }
@@ -502,6 +813,7 @@ pub(crate) fn outline(
         fingerprint: source.fingerprint.clone(),
         entry_level: 0,
         groups: Vec::new(),
+        paragraphs: Vec::new(),
         labels: Vec::new(),
         csv_kind: None,
         columns: Vec::new(),
@@ -565,6 +877,8 @@ pub(crate) fn outline(
             .iter()
             .map(|group| kind_named(&group.title).or(of_file))
             .collect();
+        // Paragraphs with a bold start become entries only when the author says so.
+        suggestion.paragraphs = vec![false; parts.groups.len()];
         let kinds = kinds_or_all(suggestion.groups.iter().copied());
         suggestion.labels = labels
             .iter()
@@ -670,7 +984,7 @@ fn labels(parts: &Parts<'_>) -> Vec<LabelOutline> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Document, Title, field_line, heading, kind_named};
+    use super::{Document, Title, field_line, heading, kind_named, label_start, split_bold};
     use crate::entry::EntryKind;
 
     #[test]
@@ -753,9 +1067,96 @@ mod tests {
             .filter_map(|l| l.field)
             .collect();
         assert_eq!(fields, [("Beruf", "Lotsin")]);
+        let blocks: Vec<_> = parts
+            .blocks
+            .iter()
+            .map(|b| (b.line, b.shown.as_str(), b.group))
+            .collect();
+        assert_eq!(blocks, [(6, "Vorwort.", None), (11, "Zur Gruppe.", None)]);
+        assert!(parts.paragraphs.is_empty());
+    }
+
+    #[test]
+    fn a_paragraph_splits_at_its_bold_names() {
         assert_eq!(
-            parts.blocks,
-            [(6, "Vorwort.".to_owned()), (11, "Zur Gruppe.".to_owned())]
+            split_bold("**Ada** (Katze) \u{b7} **Bo**, **Cy** (Hund)"),
+            [
+                ("Ada".to_owned(), "**Ada** (Katze)".to_owned()),
+                ("Bo".to_owned(), "**Bo**".to_owned()),
+                ("Cy".to_owned(), "**Cy** (Hund)".to_owned()),
+            ]
+        );
+        assert_eq!(
+            split_bold("- **Hafenbuch:** Das Verzeichnis, **nicht** mehr."),
+            [(
+                "Hafenbuch".to_owned(),
+                "**Hafenbuch:** Das Verzeichnis, **nicht** mehr.".to_owned()
+            )]
+        );
+        assert!(split_bold("Ein Satz mit **fett** darin.").is_empty());
+        assert!(split_bold("**** leer").is_empty());
+        assert_eq!(split_bold("**A** (x) (z), **b** (y), **c**").len(), 1);
+        // A bracket may hold a comma and a bold word.
+        assert_eq!(split_bold("**Bo** (Katze, **Cy**), **Dy**").len(), 2);
+        // Long lines cost no more than their length.
+        let started = std::time::Instant::now();
+        for long in [
+            format!("**A** (x) (z){}", ", **b** (y)".repeat(100_000)),
+            format!("**A** (x){}", ", ****)".repeat(150_000)),
+            format!(
+                "{}**A**{}",
+                "\u{3000}".repeat(100_000),
+                " **x**".repeat(100_000)
+            ),
+        ] {
+            assert_eq!(split_bold(&long).len(), 1);
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_label_in_an_entry_is_no_paragraph_entry() {
+        let text = "## Figuren\n\n### Merle\n\nText.\n\n**Rolle in der Reihe**:\nLotsin der Mole.\n\n**Eigenarten** (alt): pfeift.\n\n- **Hafen:** seit Band 1\n  und weiter\n\n**Ada** (Katze) \u{b7} **Bo**\n";
+        let parts = Document::new(text).parts(3);
+        let names: Vec<_> = parts.paragraphs.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Ada", "Bo"]);
+        assert!(!label_start("**Bo** (Hund, siehe: oben) bellt"));
+    }
+
+    #[test]
+    fn paragraphs_with_a_bold_start_belong_to_their_section() {
+        let text = "## Figuren\n\n### Merle\n**Beruf:** Lotsin\n\nText.\n\n### Weitere\n\n**Ada** (Katze) \u{b7} **Bo**\n\n- **Cy** wacht\n  am Tor\n\n## Nachtrag\n\nVorbemerkung.\n\n**Eule**: Vogel.\n\n```\n**Code** nicht\n```\n";
+        let parts = Document::new(text).parts(3);
+        let groups: Vec<_> = parts
+            .groups
+            .iter()
+            .map(|g| (g.title.as_str(), g.entries, g.paragraphs))
+            .collect();
+        assert_eq!(groups, [("Figuren", 2, 3), ("Nachtrag", 0, 1)]);
+        let found: Vec<_> = parts
+            .paragraphs
+            .iter()
+            .map(|p| (p.name.as_str(), p.group, p.inside, p.line, p.last_line))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Ada", 0, Some(1), 10, 10),
+                ("Bo", 0, Some(1), 10, 10),
+                ("Cy", 0, Some(1), 12, 13),
+                ("Eule", 1, None, 19, 19),
+            ]
+        );
+        // The marker of the list item is no part of the text.
+        assert_eq!(parts.paragraphs[2].text, "**Cy** wacht\n  am Tor");
+        let blocks: Vec<_> = parts
+            .blocks
+            .iter()
+            .map(|b| (b.line, b.group, b.rest.clone()))
+            .collect();
+        assert_eq!(
+            blocks,
+            [(17, Some(1), Some((17, "Vorbemerkung.".to_owned())))]
         );
     }
 }

@@ -151,6 +151,8 @@ struct Draft {
     prose: Vec<(String, String)>,
     places: Vec<String>,
     notes: Vec<String>,
+    /// Whether every source names it only in a paragraph with a bold start: a draft.
+    paragraph: bool,
 }
 
 impl Draft {
@@ -165,6 +167,7 @@ impl Draft {
             prose: Vec::new(),
             places: vec![place],
             notes: Vec::new(),
+            paragraph: false,
         }
     }
 
@@ -444,6 +447,7 @@ impl Run<'_> {
         let mut conflicts = Vec::new();
         let target = &mut self.drafts[at];
         target.places.extend(draft.places);
+        target.paragraph &= draft.paragraph;
         for (field, value, place) in draft.fields {
             let found = target
                 .fields
@@ -558,8 +562,22 @@ fn markdown(
             "Die Zuordnung nennt keine Ebene für die Einträge.",
         ));
     }
+    if !mapping.paragraphs.is_empty() && mapping.paragraphs.len() != mapping.groups.len() {
+        return Err(mapping_error(
+            &source.file,
+            "Die Zuordnung passt nicht zu den Abschnitten der Datei.",
+        ));
+    }
+    // The kind of the entries of the paragraphs with a bold start of a section, if they
+    // are entries.
+    let bold = |group: usize| {
+        mapping.groups[group].filter(|_| mapping.paragraphs.get(group) == Some(&true))
+    };
+    let take: Vec<bool> = (0..mapping.groups.len())
+        .map(|group| bold(group).is_some())
+        .collect();
     let document = Document::new(&source.text);
-    let parts = document.parts(mapping.entry_level);
+    let parts = document.parts_taking(mapping.entry_level, Some(&take));
     source::check_groups(source, &parts)?;
     if parts.groups.len() != mapping.groups.len() {
         return Err(mapping_error(
@@ -570,21 +588,65 @@ fn markdown(
     if parts.entries_total > MAX_IMPORT_ENTRIES {
         return Err(ImportError::TooManyEntries);
     }
-    summary.text_blocks = parts.blocks_total;
-    for (line, start) in &parts.blocks {
-        run.skip(
-            &source.file,
-            Some(*line),
-            start,
-            "Text ohne Eintrag: Er steht unter keiner Überschrift der Eintragsebene.",
-        );
+    let chosen: usize = (0..parts.groups.len())
+        .filter(|group| bold(*group).is_some())
+        .map(|group| parts.groups[group].paragraphs)
+        .sum();
+    if chosen > MAX_IMPORT_ENTRIES {
+        return Err(ImportError::TooManyEntries);
     }
-    // Blocks beyond those listed are only counted.
-    run.skipped_total += parts.blocks_total - parts.blocks.len();
+    // Blocks beyond those listed are only counted, without those that become entries.
+    let unlisted = parts.blocks_total
+        - parts.blocks.len()
+        - parts
+            .unlisted_paragraphs_only
+            .iter()
+            .enumerate()
+            .filter(|(group, _)| bold(*group).is_some())
+            .map(|(_, n)| n)
+            .sum::<usize>();
+    summary.text_blocks = unlisted;
+    for block in &parts.blocks {
+        let shown = match (block.group.and_then(bold), &block.rest) {
+            (None, _) => Some((block.line, &block.shown)),
+            (Some(_), rest) => rest.as_ref().map(|(line, start)| (*line, start)),
+        };
+        if let Some((line, start)) = shown {
+            summary.text_blocks += 1;
+            run.skip(
+                &source.file,
+                Some(line),
+                start,
+                "Text ohne Eintrag: Er steht unter keiner Überschrift der Eintragsebene.",
+            );
+        }
+    }
+    run.skipped_total += unlisted;
     let targets = Targets::new(mapping);
     let mut seen = HashSet::new();
     let mut added = false;
-    for raw in &parts.entries {
+    // The paragraphs with a bold start that are entries, in the order of the file.
+    let mut paragraphs = parts
+        .paragraphs
+        .iter()
+        .filter_map(|p| bold(p.group).map(|kind| (p, kind)))
+        .peekable();
+    for (index_of_raw, raw) in parts.entries.iter().enumerate() {
+        while let Some((p, kind)) = paragraphs.next_if(|(p, _)| p.line < raw.line) {
+            added |= run.take(
+                paragraph_draft(p, kind, index, &source.file, &parts.groups[p.group].title),
+                p.line,
+                &mut seen,
+                summary,
+            )?;
+        }
+        // Lines of paragraphs that become entries of their own leave this one.
+        let inner: Vec<(usize, usize)> = parts
+            .paragraphs
+            .iter()
+            .filter(|p| p.inside == Some(index_of_raw) && bold(p.group).is_some())
+            .map(|p| (p.line, p.last_line))
+            .collect();
         let Some(kind) = mapping.groups[raw.group] else {
             summary.left_out += 1;
             run.skip(
@@ -616,6 +678,13 @@ fn markdown(
         // Whether a line was taken out since the last one kept.
         let mut gap = false;
         for line in &raw.body {
+            if inner
+                .iter()
+                .any(|(first, last)| (*first..=*last).contains(&line.line))
+            {
+                gap = true;
+                continue;
+            }
             let taken =
                 line.field
                     .is_some_and(|(label, value)| match targets.lines.get(label).copied() {
@@ -644,21 +713,99 @@ fn markdown(
             }
             gap = false;
         }
-        // The heading of the section is the category, unless a line names one; as a
-        // field it is compared like any other.
-        let group = &parts.groups[raw.group].title;
-        if let Some(field) = field_of(kind, "kategorie")
-            && let Some(value) = value_for(field, group)
+        // A heading over nothing but such paragraphs is no entry itself.
+        if !inner.is_empty()
+            && draft.fields.is_empty()
+            && draft.sections.is_empty()
+            && kept.iter().all(|l| l.trim().is_empty())
         {
-            draft.set(field, value, &at);
+            summary.not_imported += 1;
+            run.skip(
+                &source.file,
+                Some(raw.line),
+                raw.title,
+                "Die Überschrift steht über Absätzen mit fettem Anfang, die eigene Einträge sind.",
+            );
+        } else {
+            added |= heading_entry(
+                run,
+                draft,
+                kept,
+                raw,
+                &parts.groups,
+                kind,
+                &at,
+                &mut seen,
+                summary,
+            )?;
         }
-        let prose = crate::entry::without_blank_edges(&kept.join("\n")).to_owned();
-        if !prose.is_empty() {
-            draft.prose.push((prose.clone(), prose));
+        while let Some((p, kind)) = paragraphs.next_if(|(p, _)| p.inside == Some(index_of_raw)) {
+            added |= run.take(
+                paragraph_draft(p, kind, index, &source.file, &parts.groups[p.group].title),
+                p.line,
+                &mut seen,
+                summary,
+            )?;
         }
-        added |= run.take(draft, raw.line, &mut seen, summary)?;
+    }
+    for (p, kind) in paragraphs {
+        added |= run.take(
+            paragraph_draft(p, kind, index, &source.file, &parts.groups[p.group].title),
+            p.line,
+            &mut seen,
+            summary,
+        )?;
     }
     Ok(added)
+}
+
+/// Adds the category and the prose `kept` to `draft` of the heading `raw` and takes it.
+#[allow(clippy::too_many_arguments)]
+fn heading_entry(
+    run: &mut Run<'_>,
+    mut draft: Draft,
+    kept: Vec<&str>,
+    raw: &source::RawEntry<'_>,
+    groups: &[super::GroupOutline],
+    kind: EntryKind,
+    at: &str,
+    seen: &mut HashSet<(EntryKind, String)>,
+    summary: &mut SourceSummary,
+) -> Result<bool, ImportError> {
+    // The heading of the section is the category, unless a line names one; as a field
+    // it is compared like any other.
+    set_category(&mut draft, kind, &groups[raw.group].title, at);
+    let prose = crate::entry::without_blank_edges(&kept.join("\n")).to_owned();
+    if !prose.is_empty() {
+        draft.prose.push((prose.clone(), prose));
+    }
+    run.take(draft, raw.line, seen, summary)
+}
+
+/// The entry of the name `p` of a paragraph with a bold start: its part of the paragraph
+/// as prose, the heading of its section as category, and the stage of a draft.
+fn paragraph_draft(
+    p: &source::BoldParagraph,
+    kind: EntryKind,
+    index: usize,
+    file: &str,
+    group: &str,
+) -> Draft {
+    let at = place(file, p.line);
+    let mut draft = Draft::new(kind, p.name.trim().to_owned(), index, at.clone());
+    draft.paragraph = true;
+    set_category(&mut draft, kind, group, &at);
+    draft.prose.push((p.text.clone(), p.text.clone()));
+    draft
+}
+
+/// Sets the heading `group` of its section as category of `draft`, if `kind` has one.
+fn set_category(draft: &mut Draft, kind: EntryKind, group: &str, at: &str) {
+    if let Some(field) = field_of(kind, "kategorie")
+        && let Some(value) = value_for(field, group)
+    {
+        draft.set(field, value, at);
+    }
 }
 
 /// Reads the rows of a CSV source into `run`.
@@ -745,9 +892,17 @@ fn render(draft: &Draft) -> Result<(String, Vec<String>), String> {
     let kind = draft.kind;
     let unreadable = |_| "Aus dem Eintrag wird kein Text, den Writer wieder lesen kann.".to_owned();
     let mut text = format!("---\nname: {}\n---\n", entry_edit::name_value(&draft.name));
-    text = entry_edit::set_field(kind, &text, "stand", FieldValue::Text("importiert".into()))
+    let stage = if draft.paragraph {
+        "entwurf"
+    } else {
+        "importiert"
+    };
+    text = entry_edit::set_field(kind, &text, "stand", FieldValue::Text(stage.into()))
         .map_err(unreadable)?;
     let mut notes = Vec::new();
+    if draft.paragraph {
+        notes.push("Aus einem Absatz mit fettem Anfang, angelegt als Entwurf.".to_owned());
+    }
     let mut prose: Vec<String> = draft.prose.iter().map(|(text, _)| text.clone()).collect();
     for (field, value, _) in &draft.fields {
         match entry_edit::set_field(kind, &text, field.key, value.clone()) {

@@ -1485,3 +1485,239 @@ fn the_name_a_choice_and_the_history_are_neither_suggested_nor_taken() {
     assert!(!text.contains(&format!("## {HISTORY_SECTION}")), "{text}");
     assert!(text.contains("**Verlauf:** Kam an."), "{text}");
 }
+
+/// The collected minor figures with the paragraphs with a bold start chosen as entries.
+fn minor_figures(as_entries: bool) -> MappedSource {
+    let path = notes("nebenfiguren.md");
+    let mut mapping = inspect(&path, None).expect("inspect").suggestion;
+    mapping.paragraphs = vec![as_entries; mapping.groups.len()];
+    MappedSource { path, mapping }
+}
+
+fn names_and_stages(plan: &ImportPlan) -> Vec<(&str, bool)> {
+    plan.entries
+        .iter()
+        .filter(|e| e.status == PlanStatus::New)
+        .map(|e| (e.name.as_str(), e.text.contains("stand: entwurf\n")))
+        .collect()
+}
+
+#[test]
+fn paragraphs_with_a_bold_start_are_offered_but_not_taken_by_themselves() {
+    let outline = inspect(&notes("nebenfiguren.md"), None).expect("inspect");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown");
+    };
+    let groups: Vec<_> = markdown
+        .groups
+        .iter()
+        .map(|g| (g.title.as_str(), g.entries, g.paragraphs))
+        .collect();
+    assert_eq!(groups, [("Am Hafen", 2, 4), ("Nachträge", 0, 2)]);
+    assert_eq!(outline.suggestion.paragraphs, [false, false]);
+
+    let root = series();
+    let found = plan(root.path(), &[minor_figures(false)]).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [("Hein Ottsen", false), ("Weitere am Kai", false)]
+    );
+    assert_eq!(found.sources[0].text_blocks, 1);
+    assert!(found.skipped.iter().any(|s| s.what.starts_with("Was nach")));
+    // Left off, the paragraphs stay word for word in the text of their entry.
+    let weitere = found
+        .entries
+        .iter()
+        .find(|e| e.name == "Weitere am Kai")
+        .expect("Weitere");
+    assert!(
+        weitere
+            .text
+            .contains("**Ada** (Katze) \u{b7} **Bo**, **Cy** (Hund)"),
+        "{}",
+        weitere.text
+    );
+    assert!(
+        weitere
+            .text
+            .contains("- **Jule Marten** verkauft Krabben\n  am Fischmarkt")
+    );
+}
+
+#[test]
+fn paragraphs_with_a_bold_start_become_drafts_with_their_words() {
+    let root = series();
+    let found = plan(root.path(), &[minor_figures(true)]).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [
+            ("Hein Ottsen", false),
+            ("Ada", true),
+            ("Bo", true),
+            ("Cy", true),
+            ("Jule Marten", true),
+            ("Möwenstein", true),
+            ("Kai Brandes", true),
+        ]
+    );
+    let text = |name: &str| {
+        let entry = found.entries.iter().find(|e| e.name == name).expect(name);
+        (entry.text.as_str(), &entry.notes)
+    };
+    let (ada, notes) = text("Ada");
+    assert!(ada.contains("**Ada** (Katze)\n"), "{ada}");
+    assert!(ada.contains("kategorie: Am Hafen"), "{ada}");
+    assert!(notes.iter().any(|n| n.contains("Entwurf")), "{notes:?}");
+    assert!(text("Cy").0.contains("**Cy** (Hund)"));
+    assert!(
+        text("Jule Marten")
+            .0
+            .contains("**Jule Marten** verkauft Krabben\n  am Fischmarkt")
+    );
+    assert!(
+        text("Möwenstein")
+            .0
+            .contains("**Möwenstein**: Ein Felsen vor der Mole, bei Ebbe trocken.")
+    );
+    // A field line and a labelled note stay with their entry.
+    let (hein, _) = text("Hein Ottsen");
+    assert!(
+        hein.contains("**Familie:** zwei Söhne, beide\nauf See"),
+        "{hein}"
+    );
+    assert!(!hein.contains("Ada"), "{hein}");
+    // The heading over nothing but such paragraphs is no entry of its own.
+    assert!(
+        found
+            .skipped
+            .iter()
+            .any(|s| s.what == "Weitere am Kai" && s.reason.contains("Absätzen mit fettem Anfang"))
+    );
+    // The note before the paragraphs stays text without entry.
+    assert_eq!(found.sources[0].text_blocks, 1);
+    assert!(found.skipped.iter().any(|s| s.what.starts_with("Was nach")));
+
+    // Written, the drafts read back with their stage.
+    apply(root.path(), &[minor_figures(true)], &found.fingerprint).expect("apply");
+    let almanac = load_series(root.path()).expect("load");
+    let ada = almanac
+        .entries
+        .iter()
+        .find(|e| e.name == "Ada")
+        .expect("Ada");
+    assert_eq!(ada.stage, Some(writer_model::EntryStage::Draft));
+}
+
+#[test]
+fn a_heading_elsewhere_makes_a_paragraph_entry_no_draft() {
+    let root = series();
+    let found = plan(root.path(), &[minor_figures(true), figures()]).expect("plan");
+    let kai = found
+        .entries
+        .iter()
+        .find(|e| e.name == "Kai Brandes")
+        .expect("Kai");
+    assert!(kai.text.contains("stand: importiert\n"), "{}", kai.text);
+    assert!(
+        !kai.notes.iter().any(|n| n.contains("Entwurf")),
+        "{:?}",
+        kai.notes
+    );
+}
+
+#[test]
+fn a_choice_of_paragraphs_must_fit_the_sections() {
+    let root = series();
+    let mut source = minor_figures(true);
+    source.mapping.paragraphs.push(true);
+    assert!(matches!(
+        plan(root.path(), &[source]),
+        Err(ImportError::Mapping { .. })
+    ));
+}
+
+fn paragraphs_of(root: &Path, file: &str, text: &str, on: &[bool]) -> MappedSource {
+    let path = write(root, file, text);
+    let mut mapping = inspect(&path, Some(3)).expect("inspect").suggestion;
+    mapping.groups = vec![Some(EntryKind::Figure); mapping.groups.len()];
+    mapping.paragraphs = on.to_vec();
+    MappedSource { path, mapping }
+}
+
+#[test]
+fn a_heading_in_the_text_ends_a_paragraph_with_a_bold_start() {
+    let root = series();
+    let text = "## Figuren\n\n#### Tiere\n**Bo** Hund\n\n### Merle\n\nText.\n\n**Ada** Katze\n#### Kinder\n\nKind.\n";
+    let source = paragraphs_of(root.path(), "quellen/tiere.md", text, &[true]);
+    let outline = inspect(&source.path, Some(3)).expect("inspect");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown");
+    };
+    assert_eq!(markdown.groups[0].paragraphs, 2);
+    let found = plan(root.path(), &[source]).expect("plan");
+    let entry = |name: &str| {
+        found
+            .entries
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| e.text.clone())
+            .expect(name)
+    };
+    let ada = entry("Ada");
+    assert!(ada.contains("**Ada** Katze\n"), "{ada}");
+    assert!(!ada.contains("Kinder"), "{ada}");
+    assert!(entry("Merle").contains("#### Kinder"));
+    assert!(entry("Bo").contains("**Bo** Hund"));
+}
+
+#[test]
+fn paragraphs_of_sections_left_off_do_not_crowd_out_the_chosen() {
+    let root = series();
+    let mut text = String::from("## Notizen\n\n");
+    for n in 0..=MAX_IMPORT_ENTRIES {
+        text.push_str(&format!("- **N{n}** x\n"));
+    }
+    text.push_str("\n## Figuren\n\n**Ada** (Katze)\n\n### Merle\n\nText.\n");
+    let source = paragraphs_of(root.path(), "quellen/viele.md", &text, &[false, true]);
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert!(found.entries.iter().any(|e| e.name == "Ada"));
+    assert!(found.entries.iter().any(|e| e.name == "Merle"));
+
+    // A section without kind takes none, even when chosen.
+    let mut source = paragraphs_of(root.path(), "quellen/viele.md", &text, &[true, true]);
+    source.mapping.groups[0] = None;
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert!(found.entries.iter().any(|e| e.name == "Ada"));
+
+    let source = paragraphs_of(root.path(), "quellen/viele.md", &text, &[true, true]);
+    assert!(matches!(
+        plan(root.path(), &[source]),
+        Err(ImportError::TooManyEntries)
+    ));
+}
+
+#[test]
+fn a_block_of_chosen_paragraphs_is_no_text_without_entry() {
+    let root = series();
+    let mut text = String::new();
+    for n in 0..MAX_LISTED {
+        text.push_str(&format!("## S{n}\n\nText {n}.\n\n"));
+    }
+    text.push_str("## Figuren\n\n**Ada** (Katze)\n\n### Merle\n\nText.\n");
+    let blocks = |on: bool| {
+        let source = paragraphs_of(root.path(), "quellen/bloecke.md", &text, &[on]);
+        let found = plan(root.path(), &[source]).expect("plan");
+        let ada = found.entries.iter().any(|e| e.name == "Ada");
+        (found.sources[0].text_blocks, found.skipped_total, ada)
+    };
+    // Beyond the blocks listed, the block of Ada counts only while it is no entry.
+    assert_eq!(blocks(false), (MAX_LISTED + 1, MAX_LISTED + 1, false));
+    assert_eq!(blocks(true), (MAX_LISTED, MAX_LISTED, true));
+
+    // Listed, too.
+    let small = "## Figuren\n\n**Ada** (Katze)\n\n### Merle\n\nText.\n";
+    let source = paragraphs_of(root.path(), "quellen/klein.md", small, &[true]);
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(found.sources[0].text_blocks, 0);
+    assert!(!found.skipped.iter().any(|s| s.what.contains("Ada")));
+}

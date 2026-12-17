@@ -1698,6 +1698,21 @@ do {
     markdown.groups[0].kind = nil
     file.content = .markdown(markdown)
     check(ImportRules.problem(of: file) != nil && !ImportRules.canPreview([file]), "ohne Abschnitt mit Typ keine Vorschau")
+
+    // Absätze mit fettem Anfang: nur gewählt und nur mit Typ werden sie Einträge.
+    var bold = ImportFile.Markdown(
+        level: 3, headingCounts: [0, 1, 0, 0, 0, 0],
+        groups: [ImportGroupRow(title: "Nachträge", entries: 0, kind: "figuren", paragraphs: 2)],
+        labels: [], textBlocks: 0)
+    var boldFile = ImportFile(path: "/nach.md", name: "nach.md", fingerprint: "n", content: .markdown(bold))
+    check(ImportRules.problem(of: boldFile) != nil, "ohne Überschriften und ohne gewählte Absätze entsteht kein Eintrag")
+    bold.groups[0].asEntries = true
+    boldFile.content = .markdown(bold)
+    check(ImportRules.problem(of: boldFile) == nil, "gewählte Absätze mit fettem Anfang reichen für die Vorschau")
+    bold.groups[0].kind = nil
+    boldFile.content = .markdown(bold)
+    guard case .markdown(let untypedBold) = ImportRules.settled(boldFile, kinds: kinds).content else { fatalError() }
+    check(!untypedBold.groups[0].asEntries, "ohne Typ sind die Absätze keine Einträge")
     markdown.labels[0].choice = .field("liegt_in")
     file.content = .markdown(markdown)
     guard case .markdown(let open) = ImportRules.settled(file, kinds: kinds).content else { fatalError() }

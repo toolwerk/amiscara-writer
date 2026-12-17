@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use crate::calendar::{Anchors, Calendar, DateSpan, Precision};
 use crate::diagnostic::{Diagnostic, Read, push};
 use crate::entry::{EntrySection, Hidden};
-use crate::yaml::{lines, shown};
+use crate::text::lines;
+use crate::yaml::shown;
 
 /// Name of the section that holds the history.
 pub const HISTORY_SECTION: &str = "Verlauf";

@@ -11,7 +11,8 @@ use crate::diagnostic::{Diagnostic, Read, push};
 use crate::entry_edit::FieldValue;
 use crate::folder::ALMANAC;
 use crate::form::Need;
-use crate::yaml::{self, Fields, lines};
+use crate::text::lines;
+use crate::yaml::{self, Fields};
 
 /// The eight kinds of entries, each with its folder under `almanach/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

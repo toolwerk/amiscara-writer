@@ -16,7 +16,8 @@ use crate::entry::{EntryKind, Hidden};
 use crate::folder::MAX_MARKDOWN_BYTES;
 use crate::form::ValueKind;
 use crate::history::HISTORY_SECTION;
-use crate::yaml::{self, lines};
+use crate::text::lines;
+use crate::yaml;
 
 /// Most lines of a Markdown file.
 pub(crate) const MAX_SOURCE_LINES: usize = 200_000;

@@ -17,16 +17,16 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use writer_core::{WriteRefusal, create_folder_below, replace_below};
+use writer_model::text::{line_starts, lines};
 use writer_model::{
     ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_YAML_BYTES, ReadRefused, SERIES_FILE,
-    SeriesFolder, Typography, one_line, read_series, read_text,
+    SeriesFolder, Typography, one_line, read_series, read_text, yaml_quoted as quoted,
 };
 use yaml_rust2::parser::{Event, Parser};
 use yaml_rust2::scanner::TScalarStyle;
 
 use crate::consistency::{MAX_FINDINGS, check_consistency};
 use crate::finding::{Finding, Origin, Suggestion};
-use crate::prose::line_starts;
 use crate::style::check_style;
 use crate::typography::{check_chapter_typography, check_typography};
 
@@ -177,7 +177,8 @@ pub fn review(root: &Path, folder: &SeriesFolder) -> Review {
                     file = Some((finding.path.clone(), read_file(root, &finding.path)));
                 }
                 let text = file.as_ref().and_then(|(_, text)| text.as_deref())?;
-                lines(text).nth(number.checked_sub(1)?)
+                let line = lines(text).nth(number.checked_sub(1)?)?;
+                Some(line.trim_end_matches(['\n', '\r']))
             });
             let mark = IntendedMark {
                 kind: finding.kind.id().to_owned(),
@@ -402,26 +403,6 @@ fn read_file(root: &Path, path: &Path) -> Option<String> {
     read_text(root, path, MAX_MARKDOWN_BYTES).ok()
 }
 
-/// The lines of `text` without their line breaks (`\n`, `\r\n` or `\r`), counted the way
-/// the loader counts them.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = Some(text);
-    std::iter::from_fn(move || {
-        let text = rest?;
-        match text.find(['\n', '\r']) {
-            Some(i) => {
-                let skip = if text[i..].starts_with("\r\n") { 2 } else { 1 };
-                rest = Some(&text[i + skip..]);
-                Some(&text[..i])
-            }
-            None => {
-                rest = None;
-                Some(text)
-            }
-        }
-    })
-}
-
 /// `line` for the list: on one line, without blanks at its edges, cut after
 /// [`MAX_EXCERPT_CHARS`] characters.
 fn excerpt(line: &str) -> String {
@@ -637,33 +618,6 @@ fn write_store(root: &Path, marks: &[IntendedMark]) -> Result<(), ReviewError> {
     .map_err(refused)
 }
 
-/// `text` as a YAML scalar in double quotes.
-fn quoted(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            // Control characters, line separators and the byte order mark.
-            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{feff}') => {
-                let code = c as u32;
-                if code <= 0xffff {
-                    out.push_str(&format!("\\u{code:04x}"));
-                } else {
-                    out.push_str(&format!("\\U{code:08x}"));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,13 +645,6 @@ mod tests {
     }
 
     #[test]
-    fn counts_lines_like_the_loader() {
-        let found: Vec<&str> = lines("a\nb\r\nc\rd").collect();
-        assert_eq!(found, ["a", "b", "c", "d"]);
-        assert_eq!(lines("a\n").collect::<Vec<_>>(), ["a", ""]);
-    }
-
-    #[test]
     fn cuts_long_lines() {
         assert_eq!(excerpt("  kurz\u{7} \n"), "kurz");
         let long = "ä".repeat(200);
@@ -715,17 +662,23 @@ mod tests {
 
     #[test]
     fn quotes_for_yaml() {
-        let text = "a \"b\" \\ c\nd\u{2028}e: #";
-        let yaml = format!(
-            "- art: {0}\n  datei: {0}\n  fund: {0}\n  stelle: {0}\n",
-            quoted(text)
-        );
-        let read = parse_store(&yaml).expect("yaml");
-        assert_eq!(read.len(), 1);
-        for value in [&read[0].kind, &read[0].path, &read[0].message] {
-            assert_eq!(value, text);
+        let flag = "\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}";
+        for text in [
+            "a \"b\" \\ c\nd\u{2028}e: #".to_owned(),
+            // Escapes above U+FFFF, `\r`, and emoji that keep their selector and tags.
+            format!("x\u{e0041}\u{1d173}\r\t\u{200b} \u{2764}\u{fe0f} 1\u{fe0f}\u{20e3} {flag}"),
+        ] {
+            let yaml = format!(
+                "- art: {0}\n  datei: {0}\n  fund: {0}\n  stelle: {0}\n",
+                quoted(&text)
+            );
+            let read = parse_store(&yaml).expect("yaml");
+            assert_eq!(read.len(), 1);
+            for value in [&read[0].kind, &read[0].path, &read[0].message] {
+                assert_eq!(value, &text, "{yaml}");
+            }
+            assert_eq!(read[0].place.as_deref(), Some(text.as_str()));
         }
-        assert_eq!(read[0].place.as_deref(), Some(text));
     }
 
     #[test]

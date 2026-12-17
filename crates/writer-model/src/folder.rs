@@ -624,7 +624,7 @@ impl Loader<'_> {
             return None;
         }
         let allowed = limit.min(self.budget);
-        match read_text(&self.root, path, allowed) {
+        match read_text(self.root, path, allowed) {
             Ok(text) => {
                 self.budget -= text.len() as u64;
                 Some(text)

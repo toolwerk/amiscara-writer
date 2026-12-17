@@ -14,6 +14,7 @@ pub mod files;
 pub mod images;
 pub mod launch;
 pub mod links;
+pub mod open;
 pub mod palette;
 pub mod rename;
 pub mod settings;
@@ -26,6 +27,7 @@ pub use files::{Cleanup, FileIndex, FileIndexError, Moved};
 pub use images::{ImageError, StoredImage, document_image, is_image, store_image, store_image_now};
 pub use launch::{LaunchError, LaunchRequest, append_text, parse_url};
 pub use links::{FolderCheck, check_document, check_folder};
+pub use open::{OpenRefusal, open_below};
 pub use rename::rename_exclusive;
 pub use settings::{
     AiFolder, AiRule, AiSettings, Appearance, DEFAULT_MCP_PORT, ExportFormat, ExportProfile,

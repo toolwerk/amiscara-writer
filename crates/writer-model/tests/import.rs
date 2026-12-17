@@ -1457,3 +1457,31 @@ fn every_target_of_a_kind_is_suggested_for_a_column_of_its_label() {
         }
     }
 }
+
+#[test]
+fn the_name_a_choice_and_the_history_are_neither_suggested_nor_taken() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("figuren.csv");
+    fs::write(&path, "Name,Stand,Verlauf\nMerle,fertig,Kam an.\n").expect("write");
+    let outline = inspect(&path, None).expect("inspect");
+    let columns = &outline.suggestion.columns;
+    assert_eq!(columns[0], ColumnTarget::Name);
+    assert!(
+        !columns.contains(&ColumnTarget::Field("stand".to_owned()))
+            && !columns.contains(&ColumnTarget::Section(HISTORY_SECTION.to_owned())),
+        "{columns:?}"
+    );
+    // Mapped by hand, the plan still does not take them.
+    let mut mapping = outline.suggestion;
+    mapping.columns = vec![
+        ColumnTarget::Name,
+        ColumnTarget::Field("stand".to_owned()),
+        ColumnTarget::Section(HISTORY_SECTION.to_owned()),
+    ];
+    let root = series();
+    let found = plan(root.path(), &[MappedSource { path, mapping }]).expect("plan");
+    let text = &found.entries[0].text;
+    assert!(!text.contains("stand: fertig"), "{text}");
+    assert!(!text.contains(&format!("## {HISTORY_SECTION}")), "{text}");
+    assert!(text.contains("**Verlauf:** Kam an."), "{text}");
+}

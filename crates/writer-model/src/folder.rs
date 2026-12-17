@@ -854,6 +854,7 @@ impl Loader<'_> {
         let mut links = Vec::new();
         // Most links name the same few entries; each name is resolved once.
         let mut known: HashMap<String, (Resolution, Option<String>)> = HashMap::new();
+        let resolver = crate::wiki::Resolver::new(entries);
         for file in files {
             let FileLinks {
                 path,
@@ -867,7 +868,7 @@ impl Loader<'_> {
                 known
                     .entry(target.to_owned())
                     .or_insert_with(|| {
-                        let resolved = resolve(entries, target);
+                        let resolved = resolver.resolve(target);
                         let hint = ambiguous(target, &resolved);
                         (resolved, hint)
                     })

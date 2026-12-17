@@ -101,6 +101,15 @@ final class ImportStore {
         }
     }
 
+    /// Whether the paragraphs with a bold start of a section are entries of their own.
+    func setParagraphs(_ asEntries: Bool, group: Int, path: String) {
+        change(path) { file in
+            guard case .markdown(var markdown) = file.content, markdown.groups.indices.contains(group) else { return }
+            markdown.groups[group].asEntries = asEntries
+            file.content = .markdown(markdown)
+        }
+    }
+
     func setChoice(_ choice: ImportChoice, label: Int, path: String) {
         change(path) { file in
             guard case .markdown(var markdown) = file.content, markdown.labels.indices.contains(label) else { return }
@@ -227,7 +236,9 @@ final class ImportStore {
                     groups: groups.enumerated().map { index, group in
                         ImportGroupRow(
                             title: group.title, entries: Int(group.entries),
-                            kind: suggestion.groups.indices.contains(index) ? id(of: suggestion.groups[index]) : nil)
+                            kind: suggestion.groups.indices.contains(index) ? id(of: suggestion.groups[index]) : nil,
+                            paragraphs: Int(group.paragraphs),
+                            asEntries: suggestion.paragraphs.indices.contains(index) && suggestion.paragraphs[index])
                     },
                     labels: labels.map { label in
                         let part = Self.part(label.part)
@@ -256,11 +267,13 @@ final class ImportStore {
     private var sources: [ImportSource] {
         files.map { file in
             var mapping = ImportMapping(
-                fingerprint: file.fingerprint, entryLevel: 0, groups: [], labels: [], csvKind: nil, columns: [])
+                fingerprint: file.fingerprint, entryLevel: 0, groups: [], paragraphs: [], labels: [], csvKind: nil,
+                columns: [])
             switch file.content {
             case .markdown(let markdown):
                 mapping.entryLevel = UInt8(clamping: markdown.level)
                 mapping.groups = markdown.groups.map { group in group.kind.flatMap { types[$0] } }
+                mapping.paragraphs = markdown.groups.map(\.asEntries)
                 mapping.labels = markdown.labels.filter { $0.choice != .prose }.map { label in
                     ImportLabelMapping(part: Self.part(label.part), label: label.label, target: Self.target(label.choice))
                 }

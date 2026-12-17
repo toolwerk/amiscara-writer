@@ -50,6 +50,10 @@ struct ImportGroupRow: Equatable, Sendable {
     let entries: Int
     /// `ImportKind.id`; `nil` leaves the entries of the section out.
     var kind: String?
+    /// Names that begin a paragraph or list item in bold in the section.
+    var paragraphs = 0
+    /// Whether those paragraphs become entries of their own, as drafts.
+    var asEntries = false
 }
 
 struct ImportLabelRow: Equatable, Sendable {
@@ -234,6 +238,10 @@ enum ImportRules {
         let kinds = kinds(of: file, among: all)
         switch file.content {
         case .markdown(var markdown):
+            // Without a kind a section gives no entries, its paragraphs neither.
+            for index in markdown.groups.indices where markdown.groups[index].kind == nil {
+                markdown.groups[index].asEntries = false
+            }
             for index in markdown.labels.indices {
                 let offered = choices(for: markdown.labels[index].part, kinds: kinds)
                 if !offered.contains(markdown.labels[index].choice) { markdown.labels[index].choice = .prose }
@@ -307,6 +315,9 @@ enum ImportRules {
             }
             if markdown.groups.allSatisfy({ $0.kind == nil }) {
                 return String(localized: "Kein Abschnitt hat einen Typ, aus der Datei entstünde kein Eintrag.")
+            }
+            if !markdown.groups.contains(where: { $0.kind != nil && ($0.entries > 0 || ($0.asEntries && $0.paragraphs > 0)) }) {
+                return String(localized: "Die Abschnitte mit Typ haben keine Überschriften dieser Ebene, aus der Datei entstünde kein Eintrag.")
             }
             return nil
         case .csv(let table):

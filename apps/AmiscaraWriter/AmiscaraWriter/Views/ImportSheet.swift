@@ -175,6 +175,16 @@ struct ImportSheet: View {
                         }
                     }
                 }
+                if group.paragraphs > 0 {
+                    Toggle(
+                        "Absätze mit fettem Anfang als Einträge (\(group.paragraphs))",
+                        isOn: Binding(
+                            get: { group.asEntries },
+                            set: { store.setParagraphs($0, group: index, path: file.path) }))
+                    .help("Jeder fett gesetzte Name am Anfang eines Absatzes oder Listenpunkts wird ein eigener Eintrag mit Stand „entwurf“.")
+                    .disabled(group.kind == nil || store.isBusy)
+                    .padding(.leading, 16)
+                }
             }
         }
         if !markdown.labels.isEmpty {

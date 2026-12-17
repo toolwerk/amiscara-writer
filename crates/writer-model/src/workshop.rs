@@ -205,7 +205,7 @@ fn line_end(markdown: &str, at: usize) -> usize {
 mod tests {
     use std::fs;
 
-    use writer_markdown::{BlockKind, blocks};
+    use writer_markdown::{BlockKind, blocks, comments};
 
     use super::{manuscript_text, read_workshop};
     use crate::testdaten::reihe_pfad;
@@ -285,7 +285,7 @@ mod tests {
         // A comment in a footnote without a reference.
         assert_eq!(
             manuscript_text("[^1]: <!--\n\n<!-- x -->[^1]\n"),
-            "[^1]: \n\n[^1]\n\n"
+            "[^1]: \n\n\n[^1]\n\n"
         );
         // An open comment in a kept footnote behind the workshop ends with the footnote,
         // the `-->` in the next one stays text.
@@ -295,6 +295,62 @@ mod tests {
             ),
             "Text[^1] und [^2]\n\n[^1]: Eins.\n    \n    b\n    \n\n[^2]: Zwei --> d\n"
         );
+    }
+
+    #[test]
+    fn text_behind_a_comment_that_reaches_behind_its_block_reads_as_in_the_chapter() {
+        // Chapter, manuscript text and the kinds of its blocks: as in the chapter, the
+        // text behind the `-->` is a paragraph.
+        for (chapter, expected, kinds_expected) in [
+            ("<!-- a --> <!-- b\n--> # T\n", "\\# T\n", &["p"][..]),
+            ("<!-- a --> <!-- b\n--> - x\n", "\\- x\n", &["p"]),
+            ("<!-- a --> <!-- b\nc -->    Text\n", "Text\n", &["p"]),
+            (
+                "<!-- a --> <!-- b\nc --> <!-- d --> # T\n",
+                " \\# T\n",
+                &["p"],
+            ),
+            (
+                "<!-- a --> --- <!-- b\nc --> <!-- d -->\n",
+                "\\---\n\n\n",
+                &["p"],
+            ),
+            (
+                "<!-- a --> 1986 <!-- b\nc -->. Jahr\n",
+                "1986\n\n. Jahr\n",
+                &["p", "p"],
+            ),
+            ("<!-- x --><!-- a\nb --><!--\n", "\\<!--\n", &["p"]),
+            ("<!-- a --> <!-- b\r\nc --> # T\r\n", "\\# T\r\n", &["p"]),
+            (
+                "Text.\n\n<!-- a --> <!-- b\nc --> Weiter\nzwei\n",
+                "Text.\n\n\nWeiter\nzwei\n",
+                &["p", "p"],
+            ),
+            // The comment takes the first line of the paragraph: its next line is the first.
+            ("<!-- x --><!-- a\nb -->\n---\n", "\\---\n", &["p"]),
+            ("<!-- x --><!-- a\nb -->\n    code?\n", "code?\n", &["p"]),
+            ("<!-- x --><!-- a\nb -->\n2. x\n", "2\\. x\n", &["p"]),
+        ] {
+            let manuscript = manuscript_text(chapter);
+            assert_eq!(manuscript, expected, "{chapter:?}");
+            assert_eq!(kinds(&manuscript), kinds_expected, "{chapter:?}");
+            assert!(comments(&manuscript).is_empty(), "{chapter:?}");
+        }
+        // In a quote and a list item.
+        assert_eq!(
+            manuscript_text("> <!-- a --> <!-- b\n> c --> # T\n"),
+            "> \\# T\n"
+        );
+        assert_eq!(
+            manuscript_text("- <!-- a --> <!-- b\n  c --> # T\n"),
+            "- \\# T\n"
+        );
+        // A footnote right before the block: the text behind it gets a blank line before
+        // it and starts no comment.
+        let manuscript = manuscript_text("[^1]: a <!-- B\n<!-- x --> # C --> D\n");
+        assert_eq!(manuscript, "[^1]: a <!-- B\n\n\\# C --> D\n\n");
+        assert!(comments(&manuscript).is_empty(), "{manuscript:?}");
     }
 
     #[test]

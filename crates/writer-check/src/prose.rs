@@ -184,21 +184,9 @@ fn prose(raw: &str, hidden: impl Iterator<Item = (usize, usize)>) -> Vec<u8> {
     bytes
 }
 
-/// The byte offsets at which the lines of `text` start; `\n`, `\r\n` and `\r` break a line.
-pub(crate) fn line_starts(text: &str) -> Vec<usize> {
-    let bytes = text.as_bytes();
-    let mut starts = vec![0];
-    for (i, b) in bytes.iter().enumerate() {
-        if *b == b'\n' || (*b == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
-            starts.push(i + 1);
-        }
-    }
-    starts
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{MASK, line_starts, prose};
+    use super::{MASK, prose};
 
     /// The prose of `raw` with a `~` for each masked byte.
     fn masked(raw: &str, hidden: Option<(usize, usize)>) -> String {
@@ -207,12 +195,6 @@ mod tests {
         String::from_utf8(bytes)
             .expect("UTF-8")
             .replace(char::from(MASK), "~")
-    }
-
-    #[test]
-    fn lines_start_after_every_kind_of_break() {
-        assert_eq!(line_starts(""), vec![0]);
-        assert_eq!(line_starts("a\nb\r\nc\rd"), vec![0, 2, 5, 7]);
     }
 
     #[test]

@@ -13,7 +13,9 @@ use writer_model::{Dash, Quotes, SeriesFolder, Typography};
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind, Suggestion};
-use crate::prose::{MASK, MAX_SPAN, chapter_prose, chapters_findings, line_starts, mask, span_end};
+use writer_model::text::line_starts;
+
+use crate::prose::{MASK, MAX_SPAN, chapter_prose, chapters_findings, mask, span_end};
 
 /// The typographic apostrophe.
 const APOSTROPHE: char = '’';

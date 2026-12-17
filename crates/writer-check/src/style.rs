@@ -19,7 +19,9 @@ use writer_model::{
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
-use crate::prose::{MASK, chapter_prose, chapters_findings, line_starts};
+use writer_model::text::line_starts;
+
+use crate::prose::{MASK, chapter_prose, chapters_findings};
 
 /// Letters a word needs to count as a repetition; shorter words repeat all the time.
 const MIN_REPEATED_LETTERS: usize = 5;

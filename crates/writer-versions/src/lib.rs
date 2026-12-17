@@ -23,7 +23,9 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::NaiveDateTime;
-use writer_model::{ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES};
+use writer_model::{
+    ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, yaml_quoted as quoted,
+};
 
 /// Folder of the snapshots in the series folder.
 pub const VERSIONS: &str = "fassungen";
@@ -450,23 +452,6 @@ fn slug(name: &str) -> String {
     }
     slug.truncate(40);
     slug.trim_end_matches('-').to_owned()
-}
-
-/// `text` as a double-quoted YAML scalar.
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' || c == '\u{feff}' => {
-                out.push_str(&format!("\\u{:04X}", u32::from(c) & 0xFFFF));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 fn version_file(snapshot: &Snapshot) -> String {
@@ -1417,7 +1402,7 @@ pub fn diff_text(old: &str, new: &str) -> Vec<DiffLine> {
 mod tests {
     use super::{
         MAX_LEFTOVER_DEPTH, STALE_AFTER, Scope, Snapshot, clean_name, clean_up, newest_change,
-        parse_version_file, quoted, slug, store, version_file,
+        parse_version_file, slug, store, version_file,
     };
     use chrono::NaiveDate;
     use std::collections::BTreeSet;
@@ -1522,8 +1507,21 @@ mod tests {
     }
 
     #[test]
-    fn control_characters_are_escaped_in_yaml() {
-        assert_eq!(quoted("a\tb"), "\"a\\u0009b\"");
+    fn control_and_hidden_characters_survive_the_version_file() {
+        let snapshot = Snapshot {
+            id: "x".into(),
+            // A name holds no control characters, but other hidden ones.
+            name: Some("a\u{200b}b \"c\"\u{2028}d\u{feff}e \u{2764}\u{fe0f}".to_owned()),
+            scope: Scope::Series,
+            created: now(),
+            files: 1,
+        };
+        let text = version_file(&snapshot);
+        assert!(
+            !text.contains('\u{200b}') && !text.contains('\u{2028}'),
+            "{text}"
+        );
+        assert_eq!(parse_version_file("x", &text), Some(snapshot), "{text}");
     }
 
     #[test]

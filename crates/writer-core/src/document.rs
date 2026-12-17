@@ -157,6 +157,9 @@ struct Place {
     /// Whether the path of the folder was a link when it was opened: a link put there
     /// later means the folder was moved, even if the link leads back to it.
     via_link: bool,
+    /// Where the path of the folder led when it was opened, links resolved: a folder
+    /// further up moved and replaced by a link back leads elsewhere now.
+    resolved: Option<PathBuf>,
 }
 
 fn is_link(path: &Path) -> bool {
@@ -222,10 +225,11 @@ impl Inner {
             return Ok(false);
         }
         match OpenDir::below(folder, Path::new("")) {
-            Ok(now) => place
+            Ok(now) => Ok(place
                 .dir
                 .is_same_folder(&now)
-                .map_err(|e| DocumentError::Read(e.to_string())),
+                .map_err(|e| DocumentError::Read(e.to_string()))?
+                && fs::canonicalize(folder).ok() == place.resolved),
             Err(OpenRefusal::Unreadable(e))
                 if !matches!(
                     e.kind(),
@@ -339,11 +343,13 @@ impl Document {
         let (text, format) = decode(&bytes)?;
         let document = Self::with(dir.path().join(name), text, format, Fingerprint::of(&bytes));
         let via_link = is_link(dir.path());
+        let resolved = fs::canonicalize(dir.path()).ok();
         document.lock().place = Some(Place {
             dir,
             name: name.to_owned(),
             limit,
             via_link,
+            resolved,
         });
         Ok(document)
     }
@@ -1750,6 +1756,58 @@ mod tests {
                 fs::read(dir.path().join("alt/01.md")).expect("moved"),
                 fs::read(dir.path().join("manuskript/01.md")).expect("same")
             );
+        }
+
+        #[test]
+        fn a_folder_above_moved_behind_a_link_counts_as_gone() {
+            let (dir, _) = setup();
+            let band = dir.path().join("band");
+            fs::create_dir(&band).expect("band");
+            fs::rename(dir.path().join("manuskript"), band.join("manuskript")).expect("in band");
+            let doc = Document::open_in(
+                OpenDir::below(&band, Path::new("manuskript")).expect("folder"),
+                "01.md",
+                LIMIT,
+            )
+            .expect("open");
+            let away = dir.path().join("weg");
+            fs::rename(&band, &away).expect("move");
+            symlink(&away, &band).expect("link");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            assert!(doc.save("Mein.\n", true).is_err());
+            assert_eq!(
+                fs::read_to_string(away.join("manuskript/01.md")).expect("moved"),
+                "Eins.\n"
+            );
+        }
+
+        #[test]
+        fn watching_a_pipe_put_at_the_file_blocks_nothing() {
+            let (dir, _) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            let (tx, rx) = mpsc::channel();
+            let _watch = doc
+                .watch(move |change| {
+                    let _ = tx.send(change);
+                })
+                .expect("watch");
+            thread::sleep(Duration::from_millis(300));
+            fs::remove_file(&file).expect("remove");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&file)
+                .status()
+                .expect("mkfifo");
+            assert!(made.success());
+            // Removed may come first; the pipe is reported as a change in time.
+            let mut seen = Vec::new();
+            while let Ok(change) = rx.recv_timeout(Duration::from_secs(5)) {
+                seen.push(change);
+                if change == DiskChange::Modified {
+                    break;
+                }
+            }
+            assert_eq!(seen.last(), Some(&DiskChange::Modified));
         }
 
         #[test]

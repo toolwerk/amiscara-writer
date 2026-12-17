@@ -1405,7 +1405,7 @@ pub fn diff_text(old: &str, new: &str) -> Vec<DiffLine> {
 mod tests {
     use super::{
         MAX_LEFTOVER_DEPTH, STALE_AFTER, Scope, Snapshot, clean_name, clean_up, newest_change,
-        parse_version_file, slug, store, version_file,
+        parse_version_file, scalar, slug, store, version_file,
     };
     use chrono::NaiveDate;
     use std::collections::BTreeSet;
@@ -1507,6 +1507,25 @@ mod tests {
         );
         assert_eq!(snapshot.name.as_deref(), Some("Lektorat"));
         assert_eq!(snapshot.files, 0);
+    }
+
+    #[test]
+    fn escapes_are_read_only_when_whole() {
+        assert_eq!(
+            scalar(r#""a\u0041\U0001F600\r""#).as_deref(),
+            Some("aA\u{1f600}\r")
+        );
+        for broken in [
+            r#""\u+041""#,
+            r#""\u04""#,
+            r#""\U0001F""#,
+            r#""\U+001F600""#,
+            r#""\uD800""#,
+            r#""\U00110000""#,
+            r#""\x41""#,
+        ] {
+            assert_eq!(scalar(broken), None, "{broken}");
+        }
     }
 
     #[test]

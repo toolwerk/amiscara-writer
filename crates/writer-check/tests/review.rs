@@ -1023,3 +1023,22 @@ fn accepting_keeps_a_carriage_return_alone_as_line_ending() {
         text.replace("| Alter | 31", "| Alter | 36")
     );
 }
+
+#[test]
+fn a_line_ended_by_a_carriage_return_alone_is_shown_without_it() {
+    let text = figure(
+        "geburt: 1990-01-01\n",
+        "- am 2026-03-01 | Alter | 31\r- am 2026-03-02 | Beruf | Amt\n",
+    );
+    let root = series(&[(MERLE, &text)]);
+    let found = run(root.path());
+    let age = &found.findings[0];
+    assert_eq!(age.finding.line, Some(8));
+    assert_eq!(age.excerpt.as_deref(), Some("- am 2026-03-01 | Alter | 31"));
+    let unix = series(&[(
+        MERLE,
+        &figure("geburt: 1990-01-01\n", "- am 2026-03-01 | Alter | 31\n"),
+    )]);
+    // The same line counts as the same place, whatever ends it.
+    assert_eq!(age.mark.place, run(unix.path()).findings[0].mark.place);
+}

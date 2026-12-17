@@ -12,7 +12,7 @@ use yaml_rust2::parser::{Event, Parser};
 use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
 
 use crate::diagnostic::{Diagnostic, push};
-pub(crate) use crate::text::lines;
+use crate::text::lines;
 
 /// Longer YAML (`reihe.yml`, `band.yml`, front matter) is refused, in bytes.
 pub const MAX_YAML_BYTES: usize = 64 * 1024;

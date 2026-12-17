@@ -13,14 +13,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use writer_model::text::line_starts;
 use writer_model::{
     SeriesFolder, StyleRules, one_line, shown, word_char, word_key, word_len, words,
 };
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
-use writer_model::text::line_starts;
-
 use crate::prose::{MASK, chapter_prose, chapters_findings};
 
 /// Letters a word needs to count as a repetition; shorter words repeat all the time.

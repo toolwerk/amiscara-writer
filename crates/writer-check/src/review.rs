@@ -662,17 +662,23 @@ mod tests {
 
     #[test]
     fn quotes_for_yaml() {
-        let text = "a \"b\" \\ c\nd\u{2028}e: #";
-        let yaml = format!(
-            "- art: {0}\n  datei: {0}\n  fund: {0}\n  stelle: {0}\n",
-            quoted(text)
-        );
-        let read = parse_store(&yaml).expect("yaml");
-        assert_eq!(read.len(), 1);
-        for value in [&read[0].kind, &read[0].path, &read[0].message] {
-            assert_eq!(value, text);
+        let flag = "\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}";
+        for text in [
+            "a \"b\" \\ c\nd\u{2028}e: #".to_owned(),
+            // Escapes above U+FFFF, `\r`, and emoji that keep their selector and tags.
+            format!("x\u{e0041}\u{1d173}\r\t\u{200b} \u{2764}\u{fe0f} 1\u{fe0f}\u{20e3} {flag}"),
+        ] {
+            let yaml = format!(
+                "- art: {0}\n  datei: {0}\n  fund: {0}\n  stelle: {0}\n",
+                quoted(&text)
+            );
+            let read = parse_store(&yaml).expect("yaml");
+            assert_eq!(read.len(), 1);
+            for value in [&read[0].kind, &read[0].path, &read[0].message] {
+                assert_eq!(value, &text, "{yaml}");
+            }
+            assert_eq!(read[0].place.as_deref(), Some(text.as_str()));
         }
-        assert_eq!(read[0].place.as_deref(), Some(text));
     }
 
     #[test]

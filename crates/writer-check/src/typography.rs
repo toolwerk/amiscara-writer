@@ -9,12 +9,11 @@
 
 use std::path::Path;
 
+use writer_model::text::line_starts;
 use writer_model::{Dash, Quotes, SeriesFolder, Typography};
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind, Suggestion};
-use writer_model::text::line_starts;
-
 use crate::prose::{MASK, MAX_SPAN, chapter_prose, chapters_findings, mask, span_end};
 
 /// The typographic apostrophe.

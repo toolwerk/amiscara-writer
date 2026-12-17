@@ -278,18 +278,23 @@ mod tests {
     #[test]
     fn comments_around_footnotes_stay_out_of_the_manuscript() {
         // Two comments right behind one another in a sentence.
-        let manuscript = manuscript_text("Text[^1]<!-----> <!-- x --> weiter.\n\n[^1]: F.\n");
-        assert!(!manuscript.contains("<!--"), "{manuscript:?}");
-        // A comment in a footnote without a reference.
-        let manuscript = manuscript_text("[^1]: <!--\n\n<!-- x -->[^1]\n");
-        assert!(!manuscript.contains("<!--"), "{manuscript:?}");
-        // An open comment in a kept footnote behind the workshop ends with the footnote.
-        let manuscript = manuscript_text(
-            "Text[^1] und [^2]\n\n## Werkstatt\n\n[^1]: Eins.\n    <!-- a --> b <!-- c\n[^2]: Zwei --> d\n",
+        assert_eq!(
+            manuscript_text("Text[^1]<!-----> <!-- x --> weiter.\n\n[^1]: F.\n"),
+            "Text[^1] weiter.\n\n[^1]: F.\n"
         );
-        assert!(!manuscript.contains("<!-- c"), "{manuscript:?}");
-        assert!(!manuscript.contains("b <!--"), "{manuscript:?}");
-        assert!(manuscript.contains("[^2]: Zwei --> d"), "{manuscript:?}");
+        // A comment in a footnote without a reference.
+        assert_eq!(
+            manuscript_text("[^1]: <!--\n\n<!-- x -->[^1]\n"),
+            "[^1]: \n\n[^1]\n\n"
+        );
+        // An open comment in a kept footnote behind the workshop ends with the footnote,
+        // the `-->` in the next one stays text.
+        assert_eq!(
+            manuscript_text(
+                "Text[^1] und [^2]\n\n## Werkstatt\n\n[^1]: Eins.\n    <!-- a --> b <!-- c\n[^2]: Zwei --> d\n",
+            ),
+            "Text[^1] und [^2]\n\n[^1]: Eins.\n    \n    b\n    \n\n[^2]: Zwei --> d\n"
+        );
     }
 
     #[test]

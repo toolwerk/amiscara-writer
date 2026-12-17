@@ -10,6 +10,10 @@ struct TimelineSheet: View {
     @State private var state = LoadState.loading
     /// Whether the open chapter could not be saved before the last load.
     @State private var chapterUnsaved = false
+    /// The placement of each view, computed once per load when first shown.
+    @State private var placements: [TimelineAxis: TimelinePlacement] = [:]
+    /// Counts the loads, so the placements follow the newest one.
+    @State private var loads = 0
 
     private enum LoadState {
         case loading
@@ -56,11 +60,32 @@ struct TimelineSheet: View {
             chapterUnsaved = !saved
             switch result {
             case .success(let timeline):
+                placements = [:]
                 state = .loaded(timeline, timeline.items.map(TimelineEntry.init))
+                loads += 1
             case .failure(let problem):
                 state = .failed(problem.text)
             }
         }
+        // Places the entries of the shown view once per load, away from the
+        // main thread: a series with very many entries must not freeze the window.
+        .task(id: PlacementRequest(load: loads, axis: axis)) {
+            guard case .loaded(let timeline, let entries) = state, placements[axis] == nil else { return }
+            let axis = axis
+            let trackCount = timeline.tracks.count
+            let slots = Int(timeline.slots)
+            let placement = await Task.detached(priority: .userInitiated) {
+                TimelineChart.placement(entries: entries, axis: axis, trackCount: trackCount, slots: slots)
+            }.value
+            // A newer load or the other view is under way.
+            guard !Task.isCancelled else { return }
+            placements[axis] = placement
+        }
+    }
+
+    private struct PlacementRequest: Equatable {
+        let load: Int
+        let axis: TimelineAxis
     }
 }
 
@@ -77,8 +102,11 @@ extension TimelineSheet {
                 Text("Noch keine Kapitel oder Ereignisse.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let placement = placements[axis] {
+                TimelineChart(session: session, timeline: timeline, entries: entries, axis: axis, placement: placement)
             } else {
-                TimelineChart(session: session, timeline: timeline, entries: entries, axis: axis)
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -107,34 +135,57 @@ private struct TimelineChart: View {
     let timeline: SeriesTimeline
     let entries: [TimelineEntry]
     let axis: TimelineAxis
+    let placement: TimelinePlacement
+
+    /// The part of the chart in the window, in points of the chart; only what
+    /// lies in it, with a margin, is built.
+    @State private var visibleY: ClosedRange<CGFloat> = 0...3000
+    @State private var visibleX: ClosedRange<CGFloat> = 0...4000
 
     private static let nameWidth: CGFloat = 190
-    private static let axisHeight: CGFloat = 26
-    private static let rowHeight: CGFloat = 26
+    private nonisolated static let axisHeight: CGFloat = 26
+    private nonisolated static let rowHeight: CGFloat = 26
     private static let barHeight: CGFloat = 20
-    private static let trackGap: CGFloat = 8
+    private nonisolated static let trackGap: CGFloat = 8
     /// Width of the story time before the window is wider.
     private static let storyWidth: CGFloat = 1200
     /// Width of a chapter in the order of publication before the window is wider.
     private static let slotWidth: CGFloat = 96
 
+    /// Where the entries of `axis` lie; runs off the main thread.
+    nonisolated static func placement(entries: [TimelineEntry], axis: TimelineAxis, trackCount: Int, slots: Int)
+        -> TimelinePlacement {
+        TimelinePlacement(
+            entries: entries, axis: axis, trackCount: trackCount, slots: slots,
+            top: Double(axisHeight), rowHeight: Double(rowHeight), trackGap: Double(trackGap))
+    }
+
     var body: some View {
-        let layout = TimelineLayout.make(
-            entries: entries, axis: axis, trackCount: timeline.tracks.count, slots: Int(timeline.slots))
-        let tops = trackTops(layout)
-        let height = (tops.last ?? Self.axisHeight)
+        let layout = placement.layout
+        let tops = placement.tops.map { CGFloat($0) }
+        let height = tops.last ?? Self.axisHeight
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { geometry in
                 let width = chartWidth(available: geometry.size.width - Self.nameWidth)
                 ScrollView(.vertical) {
                     HStack(alignment: .top, spacing: 0) {
-                        names(layout, tops: tops)
+                        names(tops: tops)
                             .frame(width: Self.nameWidth, height: height, alignment: .topLeading)
                         ScrollView(.horizontal) {
                             chart(layout, tops: tops, width: width)
                                 .frame(width: width, height: height, alignment: .topLeading)
                         }
+                        .onScrollGeometryChange(for: ClosedRange<CGFloat>.self) { scroll in
+                            Self.band(offset: scroll.contentOffset.x, size: scroll.containerSize.width)
+                        } action: { _, band in
+                            visibleX = band
+                        }
                     }
+                }
+                .onScrollGeometryChange(for: ClosedRange<CGFloat>.self) { scroll in
+                    Self.band(offset: scroll.contentOffset.y, size: scroll.containerSize.height)
+                } action: { _, band in
+                    visibleY = band
                 }
             }
             if layout.leftOut > 0 {
@@ -145,16 +196,16 @@ private struct TimelineChart: View {
         }
     }
 
-    /// Top edge of every track, and the bottom of the last one at the end.
-    private func trackTops(_ layout: TimelineLayout) -> [CGFloat] {
-        var tops: [CGFloat] = []
-        var y = Self.axisHeight
-        for rows in layout.rows {
-            tops.append(y)
-            y += CGFloat(rows) * Self.rowHeight + Self.trackGap
-        }
-        tops.append(y)
-        return tops
+    /// The part of a scroll view in the window, with a margin of its own size
+    /// on both sides, so rolling does not show gaps.
+    private nonisolated static func band(offset: CGFloat, size: CGFloat) -> ClosedRange<CGFloat> {
+        let margin = max(size, 100)
+        return (offset - margin)...(offset + size + margin)
+    }
+
+    /// The tracks in the visible part.
+    private var visibleTracks: Range<Int> {
+        placement.tracks(fromY: Double(visibleY.lowerBound), toY: Double(visibleY.upperBound))
     }
 
     private func chartWidth(available: CGFloat) -> CGFloat {
@@ -165,9 +216,10 @@ private struct TimelineChart: View {
         return max(wanted, available, 200)
     }
 
-    private func names(_ layout: TimelineLayout, tops: [CGFloat]) -> some View {
+    private func names(tops: [CGFloat]) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(Array(timeline.tracks.enumerated()), id: \.offset) { index, track in
+            ForEach(visibleTracks.filter { $0 < timeline.tracks.count }, id: \.self) { index in
+                let track = timeline.tracks[index]
                 Text(trackName(track))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -181,10 +233,10 @@ private struct TimelineChart: View {
     private func chart(_ layout: TimelineLayout, tops: [CGFloat], width: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
             // Ground of every track.
-            ForEach(Array(layout.rows.enumerated()), id: \.offset) { index, rows in
+            ForEach(Array(visibleTracks), id: \.self) { index in
                 RoundedRectangle(cornerRadius: 4)
                     .fill(.quaternary.opacity(0.5))
-                    .frame(width: width, height: CGFloat(rows) * Self.rowHeight)
+                    .frame(width: width, height: CGFloat(layout.rows[index]) * Self.rowHeight)
                     .offset(y: tops[index])
             }
             ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in
@@ -199,13 +251,22 @@ private struct TimelineChart: View {
                     .frame(width: 1, height: (tops.last ?? 0) - Self.axisHeight + 6)
                     .offset(x: mark.position * width, y: Self.axisHeight - 6)
             }
-            ForEach(Array(layout.bars.enumerated()), id: \.offset) { _, bar in
+            ForEach(visibleBars(width: width), id: \.self) { index in
+                let bar = layout.bars[index]
                 self.bar(bar, width: width)
                     .offset(
                         x: bar.start * width,
                         y: tops[bar.track] + CGFloat(bar.row) * Self.rowHeight + (Self.rowHeight - Self.barHeight) / 2)
             }
         }
+    }
+
+    /// Indexes into the bars of the layout that lie in the visible part.
+    private func visibleBars(width: CGFloat) -> [Int] {
+        guard width > 0 else { return [] }
+        return placement.bars(
+            fromY: Double(visibleY.lowerBound), toY: Double(visibleY.upperBound),
+            from: Double(visibleX.lowerBound / width), to: Double(visibleX.upperBound / width))
     }
 
     private func bar(_ bar: TimelineBar, width: CGFloat) -> some View {
@@ -236,7 +297,7 @@ private struct TimelineChart: View {
     private var marks: [(label: String, position: Double)] {
         switch axis {
         case .storyTime:
-            guard let extent = TimelineLayout.extent(of: entries) else { return [] }
+            guard let extent = placement.extent else { return [] }
             return timeline.ticks.map { ($0.label, TimelineLayout.position(ofDay: $0.day, in: extent)) }
         case .publication:
             return timeline.books.filter { $0.slots > 0 }.map {

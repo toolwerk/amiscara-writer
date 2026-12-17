@@ -85,7 +85,8 @@ struct OutlineSidebar: View {
                         .moveDisabled(session.isReordering)
                         .itemProvider {
                             guard !session.isReordering else { return nil }
-                            let drag = SceneDrag(chapter: ref, scene: scene.number, opening: scene.opening)
+                            let drag = SceneDrag(
+                                series: session.path, chapter: ref, scene: scene.number, opening: scene.opening)
                             return NSItemProvider(object: drag.text as NSString)
                         }
                         .contextMenu {

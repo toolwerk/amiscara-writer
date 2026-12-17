@@ -41,7 +41,7 @@ extension SeriesSession {
     /// outline reports a drop.
     func moveScene(_ drag: SceneDrag, to target: ChapterRef, at destination: Int) async {
         let source = drag.chapter
-        guard source != target, let scenes = chapter(source)?.scenes,
+        guard drag.series == path, source != target, let scenes = chapter(source)?.scenes,
             let targetScenes = chapter(target)?.scenes,
             let move = OutlineReorder.sceneTransfer(
                 scene: drag.scene, sceneCount: scenes.count, to: destination, targetCount: targetScenes.count),
@@ -97,8 +97,13 @@ extension SeriesSession {
             outcome = await orderChapters(previousOrder, in: bookFolder, undoing: true)
         case .scene(let chapter, let from, let to, let textAfter):
             outcome = await applySceneMove(in: chapter, from: to, to: from, expected: .text(textAfter))
-        case .sceneTransfer(_, _, let changes):
-            outcome = await takeBack(changes)
+        case .sceneTransfer(let source, let scene, let target, let place, let changes):
+            let followed = selection == OutlineSelection(chapter: target, scene: place)
+            outcome = await takeBack(changes, from: source, scene: scene, to: target, at: place)
+            // The choice follows the scene back, as it followed it there.
+            if case .done = outcome, followed {
+                selection = OutlineSelection(chapter: source, scene: scene)
+            }
         }
         switch outcome {
         case .done:
@@ -233,7 +238,9 @@ extension SeriesSession {
 
     /// Writes the texts before `changes` again, the last change first, if
     /// every file still holds its text after.
-    private func takeBack(_ changes: [TextChange]) async
+    private func takeBack(
+        _ changes: [TextChange], from source: ChapterRef, scene: UInt32, to target: ChapterRef, at place: UInt32
+    ) async
         -> ReorderOutcome
     {
         guard await startReorder() else { return .notStarted }
@@ -247,7 +254,7 @@ extension SeriesSession {
         }.value
         switch result {
         case .success:
-            for change in changes { review.chapterChanged(change.chapter) }
+            sceneTransferUndone(from: source, scene: scene, to: target, at: place)
             await reloadAfterReorder()
             return .done
         case .failure(let error):

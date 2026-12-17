@@ -879,7 +879,7 @@ do {
     check(transfer(4, 3, 0, 2) == nil, "eine Szene, die es nicht gibt, wandert nicht")
     check(transfer(1, 3, 3, 2) == nil, "ein Platz außerhalb wird abgelehnt")
 
-    let drag = SceneDrag(chapter: a, scene: 2, opening: "Merle lief: \"zum\" Hafen…")
+    let drag = SceneDrag(series: "/Reihen/Flut", chapter: a, scene: 2, opening: "Merle lief: \"zum\" Hafen…")
     check(SceneDrag(text: drag.text) == drag, "der gezogene Text soll die Szene wiedergeben")
     check(SceneDrag(text: "Merle lief zum Hafen") == nil, "fremder Text ist keine Szene")
     check(SceneDrag(text: "amiscara-writer-szene:{kaputt") == nil, "ein kaputter Text ist keine Szene")
@@ -889,16 +889,20 @@ do {
     check(chosen.afterSceneTransfer(from: a, scene: 3, to: b, at: 1).scene == nil, "die gegangene Szene ist im Kapitel nicht mehr gewählt")
     check(OutlineSelection(chapter: b, scene: 1).afterSceneTransfer(from: a, scene: 2, to: b, at: 1).scene == 2,
           "im anderen Kapitel rückt die gewählte Szene nach hinten")
+    // Zurück ist derselbe Zug in die andere Richtung.
+    let there = OutlineSelection(chapter: b, scene: 2).afterSceneTransfer(from: a, scene: 2, to: b, at: 1)
+    check(there.afterSceneTransfer(from: b, scene: 1, to: a, at: 2) == OutlineSelection(chapter: b, scene: 2),
+          "nach dem Zurücknehmen ist wieder dieselbe Szene gewählt")
     check(chosen.afterSceneTransfer(from: b, scene: 1, to: ChapterRef(bookFolder: "02", file: "02-c.md"), at: 1) == chosen,
           "ein Zug zwischen anderen Kapiteln ändert die Auswahl nicht")
 
     var history = ReorderHistory()
-    history.push(.sceneTransfer(from: a, to: b, changes: [
+    history.push(.sceneTransfer(from: a, scene: 2, to: b, place: 1, changes: [
         TextChange(chapter: b, before: "b", after: "b2"), TextChange(chapter: a, before: "a", after: "a2"),
     ]))
     history.renamed(inBook: "01", ["01-a.md": "03-a.md"])
     let renamedA = ChapterRef(bookFolder: "01", file: "03-a.md")
-    check(history.last == .sceneTransfer(from: renamedA, to: b, changes: [
+    check(history.last == .sceneTransfer(from: renamedA, scene: 2, to: b, place: 1, changes: [
         TextChange(chapter: b, before: "b", after: "b2"), TextChange(chapter: renamedA, before: "a", after: "a2"),
     ]), "der Schritt soll die neuen Dateinamen nennen")
     check(history.last?.chapters == [b, renamedA], "der Schritt nennt beide Kapitel")

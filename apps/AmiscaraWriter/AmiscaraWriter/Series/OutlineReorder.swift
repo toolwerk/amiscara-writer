@@ -73,8 +73,11 @@ enum OutlineReorder {
 }
 
 /// A scene dragged in the outline, as the text the drag carries: only the
-/// outline of a window of Writer reads it back.
+/// outline of a window of Writer reads it back, and only a window of the
+/// same series takes it.
 struct SceneDrag: Hashable, Sendable {
+    /// The path of the series folder of the window it was dragged in.
+    let series: String
     let chapter: ChapterRef
     let scene: UInt32
     /// The first words of the scene as the outline showed them, to know it
@@ -84,6 +87,7 @@ struct SceneDrag: Hashable, Sendable {
     private static let prefix = "amiscara-writer-szene:"
 
     private struct Payload: Codable {
+        let series: String
         let book: String
         let file: String
         let scene: UInt32
@@ -91,12 +95,13 @@ struct SceneDrag: Hashable, Sendable {
     }
 
     var text: String {
-        let payload = Payload(book: chapter.bookFolder, file: chapter.file, scene: scene, opening: opening)
+        let payload = Payload(series: series, book: chapter.bookFolder, file: chapter.file, scene: scene, opening: opening)
         let data = (try? JSONEncoder().encode(payload)) ?? Data()
         return Self.prefix + (String(data: data, encoding: .utf8) ?? "")
     }
 
-    init(chapter: ChapterRef, scene: UInt32, opening: String) {
+    init(series: String, chapter: ChapterRef, scene: UInt32, opening: String) {
+        self.series = series
         self.chapter = chapter
         self.scene = scene
         self.opening = opening
@@ -109,7 +114,7 @@ struct SceneDrag: Hashable, Sendable {
             let payload = try? JSONDecoder().decode(Payload.self, from: data)
         else { return nil }
         self.init(
-            chapter: ChapterRef(bookFolder: payload.book, file: payload.file),
+            series: payload.series, chapter: ChapterRef(bookFolder: payload.book, file: payload.file),
             scene: payload.scene, opening: payload.opening)
     }
 }
@@ -172,17 +177,17 @@ enum ReorderStep: Equatable, Sendable {
     /// Scene `from` of `chapter` went to place `to`; `textAfter` is the text
     /// of the file since, the only one the step is taken back in.
     case scene(chapter: ChapterRef, from: UInt32, to: UInt32, textAfter: String)
-    /// A scene went from one chapter into another; `changes` are the two
-    /// files in the order they were written, taken back only if both still
-    /// hold their text after.
-    case sceneTransfer(from: ChapterRef, to: ChapterRef, changes: [TextChange])
+    /// Scene `scene` of `from` went to place `place` of `to`; `changes` are
+    /// the two files in the order they were written, taken back only if
+    /// both still hold their text after.
+    case sceneTransfer(from: ChapterRef, scene: UInt32, to: ChapterRef, place: UInt32, changes: [TextChange])
 
     /// The chapters the step changed.
     var chapters: [ChapterRef] {
         switch self {
         case .chapters: []
         case .scene(let chapter, _, _, _): [chapter]
-        case .sceneTransfer(_, _, let changes): changes.map(\.chapter)
+        case .sceneTransfer(_, _, _, _, let changes): changes.map(\.chapter)
         }
     }
 }
@@ -217,10 +222,10 @@ struct ReorderHistory: Equatable, Sendable {
                 return .chapters(bookFolder: folder, previousOrder: order.map { names[$0] ?? $0 })
             case .scene(let chapter, let from, let to, let text):
                 return .scene(chapter: chapter.renamed(inBook: bookFolder, names), from: from, to: to, textAfter: text)
-            case .sceneTransfer(let source, let target, let changes):
+            case .sceneTransfer(let source, let scene, let target, let place, let changes):
                 return .sceneTransfer(
-                    from: source.renamed(inBook: bookFolder, names),
-                    to: target.renamed(inBook: bookFolder, names),
+                    from: source.renamed(inBook: bookFolder, names), scene: scene,
+                    to: target.renamed(inBook: bookFolder, names), place: place,
                     changes: changes.map { $0.renamed(inBook: bookFolder, names) })
             default:
                 return step

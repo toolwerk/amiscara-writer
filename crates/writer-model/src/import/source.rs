@@ -387,7 +387,7 @@ impl<'a> Document<'a> {
         if !body.starts_with("**") {
             return Vec::new();
         }
-        split_bold_at(&text)
+        split_bold(&text)
     }
 
     /// Finds the field lines of `entry`: a line `**Name:** value` whose value ends with
@@ -475,17 +475,8 @@ const MAX_NAME_PART: usize = 500;
 
 /// The bold names of a paragraph and the part of it each begins: a name stands at the
 /// start or after `·` or a comma. The parts are taken from the paragraph as written,
-/// without the separator after them.
-#[cfg(test)]
-pub(crate) fn split_bold(paragraph: &str) -> Vec<(String, String)> {
-    split_bold_at(paragraph)
-        .into_iter()
-        .map(|(_, name, part)| (name, part))
-        .collect()
-}
-
-/// Like [`split_bold`], each part with the number of line breaks before it.
-fn split_bold_at(paragraph: &str) -> Vec<(usize, String, String)> {
+/// without the separator after them, each with the number of line breaks before it.
+fn split_bold(paragraph: &str) -> Vec<(usize, String, String)> {
     let mut starts: Vec<(usize, String)> = Vec::new();
     // Where the text begins after the blank and the list marker at the start.
     let lead = paragraph.len() - list_item(paragraph).unwrap_or(paragraph.trim_start()).len();
@@ -1097,14 +1088,15 @@ mod tests {
         assert_eq!(
             split_bold("**Ada** (Katze) \u{b7} **Bo**, **Cy** (Hund)"),
             [
-                ("Ada".to_owned(), "**Ada** (Katze)".to_owned()),
-                ("Bo".to_owned(), "**Bo**".to_owned()),
-                ("Cy".to_owned(), "**Cy** (Hund)".to_owned()),
+                (0, "Ada".to_owned(), "**Ada** (Katze)".to_owned()),
+                (0, "Bo".to_owned(), "**Bo**".to_owned()),
+                (0, "Cy".to_owned(), "**Cy** (Hund)".to_owned()),
             ]
         );
         assert_eq!(
             split_bold("- **Hafenbuch:** Das Verzeichnis, **nicht** mehr."),
             [(
+                0,
                 "Hafenbuch".to_owned(),
                 "**Hafenbuch:** Das Verzeichnis, **nicht** mehr.".to_owned()
             )]
@@ -1112,6 +1104,14 @@ mod tests {
         assert!(split_bold("Ein Satz mit **fett** darin.").is_empty());
         assert!(split_bold("**** leer").is_empty());
         assert_eq!(split_bold("**A** (x) (z), **b** (y), **c**").len(), 1);
+        // A part counts the line breaks before it.
+        assert_eq!(
+            split_bold("**Ada**,\n**Bo**\n\u{b7} **Cy**")
+                .iter()
+                .map(|(breaks, ..)| *breaks)
+                .collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
         // A bracket may hold a comma and a bold word.
         assert_eq!(split_bold("**Bo** (Katze, **Cy**), **Dy**").len(), 2);
         // Long lines cost no more than their length.

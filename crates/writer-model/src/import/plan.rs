@@ -130,11 +130,10 @@ fn field_of(kind: EntryKind, key: &str) -> Option<&'static FormField> {
 }
 
 fn section_of(kind: EntryKind, title: &str) -> Option<&'static str> {
-    kind.form()
+    super::targets(kind)
         .sections
-        .iter()
-        .find(|s| **s == title && **s != crate::history::HISTORY_SECTION)
-        .copied()
+        .into_iter()
+        .find(|s| *s == title)
 }
 
 /// An entry as one source gives it, or several sources together.

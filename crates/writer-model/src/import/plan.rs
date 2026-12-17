@@ -13,7 +13,7 @@ use super::{
 };
 use crate::entry::{Entry, EntryKind, read_entry};
 use crate::entry_edit::{self, FieldValue};
-use crate::entry_file::file_id;
+use crate::entry_file::{file_id, taken_name};
 use crate::folder::{ALMANAC, MAX_MARKDOWN_BYTES, load_series};
 use crate::form::{FormField, ValueKind};
 
@@ -144,7 +144,6 @@ struct Draft {
     name: String,
     /// Index of the source that named it first.
     source: usize,
-    category: Option<String>,
     /// Field, value and where the value stands.
     fields: Vec<(&'static FormField, FieldValue, String)>,
     sections: Vec<(&'static str, String)>,
@@ -162,7 +161,6 @@ impl Draft {
             id: String::new(),
             name,
             source,
-            category: None,
             fields: Vec::new(),
             sections: Vec::new(),
             prose: Vec::new(),
@@ -211,13 +209,14 @@ impl Draft {
         }
     }
 
-    /// What it says in text so far.
+    /// What it says in text so far, paragraph by paragraph and each text as a whole.
     fn said(&self) -> Said {
         Said::new(
             self.prose
                 .iter()
                 .flat_map(|(written, said)| [written.as_str(), said.as_str()])
-                .chain(self.sections.iter().map(|(_, text)| text.as_str())),
+                .chain(self.sections.iter().map(|(_, text)| text.as_str()))
+                .flat_map(|text| text.split("\n\n").chain(std::iter::once(text))),
         )
     }
 }
@@ -238,12 +237,7 @@ impl<'a> Present<'a> {
                 continue;
             };
             for child in children.flatten() {
-                let name = child.file_name();
-                if let Some((stem, extension)) = name.to_str().and_then(|f| f.rsplit_once('.'))
-                    && extension.eq_ignore_ascii_case("md")
-                {
-                    files.insert((kind, stem.to_lowercase()));
-                }
+                files.extend(taken_name(&child.file_name()).map(|name| (kind, name)));
             }
         }
         Self {
@@ -491,9 +485,6 @@ impl Run<'_> {
                 added = true;
             }
         }
-        if target.category.is_none() && draft.category.is_some() {
-            target.category = draft.category;
-        }
         for note in draft.notes {
             target.note(note);
         }
@@ -538,10 +529,11 @@ impl<'a> Targets<'a> {
 
 /// The note that a value mapped to `field` stays in the prose: the field has a value
 /// already or the value does not fit it.
-fn stays(field: &FormField, label: &str, line: usize) -> String {
+fn stays(field: &FormField, label: &str, file: &str, line: usize) -> String {
     format!(
-        "`{}` aus Zeile {line} bleibt im Freitext: Das Feld `{}` ist schon belegt oder der Wert passt nicht hinein.",
+        "`{}` aus {} bleibt im Freitext: Das Feld `{}` ist schon belegt oder der Wert passt nicht hinein.",
         crate::shown(label),
+        place(file, line),
         field.label
     )
 }
@@ -621,10 +613,6 @@ fn markdown(
         for (field, value) in dash.into_iter().chain(brackets) {
             draft.set(field, value, &at);
         }
-        let group = &parts.groups[raw.group].title;
-        if !group.is_empty() && group.chars().count() <= MAX_FIELD_CHARS {
-            draft.category = Some(group.clone());
-        }
         let mut kept: Vec<&str> = Vec::new();
         // Whether a line was taken out since the last one kept.
         let mut gap = false;
@@ -637,7 +625,7 @@ fn markdown(
                                 draft.set(field, value, &place(&source.file, line.line))
                             });
                             if !set {
-                                draft.note(stays(field, label, line.line));
+                                draft.note(stays(field, label, &source.file, line.line));
                             }
                             set
                         }),
@@ -656,6 +644,14 @@ fn markdown(
                 kept.push(line.text);
             }
             gap = false;
+        }
+        // The heading of the section is the category, unless a line names one; as a
+        // field it is compared like any other.
+        let group = &parts.groups[raw.group].title;
+        if let Some(field) = field_of(kind, "kategorie")
+            && let Some(value) = value_for(field, group)
+        {
+            draft.set(field, value, &at);
         }
         let prose = crate::entry::without_blank_edges(&kept.join("\n")).to_owned();
         if !prose.is_empty() {
@@ -723,7 +719,7 @@ fn csv(
                     let set =
                         value_for(field, cell).is_some_and(|value| draft.set(field, value, &at));
                     if !set {
-                        draft.note(stays(field, header, row.line));
+                        draft.note(stays(field, header, &source.file, row.line));
                     }
                     set
                 }),
@@ -754,13 +750,6 @@ fn render(draft: &Draft) -> Result<(String, Vec<String>), String> {
         .map_err(unreadable)?;
     let mut notes = Vec::new();
     let mut prose: Vec<String> = draft.prose.iter().map(|(text, _)| text.clone()).collect();
-    if let Some(category) = &draft.category
-        && !draft.fields.iter().any(|(f, ..)| f.key == "kategorie")
-        && let Ok(changed) =
-            entry_edit::set_field(kind, &text, "kategorie", FieldValue::Text(category.clone()))
-    {
-        text = changed;
-    }
     for (field, value, _) in &draft.fields {
         match entry_edit::set_field(kind, &text, field.key, value.clone()) {
             Ok(changed) => text = changed,
@@ -882,11 +871,16 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
                 summary.new_entries = summary.new_entries.saturating_sub(1);
                 summary.not_imported += 1;
                 let file = summary.file.clone();
-                // No source that named it is a copy of something that is there.
-                for summary in &mut run.summaries {
+                // No source that named it is a copy of something that is there, and
+                // none of the later ones adds to it.
+                for (at, summary) in run.summaries.iter_mut().enumerate() {
                     let named = format!("{}, Zeile ", summary.file);
                     if draft.places.iter().any(|p| p.starts_with(&named)) {
                         summary.adds_nothing = false;
+                        if at != draft.source {
+                            summary.merged = summary.merged.saturating_sub(1);
+                            summary.not_imported += 1;
+                        }
                     }
                 }
                 run.skipped_total += 1;
@@ -914,15 +908,15 @@ pub(crate) fn plan(root: &Path, sources: &[MappedSource]) -> Result<ImportPlan, 
     let order = |kind: EntryKind| EntryKind::ALL.iter().position(|k| *k == kind);
     entries.sort_by_key(|e| order(e.kind));
 
-    let mut parts: Vec<&[u8]> = prints.iter().map(String::as_bytes).collect();
+    let mut parts: Vec<&str> = prints.iter().map(String::as_str).collect();
     for entry in &entries {
-        parts.push(entry.kind.folder().as_bytes());
-        parts.push(entry.id.as_bytes());
+        parts.push(entry.kind.folder());
+        parts.push(&entry.id);
         parts.push(match entry.status {
-            PlanStatus::New => b"neu",
-            PlanStatus::Existing => b"vorhanden",
+            PlanStatus::New => "neu",
+            PlanStatus::Existing => "vorhanden",
         });
-        parts.push(entry.text.as_bytes());
+        parts.push(&entry.text);
     }
     Ok(ImportPlan {
         fingerprint: fingerprint(parts),

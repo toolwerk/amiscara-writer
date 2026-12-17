@@ -547,8 +547,8 @@ mod tests {
     use std::fs;
 
     use super::{
-        ImportColumnTarget, ImportContent, ImportFailure, ImportSource, import_apply,
-        import_inspect, import_plan,
+        ImportColumnTarget, ImportContent, ImportFailure, ImportLabelMapping, ImportLabelPart,
+        ImportSource, ImportTarget, import_apply, import_inspect, import_plan,
     };
     use crate::EntryType;
 
@@ -601,6 +601,101 @@ mod tests {
         );
         let again = import_plan(series, sources).expect("plan");
         assert!(again.entries[0].exists);
+    }
+
+    #[test]
+    fn notes_go_by_sections_heading_parts_and_lines_and_a_conflict_keeps_its_sides() {
+        let root = tempfile::tempdir().expect("dir");
+        fs::write(root.path().join("reihe.yml"), "titel: Probe\n").expect("reihe.yml");
+        let series = root.path().to_string_lossy().into_owned();
+        let first = root.path().join("figuren.md");
+        fs::write(
+            &first,
+            "# Figuren\n\n## Merle - Lotsin (Mel)\n\n**Aussehen:** Groß.\n\n**Beruf:** Lotsin\n",
+        )
+        .expect("md");
+        let second = root.path().join("tabelle.csv");
+        fs::write(&second, "Name;Beruf\nMerle;Fischerin\n").expect("csv");
+        let source = |file: &std::path::Path| {
+            let path = file.to_string_lossy().into_owned();
+            let outline = import_inspect(path.clone(), None).expect("inspect");
+            ImportSource {
+                path,
+                mapping: outline.suggestion,
+            }
+        };
+        let mut notes = source(&first);
+        assert_eq!(notes.mapping.groups, [Some(EntryType::Figure)]);
+        let label = |part, label: &str, target| ImportLabelMapping {
+            part,
+            label: label.into(),
+            target,
+        };
+        notes.mapping.labels = vec![
+            label(
+                ImportLabelPart::HeadingDash,
+                "",
+                ImportTarget::Field {
+                    key: "rolle".into(),
+                },
+            ),
+            label(
+                ImportLabelPart::HeadingBrackets,
+                "",
+                ImportTarget::Field {
+                    key: "aliase".into(),
+                },
+            ),
+            label(
+                ImportLabelPart::Line,
+                "Aussehen",
+                ImportTarget::Section {
+                    title: "Aussehen".into(),
+                },
+            ),
+            label(
+                ImportLabelPart::Line,
+                "Beruf",
+                ImportTarget::Field {
+                    key: "beruf".into(),
+                },
+            ),
+        ];
+        let mut table = source(&second);
+        table.mapping.csv_kind = Some(EntryType::Figure);
+        table.mapping.columns = vec![
+            ImportColumnTarget::Name,
+            ImportColumnTarget::Field {
+                key: "beruf".into(),
+            },
+        ];
+
+        let preview = import_plan(series, vec![notes, table]).expect("plan");
+        assert_eq!(preview.entries.len(), 1);
+        let text = &preview.entries[0].text;
+        assert!(text.contains("name: Merle\n"), "{text}");
+        assert!(text.contains("aliase: [Mel]\n"), "{text}");
+        assert!(text.contains("rolle: Lotsin\n"), "{text}");
+        assert!(text.contains("beruf: Lotsin\n"), "{text}");
+        assert!(text.contains("## Aussehen\n\nGroß.\n"), "{text}");
+        assert_eq!(preview.conflicts_total, 1);
+        let conflict = &preview.conflicts[0];
+        assert_eq!(
+            (
+                conflict.field.as_str(),
+                conflict.kept_value.as_str(),
+                conflict.kept_place.as_str(),
+                conflict.other_value.as_str(),
+                conflict.other_place.as_str(),
+            ),
+            (
+                "Beruf",
+                "Lotsin",
+                "figuren.md, Zeile 7",
+                "Fischerin",
+                "tabelle.csv, Zeile 2"
+            )
+        );
     }
 
     #[test]

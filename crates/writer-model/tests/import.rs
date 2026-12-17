@@ -391,6 +391,24 @@ fn the_import_creates_the_entries_and_a_second_run_changes_nothing() {
     assert_eq!(new_ids(&again), []);
     assert_eq!(again.entries.len(), 7);
     assert!(again.sources.iter().all(|s| s.new_entries == 0));
+    // A source with an entry it leaves out (the second Merle of the notes) or with a
+    // value that differs from the series (the age in the table) is no copy, also on a
+    // second run; only the lexicon repeats what is there.
+    let copies: Vec<_> = again
+        .sources
+        .iter()
+        .map(|s| (s.file.as_str(), s.adds_nothing))
+        .collect();
+    assert_eq!(
+        copies,
+        [
+            ("figuren.md", false),
+            ("figuren.csv", false),
+            ("lexikon.md", true)
+        ]
+    );
+    assert_eq!(again.conflicts_total, 1);
+    assert_eq!(again.conflicts[0].field, "Altersangabe");
     let report = apply(root.path(), &sources, &again.fingerprint).expect("apply");
     assert_eq!((report.created.len(), report.failure), (0, None));
     assert_eq!(files(root.path()), written);
@@ -842,7 +860,7 @@ fn a_mapped_value_that_stays_in_the_prose_is_noted() {
     );
     assert_eq!(entry.notes.len(), 1);
     assert!(
-        entry.notes[0].contains("`Aliase` aus Zeile 5 bleibt im Freitext"),
+        entry.notes[0].contains("`Aliase` aus figuren.md, Zeile 5 bleibt im Freitext"),
         "{:?}",
         entry.notes
     );
@@ -1155,6 +1173,17 @@ fn probe_of_real_notes() {
         found.conflicts.len(),
         found.skipped.len()
     );
+    // Kind, field and places of each conflict, without the values.
+    for c in &found.conflicts {
+        println!(
+            "Widerspruch: {} {}, Feld {}: bleibt {}, nicht übernommen {}",
+            c.kind.folder(),
+            c.id,
+            c.field,
+            c.kept.place,
+            c.other.place
+        );
+    }
     let report = apply(root.path(), &sources, &found.fingerprint).expect("apply");
     assert_eq!(report.failure, None);
     println!("angelegt: {}", report.created.len());
@@ -1170,4 +1199,181 @@ fn probe_of_real_notes() {
     assert_eq!(new_ids(&again), []);
     let after: Vec<_> = paths.iter().map(|p| fs::read(p).expect("source")).collect();
     assert_eq!(before, after);
+}
+
+#[test]
+fn the_value_of_the_file_chosen_first_stays_whichever_it_is() {
+    let root = series();
+    let sources = [table(), figures()];
+    let found = plan(root.path(), &sources).expect("plan");
+    let conflict = found
+        .conflicts
+        .iter()
+        .find(|c| c.field == "Altersangabe")
+        .expect("Altersangabe");
+    assert_eq!(
+        (
+            conflict.kept.value.as_str(),
+            conflict.kept.place.as_str(),
+            conflict.other.value.as_str(),
+            conflict.other.place.as_str(),
+        ),
+        (
+            "43 Jahre",
+            "figuren.csv, Zeile 2",
+            "41 Jahre",
+            "figuren.md, Zeile 15"
+        )
+    );
+    let merle = found
+        .entries
+        .iter()
+        .find(|e| e.id == "merle-fanholt")
+        .expect("Merle");
+    assert!(
+        merle.text.contains("alter_angabe: 43 Jahre\n"),
+        "{}",
+        merle.text
+    );
+}
+
+#[test]
+fn a_paragraph_of_the_first_source_is_known_to_a_later_one() {
+    let root = series();
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n\nSie lebt am Hafen.\n\nAlt.\n",
+        "Name,Notiz\nMerle,Alt.\n",
+        |_, rows| rows.columns[1] = ColumnTarget::Prose,
+    );
+    assert!(
+        !found.entries[0].text.contains("**Notiz:**"),
+        "{}",
+        found.entries[0].text
+    );
+    assert!(found.sources[1].adds_nothing);
+}
+
+#[test]
+fn two_sections_for_one_entry_are_a_conflict_of_its_category() {
+    let root = series();
+    let first = write(root.path(), "quellen/a.md", "# Hauptfiguren\n\n## Merle\n");
+    let second = write(root.path(), "quellen/b.md", "# Nebenfiguren\n\n## Merle\n");
+    let sources: Vec<_> = [first, second]
+        .into_iter()
+        .map(|path| {
+            let mapping = inspect(&path, None).expect("inspect").suggestion;
+            MappedSource { path, mapping }
+        })
+        .collect();
+    let found = plan(root.path(), &sources).expect("plan");
+    assert_eq!(found.conflicts_total, 1);
+    let conflict = &found.conflicts[0];
+    assert_eq!(
+        (
+            conflict.field.as_str(),
+            conflict.kept.value.as_str(),
+            conflict.kept.place.as_str(),
+            conflict.other.value.as_str(),
+            conflict.other.place.as_str(),
+        ),
+        (
+            "Kategorie",
+            "Hauptfiguren",
+            "a.md, Zeile 3",
+            "Nebenfiguren",
+            "b.md, Zeile 3"
+        )
+    );
+    assert!(found.entries[0].text.contains("kategorie: Hauptfiguren\n"));
+
+    // An entry of the series with another category: listed, not changed.
+    let root = series();
+    write(
+        root.path(),
+        "almanach/figuren/merle.md",
+        "---\nname: Merle\nkategorie: Gäste\n---\n",
+    );
+    let found = plan(root.path(), &sources[..1]).expect("plan");
+    assert_eq!(found.conflicts_total, 1);
+    assert_eq!(
+        (
+            found.conflicts[0].field.as_str(),
+            found.conflicts[0].kept.value.as_str(),
+            found.conflicts[0].other.value.as_str()
+        ),
+        ("Kategorie", "Gäste", "Hauptfiguren")
+    );
+}
+
+#[test]
+fn a_mark_of_the_byte_order_and_windows_line_ends_are_read() {
+    let root = series();
+    let table = write(
+        root.path(),
+        "quellen/orte.csv",
+        "\u{feff}Name;Art\r\n\"Alte\r\nMole\";Hafen\r\nDüne;Strand\r\n",
+    );
+    let outline = inspect(&table, None).expect("inspect");
+    let OutlineContent::Csv(csv) = &outline.content else {
+        panic!("CSV erwartet");
+    };
+    assert_eq!(csv.columns[0].header, "Name");
+    assert_eq!(outline.suggestion.columns[0], ColumnTarget::Name);
+    let mut mapping = outline.suggestion;
+    mapping.csv_kind = Some(EntryKind::Place);
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: table,
+            mapping,
+        }],
+    )
+    .expect("plan");
+    let places: Vec<_> = found
+        .entries
+        .iter()
+        .flat_map(|e| e.places.iter().map(String::as_str))
+        .collect();
+    assert_eq!(places, ["orte.csv, Zeile 2", "orte.csv, Zeile 4"]);
+
+    let notes = write(
+        root.path(),
+        "quellen/figuren.md",
+        "\u{feff}---\r\ntitel: Notizen\r\n---\r\n# Figuren\r\n\r\n## Merle\r\n\r\n**Beruf:** Lotsin\r\n",
+    );
+    let outline = inspect(&notes, None).expect("inspect");
+    let found = plan(
+        root.path(),
+        &[MappedSource {
+            path: notes,
+            mapping: outline.suggestion,
+        }],
+    )
+    .expect("plan");
+    assert_eq!(new_ids(&found), [(EntryKind::Figure, "merle")]);
+    assert!(
+        found.entries[0].text.contains("beruf: Lotsin\n"),
+        "{}",
+        found.entries[0].text
+    );
+}
+
+#[test]
+fn an_entry_that_cannot_be_written_counts_as_not_imported_in_every_source() {
+    let root = series();
+    // The table adds a paragraph the form would read as a section.
+    let found = two_sources(
+        root.path(),
+        "# Figuren\n\n## Merle\n\nText.\n",
+        "Name,Notiz\nMerle,\"Vorher.\n\n## Aussehen\n\nGroß.\"\n",
+        |_, rows| rows.columns[1] = ColumnTarget::Prose,
+    );
+    assert_eq!(new_ids(&found), []);
+    let counts: Vec<_> = found
+        .sources
+        .iter()
+        .map(|s| (s.new_entries, s.merged, s.not_imported, s.adds_nothing))
+        .collect();
+    assert_eq!(counts, [(0, 0, 1, false), (0, 0, 1, false)]);
 }

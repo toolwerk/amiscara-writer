@@ -1058,6 +1058,56 @@ mod transfer {
         assert_eq!(read(root, "01-a.md"), "Von außen.\n");
     }
 
+    #[cfg(unix)]
+    fn read_only(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o444)).expect("chmod");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_first_file_that_cannot_be_put_back_is_named_with_both() {
+        let dir = series(&[("01-a.md", SCENES), ("02-b.md", OTHER)]);
+        let root = dir.path();
+        let folder = manuscript(root);
+        let (a, b) = (seen(), other_seen());
+        let result = move_scene_to_with(
+            root,
+            at("01-a.md", 2, &a),
+            at("02-b.md", 1, &b),
+            &mut |stage| {
+                if stage == Stage::Saved {
+                    fs::write(folder.join("01-a.md"), "Von außen.\n").expect("write");
+                    read_only(&folder.join("02-b.md"));
+                }
+            },
+        );
+        match result {
+            Err(ReorderError::Partial { files, .. }) => {
+                assert_eq!(files, ["02-b.md (Band 01-band)", "01-a.md (Band 01-band)"]);
+            }
+            other => panic!("{other:?}"),
+        }
+        // The scene stands in the new chapter, nothing is lost.
+        assert!(read(root, "02-b.md").contains("Zwei."));
+        assert_eq!(read(root, "01-a.md"), "Von außen.\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_save_while_taking_back_leaves_both_files_as_after() {
+        let dir = series(&[("01-a.md", SCENES), ("02-b.md", OTHER)]);
+        let root = dir.path();
+        let (a, b) = (seen(), other_seen());
+        let steps = move_scene_to(root, at("01-a.md", 2, &a), at("02-b.md", 1, &b)).expect("move");
+        // The old chapter is written back first, then the new one, which fails.
+        read_only(&manuscript(root).join("02-b.md"));
+        let after = files(&manuscript(root));
+        let result = take_back_texts(root, &steps);
+        assert!(matches!(result, Err(ReorderError::Write(_))), "{result:?}");
+        assert_eq!(files(&manuscript(root)), after);
+    }
+
     #[test]
     fn taking_back_writes_nothing_if_a_file_changed_since() {
         let dir = series(&[("01-a.md", SCENES), ("02-b.md", OTHER)]);

@@ -16,6 +16,8 @@
 //! [`style`] reads the style rules of a series from `reihe.yml`.
 //! [`timeline`] puts the chapters and events of a series on tracks per figure and thread.
 //! [`course`] follows a figure through the books: its appearances and what holds for it.
+//! [`text`] counts lines the same way for every reader, [`yaml_quoted`] writes a text into
+//! YAML the same way for every writer.
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes. [`reorder`]
@@ -48,10 +50,13 @@ pub mod stats;
 pub mod story;
 pub mod style;
 pub mod testdaten;
+pub mod text;
 pub mod timeline;
 pub mod wiki;
 pub mod workshop;
 mod yaml;
+
+pub use yaml::quoted as yaml_quoted;
 
 pub use book::{Book, BookStatus, StoryTime, read_book};
 pub use calendar::{

@@ -12,6 +12,7 @@ use yaml_rust2::parser::{Event, Parser};
 use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
 
 use crate::diagnostic::{Diagnostic, push};
+pub(crate) use crate::text::lines;
 
 /// Longer YAML (`reihe.yml`, `band.yml`, front matter) is refused, in bytes.
 pub const MAX_YAML_BYTES: usize = 64 * 1024;
@@ -826,22 +827,52 @@ fn closing_line(text: &str) -> Option<(usize, usize, usize)> {
     None
 }
 
-/// The lines of `text`, each with its line break (`\n`, `\r\n` or `\r`).
-pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
+/// `text` as a YAML scalar in double quotes with escapes, the way Writer writes every text
+/// into a YAML file. Variation selectors and tag characters stay as
+/// written only where they are part of an emoji, so that the emoji stays readable.
+pub fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    let mut before: Option<char> = None;
+    let mut in_tags = false;
+    for c in text.chars() {
+        let emoji = emoji_part(c, before, in_tags);
+        in_tags = emoji && EMOJI_TAGS.contains(&c) && c != CANCEL_TAG;
+        before = Some(c);
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() || (invisible(c) && !emoji) => {
+                let code = u32::from(c);
+                if code <= 0xFFFF {
+                    out.push_str(&format!("\\u{code:04X}"));
+                } else {
+                    out.push_str(&format!("\\U{code:08X}"));
+                }
+            }
+            c => out.push(c),
         }
-        let end = match rest.find(['\n', '\r']) {
-            Some(i) if rest[i..].starts_with("\r\n") => i + 2,
-            Some(i) => i + 1,
-            None => rest.len(),
-        };
-        let (line, tail) = rest.split_at(end);
-        rest = tail;
-        Some(line)
-    })
+    }
+    out.push('"');
+    out
+}
+
+/// Whether `c` is part of an emoji: a variation selector behind a visible character
+/// that is no ASCII letter, or a tag character behind the flag U+1F3F4 or inside its
+/// sequence of tags (`in_tags`).
+fn emoji_part(c: char, before: Option<char>, in_tags: bool) -> bool {
+    if VARIATION_SELECTORS.contains(&c) {
+        before.is_some_and(|b| {
+            matches!(b, '#' | '*' | '0'..='9')
+                || (!b.is_ascii() && !b.is_whitespace() && !invisible(b))
+        })
+    } else if EMOJI_TAGS.contains(&c) {
+        in_tags || before == Some(TAG_BASE)
+    } else {
+        false
+    }
 }
 
 /// Length of the line break at the start of `text`, as the Markdown parser knows it.
@@ -1466,6 +1497,31 @@ mod tests {
         assert_eq!(
             super::shown("a\u{206a}b\u{fff9}c\u{3164}d\u{e0041}e"),
             "a b c d e"
+        );
+    }
+
+    #[test]
+    fn quoted_values_keep_emoji_and_escape_hidden_characters() {
+        assert_eq!(
+            super::quoted("Herz \u{2764}\u{fe0f}: X"),
+            "\"Herz \u{2764}\u{fe0f}: X\""
+        );
+        let flag = "\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}";
+        assert_eq!(super::quoted(flag), format!("\"{flag}\""));
+        assert_eq!(super::quoted("1\u{fe0f}\u{20e3}"), "\"1\u{fe0f}\u{20e3}\"");
+        assert_eq!(
+            super::quoted("a\u{202e}b\u{3164}c\u{e0001}"),
+            "\"a\\u202Eb\\u3164c\\U000E0001\""
+        );
+        // Without an emoji before them they are hidden text and escaped.
+        assert_eq!(
+            super::quoted("a\u{fe0f} \u{fe0f}\u{e0067}x\u{e0062}"),
+            "\"a\\uFE0F \\uFE0F\\U000E0067x\\U000E0062\""
+        );
+        // Behind the end of a flag, tags are escaped again.
+        assert_eq!(
+            super::quoted(&format!("{flag}\u{e0067}")),
+            format!("\"{flag}\\U000E0067\"")
         );
     }
 }

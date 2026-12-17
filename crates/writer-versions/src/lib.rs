@@ -20,7 +20,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::NaiveDateTime;
 use writer_model::{ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES};
@@ -40,6 +40,10 @@ const BOOK_FILE: &str = "band.yml";
 const UNFINISHED: &str = ".neu-";
 /// Start of the folder a snapshot is moved to while it is deleted.
 const DELETING: &str = ".weg-";
+/// A folder of [`UNFINISHED`] or [`DELETING`] left unchanged this long, with everything
+/// in it, is a leftover of a run that broke off. Long enough that a snapshot another
+/// device is still writing, brought in late by a paused sync, is not taken for one.
+const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 /// End of the file a restored file is written to until it is whole; its name starts
 /// with a dot.
 const RESTORING: &str = ".wiederherstellen";
@@ -49,6 +53,10 @@ pub const BACKUP_NAME: &str = "Vor Wiederherstellung";
 const MAX_SERIES_MB: u64 = MAX_SERIES_BYTES / (1024 * 1024);
 /// Folders below `almanach/` deeper than this are not copied.
 const MAX_ALMANAC_DEPTH: usize = 16;
+/// How deep [`newest_change`] looks into a leftover folder. The deepest file Writer
+/// writes into a snapshot lies under `almanach/` and [`MAX_ALMANAC_DEPTH`] folders; a
+/// few levels more leave room. A leftover deeper than this is not Writer's and stays.
+const MAX_LEFTOVER_DEPTH: usize = MAX_ALMANAC_DEPTH + 4;
 const CREATED_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 /// A diff of two files takes no longer; after that it gets coarser instead.
 const DIFF_TIMEOUT: Duration = Duration::from_secs(2);
@@ -647,14 +655,51 @@ pub fn create(
         }));
     }
 
+    store(root, scope, name, &files, now, SystemTime::now())
+}
+
+/// Writes the snapshot of `files` for [`create`]; `clock` is the time leftovers are
+/// measured against. If it fails and `fassungen/` was made for it, `fassungen/` is
+/// removed again when it is empty.
+fn store(
+    root: &Path,
+    scope: &Scope,
+    name: Option<String>,
+    files: &BTreeSet<PathBuf>,
+    now: NaiveDateTime,
+    clock: SystemTime,
+) -> Result<Snapshot, VersionError> {
     let versions = versions_folder(root)?;
+    let missing =
+        fs::symlink_metadata(&versions).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
     fs::create_dir_all(&versions).map_err(|e| write_error(&versions, &e))?;
+    let stored = store_in(root, &versions, scope, name, files, now, clock);
+    if stored.is_err() && missing {
+        // Removes only an empty folder, never one that holds anything.
+        let _ = fs::remove_dir(&versions);
+    }
+    stored
+}
+
+/// The part of [`store`] after `fassungen/` exists: checks it, cleans up leftovers and
+/// writes the snapshot. Split off so that [`store`] can undo making `fassungen/` after
+/// any error here.
+fn store_in(
+    root: &Path,
+    versions: &Path,
+    scope: &Scope,
+    name: Option<String>,
+    files: &BTreeSet<PathBuf>,
+    now: NaiveDateTime,
+    clock: SystemTime,
+) -> Result<Snapshot, VersionError> {
     // A link put in place meanwhile would lead out of the series.
-    if !versions_inside(&versions, root) {
+    if !versions_inside(versions, root) {
         return Err(invalid(format!(
             "„{VERSIONS}“ führt aus der Reihe hinaus, Writer legt dort nichts ab."
         )));
     }
+    clean_up(versions, clock);
 
     let mut base = now.format("%Y-%m-%d-%H%M%S").to_string();
     if let Some(slug) = name.as_deref().map(slug).filter(|s| !s.is_empty()) {
@@ -683,7 +728,7 @@ pub fn create(
             created: now,
             files: files.len(),
         };
-        let written = fill(root, &files, &unfinished, &snapshot).and_then(|()| {
+        let written = fill(root, files, &unfinished, &snapshot).and_then(|()| {
             // A folder that appeared meanwhile is never replaced.
             if fs::symlink_metadata(&target).is_ok() {
                 return Err(VersionError::Write(format!(
@@ -700,6 +745,54 @@ pub fn create(
         return Ok(snapshot);
     }
     unreachable!("u32 names run out")
+}
+
+/// The latest change time of `path` and, for a folder, of everything in it; links are
+/// not followed, their own time counts. `None` if anything cannot be read or the
+/// folders go deeper than Writer ever writes.
+fn newest_change(path: &Path, depth: usize) -> Option<SystemTime> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let mut newest = meta.modified().ok()?;
+    if meta.file_type().is_dir() {
+        if depth > MAX_LEFTOVER_DEPTH {
+            return None;
+        }
+        for item in fs::read_dir(path).ok()? {
+            let item = item.ok()?;
+            newest = newest.max(newest_change(&item.path(), depth + 1)?);
+        }
+    }
+    Some(newest)
+}
+
+/// Removes the folders of snapshots and deletions under `versions` that broke off: those
+/// unchanged for [`STALE_AFTER`] before `clock`. Anything newer, or with a time after
+/// `clock` or one that cannot be read, stays, so a snapshot still being written here or
+/// on another device is never touched. Links and files are left alone; errors are passed
+/// over, the next snapshot tries again.
+fn clean_up(versions: &Path, clock: SystemTime) {
+    let Ok(listing) = fs::read_dir(versions) else {
+        return;
+    };
+    for item in listing.flatten() {
+        let Ok(name) = item.file_name().into_string() else {
+            continue;
+        };
+        if !name.starts_with(UNFINISHED) && !name.starts_with(DELETING) {
+            continue;
+        }
+        let path = item.path();
+        if !is_real_dir(&path) {
+            continue;
+        }
+        let stale = newest_change(&path, 0)
+            .and_then(|changed| clock.duration_since(changed).ok())
+            .is_some_and(|age| age >= STALE_AFTER);
+        if stale {
+            // Removes links themselves, never what they point to.
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
 }
 
 /// Copies `files` of `root` into the folder `into` and writes its `fassung.yml` last.
@@ -1322,8 +1415,15 @@ pub fn diff_text(old: &str, new: &str) -> Vec<DiffLine> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Scope, Snapshot, clean_name, parse_version_file, quoted, slug, version_file};
+    use super::{
+        MAX_LEFTOVER_DEPTH, STALE_AFTER, Scope, Snapshot, clean_name, clean_up, newest_change,
+        parse_version_file, quoted, slug, store, version_file,
+    };
     use chrono::NaiveDate;
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
 
     fn now() -> chrono::NaiveDateTime {
         NaiveDate::from_ymd_opt(2026, 12, 12)
@@ -1448,5 +1548,156 @@ mod tests {
         assert_eq!(chapter("a", "1.md").common(&book("b")), None);
         assert_eq!(chapter("a", "1.md").common(&chapter("a", "2.md")), None);
         assert_eq!(Scope::Series.common(&Scope::Series), Some(Scope::Series));
+    }
+
+    fn set_time(path: &Path, time: SystemTime) {
+        fs::File::open(path)
+            .and_then(|f| f.set_modified(time))
+            .expect("set time");
+    }
+
+    /// A folder `name` under `versions` with one file, all of it last changed at `time`.
+    fn leftover(versions: &Path, name: &str, time: SystemTime) -> PathBuf {
+        let folder = versions.join(name);
+        fs::create_dir_all(folder.join("baende")).expect("folder");
+        fs::write(folder.join("baende/a.md"), "Text").expect("file");
+        set_time(&folder.join("baende/a.md"), time);
+        set_time(&folder.join("baende"), time);
+        set_time(&folder, time);
+        folder
+    }
+
+    #[test]
+    fn leftovers_unchanged_for_a_day_are_removed() {
+        let dir = tempfile::tempdir().expect("dir");
+        let versions = dir.path().join("fassungen");
+        let clock = SystemTime::now();
+        let old = clock - STALE_AFTER - Duration::from_secs(3600);
+        let unfinished = leftover(&versions, ".neu-x", old);
+        let deleting = leftover(&versions, ".weg-z", old);
+        // Old folder, but a file in it changed a minute ago: still being written.
+        let busy = leftover(&versions, ".neu-y", old);
+        fs::write(busy.join("baende/b.md"), "neu").expect("file");
+        set_time(&busy.join("baende/b.md"), clock - Duration::from_secs(60));
+        set_time(&busy.join("baende"), old);
+        set_time(&busy, old);
+        // Changed just now on this device.
+        let fresh = leftover(&versions, ".neu-frisch", clock);
+        // A time after the clock is not taken as old.
+        let future = leftover(&versions, ".neu-zukunft", clock + STALE_AFTER);
+        // A snapshot and a file with the start of a leftover stay.
+        let snapshot = leftover(&versions, "2026-12-12-143000", old);
+        fs::write(versions.join(".neu-datei"), "x").expect("file");
+        set_time(&versions.join(".neu-datei"), old);
+
+        clean_up(&versions, clock);
+
+        assert!(!unfinished.exists());
+        assert!(!deleting.exists());
+        assert!(busy.join("baende/a.md").exists());
+        assert!(busy.join("baende/b.md").exists());
+        assert!(fresh.exists());
+        assert!(future.exists());
+        assert!(snapshot.join("baende/a.md").exists());
+        assert!(versions.join(".neu-datei").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_among_leftovers_are_never_followed() {
+        let dir = tempfile::tempdir().expect("dir");
+        let versions = dir.path().join("fassungen");
+        let outside = dir.path().join("draussen");
+        let now = SystemTime::now();
+        let target = leftover(&outside, "ziel", now);
+        fs::create_dir_all(&versions).expect("folder");
+        std::os::unix::fs::symlink(&target, versions.join(".neu-link")).expect("link");
+        let stale = leftover(&versions, ".neu-alt", now);
+        std::os::unix::fs::symlink(&target, stale.join("verweis")).expect("link");
+
+        // A day later everything above is old, the links included.
+        clean_up(&versions, now + STALE_AFTER + Duration::from_secs(3600));
+
+        assert!(!stale.exists());
+        assert!(
+            fs::symlink_metadata(versions.join(".neu-link")).is_ok(),
+            "a link is left alone"
+        );
+        assert!(target.join("baende/a.md").exists());
+    }
+
+    #[test]
+    fn a_leftover_too_deep_to_read_stays() {
+        let dir = tempfile::tempdir().expect("dir");
+        let versions = dir.path().join("fassungen");
+        let deep = versions.join(".neu-tief");
+        let mut path = deep.clone();
+        for _ in 0..=MAX_LEFTOVER_DEPTH + 1 {
+            path.push("u");
+        }
+        fs::create_dir_all(&path).expect("folders");
+        let now = SystemTime::now();
+        assert_eq!(newest_change(&deep, 0), None);
+
+        clean_up(&versions, now + STALE_AFTER + Duration::from_secs(3600));
+
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn a_snapshot_cleans_up_leftovers() {
+        let dir = tempfile::tempdir().expect("dir");
+        fs::write(dir.path().join("reihe.yml"), "titel: Reihe\n").expect("file");
+        let versions = dir.path().join("fassungen");
+        let clock = SystemTime::now();
+        let old = clock - STALE_AFTER - Duration::from_secs(3600);
+        let unfinished = leftover(&versions, ".neu-x", old);
+        let files = BTreeSet::from([PathBuf::from("reihe.yml")]);
+
+        let made = store(dir.path(), &Scope::Series, None, &files, now(), clock).expect("made");
+
+        assert!(!unfinished.exists());
+        assert!(versions.join(&made.id).join("reihe.yml").is_file());
+    }
+
+    fn series() -> (tempfile::TempDir, BTreeSet<PathBuf>) {
+        let dir = tempfile::tempdir().expect("dir");
+        fs::write(dir.path().join("reihe.yml"), "titel: Reihe\n").expect("file");
+        // The second file is gone by the time it is copied.
+        let files = BTreeSet::from([PathBuf::from("reihe.yml"), PathBuf::from("weg.md")]);
+        (dir, files)
+    }
+
+    #[test]
+    fn a_failed_first_snapshot_leaves_no_versions_folder() {
+        let (dir, files) = series();
+        let made = store(
+            dir.path(),
+            &Scope::Series,
+            None,
+            &files,
+            now(),
+            SystemTime::now(),
+        );
+        assert!(made.is_err());
+        assert!(!dir.path().join("fassungen").exists());
+    }
+
+    #[test]
+    fn a_failed_snapshot_keeps_an_existing_versions_folder() {
+        let (dir, files) = series();
+        let versions = dir.path().join("fassungen");
+        fs::create_dir(&versions).expect("folder");
+        let made = store(
+            dir.path(),
+            &Scope::Series,
+            None,
+            &files,
+            now(),
+            SystemTime::now(),
+        );
+        assert!(made.is_err());
+        assert!(versions.is_dir());
+        assert_eq!(fs::read_dir(&versions).expect("read").count(), 0);
     }
 }

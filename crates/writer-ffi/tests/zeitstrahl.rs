@@ -150,4 +150,15 @@ fn a_large_series_loads_its_timeline() {
     );
     assert_eq!(timeline.items.len(), CHAPTERS + EVENTS);
     assert_eq!(timeline.slots as usize, CHAPTERS);
+    // Every event has a date and lies on the one track for items without
+    // anyone taking part, so the measurement really fills one track.
+    let events: Vec<_> = timeline
+        .items
+        .iter()
+        .filter(|i| i.kind == TimelineItemKind::Event)
+        .collect();
+    assert_eq!(events.len(), EVENTS);
+    assert!(events.iter().all(|e| e.first_day.is_some()));
+    assert!(events.iter().all(|e| e.tracks.len() == 1));
+    assert_eq!(timeline.tracks.len(), 1);
 }

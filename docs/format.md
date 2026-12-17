@@ -189,6 +189,12 @@ tagesziel_woerter: 1000
 
 Beim Tippen wandelt die Schreibfläche nach diesen Regeln um. Was schon im Text steht, bleibt dabei, wie es ist; die Prüfung der Typografie meldet es (siehe "Typografie prüfen").
 
+### Einstellungen in Writer
+
+Typografie und Kalenderdatei gehören zur Reihe und stehen deshalb in der `reihe.yml`. Beide lassen sich in den Einstellungen von Writer setzen (Reiter "Typografie" und "Kalender", für eine offene Reihe). Writer ändert dabei nur die Zeilen der betroffenen Felder: Er ersetzt den Wert, ein Kommentar dahinter bleibt stehen. Fehlt `typografie`, hängt er den Block am Ende der Datei an; eine Regel, die fehlt und `aus` sein soll, schreibt er nicht. Die Kalenderdatei wählt man im Reihenordner; "Gregorianisch rechnen" entfernt die Zeile `kalender`, auch eine, die nicht gilt (der Reiter zeigt das an). Einen Pfad, den `kalender` nicht annimmt (außerhalb des Reihenordners, mit `:`, `\`, unsichtbaren Zeichen, mit `~` oder einem Leerzeichen am Anfang oder einem Leerzeichen am Ende), lehnt Writer ab und nennt den Grund. Steht ein Feld doppelt in der Datei, ist `typografie` in geschweiften Klammern geschrieben, reicht ein Wert über mehrere Zeilen, hat die Datei gemischte Zeilenenden oder fehlt ihr der Titel, ändert Writer nichts und meldet das; der Wert lässt sich dann von Hand eintragen.
+
+Alle anderen Einstellungen gelten für den Rechner und liegen in den Voreinstellungen der App, nie im Reihenordner: die Schreibmodi (Fokus, Schreibmaschine), die Liste der bekannten Reihenordner und ob Writer beim Start die zuletzt offenen Reihen wieder öffnet.
+
 ### Stilregeln
 
 `stil` ist das Regelwerk der Reihe für die Stilprüfung (siehe "Stil prüfen"). Jede Regel ist aus, solange sie nicht gesetzt ist.

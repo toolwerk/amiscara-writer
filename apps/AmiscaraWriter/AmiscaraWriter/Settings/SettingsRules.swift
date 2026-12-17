@@ -1,0 +1,93 @@
+import Foundation
+
+/// The rules of the settings window that need no AppKit.
+///
+/// Settings of the app (writing modes, known folders, what opens at the
+/// start) are kept in the user defaults on this Mac and never in the folder
+/// of a series. Only what belongs to a series lies in its `reihe.yml`: the
+/// typography rules and the calendar file.
+enum SettingsRules {
+    /// Whether the series open at the last quit open again at the start.
+    static let restoreKey = "start.reihenWiederOeffnen"
+
+    /// The switch `restoreKey` without a stored value: on.
+    static let restoresByDefault = true
+
+    /// The switch `restoreKey`; without a stored value `restoresByDefault`.
+    static func restoresAtLaunch(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: restoreKey) == nil ? restoresByDefault : defaults.bool(forKey: restoreKey)
+    }
+
+    /// The series to open at the start: those of the last quit, or none
+    /// with the switch off.
+    static func toRestore(_ lastOpen: [String], in defaults: UserDefaults) -> [String] {
+        restoresAtLaunch(defaults) ? lastOpen : []
+    }
+
+    /// Why a chosen file cannot be the calendar of a series.
+    enum CalendarRefusal: Error, Equatable, Sendable {
+        /// The file does not lie in the series folder.
+        case outside
+        /// The file is no Markdown file.
+        case notMarkdown
+
+        /// The German text for the author.
+        var text: String {
+            switch self {
+            case .outside: String(localized: "Der Kalender muss im Ordner der Reihe liegen.")
+            case .notMarkdown: String(localized: "Der Kalender ist eine Markdown-Datei mit der Endung „.md“.")
+            }
+        }
+    }
+
+    /// The value of `kalender` for the file at `chosen`: its path relative
+    /// to the series folder at `seriesPath`, with `/` between the parts.
+    /// Links and detours count as the place they lead to, so a link out of
+    /// the folder is refused here already. Which names the core does not
+    /// take in the path (blanks at the edges, `:`, invisible characters and
+    /// more) it checks itself and names the reason.
+    static func calendarPath(chosen: String, seriesPath: String) -> Result<String, CalendarRefusal> {
+        let file = resolved(chosen)
+        let root = resolved(seriesPath)
+        guard file.count > root.count, Array(file.prefix(root.count)) == root else {
+            return .failure(.outside)
+        }
+        let parts = Array(file.dropFirst(root.count))
+        guard let name = parts.last, name.lowercased().hasSuffix(".md"), name.count > 3 else {
+            return .failure(.notMarkdown)
+        }
+        return .success(parts.joined(separator: "/"))
+    }
+
+    /// The parts of `path` without detours and links.
+    private static func resolved(_ path: String) -> [String] {
+        URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().pathComponents
+    }
+
+    /// The series whose settings the window shows: the chosen one as long
+    /// as it is open, else the one opened last, `nil` without open series.
+    static func selection(current: String?, open: [String]) -> String? {
+        if let current, open.contains(current) { return current }
+        return open.last
+    }
+
+    /// `path` with `~` for the home folder.
+    static func abbreviated(_ path: String, home: String) -> String {
+        guard !home.isEmpty, home != "/" else { return path }
+        if path == home { return "~" }
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
+    /// The name of each series folder in a list: the name of the folder,
+    /// and the whole path where two folders have the same name.
+    static func labels(for paths: [String], home: String) -> [String: String] {
+        let name = { (path: String) in URL(fileURLWithPath: path).lastPathComponent }
+        var count: [String: Int] = [:]
+        for path in Set(paths) { count[name(path), default: 0] += 1 }
+        var labels: [String: String] = [:]
+        for path in paths {
+            labels[path] = count[name(path)] == 1 ? name(path) : abbreviated(path, home: home)
+        }
+        return labels
+    }
+}

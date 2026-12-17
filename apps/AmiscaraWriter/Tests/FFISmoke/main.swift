@@ -196,6 +196,29 @@ do {
     guard try String(contentsOf: temp.appendingPathComponent("reihe.yml"), encoding: .utf8) == "titel: Reihe\n" else {
         fail("geleertes Tagesziel hinterlässt etwas in der reihe.yml")
     }
+    // Einstellungen der Reihe: Typografie und Kalenderdatei in der reihe.yml.
+    try setSeriesTypography(seriesPath: temp.path, quotes: .french, dash: nil)
+    try setSeriesTypography(seriesPath: temp.path, quotes: nil, dash: .emDash)
+    try setSeriesCalendar(seriesPath: temp.path, path: "almanach/zeit/kalender.md")
+    let set = try loadSeries(path: temp.path)
+    guard set.typography == SeriesTypography(quotes: .french, dash: .emDash),
+          set.calendar == "almanach/zeit/kalender.md"
+    else {
+        fail("Einstellungen der Reihe nach dem Setzen nicht gelesen")
+    }
+    do {
+        try setSeriesCalendar(seriesPath: temp.path, path: "../kalender.md")
+        fail("Kalender außerhalb des Reihenordners gesetzt")
+    } catch SettingFailure.Refused(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei fremdem Kalender") }
+    }
+    try setSeriesTypography(seriesPath: temp.path, quotes: .off, dash: .off)
+    try setSeriesCalendar(seriesPath: temp.path, path: nil)
+    guard try String(contentsOf: temp.appendingPathComponent("reihe.yml"), encoding: .utf8)
+        == "titel: Reihe\ntypografie:\n  anfuehrungszeichen: aus\n  gedankenstrich: aus\n"
+    else {
+        fail("zurückgesetzte Einstellungen hinterlassen etwas anderes in der reihe.yml")
+    }
     do {
         try setBookWordGoal(seriesPath: temp.path, bookFolder: "../01", goal: 5)
         fail("Ziel für einen Ordner außerhalb von baende gesetzt")

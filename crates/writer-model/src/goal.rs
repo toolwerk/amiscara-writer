@@ -102,21 +102,33 @@ fn kept<T: PartialEq>(
     after: &Read<T>,
     wanted: Option<&T>,
 ) -> Result<(), GoalError> {
-    // Lines move when the line of the goal goes, so they are not compared.
+    let own = |d: &Diagnostic| d.field.as_deref() == Some(key);
+    if read_back(&own, before, after, wanted) {
+        Ok(())
+    } else {
+        Err(GoalError::NotKept)
+    }
+}
+
+/// Whether the file reads after a change as `wanted`, without a message about what was
+/// changed (`own`) and with every other message from before. Shared with `setting`.
+pub(crate) fn read_back<T: PartialEq>(
+    own: &dyn Fn(&Diagnostic) -> bool,
+    before: &Read<T>,
+    after: &Read<T>,
+    wanted: Option<&T>,
+) -> bool {
+    // Lines move when a line comes or goes, so they are not compared.
     let others = |read: &Read<T>| -> Vec<(Severity, Option<String>, String)> {
         read.diagnostics
             .iter()
-            .filter(|d| d.field.as_deref() != Some(key))
+            .filter(|d| !own(d))
             .map(|d| (d.severity, d.field.clone(), d.message.clone()))
             .collect()
     };
-    if about(key, &after.diagnostics)
-        || others(before) != others(after)
-        || after.value.as_ref() != wanted
-    {
-        return Err(GoalError::NotKept);
-    }
-    Ok(())
+    !after.diagnostics.iter().any(own)
+        && others(before) == others(after)
+        && after.value.as_ref() == wanted
 }
 
 /// Sets the line `key: value` at the left edge of `text`, removes it with `None`, or
@@ -130,6 +142,14 @@ fn set_count(
     if diagnostics.iter().any(crate::is_unreadable) {
         return Err(GoalError::Unreadable);
     }
+    let value = value.map(|v| v.to_string());
+    set_line(text, key, value.as_deref()).ok_or(GoalError::Unusual(key))
+}
+
+/// Sets the line `key: value` at the left edge of `text`, removes it with `None`, or
+/// appends it if there is none. `None` if the field is written in a way that is not
+/// changed in one line: twice, over several lines or as no plain value.
+pub(crate) fn set_line(text: &str, key: &str, value: Option<&str>) -> Option<String> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut found = lines
         .iter()
@@ -137,42 +157,116 @@ fn set_count(
         .filter_map(|(i, line)| Some((i, after_key(line, key)?)));
     let first = found.next();
     if found.next().is_some() {
-        return Err(GoalError::Unusual(key));
+        return None;
     }
     let Some((index, rest)) = first else {
         let Some(value) = value else {
-            return Ok(text.to_owned());
+            return Some(text.to_owned());
         };
-        let mut out = text.to_owned();
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
+        let mut out = with_line_end(text);
         out.push_str(&format!("{key}: {value}\n"));
-        return Ok(out);
+        return Some(out);
     };
-    let (written, comment) = split_comment(rest);
-    let continued = lines
-        .get(index + 1)
-        .is_some_and(|next| next.starts_with([' ', '\t']) && !next.trim().is_empty());
-    if continued || written.starts_with(['|', '>', '[', '{', '&', '*', '!']) {
-        return Err(GoalError::Unusual(key));
+    let (written, comment) = value_and_comment(rest)?;
+    if continued(&lines, index, 0) || unusual_start(written) {
+        return None;
     }
-    let mut out = String::with_capacity(text.len() + 24);
+    let mut out = String::with_capacity(text.len() + 64);
     lines[..index].iter().for_each(|line| out.push_str(line));
     if let Some(value) = value {
-        out.push_str(&format!("{key}: {value}"));
-        if !comment.is_empty() {
-            out.push(' ');
-            out.push_str(comment);
-        }
-        if lines[index].ends_with('\n') {
-            out.push('\n');
-        }
+        out.push_str(&line_of(
+            "",
+            key,
+            value,
+            comment,
+            lines[index].ends_with('\n'),
+        ));
     }
     lines[index + 1..]
         .iter()
         .for_each(|line| out.push_str(line));
-    Ok(out)
+    Some(out)
+}
+
+/// `text` with a line end after its last line.
+pub(crate) fn with_line_end(text: &str) -> String {
+    let mut out = text.to_owned();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// One line `key: value`, with the comment that stood behind the old value.
+pub(crate) fn line_of(
+    indent: &str,
+    key: &str,
+    value: &str,
+    comment: &str,
+    line_end: bool,
+) -> String {
+    let mut line = format!("{indent}{key}: {value}");
+    if !comment.is_empty() {
+        line.push(' ');
+        line.push_str(comment);
+    }
+    if line_end {
+        line.push('\n');
+    }
+    line
+}
+
+/// The value behind a key and the comment behind the value, both trimmed. A `#` inside
+/// quotes belongs to the value. `None` if a quoted value does not end on the line or
+/// something else than a comment follows it.
+pub(crate) fn value_and_comment(rest: &str) -> Option<(&str, &str)> {
+    let rest = rest.trim();
+    let Some(quote) = rest.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
+        return Some(split_comment(rest));
+    };
+    let mut chars = rest.char_indices().skip(1).peekable();
+    let mut end = None;
+    while let Some((at, c)) = chars.next() {
+        if quote == '"' && c == '\\' {
+            chars.next();
+        } else if c == quote {
+            // Two single quotes in a row are one quote of the value.
+            if quote == '\'' && chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                chars.next();
+            } else {
+                end = Some(at + c.len_utf8());
+                break;
+            }
+        }
+    }
+    let end = end?;
+    let after = &rest[end..];
+    let comment = after.trim_start();
+    if !comment.is_empty() && (comment.len() == after.len() || !comment.starts_with('#')) {
+        return None;
+    }
+    Some((&rest[..end], comment))
+}
+
+/// Whether a value starts in a way that goes on over lines or is no plain scalar.
+pub(crate) fn unusual_start(written: &str) -> bool {
+    written.starts_with(['|', '>', '[', '{', '&', '*', '!'])
+}
+
+/// Whether the line after `index` continues the value of the line at `index`, which is
+/// indented by `indent` blanks: it is indented further, with blanks or a tab.
+pub(crate) fn continued(lines: &[&str], index: usize, indent: usize) -> bool {
+    lines.get(index + 1).is_some_and(|next| {
+        let blanks = indent_of(next);
+        !next.trim().is_empty()
+            && !next.trim_start().starts_with('#')
+            && (blanks > indent || next[blanks..].starts_with('\t'))
+    })
+}
+
+/// How many blanks a line starts with.
+pub(crate) fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
 }
 
 /// What follows `key:` if `line` is the line of that key at the left edge.

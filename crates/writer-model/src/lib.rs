@@ -11,7 +11,7 @@
 //! [`scene`] reads the scenes of a chapter, [`workshop`] its workshop and comments and
 //! the manuscript text without them.
 //! [`stats`] counts the words of that text, [`goal`] sets the word goals in `reihe.yml`
-//! and `band.yml`.
+//! and `band.yml`, [`setting`] the typography and the calendar file in `reihe.yml`.
 //! [`story`] says which period the story time of a book or chapter stands for.
 //! [`style`] reads the style rules of a series from `reihe.yml`.
 //! [`timeline`] puts the chapters and events of a series on tracks per figure and thread.
@@ -41,6 +41,7 @@ pub mod history;
 pub mod reorder;
 pub mod scene;
 pub mod series;
+pub mod setting;
 pub mod stats;
 pub mod story;
 pub mod style;
@@ -77,6 +78,7 @@ pub use history::{
 pub use reorder::{ExpectedChapter, ReorderError, move_scene, reorder_chapters};
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
+pub use setting::{CALENDAR_KEY, SettingError, set_calendar, set_typography, set_typography_rules};
 pub use stats::{count_words, manuscript_words};
 pub use story::StorySpan;
 pub use style::{

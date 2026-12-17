@@ -319,8 +319,8 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                     let close = match body[open + 2..end].find(CLOSE) {
                         Some(c) => open + 2 + c + CLOSE.len(),
                         None if open > start => {
-                            let limit =
-                                footnote_end(node, body, index).map_or(body.len(), |e| e.max(end));
+                            let limit = footnote_end(node, body, index, end)
+                                .map_or(body.len(), |e| e.max(end));
                             body[end..limit]
                                 .find(CLOSE)
                                 .map_or(end, |c| end + c + CLOSE.len())
@@ -392,15 +392,10 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                     matches!(p.data().value, NodeValue::SoftBreak | NodeValue::LineBreak)
                 });
                 let mut at = start;
-                for _ in 0..closed_comments(literal) {
-                    let Some(o) = body[at..].find(OPEN) else {
+                for number in 0..closed_comments(literal) {
+                    let Some((open, close)) = next_comment(body, at, number == 0) else {
                         break;
                     };
-                    let open = at + o;
-                    let Some(c) = body[open + 2..].find(CLOSE) else {
-                        break;
-                    };
-                    let close = open + 2 + c + CLOSE.len();
                     out.push(Found {
                         open,
                         close,
@@ -457,28 +452,53 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
     (out, html)
 }
 
-/// How many comments `<!-- ... -->` stand closed in `literal`, searched as in the body.
+/// How many comments `<!-- ... -->` stand closed in `literal`, searched as in the body
+/// with [`next_comment`].
 fn closed_comments(literal: &str) -> usize {
     let mut count = 0;
     let mut at = 0;
-    while let Some(o) = literal[at..].find(OPEN) {
-        let open = at + o;
-        let Some(c) = literal[open + 2..].find(CLOSE) else {
-            break;
-        };
+    while let Some((_, close)) = next_comment(literal, at, count == 0) {
         count += 1;
-        at = open + 2 + c + CLOSE.len();
+        at = close;
     }
     count
 }
 
-/// The byte behind the last line of the footnote definition `node` stands in, if any.
-fn footnote_end<'a>(node: &'a AstNode<'a>, body: &str, index: &LineIndex) -> Option<usize> {
+/// The next comment `<!-- ... -->` in `text` from byte `at`, as its open and close byte.
+/// Unless it is the `first` of an inline node, it counts only behind text without code
+/// and without a backslash right before it: comrak reads some inline comments up to a
+/// later `-->`, and code and an escaped `<!--` there stay text.
+fn next_comment(text: &str, at: usize, first: bool) -> Option<(usize, usize)> {
+    let open = at + text[at..].find(OPEN)?;
+    if !first && (text[at..open].contains('`') || text[..open].ends_with('\\')) {
+        return None;
+    }
+    let c = text[open + 2..].find(CLOSE)?;
+    Some((open, open + 2 + c + CLOSE.len()))
+}
+
+/// Up to where a comment that starts in block `node` and reaches behind its `end` may
+/// reach, if it stands in a footnote definition: the byte behind the last line of the
+/// footnote, or the start of the line of a further footnote inside it behind `end`.
+fn footnote_end<'a>(
+    node: &'a AstNode<'a>,
+    body: &str,
+    index: &LineIndex,
+    end: usize,
+) -> Option<usize> {
     let footnote = node
         .ancestors()
         .find(|n| matches!(n.data().value, NodeValue::FootnoteDefinition(_)))?;
     let line = footnote.data().sourcepos.end.line;
-    Some(content_end(body, index.byte_at(line, 1)))
+    let last = content_end(body, index.byte_at(line, 1));
+    let inner = footnote
+        .descendants()
+        .skip(1)
+        .filter(|n| matches!(n.data().value, NodeValue::FootnoteDefinition(_)))
+        .map(|n| index.byte_at(n.data().sourcepos.start.line, 1))
+        .filter(|&at| at > end)
+        .min();
+    Some(inner.map_or(last, |at| at.min(last)))
 }
 
 /// Whether `node` is a list item.
@@ -1641,6 +1661,17 @@ mod tests {
         assert!(!out.contains("<!--"), "{out:?}");
         // A `<!--` without `-->` in the node is no comment.
         assert_eq!(found("Text <!-- a --> b <!-- c\n"), ["<!-- a -->"]);
+        // Code and an escaped mark behind the first one stay text.
+        assert_eq!(
+            found("Text<!-----> `<!-- c -->` <!-- x --> z\n"),
+            ["<!----->", "<!-- x -->"]
+        );
+        assert_eq!(
+            cut("Text<!-----> `<!-- c -->` <!-- x --> z\n"),
+            "Text `<!-- c -->`  z\n"
+        );
+        assert_eq!(cut("Text<!-----> \\<!-- x --> b\n"), "Text \\<!-- x --> b\n");
+        assert_eq!(found("Text<!-----> \\<!-- x --> b\n"), ["<!----->"]);
     }
 
     #[test]
@@ -1659,6 +1690,10 @@ mod tests {
         let out = cut(text);
         assert!(out.contains("[^2]: Zwei --> d"), "{out:?}");
         assert!(!out.contains("<!-- c"), "{out:?}");
+        // A footnote inside the footnote is the next one too.
+        let text = "[^1]: Eins.\n    <!-- a --> b <!-- c\n    [^2]: Zwei --> d\n";
+        assert_eq!(found(text), ["<!-- a -->", "<!-- c"]);
+        assert!(cut(text).contains("[^2]: Zwei --> d"), "{:?}", cut(text));
         // In the document the comment still reaches up to its `-->` further down.
         assert_eq!(
             found("<!-- a --> b <!-- c\n\nText --> d\n"),

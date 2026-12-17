@@ -244,6 +244,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
     // For each comment block where the paragraph behind it starts, and whether it is the
     // first block of its list item.
     let mut behind: Vec<(Option<usize>, bool)> = Vec::new();
+    let mut footnotes = FootnoteBounds::new();
     for node in root.descendants() {
         let ast = node.data();
         let sp = ast.sourcepos;
@@ -271,9 +272,8 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                 let end = content_end(body, index.byte_at(sp.end.line, 1)).max(start);
                 let (before_item, outer_item) = ends_item_before_item(node);
                 let first_of_item =
-                    node.previous_sibling().is_none() && node.parent().is_some_and(is_item);
-                let paragraph_behind = node
-                    .next_sibling()
+                    previous_block(node).is_none() && node.parent().is_some_and(is_item);
+                let paragraph_behind = next_block(node)
                     .filter(|next| matches!(next.data().value, NodeValue::Paragraph))
                     .map(|next| {
                         let at = next.data().sourcepos.start;
@@ -283,10 +283,10 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                 let below_paragraph = first_of_item
                     && node
                         .parent()
-                        .filter(|item| item.previous_sibling().is_none())
+                        .filter(|item| previous_block(item).is_none())
                         .and_then(|item| item.parent())
                         .is_some_and(|list| {
-                            list.previous_sibling().is_some_and(|before| {
+                            previous_block(list).is_some_and(|before| {
                                 let before = before.data();
                                 matches!(before.value, NodeValue::Paragraph)
                                     && before.sourcepos.end.line + 1
@@ -296,8 +296,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                 html.push(CommentBlock {
                     start,
                     end,
-                    has_prev: node
-                        .previous_sibling()
+                    has_prev: previous_block(node)
                         .is_some_and(|p| !matches!(p.data().value, NodeValue::FrontMatter(_))),
                     before_item,
                     outer_item,
@@ -319,7 +318,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                     let close = match body[open + 2..end].find(CLOSE) {
                         Some(c) => open + 2 + c + CLOSE.len(),
                         None if open > start => {
-                            let limit = footnote_end(node, body, index, end)
+                            let limit = footnote_end(node, body, index, end, &mut footnotes)
                                 .map_or(body.len(), |e| e.max(end));
                             body[end..limit]
                                 .find(CLOSE)
@@ -347,7 +346,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                 if alone {
                     let this = html.len() - 1;
                     // Further such blocks before it do not part two lists either.
-                    let previous = node.previous_sibling();
+                    let previous = previous_block(node);
                     let alone_before = previous.and_then(|p| {
                         let at = p.data().sourcepos.start;
                         matches!(p.data().value, NodeValue::HtmlBlock(_))
@@ -376,7 +375,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                     let column = |n: Option<&AstNode>| n.map(|n| n.data().sourcepos.start.column);
                     if !html[this].marks.is_empty()
                         && node.ancestors().any(is_item)
-                        && column(node.next_sibling()) <= column(before)
+                        && column(next_block(node)) <= column(before)
                     {
                         html[this].before_item = true;
                     }
@@ -388,18 +387,18 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                 // cells with `\|` the column lies before the comment, so it is searched.
                 // The literal may hold several comments right behind one another: as
                 // many as it closes are searched in the source, each one found, those
-                // behind the first one no further than the last line of the node.
+                // behind the first one no further than the end of the node.
                 let mut after_break = node.previous_sibling().is_none_or(|p| {
                     matches!(p.data().value, NodeValue::SoftBreak | NodeValue::LineBreak)
                 });
-                let node_end = content_end(body, index.byte_at(sp.end.line, 1));
+                let last = byte(sp.end.line, sp.end.column);
+                let node_end = body[last..]
+                    .chars()
+                    .next()
+                    .map_or(last, |c| last + c.len_utf8());
                 let mut at = start;
                 for number in 0..closed_comments(literal) {
-                    let source = if number == 0 { body } else { &body[..node_end] };
-                    if at > source.len() {
-                        break;
-                    }
-                    let Some((open, close)) = next_comment(source, at, number == 0) else {
+                    let Some((open, close)) = next_comment(body, at, number == 0, node_end) else {
                         break;
                     };
                     out.push(Found {
@@ -463,7 +462,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
 fn closed_comments(literal: &str) -> usize {
     let mut count = 0;
     let mut at = 0;
-    while let Some((_, close)) = next_comment(literal, at, count == 0) {
+    while let Some((_, close)) = next_comment(literal, at, count == 0, literal.len()) {
         count += 1;
         at = close;
     }
@@ -474,7 +473,10 @@ fn closed_comments(literal: &str) -> usize {
 /// Unless it is the `first` of an inline node, a `<!--` in a code span or behind a
 /// backslash that is not escaped itself stays text: comrak reads some inline comments up
 /// to a later `-->`, and what stands between them reads as in the paragraph.
-fn next_comment(text: &str, at: usize, first: bool) -> Option<(usize, usize)> {
+///
+/// A comment that is not the first one ends no further than byte `limit`; a code span
+/// that starts before it may end behind it.
+fn next_comment(text: &str, at: usize, first: bool, limit: usize) -> Option<(usize, usize)> {
     let close_of = |open: usize| {
         let c = text[open + 2..].find(CLOSE)?;
         Some((open, open + 2 + c + CLOSE.len()))
@@ -488,7 +490,10 @@ fn next_comment(text: &str, at: usize, first: bool) -> Option<(usize, usize)> {
     };
     let mut i = at;
     loop {
-        let j = i + text[i..].find(['`', '<'])?;
+        if i >= limit {
+            return None;
+        }
+        let j = i + text[i..limit].find(['`', '<'])?;
         if text[j..].starts_with('`') {
             let run = text[j..].len() - text[j..].trim_start_matches('`').len();
             if escaped(j) {
@@ -509,35 +514,60 @@ fn next_comment(text: &str, at: usize, first: bool) -> Option<(usize, usize)> {
                 k = from + len;
             };
         } else if text[j..].starts_with(OPEN) && !escaped(j) {
-            return close_of(j);
+            return close_of(j).filter(|&(_, close)| close <= limit);
         } else {
             i = j + 1;
         }
     }
 }
 
+/// For each footnote definition, by the line it starts on: the byte behind its last line
+/// and the starts of the lines of further footnotes inside it, in their order.
+type FootnoteBounds = HashMap<usize, (usize, Vec<usize>)>;
+
 /// Up to where a comment that starts in block `node` and reaches behind its `end` may
 /// reach, if it stands in a footnote definition: the byte behind the last line of the
 /// footnote, or the start of the line of a further footnote inside it behind `end`.
+/// `bounds` keeps what was read of each footnote, so that it is read once.
 fn footnote_end<'a>(
     node: &'a AstNode<'a>,
     body: &str,
     index: &LineIndex,
     end: usize,
+    bounds: &mut FootnoteBounds,
 ) -> Option<usize> {
-    let footnote = node
-        .ancestors()
-        .find(|n| matches!(n.data().value, NodeValue::FootnoteDefinition(_)))?;
-    let line = footnote.data().sourcepos.end.line;
-    let last = content_end(body, index.byte_at(line, 1));
-    let inner = footnote
-        .descendants()
-        .skip(1)
-        .filter(|n| matches!(n.data().value, NodeValue::FootnoteDefinition(_)))
-        .map(|n| index.byte_at(n.data().sourcepos.start.line, 1))
-        .filter(|&at| at > end)
-        .min();
-    Some(inner.map_or(last, |at| at.min(last)))
+    let footnote = node.ancestors().find(|n| is_footnote(n))?;
+    let sp = footnote.data().sourcepos;
+    let (last, inner) = bounds.entry(sp.start.line).or_insert_with(|| {
+        let last = content_end(body, index.byte_at(sp.end.line, 1));
+        let mut inner: Vec<usize> = footnote
+            .descendants()
+            .skip(1)
+            .filter(|n| is_footnote(n))
+            .map(|n| index.byte_at(n.data().sourcepos.start.line, 1))
+            .collect();
+        inner.sort_unstable();
+        (last, inner)
+    });
+    let next = inner.get(inner.partition_point(|&at| at <= end));
+    Some(next.map_or(*last, |&at| at.min(*last)))
+}
+
+/// The block behind `node`, passing over footnote definitions: the tree holds them where
+/// they stand, but they part no lists and paragraphs, as comrak moves them away.
+fn next_block<'a>(node: &'a AstNode<'a>) -> Option<&'a AstNode<'a>> {
+    std::iter::successors(node.next_sibling(), |n| n.next_sibling()).find(|n| !is_footnote(n))
+}
+
+/// The block before `node`, passing over footnote definitions, see [`next_block`].
+fn previous_block<'a>(node: &'a AstNode<'a>) -> Option<&'a AstNode<'a>> {
+    std::iter::successors(node.previous_sibling(), |n| n.previous_sibling())
+        .find(|n| !is_footnote(n))
+}
+
+/// Whether `node` is a footnote definition.
+fn is_footnote<'a>(node: &'a AstNode<'a>) -> bool {
+    matches!(node.data().value, NodeValue::FootnoteDefinition(_))
 }
 
 /// Whether `node` is a list item.
@@ -576,7 +606,7 @@ fn other_marks<'a>(
         let at = n.data().sourcepos.start;
         byte(at.line, at.column)
     };
-    let (Some(before), Some(behind)) = (before, node.next_sibling()) else {
+    let (Some(before), Some(behind)) = (before, next_block(node)) else {
         return Vec::new();
     };
     let (NodeValue::List(first), NodeValue::List(second)) =
@@ -593,7 +623,7 @@ fn other_marks<'a>(
         return Vec::new();
     }
     // A list right behind the second one stays another list too.
-    let next = behind.next_sibling().and_then(|n| match &n.data().value {
+    let next = next_block(behind).and_then(|n| match &n.data().value {
         NodeValue::List(third) if third.list_type == second.list_type => Some(list_mark(third)),
         _ => None,
     });
@@ -639,16 +669,15 @@ fn other_marks<'a>(
 /// list follows, or a list follows the block that also starts right below a paragraph.
 /// And whether that item belongs to a list around the list of the item of the block.
 fn ends_item_before_item<'a>(node: &'a AstNode<'a>) -> (bool, bool) {
-    if let Some(next) = node.next_sibling() {
+    if let Some(next) = next_block(node) {
         // Only below a paragraph the blank line is not needed, and only a list of
         // bullets or one that counts from 1 starts there, if text stands on the line of
         // its first mark: a mark alone would underline the paragraph as a heading.
         let NodeValue::List(list) = &next.data().value else {
             return (false, false);
         };
-        let below_paragraph = node
-            .previous_sibling()
-            .is_some_and(|p| matches!(p.data().value, NodeValue::Paragraph));
+        let below_paragraph =
+            previous_block(node).is_some_and(|p| matches!(p.data().value, NodeValue::Paragraph));
         let text_on_first_line = next.first_child().is_some_and(|item| {
             item.first_child().is_some_and(|b| {
                 let block = b.data();
@@ -665,7 +694,7 @@ fn ends_item_before_item<'a>(node: &'a AstNode<'a>) -> (bool, bool) {
     // The list items left on the way up.
     let mut items = 0;
     loop {
-        if cur.next_sibling().is_some() {
+        if next_block(cur).is_some() {
             return (is_item(cur), is_item(cur) && items > 1);
         }
         match cur.parent() {
@@ -1731,6 +1760,22 @@ mod tests {
         let out = cut(text);
         assert!(out.contains("Viel Text."), "{out:?}");
         assert!(out.contains("Ende -->"), "{out:?}");
+        // Over several lines, also in a quote.
+        assert_eq!(
+            found("Text<!-----> <!-- x\nzwei --> <!-- y --> weiter.\n"),
+            ["<!----->", "<!-- x\nzwei -->", "<!-- y -->"]
+        );
+        assert_eq!(
+            cut("> Text<!-----> <!-- x\n> zwei --> <!-- y --> weiter.\n"),
+            "> Text weiter.\n"
+        );
+        // Comments of other nodes on the same line stay where they are.
+        let text = "Text<!-----> <!-- x --> <span title=\"<!-- y -->\">s</span> z\n";
+        assert!(
+            cut(text).contains("title=\"<!-- y -->\""),
+            "{:?}",
+            cut(text)
+        );
         // In a heading and a table cell too.
         assert_eq!(
             found("# Kopf <!-----> <!-- x --> z\n"),
@@ -1764,10 +1809,20 @@ mod tests {
         let out = cut(text);
         assert!(out.contains("[^2]: Zwei --> d"), "{out:?}");
         assert!(!out.contains("<!-- c"), "{out:?}");
-        // A footnote between two lists parts them already: the second keeps its mark.
-        let out = cut("- a\n\n[^1]: F.\n\n<!-- x -->\n\n- b\n");
-        assert!(out.ends_with("\n- b\n"), "{out:?}");
-        assert!(!out.contains("* b"), "{out:?}");
+        // A footnote beside a comment between two lists counts as on main: comrak moves it
+        // away, so it parts no lists and keeps no list loose.
+        assert_eq!(
+            cut("- a\n\n[^1]: F.\n\n<!-- x -->\n\n- b\n"),
+            "- a\n\n[^1]: F.\n\n\n\n* b\n"
+        );
+        assert_eq!(
+            cut("- a\n\n<!-- x -->\n\n[^1]: F.\n\n- b\n"),
+            "- a\n\n\n\n[^1]: F.\n\n* b\n"
+        );
+        assert_eq!(
+            cut("- a[^1]\n  <!-- x -->\n  [^1]: F.\n- b\n"),
+            "- a[^1]\n  [^1]: F.\n- b\n"
+        );
         // A footnote inside the footnote is the next one too.
         let text = "[^1]: Eins.\n    <!-- a --> b <!-- c\n    [^2]: Zwei --> d\n";
         assert_eq!(found(text), ["<!-- a -->", "<!-- c"]);

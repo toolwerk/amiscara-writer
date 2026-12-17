@@ -389,16 +389,13 @@ fn read(series: &SeriesFolder, folder: &str, file: &str) -> Result<ChapterText, 
         path: relative.clone(),
         reason: reason.to_owned(),
     };
-    // No part of the path below the series folder may be a link, and the chapter must be
-    // a regular file: opening a pipe would wait for someone to write into it.
+    // Read the way loading reads (`read_text`): no link on any part of the path, only an
+    // ordinary file, checked at the open file, and no waiting at a pipe. Link, no ordinary
+    // file and no UTF-8 are worded as loading words them.
     let markdown = read_text(&series.root, &relative, MAX_MARKDOWN_BYTES).map_err(|e| match e {
-        ReadRefused::Link => refused("Verknüpfung, Writer folgt ihr nicht."),
-        ReadRefused::NotPlainFile => refused("Keine gewöhnliche Datei, Writer liest sie nicht."),
         ReadRefused::TooLarge => refused("Die Datei ist zu groß, Writer liest sie nicht."),
-        ReadRefused::NotUtf8 => {
-            refused("Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.")
-        }
         ReadRefused::Unreadable(_) => refused("Die Datei ist nicht lesbar."),
+        other => refused(other.message().unwrap_or("Die Datei ist nicht lesbar.")),
     })?;
     let title = read_chapter(&markdown).value.and_then(|c| c.title);
     Ok(ChapterText { title, markdown })

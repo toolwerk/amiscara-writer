@@ -57,6 +57,7 @@ const CALENDAR: &str = "zeit";
 
 const LINK: &str = "Verknüpfung, Writer folgt ihr nicht.";
 const NOT_PLAIN_FILE: &str = "Keine gewöhnliche Datei, Writer liest sie nicht.";
+const NOT_UTF8: &str = "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.";
 const CALENDAR_MISSING: &str = "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.";
 const SUBFOLDER: &str = "Unterordner, sein Inhalt wird nicht geladen.";
 
@@ -645,19 +646,10 @@ impl Loader<'_> {
                 self.error(path, message);
                 None
             }
-            Err(ReadRefused::Link) => {
-                self.error(path, LINK);
-                None
-            }
-            Err(ReadRefused::NotPlainFile) => {
-                self.error(path, NOT_PLAIN_FILE);
-                None
-            }
-            Err(ReadRefused::NotUtf8) => {
-                self.error(
-                    path,
-                    "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.",
-                );
+            Err(
+                refused @ (ReadRefused::Link | ReadRefused::NotPlainFile | ReadRefused::NotUtf8),
+            ) => {
+                self.error(path, refused.message().unwrap_or(NOT_PLAIN_FILE));
                 None
             }
             Err(ReadRefused::Unreadable(e)) => {
@@ -1195,6 +1187,21 @@ pub enum ReadRefused {
     NotUtf8,
     /// The system refused, e.g. because nothing lies at the path.
     Unreadable(io::Error),
+}
+
+impl ReadRefused {
+    /// The message for a refusal that reads the same wherever the file is read: a link,
+    /// no ordinary file, no UTF-8. `None` for a size or an error of the system, which
+    /// each reader words for its limit.
+    #[must_use]
+    pub fn message(&self) -> Option<&'static str> {
+        match self {
+            Self::Link => Some(LINK),
+            Self::NotPlainFile => Some(NOT_PLAIN_FILE),
+            Self::NotUtf8 => Some(NOT_UTF8),
+            Self::TooLarge | Self::Unreadable(_) => None,
+        }
+    }
 }
 
 /// The text of the ordinary file at `relative` below `root` if it is at most `limit`
@@ -2553,10 +2560,20 @@ mod tests {
             .status()
             .expect("mkfifo");
         assert!(made.success());
-        assert!(matches!(
-            read_text(root, path, 100),
-            Err(ReadRefused::NotPlainFile)
-        ));
+        // Without a limit a blocking open would hang the test instead of failing it.
+        let (send, receive) = std::sync::mpsc::channel();
+        let owned = root.to_path_buf();
+        std::thread::spawn(move || {
+            let refused = matches!(
+                read_text(&owned, Path::new("baende/01/manuskript/a.md"), 100),
+                Err(ReadRefused::NotPlainFile)
+            );
+            let _ = send.send(refused);
+        });
+        let refused = receive
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("opening a pipe must not block");
+        assert!(refused);
     }
 
     #[cfg(unix)]

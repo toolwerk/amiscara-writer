@@ -9,9 +9,11 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+
+use writer_core::{OpenRefusal, open_below};
 
 use crate::book::{Book, StoryTime, read_book};
 use crate::calendar::{Anchors, Calendar, DateError, DateSpan, read_calendar};
@@ -54,6 +56,7 @@ pub const MANUSCRIPT: &str = "manuskript";
 const CALENDAR: &str = "zeit";
 
 const LINK: &str = "Verknüpfung, Writer folgt ihr nicht.";
+const NOT_PLAIN_FILE: &str = "Keine gewöhnliche Datei, Writer liest sie nicht.";
 const CALENDAR_MISSING: &str = "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.";
 const SUBFOLDER: &str = "Unterordner, sein Inhalt wird nicht geladen.";
 
@@ -617,16 +620,16 @@ impl Loader<'_> {
     fn text(&mut self, path: &Path, kind: Kind, limit: u64) -> Option<String> {
         // Opening a pipe would wait for someone to write into it.
         if kind != Kind::File {
-            self.error(path, "Keine gewöhnliche Datei, Writer liest sie nicht.");
+            self.error(path, NOT_PLAIN_FILE);
             return None;
         }
         let allowed = limit.min(self.budget);
-        match read_text(&self.root.join(path), allowed) {
+        match read_text(&self.root, path, allowed) {
             Ok(text) => {
                 self.budget -= text.len() as u64;
                 Some(text)
             }
-            Err(Refused::TooLarge) if allowed < limit => {
+            Err(ReadRefused::TooLarge) if allowed < limit => {
                 let message = format!(
                     "Die Reihe ist zusammen größer als {}, Writer liest diese Datei nicht mehr.",
                     size(MAX_SERIES_BYTES)
@@ -634,7 +637,7 @@ impl Loader<'_> {
                 self.error(path, message);
                 None
             }
-            Err(Refused::TooLarge) => {
+            Err(ReadRefused::TooLarge) => {
                 let message = format!(
                     "Die Datei ist größer als {}, Writer liest sie nicht.",
                     size(limit)
@@ -642,8 +645,23 @@ impl Loader<'_> {
                 self.error(path, message);
                 None
             }
-            Err(Refused::Other(message)) => {
-                self.error(path, message);
+            Err(ReadRefused::Link) => {
+                self.error(path, LINK);
+                None
+            }
+            Err(ReadRefused::NotPlainFile) => {
+                self.error(path, NOT_PLAIN_FILE);
+                None
+            }
+            Err(ReadRefused::NotUtf8) => {
+                self.error(
+                    path,
+                    "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.",
+                );
+                None
+            }
+            Err(ReadRefused::Unreadable(e)) => {
+                self.error(path, format!("Die Datei ist nicht lesbar: {}.", reason(&e)));
                 None
             }
         }
@@ -1165,31 +1183,46 @@ fn is_markdown(path: &Path) -> bool {
 }
 
 /// Why [`read_text`] gives no text.
-enum Refused {
+#[derive(Debug)]
+pub enum ReadRefused {
+    /// A part of the path is a link.
+    Link,
+    /// The path is no ordinary file, e.g. a folder or a pipe.
+    NotPlainFile,
     /// The file has more bytes than allowed.
     TooLarge,
-    /// Any other reason, as the message.
-    Other(String),
+    /// The file is no UTF-8.
+    NotUtf8,
+    /// The system refused, e.g. because nothing lies at the path.
+    Unreadable(io::Error),
 }
 
-/// The text of the file if it is at most `limit` bytes of UTF-8.
-fn read_text(path: &Path, limit: u64) -> Result<String, Refused> {
-    let unreadable =
-        |e: io::Error| Refused::Other(format!("Die Datei ist nicht lesbar: {}.", reason(&e)));
+/// The text of the ordinary file at `relative` below `root` if it is at most `limit`
+/// bytes of UTF-8.
+///
+/// The way loading, the checks and the export read a file of a series: no link is
+/// followed on any part of `relative`, a pipe does not block, and whether it is an
+/// ordinary file is checked at the open file (see [`writer_core::open_below`]).
+///
+/// # Errors
+///
+/// The reason as [`ReadRefused`].
+pub fn read_text(root: &Path, relative: &Path, limit: u64) -> Result<String, ReadRefused> {
+    let file = open_below(root, relative).map_err(|refusal| match refusal {
+        OpenRefusal::Link => ReadRefused::Link,
+        OpenRefusal::NotPlainFile => ReadRefused::NotPlainFile,
+        OpenRefusal::Unreadable(e) => ReadRefused::Unreadable(e),
+    })?;
     let mut bytes = Vec::new();
     // Reads one byte more than allowed, so that the size cannot change between check and
     // read.
-    File::open(path)
-        .map_err(unreadable)?
-        .take(limit + 1)
+    file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(unreadable)?;
+        .map_err(ReadRefused::Unreadable)?;
     if bytes.len() as u64 > limit {
-        return Err(Refused::TooLarge);
+        return Err(ReadRefused::TooLarge);
     }
-    String::from_utf8(bytes).map_err(|_| {
-        Refused::Other("Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.".to_owned())
-    })
+    String::from_utf8(bytes).map_err(|_| ReadRefused::NotUtf8)
 }
 
 /// A limit as shown in a message.
@@ -2487,6 +2520,43 @@ mod tests {
         let folder = load(&dir);
         assert_eq!(found(&folder), vec![error("almanach/orte/a.md")]);
         assert!(folder.messages[0].message.starts_with("Keine gewöhnliche"));
+    }
+
+    /// What loading has seen as a file may be swapped before it is read: `read_text`
+    /// itself refuses a link or a pipe, without waiting at the pipe.
+    #[cfg(unix)]
+    #[test]
+    fn read_text_refuses_a_link_and_a_pipe_put_in_place() {
+        use std::os::unix::fs::symlink;
+
+        use super::{ReadRefused, read_text};
+
+        let outside = series();
+        write(outside.path(), "fremd.md", "Fremd.\n");
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/manuskript/a.md", "Text.\n");
+        let path = Path::new("baende/01/manuskript/a.md");
+        assert_eq!(read_text(root, path, 100).expect("text"), "Text.\n");
+        assert!(matches!(
+            read_text(root, path, 3),
+            Err(ReadRefused::TooLarge)
+        ));
+
+        fs::remove_file(root.join(path)).expect("remove");
+        symlink(outside.path().join("fremd.md"), root.join(path)).expect("link");
+        assert!(matches!(read_text(root, path, 100), Err(ReadRefused::Link)));
+
+        fs::remove_file(root.join(path)).expect("remove");
+        let made = std::process::Command::new("mkfifo")
+            .arg(root.join(path))
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        assert!(matches!(
+            read_text(root, path, 100),
+            Err(ReadRefused::NotPlainFile)
+        ));
     }
 
     #[cfg(unix)]

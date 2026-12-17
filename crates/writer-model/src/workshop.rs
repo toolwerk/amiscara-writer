@@ -331,6 +331,12 @@ mod tests {
             ("<!-- x --><!-- a\nb -->\n---\n", "\\---\n", &["p"]),
             ("<!-- x --><!-- a\nb -->\n    code?\n", "code?\n", &["p"]),
             ("<!-- x --><!-- a\nb -->\n2. x\n", "2\\. x\n", &["p"]),
+            ("<!-- x --><!-- a\r\nb -->\r\n---\r\n", "\\---\r\n", &["p"]),
+            (
+                "<!-- x --><!-- a\nb -->\n2. x\ndrei\n",
+                "2\\. x\ndrei\n",
+                &["p"],
+            ),
         ] {
             let manuscript = manuscript_text(chapter);
             assert_eq!(manuscript, expected, "{chapter:?}");

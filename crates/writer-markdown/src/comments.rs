@@ -124,7 +124,8 @@ pub fn comment_cuts(text: &str) -> Vec<CommentCut> {
                 while next < found.len() && found[next].block == Some(b) {
                     next += 1;
                 }
-                let (cut, more, behind) = block_cut(body, &html[b], &found[i..next], brk, floor);
+                let (cut, more, behind) =
+                    block_cut(body, &html[b], &found[i..next], &found[next..], brk, floor);
                 extras.extend(more);
                 // Comments behind the `-->` that the cut takes along.
                 while next < found.len() && found[next].close <= cut.bytes.end {
@@ -237,9 +238,9 @@ struct CommentBlock {
     /// The cuts that give the items of the list behind it another mark, if it stands
     /// alone between two lists of one kind, see [`other_marks`].
     marks: Vec<CommentCut>,
-    /// If its last comment reaches into a paragraph or underlined heading behind it and
-    /// that goes on below the line of the `-->`: where the text of the next line starts.
-    behind_next: Option<usize>,
+    /// If its last comment reaches into a paragraph or underlined heading behind it:
+    /// the end of the last line of that paragraph and the number of quotes around it.
+    into: Option<(usize, usize)>,
 }
 
 /// The comments of `body`, ordered by their start and not overlapping, and the comment
@@ -324,7 +325,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                     join: None,
                     below_paragraph,
                     marks: Vec::new(),
-                    behind_next: None,
+                    into: None,
                 });
                 let first_found = out.len();
                 let mut at = start;
@@ -357,8 +358,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                     });
                     at = close;
                 }
-                // The paragraph its last comment reaches into, if it goes on below the
-                // line of the `-->`: its next line becomes its first one.
+                // The paragraph its last comment reaches into.
                 if let Some(close) = out[first_found..]
                     .last()
                     .map(|last| last.close)
@@ -380,28 +380,13 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                             reads_on && content_end(body, index.byte_at(sp.end.line, 1)) > close
                         });
                     if let Some(into) = into {
-                        let line_end = content_end(body, close);
                         let paragraph_end =
                             content_end(body, index.byte_at(into.data().sourcepos.end.line, 1));
-                        if line_end < paragraph_end {
-                            // Past the marks of the quotes it stands in and the blanks; a
-                            // further `>` is text of the paragraph.
-                            let depth = node
-                                .ancestors()
-                                .filter(|n| matches!(n.data().value, NodeValue::BlockQuote))
-                                .count();
-                            let mut at = line_end + break_len(body, line_end);
-                            let mut quotes = 0;
-                            while let Some(c) = body[at..].chars().next() {
-                                match c {
-                                    ' ' | '\t' => {}
-                                    '>' if quotes < depth => quotes += 1,
-                                    _ => break,
-                                }
-                                at += 1;
-                            }
-                            html.last_mut().expect("pushed above").behind_next = Some(at);
-                        }
+                        let depth = node
+                            .ancestors()
+                            .filter(|n| matches!(n.data().value, NodeValue::BlockQuote))
+                            .count();
+                        html.last_mut().expect("pushed above").into = Some((paragraph_end, depth));
                     }
                 }
                 // Nothing but comments, none of them reaching behind the block.
@@ -821,6 +806,7 @@ fn block_cut(
     body: &str,
     block: &CommentBlock,
     found: &[Found],
+    later: &[Found],
     brk: &str,
     floor: usize,
 ) -> (CommentCut, Vec<CommentCut>, bool) {
@@ -856,12 +842,22 @@ fn block_cut(
         // of the first line of the block. It starts right behind the cut, without the
         // blanks and further comments before it, or on the next line of its paragraph
         // if nothing else stands behind the `-->`; `keep_text` keeps it text.
-        let line_end = content_end(body, last.close);
-        let text = line_end - skip_comments(&body[last.close..line_end]).len();
-        let cut_end = if text < line_end {
-            text
-        } else {
-            block.behind_next.unwrap_or(text)
+        // Further comments right behind it, with nothing but blanks between them, go too.
+        let mut chain = last.close;
+        for f in later {
+            if !is_blank(&body[chain..f.open]) {
+                break;
+            }
+            chain = f.close;
+        }
+        let line_end = content_end(body, chain);
+        let after = &body[chain..line_end];
+        let text = line_end - after.trim_start_matches([' ', '\t']).len();
+        let cut_end = match block.into {
+            Some((paragraph_end, depth)) if text == line_end && line_end < paragraph_end => {
+                next_line_text(body, line_end, depth)
+            }
+            _ => text,
         };
         let behind = cut_end > text || text < line_end;
         let mut insert = String::new();
@@ -974,16 +970,20 @@ fn push_text(insert: &mut String, rest: &str) {
     }
 }
 
-/// `line` without the blanks and the comments closed on it at its start.
-fn skip_comments(line: &str) -> &str {
-    let mut rest = line.trim_start_matches([' ', '\t']);
-    // As in the body, `<!-->` and `<!--->` are closed already.
-    while rest.starts_with(OPEN)
-        && let Some(c) = rest[2..].find(CLOSE)
-    {
-        rest = rest[2 + c + CLOSE.len()..].trim_start_matches([' ', '\t']);
+/// Where the text of the line behind the one that ends at `line_end` starts: past the
+/// marks of the `depth` quotes it stands in and the blanks. A further `>` is text.
+fn next_line_text(body: &str, line_end: usize, depth: usize) -> usize {
+    let mut at = line_end + break_len(body, line_end);
+    let mut quotes = 0;
+    while let Some(c) = body[at..].chars().next() {
+        match c {
+            ' ' | '\t' => {}
+            '>' if quotes < depth => quotes += 1,
+            _ => break,
+        }
+        at += 1;
     }
-    rest
+    at
 }
 
 /// The cut for the comments from `first` up to `close` inside a paragraph, heading or
@@ -1085,8 +1085,7 @@ fn keep_text(body: &str, cuts: &mut [CommentCut], paragraphs: &[Option<Paragraph
 
 /// Where a backslash keeps `line` text, if it would start a block as it stands: the
 /// byte of the mark of a heading, break, underline, list item, quote, fence, HTML block
-/// or comment. For a
-/// numbered item this is the mark behind the number.
+/// or comment. For a numbered item this is the mark behind the number.
 fn block_mark(line: &str) -> Option<usize> {
     let text = line.trim_start_matches([' ', '\t']);
     let at = line.len() - text.len();
@@ -2165,6 +2164,15 @@ mod tests {
         assert_eq!(
             cut("<!-- a --> <!-- b\nc --> <!---> <!-- d --> - x\n"),
             "\\- x\n"
+        );
+        // Further comments over several lines.
+        assert_eq!(
+            cut("<!-- a --> <!-- b\nc --> <!-- d\ne -->    Text\n"),
+            "Text\n"
+        );
+        assert_eq!(
+            cut("<!-- x --><!-- a\nb --> <!-- d\ne -->\n---\n"),
+            "\\---\n"
         );
         // Only further comments behind it: the next line is the first.
         assert_eq!(cut("<!-- x --><!-- a\nb --> <!-- c -->\n---\n"), "\\---\n");

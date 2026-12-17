@@ -10,14 +10,12 @@ import UniformTypeIdentifiers
 /// their chapter or into another chapter, also of another book (dropped on
 /// the row of a chapter, at its end); the context menu of a row moves it
 /// one place up or down.
+/// Which rows are open belongs to the window (`SeriesSession.outlineExpansion`),
+/// so it outlasts a change of the screen.
 /// Below, the messages of the core (`MessageFooter`).
 struct OutlineSidebar: View {
     @Bindable var session: SeriesSession
     let outline: SeriesOutline
-    @State private var seriesExpanded = true
-    @State private var collapsedBooks: Set<String> = []
-    /// Chapters whose scenes are shown; not kept.
-    @State private var expandedChapters: Set<ChapterRef> = []
 
     var body: some View {
         List(selection: $session.selection) {
@@ -31,7 +29,7 @@ struct OutlineSidebar: View {
             }
             .buttonStyle(.plain)
             .help("Reihenübersicht zeigen")
-            DisclosureGroup(isExpanded: $seriesExpanded) {
+            DisclosureGroup(isExpanded: $session.outlineExpansion.seriesExpanded) {
                 if outline.books.isEmpty {
                     emptyRow("Noch keine Bände")
                         .help("Bände liegen als Ordner unter baende/.")
@@ -66,12 +64,6 @@ struct OutlineSidebar: View {
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             MessageFooter(messages: outline.messages)
-        }
-        // Open chapters stay open under their new file names.
-        .onChange(of: session.renameRevision) {
-            if let renames = session.chapterRenames {
-                expandedChapters = renames.applied(to: expandedChapters)
-            }
         }
     }
 
@@ -176,26 +168,14 @@ struct OutlineSidebar: View {
 
     private func expanded(_ chapter: ChapterRef) -> Binding<Bool> {
         Binding(
-            get: { expandedChapters.contains(chapter) },
-            set: { isExpanded in
-                if isExpanded {
-                    expandedChapters.insert(chapter)
-                } else {
-                    expandedChapters.remove(chapter)
-                }
-            })
+            get: { session.outlineExpansion.isExpanded(chapter: chapter) },
+            set: { session.outlineExpansion.setExpanded($0, chapter: chapter) })
     }
 
     private func expanded(_ folder: String) -> Binding<Bool> {
         Binding(
-            get: { !collapsedBooks.contains(folder) },
-            set: { isExpanded in
-                if isExpanded {
-                    collapsedBooks.remove(folder)
-                } else {
-                    collapsedBooks.insert(folder)
-                }
-            })
+            get: { session.outlineExpansion.isExpanded(book: folder) },
+            set: { session.outlineExpansion.setExpanded($0, book: folder) })
     }
 
     /// A row that says what is missing; it cannot be chosen.

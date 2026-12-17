@@ -830,10 +830,25 @@ do {
     check(OutlineSelection(chapter: chosen.chapter, scene: nil).afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == nil,
           "ohne gewählte Szene bleibt es dabei")
 
-    let open: Set<ChapterRef> = [ChapterRef(bookFolder: "01", file: "01-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")]
-    check(ChapterRenames(bookFolder: "01", names: names).applied(to: open)
-          == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")],
-          "aufgeklappte Kapitel sollen dem neuen Dateinamen folgen")
+    var expansion = OutlineExpansion()
+    let first = ChapterRef(bookFolder: "01", file: "01-a.md")
+    let other = ChapterRef(bookFolder: "02", file: "01-a.md")
+    check(expansion.seriesExpanded && expansion.isExpanded(book: "01") && !expansion.isExpanded(chapter: first),
+          "zu Beginn sind Reihe und Bände offen und Kapitel zu")
+    expansion.setExpanded(false, book: "01")
+    expansion.setExpanded(true, chapter: first)
+    expansion.setExpanded(true, chapter: other)
+    check(!expansion.isExpanded(book: "01") && expansion.isExpanded(book: "02"), "nur der zugeklappte Band ist zu")
+    expansion.setExpanded(true, book: "01")
+    check(expansion.isExpanded(book: "01"), "ein Band lässt sich wieder aufklappen")
+    expansion.setExpanded(false, chapter: other)
+    check(!expansion.isExpanded(chapter: other) && expansion.isExpanded(chapter: first), "nur das zugeklappte Kapitel ist zu")
+    expansion.setExpanded(true, chapter: other)
+    expansion.setExpanded(true, chapter: ChapterRef(bookFolder: "01", file: "02-b.md"))
+    expansion.renamed(inBook: "01", names)
+    check(expansion.expandedChapters
+          == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "01", file: "01-b.md"), other],
+          "aufgeklappte Kapitel sollen beim Tausch beide dem neuen Dateinamen folgen, ein anderer Band bleibt")
 
     // Die Reihenfolge davor, in den Namen danach: Sie nimmt das Umordnen zurück.
     check(OutlineReorder.orderBefore(["01-a.md", "02-b.md", "03-c.md"], renamed: names) == ["02-a.md", "01-b.md", "03-c.md"],

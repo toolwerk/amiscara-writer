@@ -1218,6 +1218,7 @@ pub fn read_text(root: &Path, relative: &Path, limit: u64) -> Result<String, Rea
     let file = open_below(root, relative).map_err(|refusal| match refusal {
         OpenRefusal::Link => ReadRefused::Link,
         OpenRefusal::NotPlainFile => ReadRefused::NotPlainFile,
+        OpenRefusal::TooLarge => ReadRefused::TooLarge,
         OpenRefusal::Unreadable(e) => ReadRefused::Unreadable(e),
     })?;
     let mut bytes = Vec::new();

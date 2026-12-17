@@ -22,6 +22,9 @@ pub enum OpenRefusal {
     /// The path is no ordinary file: a folder, a pipe, a device, a path that leaves the
     /// folder or a part on the way that is no folder.
     NotPlainFile,
+    /// The file is larger than allowed (only [`crate::OpenDir::read`] and
+    /// [`crate::OpenDir::replace`]).
+    TooLarge,
     /// The system refused, e.g. because nothing lies at the path.
     Unreadable(io::Error),
 }
@@ -42,7 +45,7 @@ impl From<OpenRefusal> for WriteRefusal {
     fn from(refusal: OpenRefusal) -> Self {
         match refusal {
             OpenRefusal::Link => Self::Link,
-            OpenRefusal::NotPlainFile => Self::NotPlainFile,
+            OpenRefusal::NotPlainFile | OpenRefusal::TooLarge => Self::NotPlainFile,
             OpenRefusal::Unreadable(e) => Self::Failed(e),
         }
     }

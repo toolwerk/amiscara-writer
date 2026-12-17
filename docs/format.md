@@ -114,7 +114,7 @@ Hinweise sind:
 - ein Abschnitt eines Eintrags, der doppelt steht (der zweite bleibt im Freitext),
 - ein zweites YAML-Dokument hinter einer Zeile `---` ("Nur das erste YAML-Dokument wird gelesen, der Rest nach `---` nicht."),
 - eine Zeile im Verlauf, die Writer nicht lesen kann oder die einer früheren widerspricht (siehe "Verlauf"),
-- bei Ereignissen ein Datum, Name oder eine Quelle, mit denen Writer nichts anfangen kann (siehe "Ereignisse").
+- bei Ereignissen ein Datum, Name oder eine Quelle, mit denen Writer nichts anfangen kann (siehe "Ereignisse"),
 - eine Markdown-Datei mit mehr als 100.000 Tabellenzellen ("Die Datei hat mehr als 100.000 Tabellenzellen, Writer liest ihre Tabellen als Text.", siehe "Größengrenzen").
 
 Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.

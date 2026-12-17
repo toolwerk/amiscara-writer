@@ -178,12 +178,13 @@ impl OpenDir {
     /// `unchanged` (read up to `limit` bytes; a larger file counts as changed). The new
     /// text goes to a temporary file `.<name>.<random>.amiscara-tmp` in this folder that
     /// takes the place of the file in one step; rights, owner where allowed and extended
-    /// attributes stay. A link at `name` is refused and its target never written. Where
-    /// no file can be created in the folder, the file is written in place: not in one
-    /// step, a failure midway (disk full) can cut it short.
+    /// attributes stay. A link at `name` is refused and, on macOS and Linux, its target
+    /// never written. Where no file can be created in the folder, the file is written in
+    /// place: not in one step, a failure midway (disk full) can cut it short.
     ///
     /// Left open: another program that writes into the file between the comparison and
-    /// the replacement loses its change.
+    /// the replacement loses its change. On other systems a link put in place right
+    /// after the check is still followed (see the module).
     ///
     /// # Errors
     ///
@@ -229,16 +230,26 @@ impl OpenDir {
     ///
     /// [`io::ErrorKind::AlreadyExists`] if `to` is taken, else the error of the system.
     pub fn rename_exclusive(&self, from: &str, to: &str) -> io::Result<()> {
+        self.rename_exclusive_into(from, self, to)
+    }
+
+    /// Like [`OpenDir::rename_exclusive`], but moves `from` of this folder to `to` in the
+    /// open folder `other` (on the same volume).
+    ///
+    /// # Errors
+    ///
+    /// As [`OpenDir::rename_exclusive`].
+    pub fn rename_exclusive_into(&self, from: &str, other: &OpenDir, to: &str) -> io::Result<()> {
         if !plain(from) || !plain(to) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
-            unix::rename_exclusive(&self.fd, from, to)
+            unix::rename_exclusive(&self.fd, from, &other.fd, to)
         }
         #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
-            crate::rename::rename_exclusive(&self.path.join(from), &self.path.join(to))
+            crate::rename::rename_exclusive(&self.path.join(from), &other.path.join(to))
         }
     }
 
@@ -488,17 +499,22 @@ pub(crate) mod unix {
         Ok(openat(dir, name, flags, mode)?)
     }
 
-    pub(crate) fn rename_exclusive(dir: &OwnedFd, from: &str, to: &str) -> io::Result<()> {
-        match renameat_with(dir, from, dir, to, RenameFlags::NOREPLACE) {
+    pub(crate) fn rename_exclusive(
+        dir: &OwnedFd,
+        from: &str,
+        to_dir: &OwnedFd,
+        to: &str,
+    ) -> io::Result<()> {
+        match renameat_with(dir, from, to_dir, to, RenameFlags::NOREPLACE) {
             Ok(()) => return Ok(()),
             Err(e)
                 if [Errno::NOTSUP, Errno::OPNOTSUPP, Errno::INVAL, Errno::NOSYS].contains(&e) => {}
             Err(e) => return Err(e.into()),
         }
-        if kind(dir, to)?.is_some() {
+        if kind(to_dir, to)?.is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        Ok(renameat(dir, from, dir, to)?)
+        Ok(renameat(dir, from, to_dir, to)?)
     }
 
     /// Writes `bytes` to a new file in `dir` that then takes the place of `name`, whose
@@ -665,6 +681,20 @@ mod tests {
             fs::read(dir.path().join("a/b/drei.md")).expect("read"),
             b"Eins.\n"
         );
+        // Into another open folder, again never over an entry there.
+        let other = OpenDir::below(dir.path(), Path::new("a")).expect("open");
+        fs::write(dir.path().join("a/drei.md"), "Da.\n").expect("file");
+        let err = open
+            .rename_exclusive_into("drei.md", &other, "drei.md")
+            .expect_err("taken");
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        open.rename_exclusive_into("drei.md", &other, "vier.md")
+            .expect("move");
+        assert_eq!(
+            fs::read(dir.path().join("a/vier.md")).expect("read"),
+            b"Eins.\n"
+        );
+        assert!(!dir.path().join("a/b/drei.md").exists());
     }
 
     #[test]

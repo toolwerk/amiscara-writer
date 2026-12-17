@@ -12,9 +12,9 @@ struct SeriesCommands: Commands {
     @FocusedValue(SeriesSession.self) private var session
     @Environment(\.openWindow) private var openWindow
 
-    /// One sheet at a time: not over the timeline.
+    /// One sheet at a time: not over the timeline or the course of the figures.
     private func openVersions(_ sheet: VersionsSheet) {
-        guard let session, !session.showsTimeline else { return }
+        guard let session, !session.hasOpenSheet else { return }
         session.versionsSheet = sheet
     }
 
@@ -22,7 +22,7 @@ struct SeriesCommands: Commands {
     @MainActor
     private static func mayShowOverview(_ session: SeriesSession) -> Bool {
         session.selection != nil && session.screen == .writing
-            && session.versionsSheet == nil && !session.showsTimeline
+            && !session.hasOpenSheet
     }
 
     var body: some Commands {
@@ -76,9 +76,9 @@ struct SeriesCommands: Commands {
             Divider()
             Button("Schnappschuss anlegen …") { openVersions(.snapshot) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(session?.outline == nil || session?.showsTimeline == true)
+                .disabled(session?.outline == nil || session?.hasOpenSheet == true)
             Button("Fassungen vergleichen …") { openVersions(.compare) }
-                .disabled(session?.outline == nil || session?.showsTimeline == true)
+                .disabled(session?.outline == nil || session?.hasOpenSheet == true)
         }
         CommandGroup(after: .undoRedo) {
             Button("Umordnen rückgängig") {

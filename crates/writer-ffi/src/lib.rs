@@ -7,7 +7,8 @@
 //! of `writer_core::Document` (conflict copies, keeping or taking a version). `versions`
 //! passes on snapshots and named versions of `writer_versions`, `reorder` the reordering
 //! of chapters and scenes of `writer_model::reorder`, `timeline` the timeline of
-//! `writer_model::timeline`. `almanac` passes on the forms of the entries, the entries
+//! `writer_model::timeline`, `course` the course of a figure through the books of
+//! `writer_model::course`. `almanac` passes on the forms of the entries, the entries
 //! with their relations and appearances, and the file of an entry open for the changes
 //! of its form. `review` passes on the list of findings of `writer-check` and what
 //! the author decides about a finding. `settings` passes on the settings a series
@@ -18,6 +19,7 @@ use std::time::SystemTime;
 
 mod almanac;
 mod chapter;
+mod course;
 mod goals;
 mod reorder;
 mod review;
@@ -36,10 +38,15 @@ pub use chapter::{
 };
 pub use versions::{
     SnapshotInfo, SnapshotScope, VersionChangeKind, VersionComparison, VersionDiffLine,
-    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionSide,
-    compare_versions, create_snapshot, diff_version_file, list_snapshots,
+    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionRestored,
+    VersionSide, compare_versions, create_snapshot, delete_snapshot, diff_version_file,
+    list_snapshots, restore_snapshot,
 };
 
+pub use course::{
+    CourseAppearance, CourseBook, CourseFigure, CourseLine, CourseLineKind, CourseState,
+    FigureCourse, FigureCourses, load_figure_course,
+};
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
 pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
 pub use review::{

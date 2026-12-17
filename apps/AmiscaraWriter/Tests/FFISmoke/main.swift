@@ -1,7 +1,7 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
 // Argument ist, und prüft Gliederung (samt Erzählzeit und letzter Änderung), Typografie und Fehler, dazu Sichern,
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele,
-// das Umordnen von Kapiteln und Szenen, den Zeitstrahl und den Almanach (Formulare,
+// das Umordnen von Kapiteln und Szenen, den Zeitstrahl, den Figurenverlauf und den Almanach (Formulare,
 // Beziehungen, Auftritte, Eintrag anlegen und ändern) und die Fundliste mit
 // "gewollt" und Annehmen. Aufruf über
 // scripts/ffi-smoke.sh.
@@ -146,6 +146,27 @@ do {
         fail("Der aktuelle Stand ließ sich mit sich selbst vergleichen")
     } catch VersionFailure.Invalid(let message) {
         guard !message.isEmpty else { fail("leere Meldung beim Vergleich ohne Fassung") }
+    }
+    // Wiederherstellen hält den Stand davor fest, Löschen nimmt nur die Fassung.
+    let restored = try restoreSnapshot(
+        seriesPath: temp.path, id: snapshot.id, file: "baende/01/manuskript/01-kapitel.md")
+    guard restored.restored == 1, restored.left == 0, let backup = restored.backup,
+        backup.name == "Vor Wiederherstellung",
+        try Data(contentsOf: chapterFile) == Data(contentsOf: copy)
+    else { fail("Wiederherstellen der Kapiteldatei weicht ab") }
+    let held = temp.appendingPathComponent("fassungen/\(backup.id)/baende/01/manuskript/01-kapitel.md")
+    guard try Data(contentsOf: held) == Data("Danach\n".utf8) else {
+        fail("Der Stand vor dem Wiederherstellen ist nicht festgehalten")
+    }
+    try deleteSnapshot(seriesPath: temp.path, id: backup.id)
+    guard try listSnapshots(seriesPath: temp.path) == [snapshot],
+        FileManager.default.fileExists(atPath: chapterFile.path)
+    else { fail("Löschen einer Fassung weicht ab") }
+    do {
+        try deleteSnapshot(seriesPath: temp.path, id: "..")
+        fail("Ein Ordner außerhalb von fassungen ließ sich als Fassung löschen")
+    } catch VersionFailure.Missing(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim Löschen ohne Fassung") }
     }
 } catch {
     try? FileManager.default.removeItem(at: temp)
@@ -347,6 +368,32 @@ do {
     } catch ReviewFailure.Changed(let message) {
         guard !message.isEmpty else { fail("leere Meldung bei geänderter Stelle") }
     }
+
+    // Typografie: Fund mit Spalte, Annehmen ersetzt genau das eine Zeichen.
+    let typed = temp.appendingPathComponent("typografie")
+    let chapter = typed.appendingPathComponent("baende/01-erster/manuskript/01-eins.md")
+    try FileManager.default.createDirectory(
+        at: chapter.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("titel: Probe\ntypografie:\n  anfuehrungszeichen: deutsch\n  gedankenstrich: halbgeviert\n".utf8)
+        .write(to: typed.appendingPathComponent("reihe.yml"))
+    try Data("band: 1\ntitel: Erster\n".utf8)
+        .write(to: typed.appendingPathComponent("baende/01-erster/band.yml"))
+    try Data("Sie kam - sp\u{e4}t und \u{201E}blieb\u{201C}.\n".utf8).write(to: chapter)
+    let marks = try reviewSeries(path: typed.path).findings
+    guard marks.count == 1, let mark = marks.first, mark.origin == "Typografie", mark.line == 1,
+        mark.chapter?.file == "01-eins.md", let proposal = mark.suggestion,
+        proposal.column == 9, proposal.old == "-", proposal.new == "\u{2013}"
+    else { fail("Typografie-Fund weicht ab: \(marks)") }
+    try applyFindingSuggestion(path: typed.path, file: mark.path, suggestion: proposal)
+    guard try String(contentsOf: chapter, encoding: .utf8) == "Sie kam \u{2013} sp\u{e4}t und \u{201E}blieb\u{201C}.\n",
+        try reviewSeries(path: typed.path).findings.isEmpty
+    else { fail("Annehmen hat den Strich nicht ersetzt") }
+    do {
+        try applyFindingSuggestion(path: typed.path, file: mark.path, suggestion: proposal)
+        fail("Annehmen eines Strichs ging zweimal durch")
+    } catch ReviewFailure.Changed(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei geänderter Stelle") }
+    }
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Fundliste: unerwarteter Fehler \(error)")
@@ -384,6 +431,49 @@ do {
     guard !message.isEmpty else { fail("leere Meldung beim Zeitstrahl eines fehlenden Ordners") }
 } catch {
     fail("Zeitstrahl: unerwarteter Fehler \(error)")
+}
+
+// Figurenverlauf: die Figuren zur Wahl und für eine ihre Bände, Auftritte und den Stand je Band.
+do {
+    let courses = try loadFigureCourse(path: seriesPath, figure: "bernadette")
+    guard courses.figures.count == 8, courses.figures.first(where: { $0.id == "bernadette" })?.appearances == 3 else {
+        fail("Figurenverlauf: Figuren weichen ab: \(courses.figures)")
+    }
+    guard let bernadette = courses.course, bernadette.id == "bernadette",
+        bernadette.books.map(\.label) == ["Band 1", "Band 2", "Band 7"], bernadette.lines.count == 6
+    else { fail("Figurenverlauf: Bernadette weicht ab: \(String(describing: courses.course))") }
+    let lines = bernadette.lines
+    guard bernadette.books.allSatisfy({ book in
+        book.states.allSatisfy { Int($0.line) < lines.count && Int($0.named) < lines.count }
+            && book.within.allSatisfy { Int($0) < lines.count }
+    }) else { fail("Figurenverlauf: ein Verweis führt zu keiner Zeile") }
+    let first = bernadette.books[0]
+    guard first.appearances.map(\.name) == ["Prolog", "Platzhalter A", "Platzhalter B"],
+        first.appearances.allSatisfy({ $0.kind == .chapter && $0.bookFolder == first.folder && $0.chapterFile != nil }),
+        first.stateKnown, !first.dateText.isEmpty,
+        first.states.map({ lines[Int($0.named)].statement }) == ["geboren", "Beruf"],
+        first.states.allSatisfy({ $0.certain && !$0.changed }),
+        first.within.map({ lines[Int($0)].kind }) == [.at, .at], first.within.map({ lines[Int($0)].value }) == ["35", "31"]
+    else { fail("Figurenverlauf: Band 1 weicht ab: \(first)") }
+    guard bernadette.books[1].appearances.isEmpty,
+        bernadette.books[1].states.contains(where: { lines[Int($0.named)].statement == "Beruf" && $0.changed && lines[Int($0.line)].line > 0 })
+    else { fail("Figurenverlauf: Band 2 weicht ab: \(bernadette.books[1])") }
+
+    // Ohne Wahl zeigt der Kern die erste Figur mit Auftritt.
+    guard let adalbert = try loadFigureCourse(path: seriesPath, figure: nil).course, adalbert.id == "adalbert",
+        adalbert.elsewhere.map(\.name) == ["Aktenfurt-Untersuchungskommission"],
+        adalbert.elsewhere[0].kind == .event, adalbert.elsewhere[0].bookFolder == nil
+    else { fail("Figurenverlauf: Ereignis ohne Band weicht ab") }
+} catch {
+    fail("Figurenverlauf nicht geladen: \(error)")
+}
+do {
+    _ = try loadFigureCourse(path: seriesPath + "/fehlt", figure: nil)
+    fail("Figurenverlauf eines fehlenden Ordners geladen")
+} catch SeriesError.NotAFolder(let message) {
+    guard !message.isEmpty else { fail("leere Meldung beim Figurenverlauf eines fehlenden Ordners") }
+} catch {
+    fail("Figurenverlauf: unerwarteter Fehler \(error)")
 }
 
 let chapters = outline.books.reduce(0) { $0 + $1.chapters.count }

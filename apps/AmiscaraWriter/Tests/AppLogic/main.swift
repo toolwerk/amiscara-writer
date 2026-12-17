@@ -6,8 +6,9 @@
 // Schnappschüsse samt Vergleich zweier Fassungen (Versions), die
 // Reihenübersicht (SeriesOverview), das Umordnen in der Gliederung
 // (OutlineReorder), die Lage der Einträge auf dem Zeitstrahl (Timeline),
-// Liste und Formular des Almanachs (AlmanacRules), die Fundliste
-// (FindingList) und die Einstellungen (SettingsRules). Aufruf über
+// den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
+// (AlmanacRules), die Fundliste (FindingList) und die Einstellungen
+// (SettingsRules). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -571,6 +572,72 @@ do {
     check(pick.kept(snapshotIDs: []) == nil, "ohne Fassungen bleibt keine Wahl")
 }
 
+// Fassungen: was sich aus einem Vergleich wiederherstellen und löschen lässt
+do {
+    let fromOlder = VersionPick(older: .snapshot("a"), newer: .current)
+    let fromNewer = VersionPick(older: .current, newer: .snapshot("a"))
+    let two = VersionPick(older: .snapshot("a"), newer: .snapshot("b"))
+    check(fromOlder.restorable == "a" && fromNewer.restorable == "a",
+          "eine Fassung gegen den aktuellen Stand soll sich wiederherstellen lassen, gleich auf welcher Seite")
+    check(two.restorable == nil, "aus dem Vergleich zweier Fassungen wird nichts wiederhergestellt")
+    check(VersionPick(older: .current, newer: .current).restorable == nil, "ohne Fassung gibt es nichts wiederherzustellen")
+
+    check(fromOlder.holds(.changed) && fromOlder.holds(.removed) && !fromOlder.holds(.added),
+          "Fassung als ältere Seite: geänderte und entfernte Dateien liegen in ihr, neue nicht")
+    check(fromNewer.holds(.changed) && fromNewer.holds(.added) && !fromNewer.holds(.removed),
+          "Fassung als neuere Seite: geänderte und neue Dateien liegen in ihr, entfernte nicht")
+    check(!two.holds(.changed) && !two.holds(.added) && !two.holds(.removed),
+          "ohne wiederherstellbare Fassung lässt sich keine Datei wiederherstellen")
+
+    check(two.snapshotIDs == ["a", "b"], "beide Fassungen sollen zum Löschen angeboten werden, die ältere Seite zuerst")
+    check(fromNewer.snapshotIDs == ["a"], "der aktuelle Stand lässt sich nicht löschen")
+    check(VersionPick(older: .snapshot("a"), newer: .snapshot("a")).snapshotIDs == ["a"], "dieselbe Fassung steht nur einmal da")
+    check(VersionPick(older: .current, newer: .current).snapshotIDs.isEmpty, "ohne Fassung gibt es nichts zu löschen")
+}
+
+// Fassungen: Wiederherstellen überschreibt kein offenes Kapitel mit ungesichertem Text oder offenem Konflikt
+do {
+    let open = ChapterRef(bookFolder: "01-eins", file: "01-anfang.md")
+    let other = ChapterRef(bookFolder: "01-eins", file: "02-mitte.md")
+    let path = "baende/01-eins/manuskript/01-anfang.md"
+    check(open.path == path, "Pfad eines Kapitels wie im Kern")
+    check(RestoreTarget.file(path).touches(open) && !RestoreTarget.file(path).touches(other),
+          "eine Datei trifft nur ihr Kapitel")
+    check(!RestoreTarget.file("baende/01-eins/band.yml").touches(open), "band.yml trifft kein Kapitel")
+    check(RestoreTarget.scope(.series).touches(open), "die ganze Reihe trifft jedes Kapitel")
+    check(RestoreTarget.scope(.book("01-eins")).touches(open) && !RestoreTarget.scope(.book("02-zwei")).touches(open),
+          "ein Band trifft nur seine Kapitel")
+    check(RestoreTarget.scope(.chapter(open)).touches(open) && !RestoreTarget.scope(.chapter(other)).touches(open),
+          "ein Kapitel trifft nur sich selbst")
+
+    check(RestoreGate.refuses(open: open, needsAttention: true, target: .file(path)),
+          "das offene Kapitel mit ungesichertem Text oder Konflikt wird nicht überschrieben")
+    check(RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.series))
+          && RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("01-eins"))),
+          "auch nicht als Teil eines Bandes oder der Reihe")
+    check(!RestoreGate.refuses(open: open, needsAttention: true, target: .file(other.path))
+          && !RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("02-zwei"))),
+          "andere Dateien lassen sich trotzdem wiederherstellen")
+    check(!RestoreGate.refuses(open: open, needsAttention: false, target: .file(path))
+          && !RestoreGate.refuses(open: nil, needsAttention: false, target: .scope(.series)),
+          "ein gesichertes oder kein offenes Kapitel hält nichts auf")
+    check(RestoreGate.refuses(open: nil, needsAttention: true, target: .file("reihe.yml")),
+          "ungesicherter Text ohne bekanntes Kapitel hält alles auf")
+
+    // Der Zustand des Sicherns liefert, was das Tor braucht.
+    var saving = ChapterSaveState()
+    check(!RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)), "sauberes Kapitel")
+    _ = saving.changed(version: 1)
+    check(RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)), "ungesicherte Eingabe")
+    _ = saving.disk(.modified)
+    check(saving.phase == .conflict && RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)),
+          "offener Konflikt")
+    var missing = ChapterSaveState()
+    _ = missing.disk(.removed)
+    check(RestoreGate.refuses(open: open, needsAttention: missing.needsAttention, target: .file(path)),
+          "eine fehlende Datei wartet auf die Wahl des Autors")
+}
+
 // Fassungen: Texte der Liste
 check(VersionText.title(name: "Rohfassung", plain: "Schnappschuss", created: "12.12.2026 14:30", scope: "Band 1")
       == "Rohfassung · 12.12.2026 14:30 · Band 1", "Titel einer Fassung mit Namen")
@@ -877,6 +944,49 @@ do {
     check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
           "Name, Datum und Fundstelle je in einer Zeile")
     check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
+}
+
+// Figurenverlauf: Punkte auf der Linie, Wahl der Figur, Texte
+do {
+    check(FigureCourseLine.positions(count: 0).isEmpty, "ohne Auftritt gibt es keinen Punkt")
+    check(FigureCourseLine.positions(count: 1) == [0.5], "ein Auftritt liegt in der Mitte des Bandes")
+    let four = FigureCourseLine.positions(count: 4)
+    check(four == [0.125, 0.375, 0.625, 0.875], "vier Auftritte liegen gleichmäßig: \(four)")
+    check(FigureCourseLine.positions(count: -2).isEmpty, "eine negative Zahl ergibt keinen Punkt")
+    let many = FigureCourseLine.positions(count: 500)
+    check(many.count == 500 && many.allSatisfy { $0 > 0 && $0 < 1 } && zip(many, many.dropFirst()).allSatisfy { $0 < $1 },
+          "viele Auftritte bleiben im Band und in ihrer Reihenfolge")
+
+    let chapter = ChapterRef(bookFolder: "01", file: "01-a.md")
+    check(FigureCourseLine.target(chapter: chapter) == OutlineSelection(chapter: chapter, scene: nil), "ein Auftritt mit Kapitel führt dorthin")
+    check(FigureCourseLine.target(chapter: nil) == nil, "ein Auftritt ohne Kapitel führt nirgends hin")
+
+    // Welche Figur das Blatt lädt
+    check(FigureCourseRequest.figure(chosen: nil, shown: nil) == nil, "ohne Wahl entscheidet der Kern")
+    check(FigureCourseRequest.figure(chosen: nil, shown: "bo") == "bo", "nach dem Neuladen bleibt die gezeigte Figur")
+    check(FigureCourseRequest.figure(chosen: "ada", shown: "bo") == "ada", "die Wahl gilt vor der gezeigten Figur")
+    check(FigureCourseRequest(revision: 1, figure: "ada") != FigureCourseRequest(revision: 2, figure: "ada"),
+          "eine neu geladene Gliederung lädt den Verlauf neu")
+    check(FigureCourseRequest(revision: 1, figure: "ada") != FigureCourseRequest(revision: 1, figure: "bo"),
+          "eine andere Figur lädt ihren Verlauf")
+    check(FigureCourseRequest(revision: 1, figure: "ada") == FigureCourseRequest(revision: 1, figure: "ada"),
+          "dieselbe Figur bei gleicher Gliederung lädt nicht neu")
+
+    check(FigureCourseText.summary(inBooks: 0, elsewhere: 0, booksWith: 0, books: 3) == "Kein Auftritt", "ohne Auftritt")
+    check(FigureCourseText.summary(inBooks: 3, elsewhere: 0, booksWith: 1, books: 3) == "3 Auftritte in 1 von 3 Bänden", "mehrere Auftritte")
+    check(FigureCourseText.summary(inBooks: 1, elsewhere: 0, booksWith: 1, books: 1) == "1 Auftritt in 1 von 1 Band", "ein Auftritt, ein Band")
+    check(FigureCourseText.summary(inBooks: 2, elsewhere: 1, booksWith: 2, books: 3) == "2 Auftritte in 2 von 3 Bänden, dazu 1 ohne Band",
+          "Auftritte in und neben den Bänden")
+    check(FigureCourseText.summary(inBooks: 0, elsewhere: 2, booksWith: 0, books: 3) == "Kein Auftritt in einem Band, dazu 2 ohne Band",
+          "nur Auftritte ohne Band")
+
+    check(FigureCourseText.state(statement: "Beruf", value: "Lotsin", certain: true) == "Beruf: Lotsin", "sicherer Stand")
+    check(FigureCourseText.state(statement: "Beruf", value: "Lotsin", certain: false) == "Beruf: Lotsin (unsicher)", "unsicherer Stand")
+    check(FigureCourseText.line(at: true, start: "Band 1", statement: "Alter", value: "35") == "am Band 1: Alter: 35", "Zeile mit am")
+    check(FigureCourseText.line(at: false, start: "2026-06-10", statement: "Wohnort", value: "Turm") == "ab 2026-06-10: Wohnort: Turm", "Zeile mit ab")
+    check(FigureCourseText.origin(at: false, start: "Band 1", source: "Figurendatei") == "ab Band 1\nQuelle: Figurendatei", "Beginn und Quelle")
+    check(FigureCourseText.origin(at: true, start: "2026", source: nil) == "am 2026", "ohne Quelle nur der Beginn")
+    check(FigureCourseText.origin(at: false, start: "", source: "") == "", "leere Angaben fallen weg")
 }
 
 // Fundliste: offen, gewollt, verworfen, Filter und Markierungen im Kapitel

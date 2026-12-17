@@ -34,6 +34,8 @@ Unter dem Editor steht die Statistik: die Wörter des Kapitels und seines Bandes
 
 "Darstellung > Zeitstrahl" (⇧⌘T) zeigt die Kapitel und Ereignisse der Reihe auf Spuren je Figur und Strang, nach erzählter Zeit oder in der Erscheinungsreihenfolge; ein Klick öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Zeitstrahl".
 
+"Darstellung > Figurenverlauf" (⇧⌘L) zeigt für eine Figur eine Linie durch alle Bände: ihre Auftritte als Punkte und je Band, was aus ihrem Verlauf zu Beginn des Bandes gilt und was sich im Band ändert; ein Klick auf einen Auftritt öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Figurenverlauf".
+
 Rechts lässt sich die Fundliste einblenden (Knopf in der Symbolleiste oder "Darstellung > Fundliste ein- oder ausblenden", ⌃⌘L). "Prüfen" (⌃⌘P) prüft die ganze Reihe und zeigt jeden Fund mit Herkunft, Fundstelle und Vorschlag. "Annehmen" schreibt den Vorschlag in die Datei, "Verwerfen" blendet den Fund aus, solange das Fenster offen ist, "Gewollt" merkt ihn in `pruefung/gewollt.yml` im Reihenordner. Ein Klick auf die Fundstelle öffnet das Kapitel an der Zeile; Zeilen mit offenen Funden sind im Text markiert. Nach Änderungen am Text stimmen Zeilen und Markierungen erst nach erneutem Prüfen wieder. Regeln und Datei: [`docs/format.md`](docs/format.md), Abschnitt "Fundliste und gewollte Funde".
 
 ## Editor-Fläche

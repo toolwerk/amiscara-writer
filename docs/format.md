@@ -702,6 +702,8 @@ Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfu
 - **Verwerfen** blendet den Fund aus, solange das Fenster der Reihe offen ist. Writer merkt sich dabei nichts.
 - **Gewollt** merkt sich Writer in der Reihe: Der Fund gilt bei jeder weiteren Prüfung als erledigt, auch auf einem anderen Gerät.
 
+Ein Klick auf die Fundstelle führt zur Stelle: Ein Fund in einem Kapitel öffnet das Kapitel an seiner Zeile, ein Fund in einem Eintrag des Almanachs (eine Datei `almanach/<ordner>/<datei>.md` im Ordner einer Eintragsart) öffnet den Eintrag im Almanach-Bildschirm. Über seinem Formular steht dann der Fund mit Zeile und Meldung, bis der Autor ihn schließt, einen anderen Eintrag wählt oder den Vorschlag annimmt. Liegt die Zeile im Text eines Abschnitts wie `Verlauf`, ist sie dort markiert; liegt sie anderswo, etwa im Front Matter, oder steht im Formular noch ungesicherte Eingabe, markiert Writer keine Zeile. Für alle anderen Dateien zeigt "Datei zeigen" die Datei im Finder.
+
 Gewollte Funde stehen in `pruefung/gewollt.yml` im Reihenordner. Writer legt Ordner und Datei mit dem ersten gewollten Fund an und schreibt die Datei bei jeder Änderung neu; eigene Kommentare darin bleiben nicht erhalten. Beim Laden der Reihe übergeht Writer den Ordner.
 
 ```yaml

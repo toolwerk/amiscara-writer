@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -686,74 +686,40 @@ fn resolve(path: &Path) -> PathBuf {
 }
 
 /// Replaces the file at `path` with `bytes` through a temporary file in
-/// the same folder. A symbolic link stays and its target is replaced.
+/// the same folder. A symbolic link stays and its target is replaced. On
+/// macOS and Linux the folder of the target is opened once and the file
+/// written there with [`OpenDir::write`]; elsewhere the same rules apply by
+/// path. Rights lose setuid, setgid and sticky bit.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
-    let write_error = |e: io::Error| DocumentError::Write(e.to_string());
     let target = resolve(path);
-    let existing = fs::metadata(&target).ok();
-    if existing.is_some() {
-        // Respect a write-protected file: replacing it would bypass that.
-        fs::OpenOptions::new()
-            .append(true)
-            .open(&target)
-            .map_err(write_error)?;
-    }
-    let dir = match target.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temp = tempfile::Builder::new()
-        .prefix(&format!(".{name}."))
-        .suffix(".amiscara-tmp")
-        .tempfile_in(dir);
-    let mut temp = match temp {
-        Ok(temp) => temp,
-        // No right to create files in the folder: write in place. Not
-        // atomic, a failure midway (disk full) can cut the file short.
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            return fs::write(&target, bytes).map_err(write_error);
-        }
-        Err(e) => return Err(write_error(e)),
-    };
-    temp.write_all(bytes).map_err(write_error)?;
-    temp.as_file().sync_all().map_err(write_error)?;
-    if let Some(metadata) = &existing {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
-            // Keep group and owner where allowed (owner only works as root);
-            // before the mode, since chown may clear setuid bits.
-            let _ = std::os::unix::fs::chown(temp.path(), None, Some(metadata.gid()));
-            let _ = std::os::unix::fs::chown(temp.path(), Some(metadata.uid()), None);
-        }
-        fs::set_permissions(temp.path(), metadata.permissions()).map_err(write_error)?;
-        #[cfg(unix)]
-        copy_xattrs(&target, temp.path());
-    } else {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            // tempfile creates 0o600; a new file gets the usual rights.
-            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o644))
-                .map_err(write_error)?;
-        }
-    }
-    temp.persist(&target).map_err(|e| write_error(e.error))?;
-    Ok(())
-}
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    {
+        use crate::open::WriteRefusal;
 
-/// Copies extended attributes (Finder tags, ...); failures are ignored.
-#[cfg(unix)]
-fn copy_xattrs(from: &Path, to: &Path) {
-    let Ok(names) = xattr::list(from) else { return };
-    for name in names {
-        if let Ok(Some(value)) = xattr::get(from, &name) {
-            let _ = xattr::set(to, &name, &value);
-        }
+        let write_error = |reason: String| DocumentError::Write(reason);
+        let folder = match target.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        let name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| write_error("Der Dateiname ist kein gültiger Text.".to_owned()))?;
+        let dir = OpenDir::below(folder, Path::new("")).map_err(|refusal| match refusal {
+            OpenRefusal::Unreadable(e) => write_error(e.to_string()),
+            _ => write_error("Der Ordner der Datei ist kein Ordner.".to_owned()),
+        })?;
+        dir.write(name, bytes).map_err(|refusal| match refusal {
+            WriteRefusal::Link => write_error("Die Datei ist eine Verknüpfung.".to_owned()),
+            WriteRefusal::NotPlainFile => {
+                write_error("Die Datei ist keine gewöhnliche Datei.".to_owned())
+            }
+            WriteRefusal::Failed(e) => write_error(e.to_string()),
+        })
+    }
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+    {
+        crate::dir::put_by_path(&target, bytes).map_err(|e| DocumentError::Write(e.to_string()))
     }
 }
 
@@ -1088,6 +1054,24 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&path).expect("read"), "über den Link\n");
         assert!(leftovers(&dir.0).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_drops_setuid_setgid_and_sticky_bit() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = TempDir::new("setuid");
+        let path = dir.file("notiz.md", b"alt\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o4640)).expect("chmod");
+        if fs::metadata(&path).expect("meta").permissions().mode() & 0o7777 != 0o4640 {
+            // The system refused the bit; nothing to test.
+            return;
+        }
+        let doc = Document::open(&path).expect("open");
+        doc.save("neu\n", false).expect("save");
+        let mode = fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o7777, 0o640);
     }
 
     #[cfg(unix)]

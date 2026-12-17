@@ -24,6 +24,8 @@ writer-model = { path = "../writer-model" }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+# Limits the memory of the test on table cells.
+cap = "0.1.2"
 # The tests read the XML files of an e-book with it.
 roxmltree = "0.21"
 tempfile = "3"

@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use comrak::nodes::NodeValue;
 use comrak::{Arena, parse_document};
 
-use crate::parse::options;
+use crate::parse::options_for;
 
 /// A comment block `<!-- -->` or a fenced code block of a text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub fn hidden_blocks(text: &str) -> Vec<HiddenBlock> {
     {
         return Vec::new();
     }
-    let mut o = options();
+    let mut o = options_for(text);
     o.extension.front_matter_delimiter = None;
     let arena = Arena::new();
     let root = parse_document(&arena, text, &o);

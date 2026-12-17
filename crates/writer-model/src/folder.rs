@@ -659,6 +659,21 @@ impl Loader<'_> {
         }
     }
 
+    /// The text of a Markdown file, at most [`MAX_MARKDOWN_BYTES`], with a hint if it
+    /// may give more table cells than [`writer_markdown::MAX_TABLE_CELLS`]: every reader
+    /// then reads its tables as text.
+    fn markdown(&mut self, path: &Path, kind: Kind) -> Option<String> {
+        let text = self.text(path, kind, MAX_MARKDOWN_BYTES)?;
+        if let Some(line) = writer_markdown::too_many_table_cells(&text) {
+            let message = format!(
+                "Die Datei hat mehr als {} Tabellenzellen, Writer liest ihre Tabellen als Text.",
+                thousands(writer_markdown::MAX_TABLE_CELLS)
+            );
+            self.diagnostics(path, vec![Diagnostic::hint(line, None, None, message)]);
+        }
+        Some(text)
+    }
+
     /// The text of a `reihe.yml` or `band.yml`. A link is an error here, because the file
     /// is mandatory.
     fn yml(&mut self, path: &Path, kind: Kind) -> Option<String> {
@@ -727,7 +742,7 @@ impl Loader<'_> {
                 return None;
             }
         };
-        let read = read_calendar(&self.text(&path, kind, MAX_MARKDOWN_BYTES)?);
+        let read = read_calendar(&self.markdown(&path, kind)?);
         self.diagnostics(&path, read.diagnostics);
         read.value
     }
@@ -943,28 +958,27 @@ impl Loader<'_> {
                 );
             }
             // A chapter stays in the list even if its file is not read.
-            let (chapter, scenes, byte_order_mark, words) =
-                match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
-                    Some(text) => {
-                        let read = read_chapter(&text);
-                        self.chapter_links.push(FileLinks {
-                            path: path.clone(),
-                            from: chapter_source(&path),
-                            found: links_in(&text),
-                            diagnostics: read.diagnostics,
-                            named: Vec::new(),
-                            notes: Vec::new(),
-                        });
-                        let mark = text.starts_with('\u{feff}');
-                        (
-                            read.value.unwrap_or_default(),
-                            read_scenes(&text),
-                            mark,
-                            manuscript_words(&text),
-                        )
-                    }
-                    None => (Chapter::default(), Vec::new(), false, 0),
-                };
+            let (chapter, scenes, byte_order_mark, words) = match self.markdown(&path, child.kind) {
+                Some(text) => {
+                    let read = read_chapter(&text);
+                    self.chapter_links.push(FileLinks {
+                        path: path.clone(),
+                        from: chapter_source(&path),
+                        found: links_in(&text),
+                        diagnostics: read.diagnostics,
+                        named: Vec::new(),
+                        notes: Vec::new(),
+                    });
+                    let mark = text.starts_with('\u{feff}');
+                    (
+                        read.value.unwrap_or_default(),
+                        read_scenes(&text),
+                        mark,
+                        manuscript_words(&text),
+                    )
+                }
+                None => (Chapter::default(), Vec::new(), false, 0),
+            };
             chapters.push(ChapterFile {
                 file: child.name,
                 chapter,
@@ -1020,7 +1034,7 @@ impl Loader<'_> {
                 let Some(id) = child.markdown_stem() else {
                     continue;
                 };
-                let Some(text) = self.text(&path, child.kind, MAX_MARKDOWN_BYTES) else {
+                let Some(text) = self.markdown(&path, child.kind) else {
                     continue;
                 };
                 let read = read_entry(kind, id, &text);
@@ -1232,6 +1246,19 @@ pub fn read_text(root: &Path, relative: &Path, limit: u64) -> Result<String, Rea
         return Err(ReadRefused::TooLarge);
     }
     String::from_utf8(bytes).map_err(|_| ReadRefused::NotUtf8)
+}
+
+/// A number as shown in a message, with a point between each three digits.
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A limit as shown in a message.
@@ -2103,6 +2130,69 @@ mod tests {
         assert_eq!(
             folder.messages[0].message,
             "Die Datei ist größer als 4 MB, Writer liest sie nicht."
+        );
+    }
+
+    #[test]
+    fn files_with_too_many_table_cells_get_a_hint() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/band.yml", "titel: B\n");
+        write(
+            root,
+            "baende/01/manuskript/a.md",
+            "---\ntitel: A\n---\n# A\n\n|a|b|\n|-|-|\n|1|2|\n",
+        );
+        let folder = load(&dir);
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+
+        // A wide table with short rows: 1001 columns times 500 rows.
+        let table = format!(
+            "# A\n\n|{}\n|{}\n{}",
+            "a|".repeat(1000),
+            "-|".repeat(1000),
+            "x\n".repeat(500)
+        );
+        write(
+            root,
+            "baende/01/manuskript/a.md",
+            format!("---\ntitel: A\n---\n{table}"),
+        );
+        write(
+            root,
+            "almanach/orte/a.md",
+            format!("---\nname: N\nart: x\n---\n{table}"),
+        );
+        let folder = load(&dir);
+        assert_eq!(
+            found(&folder),
+            vec![
+                ("almanach/orte/a.md".into(), Severity::Hint, Some(8)),
+                ("baende/01/manuskript/a.md".into(), Severity::Hint, Some(7)),
+            ]
+        );
+        assert_eq!(
+            folder.messages[0].message,
+            "Die Datei hat mehr als 100.000 Tabellenzellen, Writer liest ihre Tabellen als Text."
+        );
+        assert_eq!(
+            folder.books[0].chapters[0].chapter.title.as_deref(),
+            Some("A")
+        );
+        assert_eq!(folder.entries.len(), 1);
+
+        // The calendar is read the same way.
+        write(
+            root,
+            "reihe.yml",
+            "titel: Muschelhafen\nkalender: almanach/zeit/kalender.md\n",
+        );
+        write(root, "almanach/zeit/kalender.md", &table);
+        let folder = load(&dir);
+        assert!(
+            found(&folder).contains(&("almanach/zeit/kalender.md".into(), Severity::Hint, Some(4))),
+            "{:?}",
+            folder.messages
         );
     }
 

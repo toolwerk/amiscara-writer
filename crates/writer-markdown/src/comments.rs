@@ -380,11 +380,23 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
                         let paragraph_end =
                             content_end(body, index.byte_at(into.data().sourcepos.end.line, 1));
                         if line_end < paragraph_end {
-                            let next = line_end + break_len(body, line_end);
-                            let rest = &body[next..];
-                            html.last_mut().expect("pushed above").behind_next = Some(
-                                next + rest.len() - rest.trim_start_matches([' ', '\t', '>']).len(),
-                            );
+                            // Past the marks of the quotes it stands in and the blanks; a
+                            // further `>` is text of the paragraph.
+                            let depth = node
+                                .ancestors()
+                                .filter(|n| matches!(n.data().value, NodeValue::BlockQuote))
+                                .count();
+                            let mut at = line_end + break_len(body, line_end);
+                            let mut quotes = 0;
+                            while let Some(c) = body[at..].chars().next() {
+                                match c {
+                                    ' ' | '\t' => {}
+                                    '>' if quotes < depth => quotes += 1,
+                                    _ => break,
+                                }
+                                at += 1;
+                            }
+                            html.last_mut().expect("pushed above").behind_next = Some(at);
                         }
                     }
                 }
@@ -1088,11 +1100,7 @@ fn block_mark(line: &str) -> Option<usize> {
         // Behind the backticks of a fence no further one stands.
         '`' => run >= 3 && !text[run..].contains('`'),
         '~' => run >= 3,
-        // An HTML block or a comment.
-        '<' => text[1..]
-            .chars()
-            .next()
-            .is_some_and(|c| matches!(c, '!' | '?' | '/') || c.is_ascii_alphabetic()),
+        '<' => starts_html_block(text),
         '0'..='9' => {
             let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
             let rest = &text[digits..];
@@ -1102,6 +1110,108 @@ fn block_mark(line: &str) -> Option<usize> {
         _ => false,
     };
     is_mark.then_some(at)
+}
+
+/// Whether `text`, a line without blanks at its start, starts an HTML block or a comment
+/// where a paragraph could start: a comment, `<?`, `<!` with a letter, CDATA, one of the
+/// tags of HTML blocks, or any other tag alone on the line.
+fn starts_html_block(text: &str) -> bool {
+    const BLOCK_TAGS: &[&str] = &[
+        "address",
+        "article",
+        "aside",
+        "base",
+        "basefont",
+        "blockquote",
+        "body",
+        "caption",
+        "center",
+        "col",
+        "colgroup",
+        "dd",
+        "details",
+        "dialog",
+        "dir",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "frame",
+        "frameset",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "header",
+        "hr",
+        "html",
+        "iframe",
+        "legend",
+        "li",
+        "link",
+        "main",
+        "menu",
+        "menuitem",
+        "nav",
+        "noframes",
+        "ol",
+        "optgroup",
+        "option",
+        "p",
+        "param",
+        "search",
+        "section",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "title",
+        "tr",
+        "track",
+        "ul",
+    ];
+    const RAW_TAGS: &[&str] = &["pre", "script", "style", "textarea"];
+    let Some(rest) = text.strip_prefix('<') else {
+        return false;
+    };
+    if rest.starts_with("!--") || rest.starts_with('?') || rest.starts_with("![CDATA[") {
+        return true;
+    }
+    if let Some(after) = rest.strip_prefix('!') {
+        return after.starts_with(|c: char| c.is_ascii_alphabetic());
+    }
+    let closing = rest.starts_with('/');
+    let name_start = &rest[usize::from(closing)..];
+    if !name_start.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let name_len = name_start
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .unwrap_or(name_start.len());
+    let name = name_start[..name_len].to_ascii_lowercase();
+    let behind = &name_start[name_len..];
+    let ends =
+        behind.is_empty() || behind.starts_with([' ', '\t', '>']) || behind.starts_with("/>");
+    if ends
+        && (BLOCK_TAGS.contains(&name.as_str()) || !closing && RAW_TAGS.contains(&name.as_str()))
+    {
+        return true;
+    }
+    // Any other tag starts a block only alone on its line; an autolink is no tag.
+    let trimmed = text.trim_end_matches([' ', '\t']);
+    ends && trimmed.ends_with('>')
+        && trimmed.matches('<').count() == 1
+        && trimmed.matches('>').count() == 1
 }
 
 /// Whether `line` reads as a break: three or more of one of `-`, `*` and `_`, with
@@ -2031,7 +2141,28 @@ mod tests {
         assert_eq!(cut("> <!-- a --> x <!-- b\n> c --> y\n"), "> x\n> \n> y\n");
         // An HTML block or comment would start there.
         assert_eq!(cut("<!-- a --> <!-- b\nc --> <div>\n"), "\\<div>\n");
+        assert_eq!(cut("<!-- a --> <!-- b\nc --> <br>\n"), "\\<br>\n");
         assert_eq!(cut("<!-- a --> <!-- b\nc --> 1 < 2\n"), "1 < 2\n");
+        // Inline HTML and autolinks stay as they were.
+        assert_eq!(
+            cut("<!-- a --> <!-- b\nc --> <b>fett</b> Text\n"),
+            "<b>fett</b> Text\n"
+        );
+        assert_eq!(cut("<!-- a --> <b>x</b> <!-- b -->\n"), "<b>x</b>\n\n");
+        assert_eq!(
+            cut("<!-- a --> <https://x.de> <!-- b -->\n"),
+            "<https://x.de>\n\n"
+        );
+        assert_eq!(cut("- <!-- a --> <i>k</i> Text\n"), "- <i>k</i> Text\n  \n");
+        // A `>` of the text on the next line stays, only the marks of the quote go.
+        assert_eq!(
+            cut("<!-- x --><!-- a\nb -->\n    > zitat?\n"),
+            "\\> zitat?\n"
+        );
+        assert_eq!(
+            cut("> <!-- x --><!-- a\n> b -->\n>     > text\n"),
+            "> \\> text\n"
+        );
         // Nothing behind it and no further line: the cut ends with the comment.
         assert_eq!(cut("<!-- a --> <!-- b\nc -->\n"), "\n");
     }

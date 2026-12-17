@@ -252,7 +252,7 @@ impl<'a> Rules<'a> {
     /// Whether `word` (in the form of [`word_key`]) is a name: each of its parts is a word
     /// of a name, also with an `s` behind it.
     fn is_name(&self, word: &str) -> bool {
-        word.split(|c: char| !word_char(c)).all(|part| {
+        words(word).all(|part| {
             self.names.contains(part)
                 || part
                     .strip_suffix('s')

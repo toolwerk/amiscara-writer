@@ -562,22 +562,6 @@ fn markdown(
             "Die Zuordnung nennt keine Ebene für die Einträge.",
         ));
     }
-    let document = Document::new(&source.text);
-    // Only paragraphs of sections with a kind become entries.
-    let take: Vec<bool> = (mapping.paragraphs.iter().zip(&mapping.groups))
-        .map(|(on, kind)| *on && kind.is_some())
-        .collect();
-    let parts = document.parts_taking(mapping.entry_level, Some(&take));
-    source::check_groups(source, &parts)?;
-    if parts.groups.len() != mapping.groups.len() {
-        return Err(mapping_error(
-            &source.file,
-            "Die Zuordnung passt nicht zu den Abschnitten der Datei.",
-        ));
-    }
-    if parts.entries_total > MAX_IMPORT_ENTRIES {
-        return Err(ImportError::TooManyEntries);
-    }
     if !mapping.paragraphs.is_empty() && mapping.paragraphs.len() != mapping.groups.len() {
         return Err(mapping_error(
             &source.file,
@@ -589,6 +573,21 @@ fn markdown(
     let bold = |group: usize| {
         mapping.groups[group].filter(|_| mapping.paragraphs.get(group) == Some(&true))
     };
+    let take: Vec<bool> = (0..mapping.groups.len())
+        .map(|group| bold(group).is_some())
+        .collect();
+    let document = Document::new(&source.text);
+    let parts = document.parts_taking(mapping.entry_level, Some(&take));
+    source::check_groups(source, &parts)?;
+    if parts.groups.len() != mapping.groups.len() {
+        return Err(mapping_error(
+            &source.file,
+            "Die Zuordnung passt nicht zu den Abschnitten der Datei.",
+        ));
+    }
+    if parts.entries_total > MAX_IMPORT_ENTRIES {
+        return Err(ImportError::TooManyEntries);
+    }
     let chosen: usize = (0..parts.groups.len())
         .filter(|group| bold(*group).is_some())
         .map(|group| parts.groups[group].paragraphs)
@@ -773,16 +772,9 @@ fn heading_entry(
     seen: &mut HashSet<(EntryKind, String)>,
     summary: &mut SourceSummary,
 ) -> Result<bool, ImportError> {
-    {
-        // The heading of the section is the category, unless a line names one; as a
-        // field it is compared like any other.
-        let group = &groups[raw.group].title;
-        if let Some(field) = field_of(kind, "kategorie")
-            && let Some(value) = value_for(field, group)
-        {
-            draft.set(field, value, at);
-        }
-    }
+    // The heading of the section is the category, unless a line names one; as a field
+    // it is compared like any other.
+    set_category(&mut draft, kind, &groups[raw.group].title, at);
     let prose = crate::entry::without_blank_edges(&kept.join("\n")).to_owned();
     if !prose.is_empty() {
         draft.prose.push((prose.clone(), prose));
@@ -802,13 +794,18 @@ fn paragraph_draft(
     let at = place(file, p.line);
     let mut draft = Draft::new(kind, p.name.trim().to_owned(), index, at.clone());
     draft.paragraph = true;
+    set_category(&mut draft, kind, group, &at);
+    draft.prose.push((p.text.clone(), p.text.clone()));
+    draft
+}
+
+/// Sets the heading `group` of its section as category of `draft`, if `kind` has one.
+fn set_category(draft: &mut Draft, kind: EntryKind, group: &str, at: &str) {
     if let Some(field) = field_of(kind, "kategorie")
         && let Some(value) = value_for(field, group)
     {
-        draft.set(field, value, &at);
+        draft.set(field, value, at);
     }
-    draft.prose.push((p.text.clone(), p.text.clone()));
-    draft
 }
 
 /// Reads the rows of a CSV source into `run`.

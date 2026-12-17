@@ -646,6 +646,15 @@ pub(crate) fn put_by_path(target: &Path, bytes: &[u8]) -> io::Result<()> {
         Ok(temp) => temp,
         // No right to create files in the folder: write in place. Not in one step.
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied && existing.is_some() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                // A file with more than one name is not written in place: another name
+                // may lie outside the folder.
+                if existing.as_ref().is_some_and(|meta| meta.nlink() > 1) {
+                    return Err(e);
+                }
+            }
             std::fs::write(target, bytes)?;
             #[cfg(unix)]
             {
@@ -904,10 +913,12 @@ pub(crate) mod unix {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 // No right to create files in the folder: write in place, through the
                 // file that is already open. Not in one step.
+                // A file with more than one name is not written in place: another name
+                // may lie outside the folder.
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                    return match old {
-                        Some(old) => in_place(old, bytes),
-                        None => Err(e),
+                    return match (old, &stat) {
+                        (Some(old), Some(stat)) if stat.st_nlink <= 1 => in_place(old, bytes),
+                        _ => Err(e),
                     };
                 }
                 Err(e) => return Err(e),
@@ -1364,6 +1375,27 @@ mod tests {
                 fs::read(outside.path().join("fremd.md")).expect("read"),
                 b"Fremd.\n"
             );
+        }
+
+        #[test]
+        fn a_file_with_a_second_name_is_not_written_in_place() {
+            let (dir, open) = folder();
+            let outside = tempfile::tempdir().expect("tempdir");
+            let other = outside.path().join("fremd.md");
+            fs::write(&other, "Fremd.\n").expect("file");
+            fs::remove_file(dir.path().join("a/b/eins.md")).expect("remove");
+            if fs::hard_link(&other, dir.path().join("a/b/eins.md")).is_err() {
+                // Another volume; nothing to test.
+                return;
+            }
+            let folder = dir.path().join("a/b");
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("chmod");
+            let written = open.write("eins.md", b"Neu.\n");
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("chmod");
+            // Refused; as root a temporary file can be made anyway and only the name in
+            // the folder is replaced. Either way the other name keeps its text.
+            drop(written);
+            assert_eq!(fs::read(&other).expect("read"), b"Fremd.\n");
         }
 
         #[test]

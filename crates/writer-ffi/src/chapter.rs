@@ -149,12 +149,12 @@ impl ChapterDocument {
     pub fn open(path: String) -> Result<Arc<Self>, DocumentFailure> {
         let path = Path::new(&path);
         refuse_link(path, read_link_failure)?;
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| DocumentFailure::Read {
-                reason: "Der Dateiname ist kein gültiger Text.".into(),
-            })?;
+        let name =
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| DocumentFailure::Read {
+                    reason: "Der Dateiname ist kein gültiger Text.".into(),
+                })?;
         let folder = match path.parent() {
             Some(folder) if !folder.as_os_str().is_empty() => folder,
             _ => Path::new("."),
@@ -598,6 +598,51 @@ mod tests {
         assert_eq!(fs::read(&outside).expect("outside"), b"fremd\n");
         assert_eq!(doc.text(), "alt\n");
         assert!(names(&conflicts(&dir)).is_empty());
+    }
+
+    #[test]
+    fn a_chapter_above_the_limit_is_not_opened() {
+        let (_dir, path) = chapter(b"");
+        let size = u64::try_from(writer_model::MAX_MARKDOWN_BYTES).expect("size") + 1;
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_len(size))
+            .expect("grow");
+        assert!(matches!(
+            ChapterDocument::open(path.to_string_lossy().into_owned()),
+            Err(DocumentFailure::Read { .. })
+        ));
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_link_gets_nothing_written() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let manuscript = path.parent().expect("folder").to_path_buf();
+        let outside = dir.path().join("fremd");
+        fs::create_dir(&outside).expect("outside");
+        fs::write(outside.join("03-markt.md"), b"fremd\n").expect("their file");
+        fs::rename(&manuscript, dir.path().join("weg")).expect("move");
+        std::os::unix::fs::symlink(&outside, &manuscript).expect("link");
+
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChangeKind::Removed)));
+        let (tx, _rx) = mpsc::channel();
+        assert!(
+            doc.recreate("meins\n".into(), Arc::new(Channel(tx)))
+                .is_err()
+        );
+        assert!(doc.keep_mine("meins\n".into()).is_err());
+        assert!(doc.save("meins\n".into(), true).is_err());
+        assert_eq!(names(&outside), vec!["03-markt.md".to_string()]);
+        assert_eq!(
+            fs::read(outside.join("03-markt.md")).expect("their"),
+            b"fremd\n"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("weg/03-markt.md")).expect("moved"),
+            b"alt\n"
+        );
     }
 
     #[test]

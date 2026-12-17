@@ -6,12 +6,12 @@
 //! `<band>/werkstatt/konflikte/`, where the author finds it.
 
 use std::fs;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Local, NaiveDateTime};
-use writer_core::{DiskChange, Document, DocumentError, Watch};
+use writer_core::{DiskChange, Document, DocumentError, OpenDir, OpenRefusal, Watch, WriteRefusal};
 
 /// Folder of the chapters in a book folder.
 const MANUSCRIPT: &str = "manuskript";
@@ -356,33 +356,30 @@ fn write_conflict_copy_at(
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .ok_or_else(not_in_book)?;
-    // A book folder gone elsewhere is not brought back by a copy.
-    if !fs::metadata(book).is_ok_and(|m| m.is_dir()) {
-        return Err(DocumentFailure::Write {
-            reason: "Der Ordner des Bandes ist nicht mehr da.".into(),
-        });
-    }
-    let mut folder: PathBuf = book.to_path_buf();
-    for part in CONFLICTS {
-        folder.push(part);
-        // Never follow a link out of the series, as the loader does not either.
-        if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(DocumentFailure::Write {
-                reason: format!("„{part}“ ist eine Verknüpfung, Writer legt dort nichts ab."),
-            });
+    // A book folder gone elsewhere is not brought back by a copy. The book folder is
+    // opened once; `werkstatt/konflikte` and the copy are reached from it without
+    // following a link, also if a folder is swapped meanwhile.
+    let mut folder = OpenDir::below(book, Path::new("")).map_err(|refusal| match refusal {
+        OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => {
+            DocumentFailure::write(&e)
         }
-    }
-    fs::create_dir_all(&folder).map_err(|e| DocumentFailure::write(&e))?;
-    // A link put in place while the folders were made would lead out of the book.
-    let inside = match (fs::canonicalize(&folder), fs::canonicalize(book)) {
-        (Ok(folder), Ok(book)) => folder.starts_with(book),
-        _ => false,
-    };
-    if !inside {
-        return Err(DocumentFailure::Write {
-            reason: "„werkstatt/konflikte“ führt aus dem Band hinaus, Writer legt dort nichts ab."
-                .into(),
-        });
+        _ => DocumentFailure::Write {
+            reason: "Der Ordner des Bandes ist nicht mehr da.".into(),
+        },
+    })?;
+    for part in CONFLICTS {
+        folder = folder
+            .create_folder(part, false)
+            .map_err(|refusal| match refusal {
+                // Never follow a link out of the series, as the loader does not either.
+                WriteRefusal::Link => DocumentFailure::Write {
+                    reason: format!("„{part}“ ist eine Verknüpfung, Writer legt dort nichts ab."),
+                },
+                WriteRefusal::NotPlainFile => DocumentFailure::Write {
+                    reason: format!("„{part}“ ist kein Ordner, Writer legt dort nichts ab."),
+                },
+                WriteRefusal::Failed(e) => DocumentFailure::write(&e),
+            })?;
     }
     let base = format!("{stem}-{}", now.format("%Y-%m-%d-%H%M%S"));
     for n in 1u32.. {
@@ -391,27 +388,14 @@ fn write_conflict_copy_at(
         } else {
             format!("{base}-{n}.md")
         };
-        let path = folder.join(name);
-        let mut file = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => file,
+        match folder.create_file(&name, text.as_bytes()) {
+            Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            // A cut-off copy is removed again: it would look like a whole version; the
+            // text is still in the caller's hands.
             Err(e) => return Err(DocumentFailure::write(&e)),
-        };
-        let written = file
-            .write_all(text.as_bytes())
-            .and_then(|()| file.sync_all());
-        if let Err(e) = written {
-            // A cut-off copy would look like a whole version; the text is still in the
-            // caller's hands.
-            drop(file);
-            let _ = fs::remove_file(&path);
-            return Err(DocumentFailure::write(&e));
         }
-        return Ok(path.to_string_lossy().into_owned());
+        return Ok(folder.path().join(name).to_string_lossy().into_owned());
     }
     unreachable!("u32 names run out")
 }
@@ -559,6 +543,17 @@ mod tests {
             write_conflict_copy_at(&path, "x", now()),
             Err(DocumentFailure::Write { .. })
         ));
+        assert!(names(elsewhere.path()).is_empty());
+
+        // Also as the second folder on the way.
+        fs::remove_file(dir.path().join("baende/01-eins/werkstatt")).expect("unlink");
+        fs::create_dir(dir.path().join("baende/01-eins/werkstatt")).expect("workshop");
+        std::os::unix::fs::symlink(elsewhere.path(), conflicts(&dir)).expect("link");
+        let result = write_conflict_copy_at(&path, "x", now());
+        assert!(
+            matches!(&result, Err(DocumentFailure::Write { reason }) if reason.contains("„konflikte“ ist eine Verknüpfung")),
+            "{result:?}"
+        );
         assert!(names(elsewhere.path()).is_empty());
     }
 

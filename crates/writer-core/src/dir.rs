@@ -40,6 +40,15 @@ pub struct EntryInfo {
     pub modified: Option<SystemTime>,
 }
 
+/// How [`OpenDir`] opens a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    Read,
+    ReadWrite,
+    /// Only for writing: a file without the right to read it can still be replaced.
+    Write,
+}
+
 /// Longest way down [`OpenDir::remove_tree`] goes before it gives up.
 const MAX_REMOVE_DEPTH: usize = 256;
 
@@ -161,7 +170,7 @@ impl OpenDir {
     pub fn read(&self, name: &str, limit: u64) -> Result<Vec<u8>, OpenRefusal> {
         use std::io::Read as _;
 
-        let file = self.open_file(name, false)?;
+        let file = self.open_file(name, Access::Read)?;
         let mut bytes = Vec::new();
         // One byte more than allowed, so the size cannot change between check and read.
         file.take(limit.saturating_add(1))
@@ -180,7 +189,7 @@ impl OpenDir {
     ///
     /// As [`OpenDir::read`], without [`OpenRefusal::TooLarge`].
     pub fn open(&self, name: &str) -> Result<std::fs::File, OpenRefusal> {
-        self.open_file(name, false)
+        self.open_file(name, Access::Read)
     }
 
     /// The names in this folder with what lies there, in no particular order; names that
@@ -285,7 +294,9 @@ impl OpenDir {
 
         // Opened for writing: a write-protected file is refused, as replacing it would
         // bypass that.
-        let mut file = self.open_file(name, true).map_err(ReplaceError::Refused)?;
+        let mut file = self
+            .open_file(name, Access::ReadWrite)
+            .map_err(ReplaceError::Refused)?;
         let mut current = Vec::new();
         (&mut file)
             .take(limit.saturating_add(1))
@@ -328,7 +339,7 @@ impl OpenDir {
             Ok(Some(DirEntryKind::File)) => {
                 // Opened for writing: a write-protected file is refused, as replacing it
                 // would bypass that.
-                Some(self.open_file(name, true)?)
+                Some(self.open_file(name, Access::Write)?)
             }
             Ok(Some(_)) => return Err(WriteRefusal::NotPlainFile),
         };
@@ -571,14 +582,14 @@ impl OpenDir {
         Ok(self)
     }
 
-    /// Opens the ordinary file `name`, for reading or for reading and writing.
-    fn open_file(&self, name: &str, write: bool) -> Result<std::fs::File, OpenRefusal> {
+    /// Opens the ordinary file `name` as `access` says.
+    fn open_file(&self, name: &str, access: Access) -> Result<std::fs::File, OpenRefusal> {
         if !plain(name) {
             return Err(OpenRefusal::NotPlainFile);
         }
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
-            unix::open_file(&self.fd, name, write)
+            unix::open_file(&self.fd, name, access)
         }
         #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
@@ -591,8 +602,8 @@ impl OpenDir {
                 return Err(OpenRefusal::NotPlainFile);
             }
             let file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(write)
+                .read(access != Access::Write)
+                .write(access != Access::Read)
                 .open(&path)
                 .map_err(OpenRefusal::Unreadable)?;
             if !file.metadata().map_err(OpenRefusal::Unreadable)?.is_file() {
@@ -635,7 +646,19 @@ pub(crate) fn put_by_path(target: &Path, bytes: &[u8]) -> io::Result<()> {
         Ok(temp) => temp,
         // No right to create files in the folder: write in place. Not in one step.
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied && existing.is_some() => {
-            return std::fs::write(target, bytes);
+            std::fs::write(target, bytes)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                // Without setuid, setgid and sticky bit, as with a replaced file.
+                if let Ok(meta) = std::fs::metadata(target)
+                    && meta.permissions().mode() & 0o7000 != 0
+                {
+                    let mode = meta.permissions().mode() & 0o777;
+                    let _ = std::fs::set_permissions(target, std::fs::Permissions::from_mode(mode));
+                }
+            }
+            return Ok(());
         }
         Err(e) => return Err(e),
     };
@@ -708,7 +731,7 @@ pub(crate) mod unix {
     use rustix::io::Errno;
     use rustix::path::Arg;
 
-    use super::{DirEntryKind, EntryInfo};
+    use super::{Access, DirEntryKind, EntryInfo};
     use crate::open::OpenRefusal;
 
     fn unreadable(e: Errno) -> OpenRefusal {
@@ -754,9 +777,13 @@ pub(crate) mod unix {
     pub(crate) fn open_file(
         dir: impl AsFd,
         name: impl Arg,
-        write: bool,
+        access: Access,
     ) -> Result<File, OpenRefusal> {
-        let access = if write { OFlags::RDWR } else { OFlags::RDONLY };
+        let access = match access {
+            Access::Read => OFlags::RDONLY,
+            Access::ReadWrite => OFlags::RDWR,
+            Access::Write => OFlags::WRONLY,
+        };
         // Without `NONBLOCK` opening a pipe would wait for someone to write into it.
         let flags = access | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let file = match openat(dir, name, flags, Mode::empty()) {
@@ -921,7 +948,14 @@ pub(crate) mod unix {
         file.seek(SeekFrom::Start(0))?;
         ftruncate(old, 0)?;
         file.write_all(bytes)?;
-        file.sync_all()
+        file.sync_all()?;
+        // As with a replaced file: without setuid, setgid and sticky bit. May fail for a
+        // file of somebody else; the system clears setuid and setgid on writing then.
+        let mode = fstat(old)?.st_mode;
+        if mode & 0o7000 != 0 {
+            let _ = fchmod(old, Mode::from_raw_mode(mode & 0o777));
+        }
+        Ok(())
     }
 
     /// Copies extended attributes (Finder tags, ...); failures are ignored.
@@ -1333,6 +1367,17 @@ mod tests {
         }
 
         #[test]
+        fn a_file_without_the_right_to_read_it_is_still_written() {
+            let (dir, open) = folder();
+            let path = dir.path().join("a/b/eins.md");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).expect("chmod");
+            let written = open.write("eins.md", b"Neu.\n");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+            written.expect("written");
+            assert_eq!(fs::read(&path).expect("read"), b"Neu.\n");
+        }
+
+        #[test]
         fn setuid_setgid_and_sticky_bit_are_dropped_on_replace() {
             let (dir, open) = folder();
             let path = dir.path().join("a/b/eins.md");
@@ -1352,11 +1397,26 @@ mod tests {
             let (dir, open) = folder();
             let folder = dir.path().join("a/b");
             fs::write(folder.join("eins.md"), "Ein längerer Text.\n").expect("file");
+            fs::set_permissions(folder.join("eins.md"), fs::Permissions::from_mode(0o4640))
+                .expect("chmod");
+            let special = fs::metadata(folder.join("eins.md"))
+                .expect("meta")
+                .permissions()
+                .mode()
+                & 0o7000
+                != 0;
             fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("chmod");
             let replaced = open.replace("eins.md", b"Kurz.\n", 100, |_| true);
             fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("chmod");
             replaced.expect("replace in place");
             assert_eq!(fs::read(folder.join("eins.md")).expect("read"), b"Kurz.\n");
+            if special {
+                let mode = fs::metadata(folder.join("eins.md"))
+                    .expect("meta")
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o7777, 0o640);
+            }
             assert!(super::leftovers(&folder).is_empty());
         }
 

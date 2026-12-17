@@ -476,6 +476,16 @@ do {
     fail("Figurenverlauf: unerwarteter Fehler \(error)")
 }
 
+// Import: was das Blatt anbieten darf, kommt aus dem Kern.
+let targets = importTargets()
+guard targets.maxSources == 20, targets.kinds.map(\.kind) == forms.map(\.kind),
+    let figureTargets = targets.kinds.first, figureTargets.folder == "figuren",
+    figureTargets.fields.contains(where: { $0.key == "aliase" }),
+    !figureTargets.fields.contains(where: { $0.key == "name" || $0.key == "stand" }),
+    figureTargets.sections == ["Aussehen", "Stimme", "Eigenarten"],
+    !targets.kinds.contains(where: { $0.sections.contains("Verlauf") })
+else { fail("Import: Ziele weichen ab: \(targets)") }
+
 // Import: eine Tabelle ansehen, zuordnen, planen und anlegen; ein anderer Plan wird abgelehnt.
 let importRoot = FileManager.default.temporaryDirectory.appendingPathComponent("writer-ffi-import-\(UUID().uuidString)")
 do {

@@ -73,7 +73,7 @@ struct ImportSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Dateien hinzufügen …") { chooseFiles() }
-                .disabled(store.isBusy || store.files.count >= ImportRules.maxFiles)
+                .disabled(store.isBusy || store.files.count >= store.maxFiles)
             if store.files.isEmpty {
                 Text("Noch keine Datei gewählt.")
                     .foregroundStyle(.secondary)

@@ -1646,12 +1646,16 @@ do {
         fields: [ImportField(key: "art", label: "Art"), ImportField(key: "liegt_in", label: "Liegt in")])
     let kinds = [figure, place]
 
-    let taken = ImportRules.accepted(["/a.md", "/b.md", "/a.md", "/c.csv"], having: ["/b.md"])
+    let taken = ImportRules.accepted(["/a.md", "/b.md", "/a.md", "/c.csv"], having: ["/b.md"], limit: 20)
     check(taken.taken == ["/a.md", "/c.csv"] && taken.refused == 0, "jede Datei nur einmal, vorhandene nicht noch einmal")
     let many = (0..<25).map { "/f\($0).md" }
-    let limited = ImportRules.accepted(many, having: ["/x.md"])
-    check(limited.taken.count == ImportRules.maxFiles - 1 && limited.refused == 6, "nicht mehr Dateien als die Grenze")
-    let twins = ImportRules.accepted(["/b/Figuren.md", "/c/orte.md"], having: ["/a/figuren.md"])
+    let limited = ImportRules.accepted(many, having: ["/x.md"], limit: 20)
+    check(limited.taken.count == 19 && limited.refused == 6, "nicht mehr Dateien als die Grenze")
+    let small = ImportRules.accepted(many, having: [], limit: 3)
+    check(small.taken == ["/f0.md", "/f1.md", "/f2.md"] && small.refused == 22, "die Grenze kommt vom Aufrufer")
+    let full = ImportRules.accepted(["/y.md"], having: ["/a.md", "/b.md", "/c.md"], limit: 3)
+    check(full.taken.isEmpty && full.refused == 1, "bei erreichter Grenze kommt keine Datei dazu")
+    let twins = ImportRules.accepted(["/b/Figuren.md", "/c/orte.md"], having: ["/a/figuren.md"], limit: 20)
     check(twins.taken == ["/c/orte.md"] && twins.sameName == ["Figuren.md"], "zwei Dateien gleichen Namens nimmt das Blatt nicht")
 
     check(ImportRules.levels(headingCounts: [1, 3, 5, 0, 0, 0]) == [1, 2, 3], "nur Ebenen mit Überschriften stehen zur Wahl")

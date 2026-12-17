@@ -9,8 +9,10 @@ import Observation
 @Observable
 final class ImportStore {
     let seriesPath: String
-    /// The kinds with what a source can fill of their forms.
+    /// The kinds with what a source can fill of their forms, as the core says.
     let kinds: [ImportKind]
+    /// Most files of one import, as the core says.
+    let maxFiles: Int
     private(set) var step: ImportStep = .files
     private(set) var files: [ImportFile] = []
     private(set) var preview: ImportPreview?
@@ -23,16 +25,14 @@ final class ImportStore {
 
     init(seriesPath: String) {
         self.seriesPath = seriesPath
-        let forms = entryForms()
-        types = Dictionary(uniqueKeysWithValues: forms.map { ($0.folder, $0.kind) })
-        kinds = forms.map { form in
+        let targets = importTargets()
+        maxFiles = Int(targets.maxSources)
+        types = Dictionary(uniqueKeysWithValues: targets.kinds.map { ($0.folder, $0.kind) })
+        kinds = targets.kinds.map { kind in
             ImportKind(
-                id: form.folder, label: form.kind.label,
-                fields: form.fields
-                    .filter { $0.key != "name" && $0.value != .choice && $0.value != .flag }
-                    .map { ImportField(key: $0.key, label: $0.label) },
-                // The lines of "Verlauf" have a form of their own.
-                sections: form.sections.filter { $0 != "Verlauf" })
+                id: kind.folder, label: kind.kind.label,
+                fields: kind.fields.map { ImportField(key: $0.key, label: $0.label) },
+                sections: kind.sections)
         }
     }
 
@@ -50,11 +50,11 @@ final class ImportStore {
     /// Reads the files at `paths` and adds them with the mapping the core suggests.
     func add(paths: [String]) async {
         guard !isBusy else { return }
-        let accepted = ImportRules.accepted(paths, having: files.map(\.path))
+        let accepted = ImportRules.accepted(paths, having: files.map(\.path), limit: maxFiles)
         let taken = accepted.taken
         var problems: [String] = []
         if accepted.refused > 0 {
-            problems.append(String(localized: "Ein Import nimmt höchstens \(ImportRules.maxFiles) Dateien auf einmal."))
+            problems.append(String(localized: "Ein Import nimmt höchstens \(maxFiles) Dateien auf einmal."))
         }
         for name in accepted.sameName {
             problems.append(

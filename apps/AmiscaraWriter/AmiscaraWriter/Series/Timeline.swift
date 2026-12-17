@@ -104,18 +104,29 @@ struct TimelineLayout: Equatable, Sendable {
 
         var bars: [TimelineBar] = []
         var rows = Array(repeating: 1, count: max(trackCount, 0))
-        // Right edge of the last bar in every row of every track.
-        var ends = Array(repeating: [Double](), count: max(trackCount, 0))
+        // Rows of every track whose last bar still reaches on, by right edge,
+        // and rows that are free again, by number. The spans come from left to
+        // right, so a row once free stays free; the first row whose last bar
+        // ends before a span begins is the smallest free one.
+        var busy = Array(repeating: MinHeap<RowEnd>(), count: max(trackCount, 0))
+        var free = Array(repeating: MinHeap<Int>(), count: max(trackCount, 0))
+        var used = Array(repeating: 0, count: max(trackCount, 0))
         // Rounding must not push a bar that begins where another ends down a row.
         let slack = 1e-9
         for span in spans {
             for track in entries[span.entry].tracks where track >= 0 && track < trackCount {
-                let row = ends[track].firstIndex { $0 <= span.start + slack } ?? ends[track].count
-                if row == ends[track].count {
-                    ends[track].append(span.start + span.width)
-                } else {
-                    ends[track][row] = span.start + span.width
+                while let next = busy[track].first, next.end <= span.start + slack {
+                    busy[track].removeFirst()
+                    free[track].insert(next.row)
                 }
+                let row: Int
+                if let freeRow = free[track].removeFirst() {
+                    row = freeRow
+                } else {
+                    row = used[track]
+                    used[track] += 1
+                }
+                busy[track].insert(RowEnd(end: span.start + span.width, row: row))
                 rows[track] = max(rows[track], row + 1)
                 bars.append(TimelineBar(entry: span.entry, track: track, row: row, start: span.start, width: span.width))
             }
@@ -128,6 +139,142 @@ struct TimelineLayout: Equatable, Sendable {
     /// `nil` if the entry names no chapter.
     static func target(of entry: TimelineEntry) -> OutlineSelection? {
         entry.chapter.map { OutlineSelection(chapter: $0, scene: nil) }
+    }
+}
+
+/// The right edge of the last bar in a row.
+private struct RowEnd: Comparable {
+    let end: Double
+    let row: Int
+
+    static func < (lhs: RowEnd, rhs: RowEnd) -> Bool { (lhs.end, lhs.row) < (rhs.end, rhs.row) }
+}
+
+/// A binary heap that hands out its smallest element first.
+private struct MinHeap<Element: Comparable> {
+    private var items: [Element] = []
+
+    var first: Element? { items.first }
+
+    mutating func insert(_ item: Element) {
+        items.append(item)
+        var child = items.count - 1
+        while child > 0 {
+            let parent = (child - 1) / 2
+            guard items[child] < items[parent] else { break }
+            items.swapAt(child, parent)
+            child = parent
+        }
+    }
+
+    @discardableResult
+    mutating func removeFirst() -> Element? {
+        guard let top = items.first else { return nil }
+        let last = items.removeLast()
+        guard !items.isEmpty else { return top }
+        items[0] = last
+        var parent = 0
+        while true {
+            let left = 2 * parent + 1
+            let right = left + 1
+            var smallest = parent
+            if left < items.count && items[left] < items[smallest] { smallest = left }
+            if right < items.count && items[right] < items[smallest] { smallest = right }
+            guard smallest != parent else { break }
+            items.swapAt(parent, smallest)
+            parent = smallest
+        }
+        return top
+    }
+}
+
+/// A layout ready to draw, computed once per load and view and away from the
+/// main thread: where every track begins and which bars lie in a part of the
+/// sheet, so the sheet builds only the bars one can see.
+struct TimelinePlacement: Sendable {
+    let layout: TimelineLayout
+    /// The days the story time reaches over; `nil` if no entry has a date.
+    let extent: ClosedRange<Int64>?
+    /// Top edge of every track, and the bottom of the last one at the end.
+    let tops: [Double]
+    let rowHeight: Double
+    /// For every track and row the indexes into `layout.bars`, left to right.
+    private let rowBars: [[[Int]]]
+
+    /// `top` is where the first track begins, `trackGap` the space below a track.
+    init(entries: [TimelineEntry], axis: TimelineAxis, trackCount: Int, slots: Int,
+         top: Double, rowHeight: Double, trackGap: Double) {
+        let layout = TimelineLayout.make(entries: entries, axis: axis, trackCount: trackCount, slots: slots)
+        self.layout = layout
+        extent = TimelineLayout.extent(of: entries)
+        self.rowHeight = rowHeight
+        var tops: [Double] = []
+        var y = top
+        for rows in layout.rows {
+            tops.append(y)
+            y += Double(rows) * rowHeight + trackGap
+        }
+        tops.append(y)
+        self.tops = tops
+        var rowBars = layout.rows.map { Array(repeating: [Int](), count: $0) }
+        // The bars are sorted by track and start, so every row stays left to right.
+        for (index, bar) in layout.bars.enumerated() {
+            rowBars[bar.track][bar.row].append(index)
+        }
+        self.rowBars = rowBars
+    }
+
+    /// The tracks that reach into the band from `top` to `bottom`.
+    func tracks(fromY top: Double, toY bottom: Double) -> Range<Int> {
+        let count = tops.count - 1
+        guard count > 0, bottom >= top else { return 0..<0 }
+        // First track whose bottom edge lies below `top`.
+        let first = partition(count) { tops[$0 + 1] > top }
+        // First track that begins below `bottom`.
+        let end = partition(count) { tops[$0] > bottom }
+        return first..<max(first, end)
+    }
+
+    /// Indexes into `layout.bars` of the bars that reach into the band from
+    /// `top` to `bottom` and into the part `from...to` of the axis (shares
+    /// 0...1), by track, row and start.
+    func bars(fromY top: Double, toY bottom: Double, from: Double, to: Double) -> [Int] {
+        var found: [Int] = []
+        for track in tracks(fromY: top, toY: bottom) {
+            let rows = rowBars[track]
+            guard !rows.isEmpty else { continue }
+            let firstRow = max(Int(((top - tops[track]) / rowHeight).rounded(.down)), 0)
+            let lastRow = min(Int(((bottom - tops[track]) / rowHeight).rounded(.down)), rows.count - 1)
+            guard firstRow <= lastRow else { continue }
+            for row in firstRow...lastRow {
+                found.append(contentsOf: bars(in: rows[row], from: from, to: to))
+            }
+        }
+        return found
+    }
+
+    /// The bars of one row that reach into `from...to`. Bars of a row do not
+    /// overlap, so their right edges grow from left to right.
+    private func bars(in row: [Int], from: Double, to: Double) -> ArraySlice<Int> {
+        let bars = layout.bars
+        let first = partition(row.count) { bars[row[$0]].start + bars[row[$0]].width >= from }
+        var end = first
+        while end < row.count && bars[row[end]].start <= to {
+            end += 1
+        }
+        return row[first..<end]
+    }
+
+    /// The first index in `0..<count` for which `isAfter` holds; `isAfter`
+    /// must be false up to some index and true from there on.
+    private func partition(_ count: Int, _ isAfter: (Int) -> Bool) -> Int {
+        var low = 0
+        var high = count
+        while low < high {
+            let middle = (low + high) / 2
+            if isAfter(middle) { high = middle } else { low = middle + 1 }
+        }
+        return low
     }
 }
 

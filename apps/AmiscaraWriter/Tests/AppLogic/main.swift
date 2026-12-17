@@ -931,6 +931,85 @@ do {
     check(TimelineLayout.make(entries: [], axis: .storyTime, trackCount: 0, slots: 0) == TimelineLayout(bars: [], rows: [], leftOut: 0),
           "ein leerer Zeitstrahl hat keine Balken")
 
+    // Zeilensuche: eine Zeile wird frei und wieder genutzt, die kleinste freie gewinnt
+    let reuse = TimelineLayout.make(entries: [
+        TimelineEntry(tracks: [0], days: 0...29, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 10...19, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 15...49, slot: nil, chapter: nil),
+        // beginnt, wo die ersten beiden enden: Zeile 0 und 1 sind frei, 0 gewinnt
+        TimelineEntry(tracks: [0], days: 30...39, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 30...99, slot: nil, chapter: nil),
+    ], axis: .storyTime, trackCount: 1, slots: 0)
+    check(reuse.bars.map(\.entry) == [0, 1, 2, 3, 4] && reuse.bars.map(\.row) == [0, 1, 2, 0, 1] && reuse.rows == [3],
+          "freie Zeilen werden von oben wieder belegt: \(reuse.bars)")
+
+    // Dieselben Zeilen wie die bisherige Regel "erste Zeile, deren letzter Balken vorher endet"
+    func referenceRows(_ layout: TimelineLayout, trackCount: Int) -> [Int] {
+        var ends = Array(repeating: [Double](), count: trackCount)
+        var rows: [Int: Int] = [:]
+        let order = layout.bars.indices.sorted {
+            let a = layout.bars[$0], b = layout.bars[$1]
+            return (a.start, a.entry, a.track) < (b.start, b.entry, b.track)
+        }
+        for index in order {
+            let bar = layout.bars[index]
+            let row = ends[bar.track].firstIndex { $0 <= bar.start + 1e-9 } ?? ends[bar.track].count
+            if row == ends[bar.track].count { ends[bar.track].append(0) }
+            ends[bar.track][row] = bar.start + bar.width
+            rows[index] = row
+        }
+        return layout.bars.indices.map { rows[$0]! }
+    }
+    var seed: UInt64 = 42
+    func random(_ bound: Int) -> Int {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Int((seed >> 33) % UInt64(bound))
+    }
+    let shuffled = (0..<400).map { _ -> TimelineEntry in
+        let first = Int64(random(300))
+        return TimelineEntry(tracks: [random(3), random(3)], days: first...(first + Int64(random(40))), slot: random(25), chapter: nil)
+    }
+    for axis in TimelineAxis.allCases {
+        let layout = TimelineLayout.make(entries: shuffled, axis: axis, trackCount: 3, slots: 20)
+        check(layout.bars.map(\.row) == referenceRows(layout, trackCount: 3), "Zeilen weichen von der bisherigen Regel ab (\(axis))")
+    }
+
+    // Nur die Balken im Ausschnitt
+    let wideRow = [
+        // breit, beginnt links vom Ausschnitt
+        TimelineEntry(tracks: [0], days: 0...59, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 60...69, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 70...99, slot: nil, chapter: nil),
+        // zweite Zeile, im Ausschnitt
+        TimelineEntry(tracks: [0], days: 50...54, slot: nil, chapter: nil),
+        // zweite Spur, weit unten
+        TimelineEntry(tracks: [1], days: 0...99, slot: nil, chapter: nil),
+    ]
+    let placed = TimelinePlacement(
+        entries: wideRow, axis: .storyTime, trackCount: 2, slots: 0, top: 26, rowHeight: 26, trackGap: 8)
+    check(placed.tops == [26, 86, 120], "Spuren beginnen unter der Achse, mit Abstand: \(placed.tops)")
+    check(placed.extent == 0...99, "die Spanne gehört zur Lage")
+    func shown(_ indexes: [Int]) -> [Int] { indexes.map { placed.layout.bars[$0].entry } }
+    check(shown(placed.bars(fromY: 0, toY: 85, from: 0.55, to: 0.65)) == [0, 1, 3],
+          "der breite Balken von links und die zweite Zeile gehören dazu")
+    check(shown(placed.bars(fromY: 0, toY: 51, from: 0.55, to: 0.65)) == [0, 1], "nur die erste Zeile")
+    check(shown(placed.bars(fromY: 53, toY: 85, from: 0.75, to: 0.9)).isEmpty, "rechts in der zweiten Zeile liegt nichts")
+    check(shown(placed.bars(fromY: 90, toY: 100, from: 0, to: 1)) == [4], "nur die zweite Spur")
+    check(placed.tracks(fromY: 0, toY: 85) == 0..<1 && placed.tracks(fromY: 0, toY: 1000) == 0..<2
+          && placed.tracks(fromY: 500, toY: 900).isEmpty, "Spuren im Ausschnitt")
+    check(shown(placed.bars(fromY: 0, toY: 1000, from: 0, to: 1)).sorted() == [0, 1, 2, 3, 4], "alles im ganzen Ausschnitt")
+
+    // Viele Einträge an einem Tag auf einer Spur: schnell, keiner fehlt
+    let crowd = (0..<50_000).map { _ in TimelineEntry(tracks: [0], days: 7...7, slot: 0, chapter: nil) }
+    let began = Date()
+    let crowded = TimelinePlacement(
+        entries: crowd, axis: .storyTime, trackCount: 1, slots: 1, top: 26, rowHeight: 26, trackGap: 8)
+    let seconds = Date().timeIntervalSince(began)
+    print("Zeitstrahl: Lage von 50.000 Einträgen auf einer Spur in \(String(format: "%.2f", seconds)) s")
+    check(seconds < 5, "die Lage von 50.000 Einträgen dauert \(seconds) s")
+    check(crowded.layout.rows == [50_000] && crowded.layout.bars.count == 50_000, "jeder Eintrag in einer eigenen Zeile")
+    check(crowded.bars(fromY: 26, toY: 26 + 26 * 10 - 1, from: 0, to: 1).count == 10, "im Ausschnitt nur zehn Zeilen")
+
     // Marken der Achse
     check(near(TimelineLayout.position(ofDay: 50, in: 0...99), 0.5), "Tag 50 von 100 liegt in der Mitte")
     check(TimelineLayout.position(ofDay: -5, in: 0...99) == 0 && TimelineLayout.position(ofDay: 500, in: 0...99) == 1,

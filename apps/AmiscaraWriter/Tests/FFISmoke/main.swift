@@ -345,6 +345,32 @@ do {
     } catch ReviewFailure.Changed(let message) {
         guard !message.isEmpty else { fail("leere Meldung bei geänderter Stelle") }
     }
+
+    // Typografie: Fund mit Spalte, Annehmen ersetzt genau das eine Zeichen.
+    let typed = temp.appendingPathComponent("typografie")
+    let chapter = typed.appendingPathComponent("baende/01-erster/manuskript/01-eins.md")
+    try FileManager.default.createDirectory(
+        at: chapter.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("titel: Probe\ntypografie:\n  anfuehrungszeichen: deutsch\n  gedankenstrich: halbgeviert\n".utf8)
+        .write(to: typed.appendingPathComponent("reihe.yml"))
+    try Data("band: 1\ntitel: Erster\n".utf8)
+        .write(to: typed.appendingPathComponent("baende/01-erster/band.yml"))
+    try Data("Sie kam - sp\u{e4}t und \u{201E}blieb\u{201C}.\n".utf8).write(to: chapter)
+    let marks = try reviewSeries(path: typed.path).findings
+    guard marks.count == 1, let mark = marks.first, mark.origin == "Typografie", mark.line == 1,
+        mark.chapter?.file == "01-eins.md", let proposal = mark.suggestion,
+        proposal.column == 9, proposal.old == "-", proposal.new == "\u{2013}"
+    else { fail("Typografie-Fund weicht ab: \(marks)") }
+    try applyFindingSuggestion(path: typed.path, file: mark.path, suggestion: proposal)
+    guard try String(contentsOf: chapter, encoding: .utf8) == "Sie kam \u{2013} sp\u{e4}t und \u{201E}blieb\u{201C}.\n",
+        try reviewSeries(path: typed.path).findings.isEmpty
+    else { fail("Annehmen hat den Strich nicht ersetzt") }
+    do {
+        try applyFindingSuggestion(path: typed.path, file: mark.path, suggestion: proposal)
+        fail("Annehmen eines Strichs ging zweimal durch")
+    } catch ReviewFailure.Changed(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei geänderter Stelle") }
+    }
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Fundliste: unerwarteter Fehler \(error)")

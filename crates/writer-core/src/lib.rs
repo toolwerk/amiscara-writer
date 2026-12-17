@@ -9,6 +9,7 @@
 //! `docs/...` and to issue numbers in this crate mean that repository.
 
 pub mod agents;
+pub mod dir;
 pub mod document;
 pub mod files;
 pub mod images;
@@ -22,6 +23,7 @@ pub mod snippets;
 pub mod themes;
 
 pub use agents::{AgentImport, AgentReport, check_agent_file};
+pub use dir::{DirEntryKind, OpenDir, ReplaceError};
 pub use document::{DiskChange, Document, DocumentError, LineEnding, TextFormat, Watch};
 pub use files::{Cleanup, FileIndex, FileIndexError, Moved};
 pub use images::{ImageError, StoredImage, document_image, is_image, store_image, store_image_now};

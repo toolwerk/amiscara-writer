@@ -206,3 +206,38 @@ fn a_file_with_mixed_line_endings_stays_untouched() {
         assert_eq!(fs::read_to_string(&file).expect("read"), mixed);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_instead_of_the_file_does_not_block() {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    let dir = series();
+    for file in ["baende/01-band/band.yml", "reihe.yml"] {
+        let path = dir.path().join(file);
+        fs::remove_file(&path).expect("remove");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+    }
+    let root = path_string(dir.path());
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let book = set_book_word_goal(root.clone(), "01-band".into(), Some(5));
+        let daily = set_daily_word_goal(root, Some(5));
+        let _ = send.send((book, daily));
+    });
+    let (book, daily) = receive
+        .recv_timeout(Duration::from_secs(10))
+        .expect("setting a goal must not wait");
+    for refused in [book, daily] {
+        assert!(
+            matches!(refused, Err(GoalFailure::Read { .. })),
+            "{refused:?}"
+        );
+    }
+}

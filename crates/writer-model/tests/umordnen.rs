@@ -660,3 +660,219 @@ fn the_chapters_of_the_test_series_are_listed_like_the_loader_does() {
     reorder_chapters(root, &book.folder, &back).expect("back");
     assert_eq!(files(&folder_path), before);
 }
+
+/// Swapping folders and files between the check and the access, only in temporary folders.
+#[cfg(unix)]
+mod swapped {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use writer_model::{
+        ExpectedChapter, ReorderError, Stage, move_scene_with, reorder_chapters_with,
+    };
+
+    use super::{BOOK, SCENES, files, four_chapters, manuscript, names, seen, series};
+
+    /// What replaces a file at its path.
+    type Swap = dyn Fn(&Path) + Send;
+
+    /// The order of [`four_chapters`] that renames all four and renumbers two of them.
+    fn new_order() -> Vec<String> {
+        names(&[
+            "03-abschied.md",
+            "00-prolog.md",
+            "01-ankunft.md",
+            "02-flut.md",
+        ])
+    }
+
+    fn mkfifo(path: &Path) {
+        let made = std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+    }
+
+    /// Runs `f` on a thread and fails if it does not end within ten seconds.
+    fn without_waiting<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (send, receive) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = send.send(f());
+        });
+        receive
+            .recv_timeout(Duration::from_secs(10))
+            .expect("reordering must not wait")
+    }
+
+    /// Reorders [`four_chapters`] and calls `swap` with the folder `manuskript` at `stage`.
+    fn reorder_swapping(
+        root: PathBuf,
+        stage: Stage,
+        swap: impl Fn(&Path) + Send + 'static,
+    ) -> Result<Vec<(String, String)>, ReorderError> {
+        without_waiting(move || {
+            let folder = manuscript(&root);
+            reorder_chapters_with(&root, BOOK, &new_order(), &mut |now| {
+                if now == stage {
+                    swap(&folder);
+                }
+            })
+        })
+    }
+
+    fn read(folder: &Path, name: &str) -> String {
+        fs::read_to_string(folder.join(name)).expect("read")
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_link_leads_nowhere_else() {
+        let dir = four_chapters();
+        let root = dir.path().to_path_buf();
+        let outside = four_chapters();
+        let foreign = manuscript(outside.path());
+        let before = files(&foreign);
+        let away = root.join("baende").join(BOOK).join("weg");
+        let (link_to, moved_to) = (foreign.clone(), away.clone());
+        let renamed = reorder_swapping(root.clone(), Stage::Planned, move |folder| {
+            fs::rename(folder, &moved_to).expect("move away");
+            symlink(&link_to, folder).expect("link");
+        })
+        .expect("reorder in the folder that was opened");
+        assert_eq!(renamed.len(), 4);
+        // The other folder stays as it was, the chapters changed where they were opened.
+        assert_eq!(files(&foreign), before);
+        assert_eq!(
+            read(&away, "00-abschied.md"),
+            "---\nkapitel: 1\ntags: [a]\n---\nAbschied.\n"
+        );
+        assert_eq!(
+            read(&away, "02-ankunft.md"),
+            "---\ntitel: Ankunft\nkapitel: 2 # eins\n---\nAnkunft.\n"
+        );
+    }
+
+    #[test]
+    fn a_chapter_swapped_for_a_pipe_does_not_block() {
+        // Before reading: the pipe is no chapter that can be renamed.
+        let dir = four_chapters();
+        let result = reorder_swapping(dir.path().to_path_buf(), Stage::Listed, |folder| {
+            fs::remove_file(folder.join("01-ankunft.md")).expect("remove");
+            mkfifo(&folder.join("01-ankunft.md"));
+        });
+        assert_eq!(result, Err(ReorderError::Changed));
+
+        // Before writing: the save is refused and the number saved before is taken back.
+        let dir = four_chapters();
+        let folder = manuscript(dir.path());
+        let result = reorder_swapping(dir.path().to_path_buf(), Stage::Planned, |folder| {
+            fs::remove_file(folder.join("01-ankunft.md")).expect("remove");
+            mkfifo(&folder.join("01-ankunft.md"));
+        });
+        assert_eq!(
+            result,
+            Err(ReorderError::ChangedOnDisk("01-ankunft.md".into()))
+        );
+        assert_eq!(
+            read(&folder, "03-abschied.md"),
+            "---\nkapitel: 2\ntags: [a]\n---\nAbschied.\n"
+        );
+        assert_eq!(read(&folder, "02-flut.md"), "Ohne Front Matter.\n");
+        assert!(!folder.join("00-abschied.md").exists());
+    }
+
+    #[test]
+    fn a_chapter_swapped_for_a_large_file_is_not_read_whole() {
+        let dir = four_chapters();
+        let folder = manuscript(dir.path());
+        let large = format!("---\nkapitel: 1\n---\n{}\n", "x".repeat(5 * 1024 * 1024));
+        let written = large.clone();
+        let result = reorder_swapping(dir.path().to_path_buf(), Stage::Planned, move |folder| {
+            fs::write(folder.join("01-ankunft.md"), &written).expect("write");
+        });
+        assert_eq!(
+            result,
+            Err(ReorderError::ChangedOnDisk("01-ankunft.md".into()))
+        );
+        assert_eq!(read(&folder, "01-ankunft.md"), large);
+        assert_eq!(
+            read(&folder, "03-abschied.md"),
+            "---\nkapitel: 2\ntags: [a]\n---\nAbschied.\n"
+        );
+    }
+
+    #[test]
+    fn a_chapter_swapped_for_a_link_before_renaming_leaves_its_target_alone() {
+        let dir = four_chapters();
+        let outside = tempfile::tempdir().expect("temp");
+        let target = outside.path().join("fremd.md");
+        fs::write(&target, "---\nkapitel: 9\n---\nFremd.\n").expect("write");
+        let to = target.clone();
+        reorder_swapping(dir.path().to_path_buf(), Stage::Saved, move |folder| {
+            fs::remove_file(folder.join("02-flut.md")).expect("remove");
+            symlink(&to, folder.join("02-flut.md")).expect("link");
+        })
+        .expect("the link is renamed, not followed");
+        assert_eq!(
+            fs::read_to_string(&target).expect("read"),
+            "---\nkapitel: 9\n---\nFremd.\n"
+        );
+        assert!(manuscript(dir.path()).join("03-flut.md").is_symlink());
+    }
+
+    #[test]
+    fn a_scene_chapter_swapped_before_saving_is_not_written() {
+        let outside = tempfile::tempdir().expect("temp");
+        let target = outside.path().join("fremd.md");
+        fs::write(&target, SCENES).expect("write");
+        let swaps: [(&str, Box<Swap>); 2] = [
+            (
+                "link",
+                Box::new({
+                    let target = target.clone();
+                    move |file: &Path| {
+                        fs::remove_file(file).expect("remove");
+                        symlink(&target, file).expect("link");
+                    }
+                }),
+            ),
+            (
+                "pipe",
+                Box::new(|file: &Path| {
+                    fs::remove_file(file).expect("remove");
+                    mkfifo(file);
+                }),
+            ),
+        ];
+        for (what, swap) in swaps {
+            let dir = series(&[("01-a.md", SCENES)]);
+            let root = dir.path().to_path_buf();
+            let result = without_waiting(move || {
+                let file = manuscript(&root).join("01-a.md");
+                move_scene_with(
+                    &root,
+                    BOOK,
+                    "01-a.md",
+                    (3, 2),
+                    ExpectedChapter::Openings(&seen()),
+                    &mut |stage| {
+                        if stage == Stage::Planned {
+                            swap(&file);
+                        }
+                    },
+                )
+            });
+            let expected = if what == "link" {
+                ReorderError::Link("01-a.md".into())
+            } else {
+                ReorderError::ChangedOnDisk("01-a.md".into())
+            };
+            assert_eq!(result, Err(expected), "{what}");
+            assert_eq!(fs::read_to_string(&target).expect("read"), SCENES, "{what}");
+        }
+    }
+}

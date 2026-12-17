@@ -1330,7 +1330,7 @@ fn a_restored_file_keeps_its_rights_and_a_foreign_leftover_stays() {
             .is_symlink()
     );
     assert_eq!(read(outside.path(), "ziel.md"), "außerhalb");
-    assert_ne!(read(root, SECOND), "Neue Mitte.\n");
+    assert_eq!(read(root, SECOND), "Mitte.\n");
 }
 
 #[test]

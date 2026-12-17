@@ -19,6 +19,9 @@ pub enum OpenRefusal {
     /// The path is no ordinary file: a folder, a pipe, a device, a path that leaves the
     /// folder or a part on the way that is no folder.
     NotPlainFile,
+    /// The file is larger than allowed (only [`crate::OpenDir::read`] and
+    /// [`crate::OpenDir::replace`]).
+    TooLarge,
     /// The system refused, e.g. because nothing lies at the path.
     Unreadable(io::Error),
 }
@@ -61,49 +64,16 @@ fn normal_parts(relative: &Path) -> Option<Vec<&OsStr>> {
 /// [`open_below`] part by part from the open folder before it.
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 fn open_at(root: &Path, parts: &[&OsStr]) -> Result<File, OpenRefusal> {
-    use std::os::fd::OwnedFd;
+    use crate::dir::unix::{open_file, open_folder, open_root};
 
-    use rustix::fs::{AtFlags, FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat, open};
-    use rustix::fs::{openat, statat};
-    use rustix::io::Errno;
-
-    let unreadable = |e: Errno| OpenRefusal::Unreadable(io::Error::from(e));
-    let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let Some((last, way)) = parts.split_last() else {
         return Err(OpenRefusal::NotPlainFile);
     };
-    let mut dir: OwnedFd = open(root, folder, Mode::empty()).map_err(unreadable)?;
+    let mut dir = open_root(root)?;
     for part in way {
-        dir = match openat(&dir, *part, folder | OFlags::NOFOLLOW, Mode::empty()) {
-            Ok(next) => next,
-            Err(Errno::LOOP) => return Err(OpenRefusal::Link),
-            // Linux may say this for a link, too.
-            Err(Errno::NOTDIR) => {
-                return Err(match statat(&dir, *part, AtFlags::SYMLINK_NOFOLLOW) {
-                    Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink => {
-                        OpenRefusal::Link
-                    }
-                    Ok(_) => OpenRefusal::NotPlainFile,
-                    Err(e) => unreadable(e),
-                });
-            }
-            Err(e) => return Err(unreadable(e)),
-        };
+        dir = open_folder(&dir, *part)?;
     }
-    // Without `NONBLOCK` opening a pipe would wait for someone to write into it.
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = match openat(&dir, *last, flags, Mode::empty()) {
-        Ok(file) => file,
-        Err(Errno::LOOP) => return Err(OpenRefusal::Link),
-        Err(e) => return Err(unreadable(e)),
-    };
-    let stat = fstat(&file).map_err(unreadable)?;
-    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
-        return Err(OpenRefusal::NotPlainFile);
-    }
-    let flags = fcntl_getfl(&file).map_err(unreadable)?;
-    fcntl_setfl(&file, flags - OFlags::NONBLOCK).map_err(unreadable)?;
-    Ok(File::from(file))
+    open_file(&dir, *last, false)
 }
 
 /// [`open_below`] where the system cannot open part by part: check each part, then open.

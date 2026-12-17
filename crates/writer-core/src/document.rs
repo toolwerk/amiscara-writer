@@ -20,6 +20,9 @@ use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
+use crate::dir::{OpenDir, ReplaceError};
+use crate::open::OpenRefusal;
+
 /// Error while opening, saving or watching a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentError {
@@ -195,7 +198,27 @@ impl Document {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, DocumentError> {
         let path = path.as_ref().to_path_buf();
         let (text, format, disk) = read(&path)?;
-        Ok(Self {
+        Ok(Self::with(path, text, format, disk))
+    }
+
+    /// A document of the file at `path` whose bytes were read already, e.g. with
+    /// [`OpenDir::read`]; detects encoding and line ending as [`Document::open`].
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::NotText`] if `bytes` are no text in a known encoding.
+    pub fn from_bytes(path: impl AsRef<Path>, bytes: &[u8]) -> Result<Self, DocumentError> {
+        let (text, format) = decode(bytes)?;
+        Ok(Self::with(
+            path.as_ref().to_path_buf(),
+            text,
+            format,
+            Fingerprint::of(bytes),
+        ))
+    }
+
+    fn with(path: PathBuf, text: String, format: TextFormat, disk: Fingerprint) -> Self {
+        Self {
             inner: Arc::new(Mutex::new(Inner {
                 path,
                 text,
@@ -203,7 +226,7 @@ impl Document {
                 disk,
                 reported: None,
             })),
-        })
+        }
     }
 
     /// Creates the file at `path` empty (UTF-8 without byte order mark,
@@ -308,6 +331,46 @@ impl Document {
         write_atomic(&inner.path, &bytes)?;
         inner.disk = Fingerprint::of(&bytes);
         inner.format = format;
+        inner.text = text.into_owned();
+        inner.reported = None;
+        Ok(())
+    }
+
+    /// Like [`Document::save`] without `overwrite`, but writes to the file `name` of the
+    /// open folder `dir` (see [`OpenDir::replace`]): no link is followed, neither on the
+    /// way nor at the file, and a pipe put there does not block. The path of the
+    /// document stays.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::ChangedOnDisk`] if the file changed or is gone, a link or no
+    /// ordinary file now, [`DocumentError::Write`] if it is write-protected, else as
+    /// [`Document::save`]. The file and the document stay
+    /// unchanged then.
+    pub fn save_in_dir(&self, dir: &OpenDir, name: &str, text: &str) -> Result<(), DocumentError> {
+        let mut inner = self.lock();
+        let format = inner.format;
+        let text = normalize(text);
+        let bytes = encode(&text, format)?;
+        let disk = inner.disk;
+        let limit = match disk {
+            Fingerprint::Present { len, .. } => len,
+            Fingerprint::Missing => 0,
+        };
+        dir.replace(name, &bytes, limit, |current| {
+            Fingerprint::of(current) == disk
+        })
+        .map_err(|e| match e {
+            // E.g. write protection; not a change of the file.
+            ReplaceError::Refused(OpenRefusal::Unreadable(e))
+                if e.kind() != io::ErrorKind::NotFound =>
+            {
+                DocumentError::Write(e.to_string())
+            }
+            ReplaceError::Changed | ReplaceError::Refused(_) => DocumentError::ChangedOnDisk,
+            ReplaceError::Write(e) => DocumentError::Write(e.to_string()),
+        })?;
+        inner.disk = Fingerprint::of(&bytes);
         inner.text = text.into_owned();
         inner.reported = None;
         Ok(())
@@ -966,6 +1029,38 @@ mod tests {
         let err = doc.save("neu", true).expect_err("must fail");
         assert!(matches!(err, DocumentError::Write(_)), "{err:?}");
         assert_eq!(doc.text(), "alt");
+    }
+
+    #[test]
+    fn save_in_dir_writes_by_name_in_the_format_of_the_file() {
+        let dir = TempDir::new("save-in-dir");
+        let bytes = b"\xEF\xBB\xBFeins\r\nzwei\r\n";
+        dir.file("a.md", bytes);
+        let open = crate::OpenDir::below(&dir.0, Path::new("")).expect("open");
+        let read = open.read("a.md", 100).expect("read");
+        let doc = Document::from_bytes(dir.0.join("a.md"), &read).expect("doc");
+        assert_eq!(doc.text(), "eins\nzwei\n");
+        doc.save_in_dir(&open, "a.md", "eins\ndrei\n")
+            .expect("save");
+        assert_eq!(
+            fs::read(dir.0.join("a.md")).expect("read"),
+            b"\xEF\xBB\xBFeins\r\ndrei\r\n"
+        );
+        assert_eq!(doc.text(), "eins\ndrei\n");
+        assert!(leftovers(&dir.0).is_empty());
+
+        // A change from outside, also one that makes the file larger, is not overwritten.
+        fs::write(dir.0.join("a.md"), "von außen, länger als vorher\n").expect("write");
+        assert_eq!(
+            doc.save_in_dir(&open, "a.md", "mein\n"),
+            Err(DocumentError::ChangedOnDisk)
+        );
+        fs::remove_file(dir.0.join("a.md")).expect("remove");
+        assert_eq!(
+            doc.save_in_dir(&open, "a.md", "mein\n"),
+            Err(DocumentError::ChangedOnDisk)
+        );
+        assert!(!dir.0.join("a.md").exists());
     }
 
     #[cfg(unix)]

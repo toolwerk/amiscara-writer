@@ -154,6 +154,13 @@ struct Place {
     dir: OpenDir,
     name: String,
     limit: u64,
+    /// Whether the path of the folder was a link when it was opened: a link put there
+    /// later means the folder was moved, even if the link leads back to it.
+    via_link: bool,
+}
+
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// The message for a file that cannot be read in an open folder.
@@ -211,6 +218,9 @@ impl Inner {
             Some(folder) if !folder.as_os_str().is_empty() => folder,
             _ => Path::new("."),
         };
+        if is_link(folder) && !place.via_link {
+            return Ok(false);
+        }
         match OpenDir::below(folder, Path::new("")) {
             Ok(now) => place
                 .dir
@@ -328,10 +338,12 @@ impl Document {
             .map_err(|refusal| DocumentError::Read(refused_text(&refusal, limit)))?;
         let (text, format) = decode(&bytes)?;
         let document = Self::with(dir.path().join(name), text, format, Fingerprint::of(&bytes));
+        let via_link = is_link(dir.path());
         document.lock().place = Some(Place {
             dir,
             name: name.to_owned(),
             limit,
+            via_link,
         });
         Ok(document)
     }
@@ -570,6 +582,16 @@ impl Document {
                                 "Die Datei ist keine gewöhnliche Datei.".to_owned(),
                             ),
                             WriteRefusal::Failed(e) => DocumentError::Write(e.to_string()),
+                        })?;
+                } else if inner.disk == Fingerprint::Missing {
+                    // Known as gone: the file is created anew, a file back meanwhile
+                    // stays untouched.
+                    place
+                        .dir
+                        .create_file(&place.name, &bytes)
+                        .map_err(|e| match e.kind() {
+                            io::ErrorKind::AlreadyExists => DocumentError::ChangedOnDisk,
+                            _ => DocumentError::Write(e.to_string()),
                         })?;
                 } else {
                     replace_unchanged(&place.dir, &place.name, &bytes, inner.disk)?;
@@ -1644,6 +1666,19 @@ mod tests {
             assert_eq!(doc.create_again(), Err(DocumentError::Exists));
             doc.save("Fünf.\n", true).expect("save");
             assert_eq!(fs::read_to_string(&file).expect("read"), "Fünf.\n");
+            // Known as gone: saving creates the file, unless one is back meanwhile.
+            fs::remove_file(&file).expect("remove");
+            doc.acknowledge_disk().expect("acknowledge");
+            doc.save("Sechs.\n", false).expect("save");
+            assert_eq!(fs::read_to_string(&file).expect("read"), "Sechs.\n");
+            fs::remove_file(&file).expect("remove");
+            doc.acknowledge_disk().expect("acknowledge");
+            fs::write(&file, "Zurück.\n").expect("back");
+            assert_eq!(
+                doc.save("Sieben.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            assert_eq!(fs::read_to_string(&file).expect("read"), "Zurück.\n");
         }
 
         #[test]
@@ -1705,6 +1740,16 @@ mod tests {
             assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
             fs::rename(dir.path().join("alt"), dir.path().join("manuskript")).expect("back");
             assert_eq!(doc.check_disk(), Ok(None));
+            // Moved with a link left behind that leads to it: still gone.
+            fs::rename(dir.path().join("manuskript"), dir.path().join("alt")).expect("move");
+            std::os::unix::fs::symlink(dir.path().join("alt"), dir.path().join("manuskript"))
+                .expect("link");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            assert!(doc.save("Mein.\n", true).is_err());
+            assert_eq!(
+                fs::read(dir.path().join("alt/01.md")).expect("moved"),
+                fs::read(dir.path().join("manuskript/01.md")).expect("same")
+            );
         }
 
         #[test]

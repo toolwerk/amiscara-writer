@@ -902,6 +902,33 @@ final class SeriesSession {
         }
     }
 
+    /// Whether `path` (of a finding) is the file of an entry of the almanac.
+    func isEntryFile(_ path: String) -> Bool {
+        EntryFindingPlace.entry(path: path, folders: almanac.forms.map { ($0.kind, $0.folder) }) != nil
+    }
+
+    /// The entry whose file is `path`, if the almanac is loaded and has it.
+    func entry(atPath path: String) -> AlmanacEntry? {
+        let folders = almanac.forms.map { (kind: $0.kind, folder: $0.folder) }
+        guard let target = EntryFindingPlace.entry(path: path, folders: folders) else { return nil }
+        return almanac.almanac?.entries.first { $0.kind == target.kind && $0.file == target.file }
+    }
+
+    /// Shows the entry whose file is `path` in the almanac screen, with the
+    /// finding above its form and its line marked. An entry the almanac no
+    /// longer has stays closed, and so does everything if the open chapter
+    /// cannot be left.
+    func show(entryAt path: String, line: UInt64?, message: String, excerpt: String?) async {
+        await show(.almanac)
+        guard screen == .almanac else { return }
+        guard let entry = entry(atPath: path) else {
+            review.tell(String(localized: "Der Eintrag steht nicht mehr im Almanach. Bitte neu prüfen."))
+            return
+        }
+        let ref = EntryRef(kind: entry.kind, id: entry.id)
+        await almanac.open(EntryFindingMark(ref: ref, line: line, message: message, excerpt: excerpt))
+    }
+
     /// Whether the editor holds text the file does not have yet.
     var hasUnsavedInput: Bool {
         document != nil && saving.hasUnsavedInput

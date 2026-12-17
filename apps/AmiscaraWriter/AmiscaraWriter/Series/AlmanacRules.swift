@@ -261,3 +261,61 @@ enum AppearanceText {
         return parts.joined(separator: ", ")
     }
 }
+
+/// Where a finding in an entry of the almanac lies: the entry its file is,
+/// and the line of a section of the form it falls in.
+enum EntryFindingPlace {
+    /// The kind and file name of the entry whose file is `path` (relative to
+    /// the series folder, with `/`), if it is `almanach/<folder>/<file>` with
+    /// the folder of a kind; `nil` for every other file.
+    static func entry<Kind>(path: String, folders: [(kind: Kind, folder: String)]) -> (kind: Kind, file: String)? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "almanach", !parts[2].isEmpty,
+              let form = folders.first(where: { $0.folder == parts[1] })
+        else { return nil }
+        return (form.kind, String(parts[2]))
+    }
+
+    /// The lines of `text` as the core counts them: each ends with `\n`,
+    /// `\r\n` or `\r`; a break at the end starts no further line.
+    static func lines(of text: String) -> [Range<String.Index>] {
+        var lines: [Range<String.Index>] = []
+        var start = text.startIndex
+        var at = text.startIndex
+        while at < text.endIndex {
+            // "\r\n" is one Character in Swift.
+            let character = text[at]
+            if character == "\n" || character == "\r" || character == "\r\n" {
+                lines.append(start..<at)
+                start = text.index(after: at)
+            }
+            at = text.index(after: at)
+        }
+        if start < text.endIndex { lines.append(start..<text.endIndex) }
+        return lines
+    }
+
+    /// The section the 1-based line `fileLine` of the file falls in and the
+    /// 0-based index of that line in the text of the section. `sections`
+    /// hold the 1-based line of the first line of each text in the file
+    /// (`nil` for a section the file does not have). `nil` if the line lies
+    /// outside every section text.
+    static func section(
+        fileLine: UInt64, sections: [(title: String, textLine: UInt64?, text: String)]
+    ) -> (title: String, index: Int)? {
+        for section in sections {
+            guard let first = section.textLine, fileLine >= first else { continue }
+            let index = fileLine - first
+            if index < UInt64(lines(of: section.text).count) {
+                return (section.title, Int(index))
+            }
+        }
+        return nil
+    }
+
+    /// The range of the line `index` (0-based) in `text`, without its break.
+    static func range(ofLine index: Int, in text: String) -> Range<String.Index>? {
+        let lines = lines(of: text)
+        return lines.indices.contains(index) ? lines[index] : nil
+    }
+}

@@ -30,6 +30,11 @@ final class FindingsReview {
     private(set) var unsavedEntry = false
     /// Why the last decision was not carried out.
     private(set) var actionError: String?
+    /// Says why a click on a finding did not lead to its place.
+    func tell(_ text: String) {
+        actionError = text
+    }
+
     /// Whether a decision that writes is under way.
     private(set) var isActing = false
     /// Counts every new list of findings: the editor marks their lines anew.
@@ -159,6 +164,8 @@ final class FindingsReview {
             try applyFindingSuggestion(path: path, file: file, suggestion: suggestion)
         }
         guard done else { return }
+        // The finding shown above the form of an entry is dealt with.
+        session?.almanac.closeFindingMark()
         // The outline shows messages about the changed file.
         await session?.reload()
         await check()

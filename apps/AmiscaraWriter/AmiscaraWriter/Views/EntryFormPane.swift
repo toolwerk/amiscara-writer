@@ -5,10 +5,16 @@ import SwiftUI
 ///
 /// The form saves itself when a field is left or Return is pressed; a bar
 /// above it says why a save did not work, with the input kept in the form.
+/// A finding opened from the list stands above the fields, and its line is
+/// selected in its section.
 struct EntryFormPane: View {
     let session: SeriesSession
     let store: AlmanacStore
     @FocusState private var focus: EntrySlot?
+    /// The selection in each text of several lines.
+    @State private var selections: [EntrySlot: TextSelection] = [:]
+    /// The finding whose line was selected last, so typing keeps the cursor.
+    @State private var markedRevision = 0
 
     var body: some View {
         Group {
@@ -33,6 +39,10 @@ struct EntryFormPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .top, spacing: 0) { problemBar }
         .background(.background)
+        .onChange(of: store.selection) {
+            // Selections hold places in the texts of the entry before.
+            selections = [:]
+        }
         .onChange(of: focus) { old, _ in
             // A field was left: write what changed.
             if old != nil { save() }
@@ -44,33 +54,121 @@ struct EntryFormPane: View {
     }
 
     private func content(_ entry: AlmanacEntry, form: EntryForm) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(verbatim: entry.name)
-                            .font(.title2)
-                            .textSelection(.enabled)
-                        Spacer()
-                        Text(verbatim: entry.kind.label)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let path = store.selectedPath {
-                        Text(verbatim: path)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                }
-                fieldGrid(form)
-                texts(form)
-                relations(entry)
-                appearances(entry)
+        ScrollViewReader { proxy in
+            ScrollView {
+                formContent(entry, form: form)
             }
-            .padding(20)
-            .frame(maxWidth: 720, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: markTarget, initial: true) { _, target in
+                markLine(target, proxy: proxy)
+            }
         }
+    }
+
+    /// What the line of a finding needs to be selected: which finding, and
+    /// where it lies once the form is there.
+    private struct MarkTarget: Equatable {
+        let revision: Int
+        /// Whether the form of the entry of the finding is there.
+        let ready: Bool
+        let title: String?
+        let index: Int?
+    }
+
+    private var markTarget: MarkTarget {
+        let line = store.findingSectionLine
+        return MarkTarget(
+            revision: store.markRevision, ready: store.shownFindingMark != nil && store.draft != nil,
+            title: line?.title, index: line?.index)
+    }
+
+    /// Selects the line of a new finding in its section, once per finding:
+    /// a finding outside every section, or one that came while the form held
+    /// unsaved input, selects nothing, also not after a later save.
+    private func markLine(_ target: MarkTarget, proxy: ScrollViewProxy) {
+        guard target.ready, target.revision != markedRevision else { return }
+        markedRevision = target.revision
+        guard let title = target.title, let index = target.index else { return }
+        let slot = EntrySlot.section(title)
+        guard let range = EntryFindingPlace.range(ofLine: index, in: store.text(slot)) else { return }
+        selections[slot] = TextSelection(range: range)
+        focus = slot
+        withAnimation { proxy.scrollTo(slot, anchor: .center) }
+    }
+
+    private func formContent(_ entry: AlmanacEntry, form: EntryForm) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(verbatim: entry.name)
+                        .font(.title2)
+                        .textSelection(.enabled)
+                    Spacer()
+                    Text(verbatim: entry.kind.label)
+                        .foregroundStyle(.secondary)
+                }
+                if let path = store.selectedPath {
+                    Text(verbatim: path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            if let mark = store.shownFindingMark {
+                findingNotice(mark)
+            }
+            fieldGrid(form)
+            texts(form)
+            relations(entry)
+            appearances(entry)
+        }
+        .padding(20)
+        .frame(maxWidth: 720, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The finding opened from the list: line, section, message and excerpt.
+    private func findingNotice(_ mark: EntryFindingMark) -> some View {
+        let section = store.findingSectionLine?.title
+        let title: String = switch (mark.line, section) {
+        case (let line?, let section?): String(localized: "Fund in Zeile \(line) (\(section)):")
+        case (let line?, nil): String(localized: "Fund in Zeile \(line):")
+        case (nil, _): String(localized: "Fund:")
+        }
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: title)
+                    .font(.callout.weight(.medium))
+                Text(verbatim: mark.message)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let excerpt = mark.excerpt, !excerpt.isEmpty {
+                    Text(verbatim: "„\(excerpt)“")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                if mark.line != nil, store.hasUnsavedInput {
+                    Text("Die Eingabe im Formular ist noch nicht gesichert, darum ist keine Zeile markiert.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                store.closeFindingMark()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("Hinweis schließen")
+            .accessibilityLabel(Text("Hinweis schließen"))
+        }
+        .padding(10)
+        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.orange.opacity(0.4)))
     }
 
     /// Only the fields and texts, for input whose entry is gone.
@@ -149,6 +247,7 @@ struct EntryFormPane: View {
                         .font(.headline)
                     editor(.section(title), label: title, height: 110)
                 }
+                .id(EntrySlot.section(title))
             }
         }
     }
@@ -163,7 +262,7 @@ struct EntryFormPane: View {
 
     /// A text of several lines with a fixed height; longer text scrolls in it.
     private func editor(_ slot: EntrySlot, label: String, height: CGFloat) -> some View {
-        TextEditor(text: text(slot))
+        TextEditor(text: text(slot), selection: selection(slot))
             .font(.body)
             .focused($focus, equals: slot)
             .frame(height: height)
@@ -271,6 +370,12 @@ struct EntryFormPane: View {
         Binding(
             get: { store.text(slot) },
             set: { store.setText(slot, $0) })
+    }
+
+    private func selection(_ slot: EntrySlot) -> Binding<TextSelection?> {
+        Binding(
+            get: { selections[slot] },
+            set: { selections[slot] = $0 })
     }
 
     /// A choice is written at once.

@@ -880,15 +880,31 @@ do {
     check(transfer(1, 3, 3, 2) == nil, "ein Platz außerhalb wird abgelehnt")
 
     let drag = SceneDrag(series: "/Reihen/Flut", chapter: a, scene: 2, opening: "Merle lief: \"zum\" Hafen…")
-    check(SceneDrag(text: drag.text) == drag, "der gezogene Text soll die Szene wiedergeben")
-    check(SceneDrag(text: "Merle lief zum Hafen") == nil, "fremder Text ist keine Szene")
-    check(SceneDrag(text: "amiscara-writer-szene:{kaputt") == nil, "ein kaputter Text ist keine Szene")
+    check(SceneDrag(data: drag.data) == drag, "die gezogenen Daten sollen die Szene wiedergeben")
+    check(SceneDrag(data: Data("Merle lief zum Hafen".utf8)) == nil, "fremder Text ist keine Szene")
+    check(SceneDrag(data: Data("{kaputt".utf8)) == nil, "kaputte Daten sind keine Szene")
+
+    // Ablegen: nur aus derselben Reihe, aus einem anderen Kapitel, und nur die Szene von damals.
+    let openings = ["Eins.", "Merle lief: \"zum\" Hafen…", "Drei."]
+    let drop = { (drag: SceneDrag, series: String, sources: [String], target: ChapterRef) in
+        OutlineReorder.sceneTransfer(drag, series: series, sourceOpenings: sources, to: target, at: 1, targetCount: 2)
+            .map { [$0.from, $0.to] }
+    }
+    check(drop(drag, "/Reihen/Flut", openings, b) == [2, 2], "eine Szene derselben Reihe wandert")
+    check(drop(drag, "/Reihen/Kopie", openings, b) == nil, "eine Szene einer anderen Reihe wandert nicht")
+    check(drop(drag, "/Reihen/Flut", openings, a) == nil, "ins eigene Kapitel geht der Zug über das Umordnen im Kapitel")
+    check(drop(drag, "/Reihen/Flut", ["Eins.", "Neu.", "Drei."], b) == nil, "eine inzwischen andere Szene wandert nicht")
+    check(drop(drag, "/Reihen/Flut", ["Eins."], b) == nil, "eine Szene, die es nicht mehr gibt, wandert nicht")
 
     let chosen = OutlineSelection(chapter: a, scene: 3)
     check(chosen.afterSceneTransfer(from: a, scene: 2, to: b, at: 1).scene == 2, "die gewählte Szene rückt nach vorn, wenn eine davor geht")
     check(chosen.afterSceneTransfer(from: a, scene: 3, to: b, at: 1).scene == nil, "die gegangene Szene ist im Kapitel nicht mehr gewählt")
     check(OutlineSelection(chapter: b, scene: 1).afterSceneTransfer(from: a, scene: 2, to: b, at: 1).scene == 2,
           "im anderen Kapitel rückt die gewählte Szene nach hinten")
+    check(OutlineSelection(chapter: b, scene: 1).followingBack(from: b, place: 1, to: a, scene: 2)
+          == OutlineSelection(chapter: a, scene: 2), "die gewählte Szene folgt beim Zurücknehmen zurück")
+    check(OutlineSelection(chapter: b, scene: 2).followingBack(from: b, place: 1, to: a, scene: 2) == nil,
+          "eine andere gewählte Szene folgt nicht")
     // Zurück ist derselbe Zug in die andere Richtung.
     let there = OutlineSelection(chapter: b, scene: 2).afterSceneTransfer(from: a, scene: 2, to: b, at: 1)
     check(there.afterSceneTransfer(from: b, scene: 1, to: a, at: 2) == OutlineSelection(chapter: b, scene: 2),

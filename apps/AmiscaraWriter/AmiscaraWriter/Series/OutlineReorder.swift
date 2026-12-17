@@ -63,6 +63,24 @@ enum OutlineReorder {
         return (scene, UInt32(destination + 1))
     }
 
+    /// The move of the dragged scene `drag` into the chapter `target` of the
+    /// window of the series `series`, dropped before its scene at
+    /// `destination`: as `sceneTransfer(scene:...)`, `nil` also if the drag
+    /// comes from another series, from `target` itself, or the chapter it
+    /// comes from (with the scenes `sourceOpenings` now) no longer has that
+    /// scene at that number.
+    static func sceneTransfer(
+        _ drag: SceneDrag, series: String, sourceOpenings: [String], to target: ChapterRef, at destination: Int,
+        targetCount: Int
+    ) -> (from: UInt32, to: UInt32)? {
+        let index = Int(drag.scene) - 1
+        guard drag.series == series, drag.chapter != target, sourceOpenings.indices.contains(index),
+            sourceOpenings[index] == drag.opening
+        else { return nil }
+        return sceneTransfer(
+            scene: drag.scene, sceneCount: sourceOpenings.count, to: destination, targetCount: targetCount)
+    }
+
     /// The number scene `number` has after scene `from` moved to place `to`.
     static func sceneNumber(_ number: UInt32, afterMoveFrom from: UInt32, to: UInt32) -> UInt32 {
         if number == from { return to }
@@ -72,7 +90,7 @@ enum OutlineReorder {
     }
 }
 
-/// A scene dragged in the outline, as the text the drag carries under its
+/// A scene dragged in the outline, as the data the drag carries under its
 /// own type (`typeIdentifier`, offered only to Writer itself): only the
 /// outline of a window of Writer reads it back, and only a window of the
 /// same series takes it.
@@ -88,8 +106,6 @@ struct SceneDrag: Hashable, Sendable {
     /// is still the same scene when it is dropped.
     let opening: String
 
-    private static let prefix = "amiscara-writer-szene:"
-
     private struct Payload: Codable {
         let series: String
         let book: String
@@ -98,10 +114,9 @@ struct SceneDrag: Hashable, Sendable {
         let opening: String
     }
 
-    var text: String {
+    var data: Data {
         let payload = Payload(series: series, book: chapter.bookFolder, file: chapter.file, scene: scene, opening: opening)
-        let data = (try? JSONEncoder().encode(payload)) ?? Data()
-        return Self.prefix + (String(data: data, encoding: .utf8) ?? "")
+        return (try? JSONEncoder().encode(payload)) ?? Data()
     }
 
     init(series: String, chapter: ChapterRef, scene: UInt32, opening: String) {
@@ -111,12 +126,9 @@ struct SceneDrag: Hashable, Sendable {
         self.opening = opening
     }
 
-    /// `nil` for every text that is not the drag of a scene.
-    init?(text: String) {
-        guard text.hasPrefix(Self.prefix),
-            let data = text.dropFirst(Self.prefix.count).data(using: .utf8),
-            let payload = try? JSONDecoder().decode(Payload.self, from: data)
-        else { return nil }
+    /// `nil` for all data that is not the drag of a scene.
+    init?(data: Data) {
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
         self.init(
             series: payload.series, chapter: ChapterRef(bookFolder: payload.book, file: payload.file),
             scene: payload.scene, opening: payload.opening)
@@ -153,6 +165,15 @@ extension OutlineSelection {
     func afterSceneMove(in moved: ChapterRef, from: UInt32, to: UInt32) -> OutlineSelection {
         guard chapter == moved, let scene else { return self }
         return OutlineSelection(chapter: chapter, scene: OutlineReorder.sceneNumber(scene, afterMoveFrom: from, to: to))
+    }
+
+    /// The choice when the move of scene `scene` of `source` to place `place`
+    /// of `target` is taken back: the scene again, if it is the one chosen,
+    /// else `nil` (the choice then only changes its numbers).
+    func followingBack(from target: ChapterRef, place: UInt32, to source: ChapterRef, scene: UInt32)
+        -> OutlineSelection?
+    {
+        self == OutlineSelection(chapter: target, scene: place) ? OutlineSelection(chapter: source, scene: scene) : nil
     }
 
     /// The choice after scene `from` of `source` went to place `to` of

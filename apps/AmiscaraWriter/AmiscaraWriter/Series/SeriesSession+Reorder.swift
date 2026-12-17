@@ -41,11 +41,10 @@ extension SeriesSession {
     /// outline reports a drop.
     func moveScene(_ drag: SceneDrag, to target: ChapterRef, at destination: Int) async {
         let source = drag.chapter
-        guard drag.series == path, source != target, let scenes = chapter(source)?.scenes,
-            let targetScenes = chapter(target)?.scenes,
+        guard let scenes = chapter(source)?.scenes, let targetScenes = chapter(target)?.scenes,
             let move = OutlineReorder.sceneTransfer(
-                scene: drag.scene, sceneCount: scenes.count, to: destination, targetCount: targetScenes.count),
-            scenes.first(where: { $0.number == drag.scene })?.opening == drag.opening
+                drag, series: path, sourceOpenings: scenes.map(\.opening), to: target, at: destination,
+                targetCount: targetScenes.count)
         else { return }
         // The scenes of both chapters as the outline shows them: if a file
         // has others by now, the core refuses.
@@ -98,11 +97,11 @@ extension SeriesSession {
         case .scene(let chapter, let from, let to, let textAfter):
             outcome = await applySceneMove(in: chapter, from: to, to: from, expected: .text(textAfter))
         case .sceneTransfer(let source, let scene, let target, let place, let changes):
-            let followed = selection == OutlineSelection(chapter: target, scene: place)
+            let back = selection?.followingBack(from: target, place: place, to: source, scene: scene)
             outcome = await takeBack(changes, from: source, scene: scene, to: target, at: place)
             // The choice follows the scene back, as it followed it there.
-            if case .done = outcome, followed {
-                selection = OutlineSelection(chapter: source, scene: scene)
+            if case .done = outcome, let back {
+                selection = back
             }
         }
         switch outcome {

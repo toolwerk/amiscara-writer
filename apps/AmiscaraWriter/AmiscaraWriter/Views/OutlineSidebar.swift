@@ -132,7 +132,7 @@ struct OutlineSidebar: View {
     /// What a scene row offers when it is dragged: the scene under its own
     /// type, only to this app, so no other program gets the text.
     private static func provider(for drag: SceneDrag) -> NSItemProvider {
-        let data = Data(drag.text.utf8)
+        let data = drag.data
         let provider = NSItemProvider()
         provider.registerDataRepresentation(forTypeIdentifier: SceneDrag.typeIdentifier, visibility: .ownProcess) {
             done in
@@ -151,8 +151,7 @@ struct OutlineSidebar: View {
             provider.hasItemConformingToTypeIdentifier(SceneDrag.typeIdentifier)
         else { return false }
         _ = provider.loadDataRepresentation(forTypeIdentifier: SceneDrag.typeIdentifier) { data, _ in
-            guard let data, let text = String(data: data, encoding: .utf8), let drag = SceneDrag(text: text)
-            else { return }
+            guard let data, let drag = SceneDrag(data: data) else { return }
             Task { @MainActor in perform(drag) }
         }
         return true

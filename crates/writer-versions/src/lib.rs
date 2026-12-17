@@ -494,9 +494,12 @@ fn scalar(value: &str) -> Option<String> {
                     '/' => out.push('/'),
                     'n' => out.push('\n'),
                     't' => out.push('\t'),
-                    'u' => {
-                        let code: String = chars.by_ref().take(4).collect();
-                        if code.len() != 4 {
+                    'r' => out.push('\r'),
+                    // Every escape `writer_model::yaml_quoted` writes.
+                    escape @ ('u' | 'U') => {
+                        let digits = if escape == 'u' { 4 } else { 8 };
+                        let code: String = chars.by_ref().take(digits).collect();
+                        if code.len() != digits || !code.chars().all(|c| c.is_ascii_hexdigit()) {
                             return None;
                         }
                         out.push(char::from_u32(u32::from_str_radix(&code, 16).ok()?)?);
@@ -1510,15 +1513,26 @@ mod tests {
     fn control_and_hidden_characters_survive_the_version_file() {
         let snapshot = Snapshot {
             id: "x".into(),
-            // A name holds no control characters, but other hidden ones.
-            name: Some("a\u{200b}b \"c\"\u{2028}d\u{feff}e \u{2764}\u{fe0f}".to_owned()),
-            scope: Scope::Series,
+            // A name holds no control characters, but other hidden ones, also above
+            // U+FFFF.
+            name: Some(
+                "a\u{200b}b \"c\"\u{2028}d\u{feff}e \u{2764}\u{fe0f} f\u{e0041}\u{1d173}"
+                    .to_owned(),
+            ),
+            // A file name may hold a carriage return.
+            scope: Scope::Chapter {
+                book: "01-eins".into(),
+                file: "a\rb.md".into(),
+            },
             created: now(),
             files: 1,
         };
         let text = version_file(&snapshot);
         assert!(
-            !text.contains('\u{200b}') && !text.contains('\u{2028}'),
+            !text.contains('\u{200b}')
+                && !text.contains('\u{2028}')
+                && !text.contains('\u{e0041}')
+                && !text.contains('\r'),
             "{text}"
         );
         assert_eq!(parse_version_file("x", &text), Some(snapshot), "{text}");

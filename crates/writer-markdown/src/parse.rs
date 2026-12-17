@@ -46,26 +46,57 @@ pub const MAX_TABLE_CELLS: usize = 100_000;
 /// with `\n`, `\r\n` or a single `\r`, as for comrak.
 #[must_use]
 pub fn too_many_table_cells(text: &str) -> Option<usize> {
-    let lines = split_lines(text);
-    // For each line the index of the next blank line from it on, or the end: each line is
-    // looked at once, also behind many delimiter rows.
-    let mut next_blank = vec![lines.len(); lines.len() + 1];
-    for i in (0..lines.len()).rev() {
-        next_blank[i] = if is_blank(lines[i]) {
-            i
-        } else {
-            next_blank[i + 1]
-        };
-    }
+    // Each run of lines without a blank one is summed up at its end with two sums over its
+    // delimiter rows, so that no line is looked at more than twice and nothing is kept per
+    // line: a delimiter row at index `d` with `c` columns in a run that ends at index `end`
+    // counts `c * (end - d + 1)`.
     let mut total: usize = 0;
-    for (i, line) in lines.iter().enumerate() {
-        let Some(columns) = delimiter_columns(line) else {
-            continue;
-        };
-        let rows = next_blank[i + 1] - (i + 1);
-        total = total.saturating_add(columns.saturating_mul(rows.saturating_add(2)));
-        if total > MAX_TABLE_CELLS {
-            return Some(i + 1);
+    let mut run: Option<(usize, usize)> = None; // index and byte of its first line
+    let (mut columns, mut weighted) = (0u128, 0u128);
+    let mut index = 0;
+    for (start, line) in Lines::new(text) {
+        if is_blank(line) {
+            if let Some((first, from)) = run.take()
+                && let Some(at) = add_run(text, &mut total, (first, from), index, columns, weighted)
+            {
+                return Some(at);
+            }
+            (columns, weighted) = (0, 0);
+        } else {
+            run.get_or_insert((index, start));
+            if let Some(c) = delimiter_columns(line) {
+                columns += c as u128;
+                weighted += c as u128 * index as u128;
+            }
+        }
+        index += 1;
+    }
+    let (first, from) = run?;
+    add_run(text, &mut total, (first, from), index, columns, weighted)
+}
+
+/// Adds the cells of the run of lines from `first` (starting at byte `from`) to `end`
+/// (exclusive) to `total`. If they pass [`MAX_TABLE_CELLS`], the 1-based line of the
+/// delimiter row with which they do, found by reading the run once more.
+fn add_run(
+    text: &str,
+    total: &mut usize,
+    (first, from): (usize, usize),
+    end: usize,
+    columns: u128,
+    weighted: u128,
+) -> Option<usize> {
+    let cells = columns * (end as u128 + 1) - weighted;
+    if (*total as u128) + cells <= MAX_TABLE_CELLS as u128 {
+        *total += usize::try_from(cells).unwrap_or(usize::MAX);
+        return None;
+    }
+    for ((_, line), index) in Lines::new(&text[from..]).zip(first..end) {
+        if let Some(c) = delimiter_columns(line) {
+            *total = total.saturating_add(c.saturating_mul(end - index + 1));
+            if *total > MAX_TABLE_CELLS {
+                return Some(index + 1);
+            }
         }
     }
     None
@@ -87,33 +118,33 @@ fn limit_tables(options: &mut Options<'_>, text: &str) {
     }
 }
 
-/// The lines of `text` without their line breaks `\n`, `\r\n` or `\r`.
-fn split_lines(text: &str) -> Vec<&str> {
-    let bytes = text.as_bytes();
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\n' => {
-                lines.push(&text[start..i]);
-                start = i + 1;
-            }
-            b'\r' => {
-                lines.push(&text[start..i]);
-                if bytes.get(i + 1) == Some(&b'\n') {
-                    i += 1;
-                }
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
+/// The lines of a text with the byte each starts at, without their line breaks `\n`,
+/// `\r\n` or `\r`. A text that ends with a line break has no empty line behind it.
+struct Lines<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+impl<'a> Lines<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, at: 0 }
     }
-    if start < bytes.len() {
-        lines.push(&text[start..]);
+}
+
+impl<'a> Iterator for Lines<'a> {
+    type Item = (usize, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let start = self.at;
+        let rest = self.text.get(start..).filter(|r| !r.is_empty())?;
+        let (len, brk) = match rest.find(['\n', '\r']) {
+            Some(i) if rest[i..].starts_with("\r\n") => (i, 2),
+            Some(i) => (i, 1),
+            None => (rest.len(), 0),
+        };
+        self.at = start + len + brk;
+        Some((start, &rest[..len]))
     }
-    lines
 }
 
 /// Whether a line holds only blanks, tabs and `>`.

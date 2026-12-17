@@ -132,6 +132,15 @@ struct ImportSkippedRow: Equatable, Sendable {
     let reason: String
 }
 
+/// A wiki-link of a new entry that leads to no entry.
+struct ImportOpenLinkRow: Equatable, Sendable {
+    let file: String
+    let line: Int
+    let entry: String
+    let target: String
+    let ambiguous: Bool
+}
+
 enum ImportStep: Int, Sendable {
     case files
     case mapping
@@ -367,6 +376,17 @@ enum ImportRules {
         return String(localized: "\(row.file), Zeile \(line)")
     }
 
+    static func place(of row: ImportOpenLinkRow) -> String {
+        String(localized: "\(row.file), Zeile \(row.line)")
+    }
+
+    /// Why a link of a new entry leads nowhere, with the entry that holds it.
+    static func reason(of row: ImportOpenLinkRow) -> String {
+        row.ambiguous
+            ? String(localized: "in \(row.entry) · passt zu mehreren Einträgen")
+            : String(localized: "in \(row.entry) · führt zu keinem Eintrag")
+    }
+
     /// Most characters of an entry the preview shows.
     static let maxShownCharacters = 20_000
 
@@ -390,7 +410,8 @@ enum ImportRules {
     /// What the preview says, as text for the clipboard.
     static func report(
         summaries: [ImportSummaryRow], new: [String], existing: [String], conflicts: [ImportConflictRow],
-        conflictsTotal: Int, skipped: [ImportSkippedRow], skippedTotal: Int
+        conflictsTotal: Int, skipped: [ImportSkippedRow], skippedTotal: Int,
+        openLinks: [ImportOpenLinkRow] = [], openLinksTotal: Int = 0
     ) -> String {
         var lines: [String] = [String(localized: "Import in den Almanach"), ""]
         lines += summaries.map(summary)
@@ -416,6 +437,9 @@ enum ImportRules {
                 let what = row.what.isEmpty ? "" : "\(row.what): "
                 return "\(place(of: row)): \(what)\(row.reason)"
             }, total: skippedTotal)
+        block(
+            String(localized: "Verweise ohne Ziel"),
+            openLinks.map { "\(place(of: $0)): [[\($0.target)]] \(reason(of: $0))" }, total: openLinksTotal)
         return lines.joined(separator: "\n") + "\n"
     }
 }

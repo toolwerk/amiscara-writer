@@ -19,6 +19,7 @@ struct ImportSheet: View {
         case existing
         case conflicts
         case skipped
+        case links
     }
 
     init(session: SeriesSession) {
@@ -278,6 +279,7 @@ struct ImportSheet: View {
                     Text("Schon vorhanden (\(existing.count))").tag(PreviewTab.existing)
                     Text("Widersprüche (\(preview.conflictsTotal))").tag(PreviewTab.conflicts)
                     Text("Nicht übernommen (\(preview.skippedTotal))").tag(PreviewTab.skipped)
+                    Text("Verweise ohne Ziel (\(preview.openLinksTotal))").tag(PreviewTab.links)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -287,6 +289,7 @@ struct ImportSheet: View {
                     entryList(existing, empty: String(localized: "Keiner der Einträge steht schon im Almanach."))
                 case .conflicts: conflictList
                 case .skipped: skippedList
+                case .links: openLinkList
                 }
             }
         }
@@ -398,6 +401,31 @@ struct ImportSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if !row.what.isEmpty { Text(verbatim: row.what) }
                     Text(verbatim: row.reason)
+                        .foregroundStyle(.secondary)
+                    Text(verbatim: ImportRules.place(of: row))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .textSelection(.enabled)
+            }
+        }
+    }
+
+    private var openLinkList: some View {
+        let links = store.openLinks
+        return List {
+            if let more = ImportRules.more(listed: links.count, of: store.openLinksTotal) {
+                Text(verbatim: more)
+                    .foregroundStyle(.secondary)
+            }
+            if links.isEmpty {
+                Text("Alle Verweise der neuen Einträge führen zu einem Eintrag.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(Array(links.enumerated()), id: \.offset) { _, row in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "[[\(row.target)]]")
+                    Text(verbatim: ImportRules.reason(of: row))
                         .foregroundStyle(.secondary)
                     Text(verbatim: ImportRules.place(of: row))
                         .font(.caption)

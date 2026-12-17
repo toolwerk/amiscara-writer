@@ -56,6 +56,8 @@ Ohne Meldung übergeht Writer:
 
 Verknüpfungen (symbolischen Links) innerhalb des Reihenordners folgt Writer nicht, er meldet sie an den Stellen, die er sonst lesen würde. Der Reihenordner selbst darf eine Verknüpfung sein.
 
+Beim Lesen einer Datei der Reihe (Laden, Prüfungen, Liste der gewollten Funde, Export) öffnet Writer auf Mac und Linux jeden Ordner auf dem Weg und die Datei selbst Schritt für Schritt vom Reihenordner aus, folgt dabei keiner Verknüpfung und prüft an der schon geöffneten Datei, ob sie eine gewöhnliche Datei ist. Tauscht jemand mit Schreibrecht im Reihenordner (etwa in einem geteilten Ordner) eine Datei oder einen Ordner während des Ladens gegen eine Verknüpfung oder eine Pipe, liest Writer sie nicht und wartet auch nicht an der Pipe. Auf anderen Systemen fehlen die nötigen Systemaufrufe; dort prüft Writer jeden Teil des Wegs unmittelbar vor dem Öffnen, ein Tausch genau dazwischen fällt dann nicht auf.
+
 ### Reihenfolge
 
 Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge ihrer Dateinamen. Einträge stehen nach Typ in der Reihenfolge der Tabelle unter "Typen und ihre Felder", je Typ nach Dateinamen. Es ist dieselbe Reihenfolge wie im Dateibaum: Ziffern im Namen zählen als Zahl (`2-ankunft` vor `10-abschied`), Groß- und Kleinschreibung spielt keine Rolle (`anhang` vor `Prolog`). Alles andere wird Zeichen für Zeichen nach dem Zeichencode verglichen. Verglichen wird der ganze Name samt Endung, deshalb steht `kapitel-2.md` vor `kapitel.md`. Sind zwei Namen so gleich, entscheidet die Schreibweise: `01` steht vor `1`, `Anhang` vor `anhang`.
@@ -919,6 +921,8 @@ dateien: 3
 Writer liest aus `fassung.yml` nur diese einfache Form: je Zeile `feld: wert`, der Wert ohne oder in Anführungszeichen. Leere Zeilen und Zeilen, die mit `#` beginnen, sind erlaubt, ebenso ein Kommentar mit Leerzeichen und `#` hinter einem Wert, unbekannte Felder übergeht Writer. Listen, verschachtelte Angaben und mehrzeilige Werte liest er nicht.
 
 Ein Ordner unter `fassungen/` ohne lesbare `fassung.yml` gilt nicht als Fassung, Writer übergeht ihn. Liegt auf dem Weg zu einer Datei eine Verknüpfung, im Reihenordner oder in einer Fassung, gilt die Datei als nicht vorhanden. Ist `fassungen` eine Verknüpfung, legt Writer dort nichts ab und liest dort nichts.
+
+Einen Schnappschuss schreibt Writer erst vollständig in den Ordner `fassungen/.neu-<ordnername>` und benennt ihn am Ende um; erst dann steht er in der Liste. Bricht Writer dabei oder beim Löschen einer Fassung (`.weg-<ordnername>`, siehe unten) ab, kann ein solcher Ordner liegen bleiben. Beim nächsten Schnappschuss entfernt Writer Ordner `.neu-…` und `.weg-…` direkt unter `fassungen/`, wenn sie und alles darin seit 24 Stunden unverändert sind. Jüngere lässt er liegen, weil ein anderes Gerät dort noch schreiben kann, dessen Stand der Sync erst später bringt. Verknüpfungen und Dateien mit diesen Namen fasst er nicht an. Scheitert das Aufräumen, entsteht der Schnappschuss trotzdem. Scheitert der erste Schnappschuss einer Reihe, bleibt kein leerer Ordner `fassungen/` zurück.
 
 Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder eine Fassung und den aktuellen Stand gegenüber. Verglichen wird der Umfang, den beide Seiten gemeinsam haben: ein Kapitel gegen seinen Band ergibt nur dieses Kapitel. Haben zwei Fassungen keinen gemeinsamen Umfang, zum Beispiel zwei verschiedene Bände, gibt es nichts zu vergleichen.
 

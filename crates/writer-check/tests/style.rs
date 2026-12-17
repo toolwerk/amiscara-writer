@@ -450,6 +450,51 @@ fn a_chapter_that_is_a_link_is_not_read() {
     assert_eq!(found[0].path, Path::new(CHAPTER));
 }
 
+/// A folder on the way to the chapter that became a link since loading is not followed,
+/// whichever of `baende`, the book or `manuskript` it is.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_became_a_link_since_loading_is_not_followed() {
+    let style = "  fuellwoerter: [quasi]\n";
+    for (folder, below) in [
+        ("baende", CHAPTER.strip_prefix("baende/").expect("below")),
+        ("baende/01-erster", "manuskript/01-eins.md"),
+        ("baende/01-erster/manuskript", "01-eins.md"),
+    ] {
+        let root = series(style, &[(CHAPTER, "Hier.\n")]);
+        let loaded = load_series(root.path()).expect("series");
+        assert_eq!(check_style(&loaded), Vec::new());
+        // The same chapter outside the series, with a word the rules find.
+        let outside = tempfile::tempdir().expect("dir");
+        write(outside.path(), below, "Quasi fremd.\n");
+        fs::remove_dir_all(root.path().join(folder)).expect("remove");
+        std::os::unix::fs::symlink(outside.path(), root.path().join(folder)).expect("link");
+        assert_eq!(check_style(&loaded), Vec::new(), "{folder}");
+    }
+}
+
+/// A chapter that became a pipe since loading is passed over without waiting.
+#[cfg(unix)]
+#[test]
+fn a_chapter_that_became_a_pipe_since_loading_is_passed_over() {
+    let root = series("  fuellwoerter: [quasi]\n", &[(CHAPTER, "Quasi hier.\n")]);
+    let loaded = load_series(root.path()).expect("series");
+    fs::remove_file(root.path().join(CHAPTER)).expect("remove");
+    let made = std::process::Command::new("mkfifo")
+        .arg(root.path().join(CHAPTER))
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(check_style(&loaded));
+    });
+    let found = receive
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a pipe must not block the check");
+    assert_eq!(found, Vec::new());
+}
+
 #[test]
 fn a_chapter_that_is_gone_since_loading_gives_no_findings() {
     let root = series("  fuellwoerter: [quasi]\n", &[(CHAPTER, "Quasi hier.\n")]);

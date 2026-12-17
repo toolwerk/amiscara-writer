@@ -8,13 +8,11 @@
 //! ([`crate::epub`]) reads a book the same way and reports the same errors.
 
 use std::fmt;
-use std::fs::{self, File};
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use writer_model::{
-    BOOKS, BookFolder, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, SeriesFolder,
-    manuscript_text, one_line, read_chapter,
+    BOOKS, BookFolder, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, ReadRefused, SeriesFolder,
+    manuscript_text, one_line, read_chapter, read_text,
 };
 
 use crate::prose::{Block, Prose, read_prose};
@@ -391,33 +389,14 @@ fn read(series: &SeriesFolder, folder: &str, file: &str) -> Result<ChapterText, 
         path: relative.clone(),
         reason: reason.to_owned(),
     };
-    // No part of the path below the series folder may be a link, and the chapter must be
-    // a regular file: opening a pipe would wait for someone to write into it.
-    let mut path = series.root.clone();
-    let mut regular = false;
-    for part in &relative {
-        path.push(part);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(refused("Verknüpfung, Writer folgt ihr nicht."));
-            }
-            Ok(meta) => regular = meta.file_type().is_file(),
-            Err(_) => return Err(refused("Die Datei ist nicht lesbar.")),
-        }
-    }
-    if !regular {
-        return Err(refused("Keine gewöhnliche Datei, Writer liest sie nicht."));
-    }
-    let mut bytes = Vec::new();
-    // One byte more than allowed, so that the size cannot change between check and read.
-    File::open(&path)
-        .and_then(|f| f.take(MAX_MARKDOWN_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|_| refused("Die Datei ist nicht lesbar."))?;
-    if bytes.len() as u64 > MAX_MARKDOWN_BYTES {
-        return Err(refused("Die Datei ist zu groß, Writer liest sie nicht."));
-    }
-    let markdown = String::from_utf8(bytes)
-        .map_err(|_| refused("Die Datei ist kein gültiges UTF-8, Writer liest sie nicht."))?;
+    // Read the way loading reads (`read_text`): no link on any part of the path, only an
+    // ordinary file, checked at the open file, and no waiting at a pipe. Link, no ordinary
+    // file and no UTF-8 are worded as loading words them.
+    let markdown = read_text(&series.root, &relative, MAX_MARKDOWN_BYTES).map_err(|e| match e {
+        ReadRefused::TooLarge => refused("Die Datei ist zu groß, Writer liest sie nicht."),
+        ReadRefused::Unreadable(_) => refused("Die Datei ist nicht lesbar."),
+        other => refused(other.message().unwrap_or("Die Datei ist nicht lesbar.")),
+    })?;
     let title = read_chapter(&markdown).value.and_then(|c| c.title);
     Ok(ChapterText { title, markdown })
 }

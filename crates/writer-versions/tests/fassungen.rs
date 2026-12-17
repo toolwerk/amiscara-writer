@@ -1281,6 +1281,26 @@ fn a_file_in_the_way_of_a_deletion_stays_and_so_does_the_snapshot() {
 
 #[cfg(unix)]
 #[test]
+fn a_folder_writer_may_not_read_stops_the_snapshot() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = series();
+    let root = dir.path();
+    let locked = root.join("baende/01-eins/manuskript");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("lock");
+    // Root may read anyway.
+    if fs::read_dir(&locked).is_ok() {
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock");
+        return;
+    }
+    let result = create(root, &book("01-eins"), None, at(14, 30));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock");
+
+    assert!(matches!(result, Err(VersionError::Read(_))), "{result:?}");
+    assert!(list(root).expect("list").is_empty());
+}
+
+#[cfg(unix)]
+#[test]
 fn a_restored_file_keeps_its_rights_and_a_foreign_leftover_stays() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let dir = series();

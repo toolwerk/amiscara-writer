@@ -357,6 +357,26 @@ fn children(folder: &OpenDir) -> Result<Vec<(String, DirEntryKind)>, VersionErro
     Ok(names)
 }
 
+/// The opened folder at `path`, `None` if nothing, a link or no folder lies there. A
+/// folder Writer may not read is an error, so that no snapshot misses it unnoticed.
+fn present(
+    opened: Result<OpenDir, OpenRefusal>,
+    path: &Path,
+) -> Result<Option<OpenDir>, VersionError> {
+    match opened {
+        Ok(folder) => Ok(Some(folder)),
+        Err(OpenRefusal::Unreadable(e))
+            if !matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Err(read_error(path, &e))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
 /// Collects the files of a scope below `base`, which is the series folder or a snapshot
 /// folder: both have the same layout. Paths are relative to `base`. Links are never
 /// followed or taken.
@@ -367,8 +387,11 @@ struct Collector<'a> {
 
 impl Collector<'_> {
     /// The folder `relative` below the base, if it is a plain folder all the way.
-    fn folder(&self, relative: &Path) -> Option<OpenDir> {
-        self.base.folder_below(relative).ok()
+    fn folder(&self, relative: &Path) -> Result<Option<OpenDir>, VersionError> {
+        present(
+            self.base.folder_below(relative),
+            &self.base.path().join(relative),
+        )
     }
 
     /// Takes `relative` if its last part is a plain file in `folder`.
@@ -382,11 +405,12 @@ impl Collector<'_> {
 
     fn book(&mut self, book: &str) -> Result<(), VersionError> {
         let relative = Path::new(BOOKS).join(book);
-        let Some(folder) = self.folder(&relative) else {
+        let Some(folder) = self.folder(&relative)? else {
             return Ok(());
         };
         self.file(&folder, relative.join(BOOK_FILE));
-        let Ok(manuscript) = folder.folder(MANUSCRIPT) else {
+        let Some(manuscript) = present(folder.folder(MANUSCRIPT), &folder.path().join(MANUSCRIPT))?
+        else {
             return Ok(());
         };
         for (name, kind) in children(&manuscript)? {
@@ -411,7 +435,8 @@ impl Collector<'_> {
             let child = relative.join(&name);
             match kind {
                 DirEntryKind::Folder => {
-                    if let Ok(inner) = folder.folder(&name) {
+                    if let Some(inner) = present(folder.folder(&name), &folder.path().join(&name))?
+                    {
                         self.almanac(&inner, &child, depth + 1)?;
                     }
                 }
@@ -428,7 +453,7 @@ impl Collector<'_> {
         match scope {
             Scope::Chapter { book, file } => {
                 let manuscript = Path::new(BOOKS).join(book).join(MANUSCRIPT);
-                if let Some(folder) = self.folder(&manuscript) {
+                if let Some(folder) = self.folder(&manuscript)? {
                     self.file(&folder, manuscript.join(file));
                 }
             }
@@ -436,12 +461,12 @@ impl Collector<'_> {
             Scope::Series => {
                 let base = self.base;
                 self.file(base, PathBuf::from(SERIES_FILE));
-                if let Some(books) = self.folder(Path::new(BOOKS)) {
+                if let Some(books) = self.folder(Path::new(BOOKS))? {
                     for (book, _) in children(&books)? {
                         self.book(&book)?;
                     }
                 }
-                if let Some(almanac) = self.folder(Path::new(ALMANAC)) {
+                if let Some(almanac) = self.folder(Path::new(ALMANAC))? {
                     self.almanac(&almanac, Path::new(ALMANAC), 0)?;
                 }
             }

@@ -11,7 +11,9 @@ struct TimelineSheet: View {
     /// Whether the open chapter could not be saved before the last load.
     @State private var chapterUnsaved = false
     /// The placement of each view, computed once per load when first shown.
-    @State private var placements: [TimelineAxis: TimelinePlacement] = [:]
+    /// Until the placement of a newer load is ready, the older one stays on
+    /// the sheet with the timeline it belongs to.
+    @State private var placements: [TimelineAxis: Placed] = [:]
     /// Counts the loads, so the placements follow the newest one.
     @State private var loads = 0
 
@@ -60,7 +62,6 @@ struct TimelineSheet: View {
             chapterUnsaved = !saved
             switch result {
             case .success(let timeline):
-                placements = [:]
                 state = .loaded(timeline, timeline.items.map(TimelineEntry.init))
                 loads += 1
             case .failure(let problem):
@@ -70,22 +71,31 @@ struct TimelineSheet: View {
         // Places the entries of the shown view once per load, away from the
         // main thread: a series with very many entries must not freeze the window.
         .task(id: PlacementRequest(load: loads, axis: axis)) {
-            guard case .loaded(let timeline, let entries) = state, placements[axis] == nil else { return }
+            let request = PlacementRequest(load: loads, axis: axis)
+            guard case .loaded(let timeline, let entries) = state, placements[axis]?.load != loads else { return }
             let axis = axis
             let trackCount = timeline.tracks.count
             let slots = Int(timeline.slots)
             let placement = await Task.detached(priority: .userInitiated) {
                 TimelineChart.placement(entries: entries, axis: axis, trackCount: trackCount, slots: slots)
             }.value
-            // A newer load or the other view is under way.
-            guard !Task.isCancelled else { return }
-            placements[axis] = placement
+            // A newer load is under way; its placement counts.
+            guard !Task.isCancelled, loads == request.load else { return }
+            placements[axis] = Placed(load: request.load, timeline: timeline, entries: entries, placement: placement)
         }
     }
 
     private struct PlacementRequest: Equatable {
         let load: Int
         let axis: TimelineAxis
+    }
+
+    /// A placement with the load it was computed for.
+    private struct Placed {
+        let load: Int
+        let timeline: SeriesTimeline
+        let entries: [TimelineEntry]
+        let placement: TimelinePlacement
     }
 }
 
@@ -97,13 +107,15 @@ extension TimelineSheet {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let text):
             problem(text)
-        case .loaded(let timeline, let entries):
+        case .loaded(_, let entries):
             if entries.isEmpty {
                 Text("Noch keine Kapitel oder Ereignisse.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let placement = placements[axis] {
-                TimelineChart(session: session, timeline: timeline, entries: entries, axis: axis, placement: placement)
+            } else if let placed = placements[axis] {
+                TimelineChart(
+                    session: session, timeline: placed.timeline, entries: placed.entries, axis: axis,
+                    placement: placed.placement)
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

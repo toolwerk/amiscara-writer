@@ -734,8 +734,10 @@ fn store_in(
             format!("{base}-{n}")
         };
         let target = versions.path().join(&id);
-        if !matches!(versions.kind(&id), Ok(None)) {
-            continue;
+        match versions.kind(&id) {
+            Ok(None) => {}
+            Ok(Some(_)) => continue,
+            Err(e) => return Err(write_error(&target, &e)),
         }
         let unfinished_name = format!("{UNFINISHED}{id}");
         let unfinished = match versions.create_folder(&unfinished_name, true) {

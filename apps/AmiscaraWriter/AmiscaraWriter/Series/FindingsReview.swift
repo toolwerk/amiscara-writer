@@ -164,8 +164,8 @@ final class FindingsReview {
             try applyFindingSuggestion(path: path, file: file, suggestion: suggestion)
         }
         guard done else { return }
-        // The finding shown above the form of an entry is dealt with.
-        session?.almanac.closeFindingMark()
+        // A finding shown above the form of this entry is dealt with.
+        if session?.almanac.findingMark?.path == item.path { session?.almanac.closeFindingMark() }
         // The outline shows messages about the changed file.
         await session?.reload()
         await check()

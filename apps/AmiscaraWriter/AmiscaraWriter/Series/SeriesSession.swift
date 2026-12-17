@@ -926,7 +926,7 @@ final class SeriesSession {
             return
         }
         let ref = EntryRef(kind: entry.kind, id: entry.id)
-        await almanac.open(EntryFindingMark(ref: ref, line: line, message: message, excerpt: excerpt))
+        await almanac.open(EntryFindingMark(ref: ref, path: path, line: line, message: message, excerpt: excerpt))
     }
 
     /// Whether the editor holds text the file does not have yet.

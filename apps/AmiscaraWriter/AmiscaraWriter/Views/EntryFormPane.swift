@@ -13,8 +13,6 @@ struct EntryFormPane: View {
     @FocusState private var focus: EntrySlot?
     /// The selection in each text of several lines.
     @State private var selections: [EntrySlot: TextSelection] = [:]
-    /// The finding whose line was selected last, so typing keeps the cursor.
-    @State private var markedRevision = 0
 
     var body: some View {
         Group {
@@ -85,8 +83,8 @@ struct EntryFormPane: View {
     /// a finding outside every section, or one that came while the form held
     /// unsaved input, selects nothing, also not after a later save.
     private func markLine(_ target: MarkTarget, proxy: ScrollViewProxy) {
-        guard target.ready, target.revision != markedRevision else { return }
-        markedRevision = target.revision
+        guard target.ready, target.revision != store.handledMarkRevision else { return }
+        store.handledMark(target.revision)
         guard let title = target.title, let index = target.index else { return }
         let slot = EntrySlot.section(title)
         guard let range = EntryFindingPlace.range(ofLine: index, in: store.text(slot)) else { return }
@@ -374,7 +372,15 @@ struct EntryFormPane: View {
 
     private func selection(_ slot: EntrySlot) -> Binding<TextSelection?> {
         Binding(
-            get: { selections[slot] },
+            get: {
+                // A place kept from a text that has since become shorter, e.g.
+                // after a proposal was accepted, is no place in it any more.
+                if case .selection(let range)? = selections[slot]?.indices,
+                   range.upperBound > store.text(slot).endIndex {
+                    return nil
+                }
+                return selections[slot]
+            },
             set: { selections[slot] = $0 })
     }
 

@@ -4,6 +4,8 @@ import Observation
 /// A finding of the checks in an entry, shown above its form.
 struct EntryFindingMark: Equatable {
     let ref: EntryRef
+    /// The file of the finding, relative to the series folder.
+    let path: String
     /// 1-based line in the file of the entry.
     let line: UInt64?
     let message: String
@@ -49,6 +51,9 @@ final class AlmanacStore {
     private(set) var findingMark: EntryFindingMark?
     /// Counts every finding shown, so the form marks its line once each time.
     private(set) var markRevision = 0
+    /// The last `markRevision` the form dealt with; kept here, so a form
+    /// built anew after a change of screen does not mark the line again.
+    private(set) var handledMarkRevision = 0
     /// Per section of the form the 1-based line in the file of its first
     /// text line, as the file was last read.
     private var sectionLines: [String: UInt64] = [:]
@@ -191,6 +196,12 @@ final class AlmanacStore {
     /// Takes the finding away from the form.
     func closeFindingMark() {
         findingMark = nil
+    }
+
+    /// The form dealt with the finding of `revision`: its line is marked, or
+    /// it will not be.
+    func handledMark(_ revision: Int) {
+        handledMarkRevision = revision
     }
 
     /// The finding shown for the chosen entry.

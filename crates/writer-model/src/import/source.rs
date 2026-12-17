@@ -188,7 +188,16 @@ impl<'a> Document<'a> {
 
     /// The file with the headings of `level` as entries.
     pub(crate) fn parts(&self, level: u8) -> Parts<'a> {
-        let mut parts = Parts::default();
+        self.parts_taking(level, None)
+    }
+
+    /// Like [`Self::parts`], but keeps the paragraphs with a bold start only of the
+    /// sections chosen in `take`, by index of the section; `None` keeps those of all.
+    pub(crate) fn parts_taking(&self, level: u8, take: Option<&[bool]>) -> Parts<'a> {
+        let mut parts = Parts {
+            take: take.map(<[bool]>::to_vec),
+            ..Parts::default()
+        };
         // Row of the nearest heading above with a lower level, and its group once it has one.
         let mut above: Option<usize> = None;
         let mut group_of_above: Option<usize> = None;
@@ -291,6 +300,11 @@ impl<'a> Document<'a> {
             parts.blocks_total += 1;
             if parts.blocks.len() < MAX_LISTED {
                 parts.blocks.push(block);
+            } else if let (Some(group), None) = (block.group, &block.rest) {
+                if parts.unlisted_paragraphs_only.len() <= group {
+                    parts.unlisted_paragraphs_only.resize(group + 1, 0);
+                }
+                parts.unlisted_paragraphs_only[group] += 1;
             }
         }
     }
@@ -326,21 +340,25 @@ impl<'a> Document<'a> {
         }
     }
 
-    /// `rows` in paragraphs and list items: a blank row, a gap or a hidden row ends one,
-    /// a row that begins a list item starts a new one. Hidden rows are units of their own.
+    /// Whether `row` is a unit of its own that never begins with a bold name: a hidden
+    /// row or a heading below the entry level.
+    fn apart(&self, row: usize) -> bool {
+        self.hidden.holds(row) || self.headings[row].is_some()
+    }
+
+    /// `rows` in paragraphs and list items: a blank row, a gap, a hidden row or a heading
+    /// ends one, a row that begins a list item starts a new one. Hidden rows and
+    /// headings are units of their own.
     fn units(&self, rows: &[usize]) -> Vec<Vec<usize>> {
         let mut units: Vec<Vec<usize>> = Vec::new();
         let mut current: Vec<usize> = Vec::new();
         for &row in rows {
             let text = self.rows[row];
-            let hidden = self.hidden.holds(row);
             let ends = text.trim().is_empty()
-                || hidden
+                || self.apart(row)
                 || current.last().is_some_and(|last| last + 1 != row)
                 || list_item(text).is_some()
-                || current
-                    .first()
-                    .is_some_and(|first| self.hidden.holds(*first));
+                || current.first().is_some_and(|first| self.apart(*first));
             if ends && !current.is_empty() {
                 units.push(std::mem::take(&mut current));
             }
@@ -356,7 +374,7 @@ impl<'a> Document<'a> {
 
     /// The names and their parts of `unit`, if it begins with a bold name.
     fn bold_unit(&self, unit: &[usize]) -> Vec<(String, String)> {
-        if unit.iter().any(|row| self.hidden.holds(*row)) {
+        if unit.iter().any(|row| self.apart(*row)) {
             return Vec::new();
         }
         let text = unit
@@ -442,6 +460,9 @@ fn list_item(line: &str) -> Option<&str> {
 /// without the separator after them.
 pub(crate) fn split_bold(paragraph: &str) -> Vec<(String, String)> {
     let mut starts: Vec<(usize, String)> = Vec::new();
+    // The start whose part was found to be more than a name: it grows from there and
+    // stays more than a name, so it is not read again.
+    let mut more_than_a_name: Option<usize> = None;
     let mut from = 0;
     while let Some(i) = paragraph[from..].find("**").map(|i| from + i) {
         let Some(end) = paragraph[i + 2..].find("**").map(|e| i + 2 + e) else {
@@ -452,9 +473,16 @@ pub(crate) fn split_bold(paragraph: &str) -> Vec<(String, String)> {
         // After a comma only if the part before is a name alone, perhaps with brackets:
         // `**Bo**, **Cy**`, not a sentence that names something in bold.
         let after_name = before.strip_suffix(',').is_some_and(|before| {
-            starts
-                .last()
-                .is_some_and(|(start, _)| only_a_name(&paragraph[*start..before.len()]))
+            starts.last().is_some_and(|(start, _)| {
+                if more_than_a_name == Some(*start) {
+                    return false;
+                }
+                let alone = only_a_name(&paragraph[*start..before.len()]);
+                if !alone {
+                    more_than_a_name = Some(*start);
+                }
+                alone
+            })
         });
         if at_start || before.ends_with('\u{b7}') || after_name {
             let name = paragraph[i + 2..end].trim().trim_end_matches(':').trim();
@@ -535,11 +563,17 @@ pub(crate) struct Parts<'a> {
     pub entries: Vec<RawEntry<'a>>,
     /// The blocks of text outside the entries, at most [`MAX_LISTED`].
     pub blocks: Vec<Block>,
-    /// The names of paragraphs with a bold start, at most one more than an import takes.
+    /// The names of paragraphs with a bold start of the sections kept, at most one more
+    /// than an import takes.
     pub paragraphs: Vec<BoldParagraph>,
     /// Number of all entries and of all such blocks.
     pub entries_total: usize,
     pub blocks_total: usize,
+    /// By section, the number of blocks beyond those listed that hold nothing but
+    /// paragraphs with a bold start.
+    pub unlisted_paragraphs_only: Vec<usize>,
+    /// The sections whose paragraphs are kept; `None` for all.
+    take: Option<Vec<bool>>,
 }
 
 impl<'a> Parts<'a> {
@@ -585,8 +619,12 @@ impl<'a> Parts<'a> {
         found: Vec<(String, String)>,
     ) {
         self.groups[group].paragraphs += found.len();
+        let kept = self
+            .take
+            .as_ref()
+            .is_none_or(|take| take.get(group) == Some(&true));
         for (name, text) in found {
-            if self.paragraphs.len() <= MAX_IMPORT_ENTRIES {
+            if kept && self.paragraphs.len() <= MAX_IMPORT_ENTRIES {
                 self.paragraphs.push(BoldParagraph {
                     group,
                     inside,
@@ -1048,6 +1086,13 @@ mod tests {
         );
         assert!(split_bold("Ein Satz mit **fett** darin.").is_empty());
         assert!(split_bold("**** leer").is_empty());
+        // Once the part is more than a name, no later comma begins one.
+        assert_eq!(split_bold("**A** (x) (z), **b** (y), **c**").len(), 1);
+        // A long line of such commas is read once, not once per comma.
+        let long = format!("**A** (x) (z){}", ", **b** (y)".repeat(100_000));
+        let started = std::time::Instant::now();
+        assert_eq!(split_bold(&long).len(), 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

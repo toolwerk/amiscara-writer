@@ -1,12 +1,12 @@
-//! Reordering for the Mac app: puts the chapters of a book into another order and moves
-//! a scene within its chapter.
+//! Reordering for the Mac app: puts the chapters of a book into another order, moves a
+//! scene within its chapter or into another one and takes that back.
 //!
 //! The rules and the work on the files are in `writer_model::reorder`; here only the
 //! types are passed on.
 
 use std::path::Path;
 
-use writer_model::{ExpectedChapter, ReorderError};
+use writer_model::{ExpectedChapter, ReorderError, SceneAt};
 
 /// Why nothing was reordered, mirrors `writer_model::ReorderError`.
 ///
@@ -55,6 +55,8 @@ impl From<ReorderError> for ReorderFailure {
             | ReorderError::Taken(_)
             | ReorderError::Number(_)
             | ReorderError::Scenes
+            | ReorderError::LastScene
+            | ReorderError::Footnote(_)
             | ReorderError::Link(_)
             | ReorderError::NoBook => Self::Refused { reason },
         }
@@ -144,6 +146,94 @@ pub fn move_scene_back(
     )?)
 }
 
+/// A scene of a chapter as the outline shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ScenePlace {
+    /// The folder of the book below `baende`.
+    pub book_folder: String,
+    /// The file name of the chapter.
+    pub file: String,
+    /// From 1. Where the scene comes to, the place in the new order; one more than the
+    /// chapter has scenes puts it at the end.
+    pub scene: u32,
+    /// The first words of all scenes of the chapter (`SceneOutline::opening`): if the file
+    /// has other scenes by now, nothing is moved.
+    pub openings: Vec<String>,
+}
+
+/// A chapter file that a move changed, with its whole text before and after.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TextStep {
+    pub book_folder: String,
+    pub file: String,
+    pub before: String,
+    pub after: String,
+}
+
+impl From<writer_model::TextStep> for TextStep {
+    fn from(step: writer_model::TextStep) -> Self {
+        Self {
+            book_folder: step.book,
+            file: step.file,
+            before: step.before,
+            after: step.after,
+        }
+    }
+}
+
+impl From<TextStep> for writer_model::TextStep {
+    fn from(step: TextStep) -> Self {
+        Self {
+            book: step.book_folder,
+            file: step.file,
+            before: step.before,
+            after: step.after,
+        }
+    }
+}
+
+fn scene_at(place: &ScenePlace) -> SceneAt<'_> {
+    SceneAt {
+        book: &place.book_folder,
+        file: &place.file,
+        scene: place.scene,
+        expected: ExpectedChapter::Openings(&place.openings),
+    }
+}
+
+/// Moves the scene `from` into the chapter `to`, also of another book, at the place
+/// `to.scene`, and saves both files, `to` first. Returns the files changed, for
+/// [`undo_text_steps`].
+///
+/// # Errors
+///
+/// See [`ReorderFailure`]; unless it is `Partial`, nothing is written then.
+#[uniffi::export]
+pub fn move_scene_to(
+    series_path: String,
+    from: ScenePlace,
+    to: ScenePlace,
+) -> Result<Vec<TextStep>, ReorderFailure> {
+    let steps =
+        writer_model::move_scene_to(Path::new(&series_path), scene_at(&from), scene_at(&to))?;
+    Ok(steps.into_iter().map(TextStep::from).collect())
+}
+
+/// Takes the changes `steps` back, the last first, if every file still holds exactly its
+/// text after the change.
+///
+/// # Errors
+///
+/// See [`ReorderFailure`]; unless it is `Partial`, nothing is written then.
+#[uniffi::export]
+pub fn undo_text_steps(series_path: String, steps: Vec<TextStep>) -> Result<(), ReorderFailure> {
+    let steps: Vec<writer_model::TextStep> = steps.into_iter().map(Into::into).collect();
+    Ok(writer_model::take_back_texts(
+        Path::new(&series_path),
+        &steps,
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     use writer_model::ReorderError;
@@ -164,6 +254,8 @@ mod tests {
             (ReorderError::Taken(name()), "Refused"),
             (ReorderError::Number(name()), "Refused"),
             (ReorderError::Scenes, "Refused"),
+            (ReorderError::LastScene, "Refused"),
+            (ReorderError::Footnote("1".into()), "Refused"),
             (ReorderError::Link(name()), "Refused"),
             (ReorderError::NoBook, "Refused"),
             (ReorderError::Read("nicht lesbar".into()), "Read"),

@@ -56,7 +56,10 @@ pub use import::{
     ImportPreview, ImportResult, ImportSkipped, ImportSource, ImportSourceSummary, ImportTarget,
     import_apply, import_inspect, import_plan,
 };
-pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
+pub use reorder::{
+    ChapterRename, ReorderFailure, ScenePlace, TextStep, move_scene, move_scene_back,
+    move_scene_to, reorder_chapters, undo_text_steps,
+};
 pub use review::{
     FindingChapter, FindingMark, FindingSuggestion, ReviewFailure, ReviewFinding, SeriesReview,
     apply_finding_suggestion, review_series, set_finding_intended,

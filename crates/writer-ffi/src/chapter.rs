@@ -12,11 +12,13 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Local, NaiveDateTime};
-use writer_core::{DiskChange, Document, DocumentError, OpenDir, OpenRefusal, Watch, WriteRefusal};
+use writer_core::{
+    DiskChange, Document, DocumentError, FolderAnchor, OpenDir, OpenRefusal, Watch, WriteRefusal,
+};
 use writer_model::MAX_MARKDOWN_BYTES;
 
 /// Folder of the chapters in a book folder.
@@ -130,7 +132,7 @@ pub struct ChapterDocument {
     /// The folder of the band, opened with the chapter when it lies in its
     /// `manuskript` folder, and where its path led then: conflict copies go there,
     /// never through a path swapped meanwhile, and only while the band is still there.
-    book: Option<(OpenDir, PathBuf)>,
+    book: Option<(OpenDir, FolderAnchor)>,
     watch: Mutex<Option<Watch>>,
 }
 
@@ -180,10 +182,8 @@ impl ChapterDocument {
             Some(book_path) => {
                 let book = OpenDir::below(book_path, Path::new("")).map_err(refused)?;
                 let dir = book.folder(MANUSCRIPT).map_err(refused)?;
-                let resolved = fs::canonicalize(book_path).map_err(|e| DocumentFailure::Read {
-                    reason: e.to_string(),
-                })?;
-                (Some((book, resolved)), dir)
+                let anchor = FolderAnchor::of(book_path);
+                (Some((book, anchor)), dir)
             }
             None => (
                 None,
@@ -369,7 +369,7 @@ impl ChapterDocument {
 
 impl ChapterDocument {
     fn conflict_copy(&self, text: &str, now: NaiveDateTime) -> Result<String, DocumentFailure> {
-        let (book, resolved) = self.book.as_ref().ok_or_else(not_in_book)?;
+        let (book, anchor) = self.book.as_ref().ok_or_else(not_in_book)?;
         let chapter = self.document.path();
         // A band folder moved elsewhere (e.g. to the bin) gets no copy: it would look
         // saved but lie outside the series.
@@ -377,12 +377,7 @@ impl ChapterDocument {
             .parent()
             .and_then(Path::parent)
             .ok_or_else(not_in_book)?;
-        let still_there = !fs::symlink_metadata(book_path)
-            .is_ok_and(|m| m.file_type().is_symlink())
-            && OpenDir::below(book_path, Path::new(""))
-                .ok()
-                .is_some_and(|now| book.is_same_folder(&now).unwrap_or(false))
-            && fs::canonicalize(book_path).ok().as_ref() == Some(resolved);
+        let still_there = book.is_still_at(book_path, anchor).unwrap_or(false);
         if !still_there {
             return Err(book_gone());
         }
@@ -760,6 +755,21 @@ mod tests {
         let copy = doc.write_conflict_copy("meins\n".into()).expect("copy");
         assert_eq!(fs::read_to_string(&copy).expect("copy"), "meins\n");
         assert_eq!(names(&conflicts(&dir)).len(), 1);
+    }
+
+    #[test]
+    fn no_conflict_copy_when_a_folder_above_the_band_moved_behind_a_link() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let books = dir.path().join("baende");
+        let away = dir.path().join("weg");
+        fs::rename(&books, &away).expect("move");
+        std::os::unix::fs::symlink(&away, &books).expect("link back");
+        assert!(matches!(
+            doc.write_conflict_copy("meins\n".into()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert!(!away.join("01-eins/werkstatt").exists());
     }
 
     #[test]

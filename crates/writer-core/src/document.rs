@@ -20,7 +20,7 @@ use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
-use crate::dir::{DirEntryKind, OpenDir, ReplaceError};
+use crate::dir::{DirEntryKind, FolderAnchor, OpenDir, ReplaceError};
 use crate::open::{OpenRefusal, WriteRefusal};
 
 /// Error while opening, saving or watching a document.
@@ -154,16 +154,8 @@ struct Place {
     dir: OpenDir,
     name: String,
     limit: u64,
-    /// Whether the path of the folder was a link when it was opened: a link put there
-    /// later means the folder was moved, even if the link leads back to it.
-    via_link: bool,
-    /// Where the path of the folder led when it was opened, links resolved: a folder
-    /// further up moved and replaced by a link back leads elsewhere now.
-    resolved: Option<PathBuf>,
-}
-
-fn is_link(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+    /// Where the path of the folder led when it was first opened.
+    anchor: FolderAnchor,
 }
 
 /// The message for a file that cannot be read in an open folder.
@@ -189,7 +181,7 @@ fn shown_size(bytes: u64) -> String {
     }
 }
 
-const FOLDER_GONE: &str = "Der Ordner der Datei ist nicht mehr da.";
+const FOLDER_GONE: &str = "Der Ordner der Datei ist nicht mehr der, in dem sie geöffnet wurde (verschoben, ersetzt oder neu angelegt); Writer schreibt nicht an den neuen Ort.";
 const FILE_GONE: &str = "Die Datei ist nicht mehr da.";
 
 fn hash(bytes: &[u8]) -> u64 {
@@ -221,25 +213,10 @@ impl Inner {
             Some(folder) if !folder.as_os_str().is_empty() => folder,
             _ => Path::new("."),
         };
-        if is_link(folder) && !place.via_link {
-            return Ok(false);
-        }
-        match OpenDir::below(folder, Path::new("")) {
-            Ok(now) => Ok(place
-                .dir
-                .is_same_folder(&now)
-                .map_err(|e| DocumentError::Read(e.to_string()))?
-                && fs::canonicalize(folder).ok() == place.resolved),
-            Err(OpenRefusal::Unreadable(e))
-                if !matches!(
-                    e.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
-            {
-                Err(DocumentError::Read(e.to_string()))
-            }
-            Err(_) => Ok(false),
-        }
+        place
+            .dir
+            .is_still_at(folder, &place.anchor)
+            .map_err(|e| DocumentError::Read(e.to_string()))
     }
 
     /// What lies at the place of the file now. In an open folder a folder moved away
@@ -342,14 +319,12 @@ impl Document {
             .map_err(|refusal| DocumentError::Read(refused_text(&refusal, limit)))?;
         let (text, format) = decode(&bytes)?;
         let document = Self::with(dir.path().join(name), text, format, Fingerprint::of(&bytes));
-        let via_link = is_link(dir.path());
-        let resolved = fs::canonicalize(dir.path()).ok();
+        let anchor = FolderAnchor::of(dir.path());
         document.lock().place = Some(Place {
             dir,
             name: name.to_owned(),
             limit,
-            via_link,
-            resolved,
+            anchor,
         });
         Ok(document)
     }
@@ -371,9 +346,15 @@ impl Document {
                     .dir
                     .try_clone()
                     .map_err(|e| DocumentError::Read(e.to_string()))?;
-                let (name, limit) = (place.name.clone(), place.limit);
+                let (name, limit, anchor) = (place.name.clone(), place.limit, place.anchor.clone());
                 drop(inner);
-                Self::open_in(dir, &name, limit)
+                // The copy keeps where the folder led at first: a move right now does
+                // not become the new place.
+                let again = Self::open_in(dir, &name, limit)?;
+                if let Some(place) = &mut again.lock().place {
+                    place.anchor = anchor;
+                }
+                Ok(again)
             }
             None => {
                 let path = inner.path.clone();
@@ -1753,8 +1734,8 @@ mod tests {
             assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
             assert!(doc.save("Mein.\n", true).is_err());
             assert_eq!(
-                fs::read(dir.path().join("alt/01.md")).expect("moved"),
-                fs::read(dir.path().join("manuskript/01.md")).expect("same")
+                fs::read_to_string(dir.path().join("alt/01.md")).expect("moved"),
+                "Eins.\n"
             );
         }
 
@@ -1858,6 +1839,11 @@ mod tests {
                 Err(DocumentError::Read(reason)) => assert!(reason.contains("1 KB"), "{reason}"),
                 other => panic!("{other:?}"),
             }
+            assert_eq!(
+                doc.save("Mein.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            assert_eq!(fs::metadata(&file).expect("meta").len(), 2 * LIMIT);
             let folder = OpenDir::below(dir.path(), Path::new("manuskript")).expect("folder");
             assert!(matches!(
                 Document::open_in(folder, "01.md", LIMIT),

@@ -23,7 +23,7 @@ pub mod snippets;
 pub mod themes;
 
 pub use agents::{AgentImport, AgentReport, check_agent_file};
-pub use dir::{DirEntryKind, EntryInfo, OpenDir, ReplaceError};
+pub use dir::{DirEntryKind, EntryInfo, FolderAnchor, OpenDir, ReplaceError};
 pub use document::{DiskChange, Document, DocumentError, LineEnding, TextFormat, Watch};
 pub use files::{Cleanup, FileIndex, FileIndexError, Moved};
 pub use images::{ImageError, StoredImage, document_image, is_image, store_image, store_image_now};

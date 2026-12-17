@@ -17,6 +17,29 @@ use std::time::SystemTime;
 use crate::open::{OpenRefusal, WriteRefusal};
 
 /// What lies at a name in an [`OpenDir`], without following a link.
+/// Where a folder path led when the folder was opened, for [`OpenDir::is_still_at`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderAnchor {
+    via_link: bool,
+    resolved: Option<PathBuf>,
+}
+
+impl FolderAnchor {
+    /// Takes where `path` leads now: whether it is a link and its path with links
+    /// resolved.
+    #[must_use]
+    pub fn of(path: &Path) -> Self {
+        Self {
+            via_link: is_link(path),
+            resolved: std::fs::canonicalize(path).ok(),
+        }
+    }
+}
+
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirEntryKind {
     /// An ordinary file.
@@ -151,6 +174,36 @@ impl OpenDir {
         #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             Ok(std::fs::canonicalize(&self.path)? == std::fs::canonicalize(&other.path)?)
+        }
+    }
+
+    /// Whether the folder path `path` still leads to this folder the way it did when
+    /// `anchor` was taken: to the same folder, through the same resolved path, and not
+    /// through a link put at its place later. A folder moved away, also one further up
+    /// with a link back in its place, is no longer there. Nothing is read or written
+    /// through the path.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system if the folder at the path exists but cannot be opened.
+    pub fn is_still_at(&self, path: &Path, anchor: &FolderAnchor) -> io::Result<bool> {
+        if is_link(path) && !anchor.via_link {
+            return Ok(false);
+        }
+        match OpenDir::below(path, Path::new("")) {
+            Ok(now) => {
+                Ok(self.is_same_folder(&now)?
+                    && std::fs::canonicalize(path).ok() == anchor.resolved)
+            }
+            Err(OpenRefusal::Unreadable(e))
+                if !matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Err(e)
+            }
+            Err(_) => Ok(false),
         }
     }
 

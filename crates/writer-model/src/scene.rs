@@ -103,7 +103,7 @@ pub(crate) fn workshop_start(blocks: &[Block]) -> Option<usize> {
     None
 }
 
-fn ends_scenes(heading: &str) -> bool {
+pub(crate) fn ends_scenes(heading: &str) -> bool {
     let text = heading.trim().to_lowercase();
     text.starts_with("werkstatt") || text.starts_with("anmerkungen")
 }

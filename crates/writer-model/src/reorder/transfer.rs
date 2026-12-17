@@ -22,8 +22,8 @@ use super::{
     one_sentence, open_chapter, save_chapter,
 };
 use crate::chapter::read_chapter;
-use crate::scene::{scene_bodies, workshop_start};
-use crate::stats::manuscript_words;
+use crate::scene::{ends_scenes, scene_bodies, workshop_start};
+use crate::stats::count_words;
 
 /// The break written where a chapter has none to copy.
 const BREAK: &str = "---";
@@ -127,7 +127,9 @@ pub fn move_scene_out(
     kept.remove(index);
     let mut wanted = texts(target);
     wanted.insert(place, without_definitions(&moved).trim().to_owned());
-    let words = |a: &str, b: &str| manuscript_words(a) + manuscript_words(b);
+    // All words of the files, also of the workshop: a chapter without text gets its first
+    // paragraph before a workshop heading, which only then counts as workshop.
+    let words = |a: &str, b: &str| count_words(a) + count_words(b);
     let references = |text: &str| -> usize {
         parse(text)
             .footnotes
@@ -371,7 +373,14 @@ fn without(text: &str, range: Range<usize>, cuts: &[Range<usize>]) -> String {
 /// `target` with `scene` at place `place` of its scenes `bodies`.
 fn inserted(target: &str, bodies: &[Range<usize>], place: usize, scene: &str) -> String {
     let all = blocks(target);
-    let end = workshop_start(&all).unwrap_or(all.len());
+    // Without a scene, a workshop heading counts even with no paragraph before it.
+    let end = workshop_start(&all)
+        .or_else(|| {
+            all.iter().position(
+                |b| matches!(&b.kind, BlockKind::Heading { level: 2, text } if ends_scenes(text)),
+            )
+        })
+        .unwrap_or(all.len());
     let brk = all[..end]
         .iter()
         .find(|b| matches!(b.kind, BlockKind::ThematicBreak))
@@ -480,7 +489,7 @@ pub fn move_scene_to_with(
                 Ok(()) => cause,
                 Err(_) => ReorderError::Partial {
                     reason: one_sentence(&cause),
-                    files: vec![to.file.to_owned()],
+                    files: vec![named(to.book, to.file), named(from.book, from.file)],
                 },
             },
         );
@@ -499,6 +508,11 @@ pub fn move_scene_to_with(
             after: new_source,
         },
     ])
+}
+
+/// A chapter file with its book, for messages that name files of several books.
+fn named(book: &str, file: &str) -> String {
+    format!("{file} (Band {book})")
 }
 
 /// Takes `steps` back: if every file holds exactly its `after`, writes `before` into them,
@@ -537,7 +551,7 @@ pub fn take_back_texts(root: &Path, steps: &[TextStep]) -> Result<(), ReorderErr
                 .filter(|(dir, document, step)| {
                     save_chapter(dir, &step.file, document, &step.after).is_err()
                 })
-                .map(|(_, _, step)| step.file.clone())
+                .map(|(_, _, step)| named(&step.book, &step.file))
                 .collect();
             return Err(if left.is_empty() {
                 cause
@@ -681,6 +695,15 @@ mod tests {
         let (rest, target) = move_scene_out(first, 1, "Hier.\n", 2).expect("move");
         assert_eq!(rest, "[^1]: Erste.\n\nEins.[^1]\n");
         assert_eq!(target, "Hier.\n\n---\n\nZwei.\n");
+    }
+
+    #[test]
+    fn into_a_chapter_without_scenes_it_comes_before_the_workshop() {
+        let (_, target) =
+            move_scene_out(SOURCE, 2, "# T\n\n## Werkstatt\n\n- x\n", 1).expect("move");
+        assert_eq!(target, "# T\n\nZwei.\n\n## Werkstatt\n\n- x\n");
+        let (_, only) = move_scene_out(SOURCE, 2, "## Werkstatt\n\n- x\n", 1).expect("move");
+        assert_eq!(only, "Zwei.\n\n## Werkstatt\n\n- x\n");
     }
 
     #[test]

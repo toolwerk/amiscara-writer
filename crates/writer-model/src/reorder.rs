@@ -64,7 +64,8 @@ pub enum ReorderError {
     Taken(String),
     /// The field `kapitel` of the file is written in a way Writer does not change.
     Number(String),
-    /// The scenes of the chapter would not stay the same when moved.
+    /// The scenes of the chapter would not stay the same when moved, or a footnote would
+    /// point elsewhere.
     Scenes,
     /// The scene is the only one of its chapter and cannot leave it.
     LastScene,
@@ -108,7 +109,7 @@ impl fmt::Display for ReorderError {
                 "Das Feld `kapitel` in „{file}“ ist so geschrieben, dass Writer es nicht ändert. Nichts wurde geändert."
             ),
             Self::Scenes => f.write_str(
-                "Die Szenen dieses Kapitels lassen sich so nicht umstellen. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste des Kapitels werden. Nichts wurde geändert.",
+                "Die Szenen lassen sich so nicht umstellen, ohne dass sich der Text ändert. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste eines Kapitels werden, und eine Fußnote muss danach auf denselben Text zeigen wie vorher. Nichts wurde geändert.",
             ),
             Self::LastScene => f.write_str(
                 "Die einzige Szene eines Kapitels lässt sich nicht in ein anderes verschieben, sonst bliebe ein Kapitel ohne Szene. Nichts wurde geändert.",

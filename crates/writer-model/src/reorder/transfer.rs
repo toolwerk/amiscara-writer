@@ -1,0 +1,604 @@
+//! Moving a scene into another chapter, also of another book, and taking changes of
+//! several files back.
+//!
+//! The scene leaves its chapter with the break before it (the first scene with the break
+//! after it) and comes into the other chapter with a break written the way that chapter
+//! already writes its breaks, else `---`. A footnote defined outside the scene and used
+//! only by it goes along and stands at the end of the scene; a footnote the scene shares
+//! with the rest of its chapter refuses the move. A footnote whose name the other chapter
+//! already uses gets a free name in the moved scene. The last scene of a chapter does not
+//! leave it. The other chapter is saved first: if the machine stops in between, the scene
+//! stands twice at most, never nowhere.
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+use std::path::Path;
+
+use writer_core::{Document, OpenDir};
+use writer_markdown::{BlockKind, blocks, parse};
+
+use super::{
+    ExpectedChapter, ReorderError, Stage, check_folder_writable, holds, listed, manuscript_folder,
+    one_sentence, open_chapter, save_chapter,
+};
+use crate::chapter::read_chapter;
+use crate::scene::{scene_bodies, workshop_start};
+use crate::stats::manuscript_words;
+
+/// The break written where a chapter has none to copy.
+const BREAK: &str = "---";
+
+/// A scene in a chapter file, and what the file must hold for it to move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneAt<'a> {
+    /// The folder of the book below `baende`.
+    pub book: &'a str,
+    /// The file name of the chapter in its folder `manuskript`.
+    pub file: &'a str,
+    /// From 1. Where the scene comes to, it is the place in the new order; one more than
+    /// the chapter has scenes puts it at the end.
+    pub scene: u32,
+    pub expected: ExpectedChapter<'a>,
+}
+
+/// A chapter file Writer changed: its text before and after, as [`Document::text`] gives
+/// it. [`take_back_texts`] writes `before` again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextStep {
+    pub book: String,
+    pub file: String,
+    pub before: String,
+    pub after: String,
+}
+
+/// Moves scene `from` of the chapter `source` to place `to` of the chapter `target` (both
+/// from 1, `to` up to one more than `target` has scenes). Returns the new texts of
+/// `source` and `target`. Writes nothing.
+///
+/// # Errors
+///
+/// [`ReorderError::Changed`] if a chapter has no such scene or place,
+/// [`ReorderError::LastScene`] if `source` has only this scene,
+/// [`ReorderError::Footnote`] if a footnote of the scene is also used elsewhere in
+/// `source`, [`ReorderError::Scenes`] if the chapters would not read as the old ones with
+/// the scene moved.
+pub fn move_scene_out(
+    source: &str,
+    from: u32,
+    target: &str,
+    to: u32,
+) -> Result<(String, String), ReorderError> {
+    let bodies = scene_bodies(source);
+    let index = place_of(from, bodies.len())?;
+    if bodies.len() == 1 {
+        return Err(ReorderError::LastScene);
+    }
+    let target_bodies = scene_bodies(target);
+    let place = place_of(to, target_bodies.len() + 1)?;
+    let scene = bodies[index].clone();
+
+    let notes = footnotes(source, &scene, target)?;
+    let mut cuts = vec![scene_cut(source, &bodies, index).ok_or(ReorderError::Scenes)?];
+    cuts.extend(notes.carried.iter().map(|def| block_cut(source, def)));
+    let cuts = merged(cuts);
+    let new_source = without(source, 0..source.len(), &cuts);
+
+    let mut moved = relabeled(source, &scene, &notes.renames);
+    for def in &notes.carried {
+        moved.push_str("\n\n");
+        moved.push_str(&relabeled(source, def, &notes.renames));
+    }
+    let new_target = inserted(target, &target_bodies, place, &moved);
+
+    // Read again: the other scenes stay as they were, the moved one stands at its place,
+    // the chapters read as before, and no word and no footnote reference is lost.
+    let texts = |text: &str| -> Vec<String> {
+        scene_bodies(text)
+            .into_iter()
+            .map(|body| text[body].trim().to_owned())
+            .collect()
+    };
+    let kept: Vec<String> = bodies
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != index)
+        .map(|(_, body)| without(source, body.clone(), &cuts).trim().to_owned())
+        .collect();
+    let mut wanted = texts(target);
+    wanted.insert(place, moved.trim().to_owned());
+    let words = |a: &str, b: &str| manuscript_words(a) + manuscript_words(b);
+    let references = |text: &str| -> usize {
+        parse(text)
+            .footnotes
+            .iter()
+            .map(|f| f.references.len())
+            .sum()
+    };
+    let same = texts(&new_source) == kept
+        && texts(&new_target) == wanted
+        && read_chapter(&new_source) == read_chapter(source)
+        && read_chapter(&new_target) == read_chapter(target)
+        && words(&new_source, &new_target) == words(source, target)
+        && references(&new_source) + references(&new_target)
+            == references(source) + references(target);
+    if same {
+        Ok((new_source, new_target))
+    } else {
+        Err(ReorderError::Scenes)
+    }
+}
+
+/// The index of the number `number` (from 1) among `count`.
+fn place_of(number: u32, count: usize) -> Result<usize, ReorderError> {
+    usize::try_from(number)
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .filter(|&i| i < count)
+        .ok_or(ReorderError::Changed)
+}
+
+/// What the footnotes of a scene need when it moves.
+struct Notes {
+    /// Definitions outside the scene that go along, in the order of the text.
+    carried: Vec<Range<usize>>,
+    /// Places in the source (a reference or the label at the start of a definition) and
+    /// what to write there in the moved scene.
+    renames: Vec<(Range<usize>, String)>,
+}
+
+fn footnotes(source: &str, scene: &Range<usize>, target: &str) -> Result<Notes, ReorderError> {
+    let inside = |r: &Range<usize>| r.start >= scene.start && r.end <= scene.end;
+    let model = parse(source);
+    let taken = labels(target);
+    let mut used: BTreeSet<String> = taken.clone();
+    used.extend(labels(source));
+    let mut notes = Notes {
+        carried: Vec::new(),
+        renames: Vec::new(),
+    };
+    for note in &model.footnotes {
+        let definition = note.definition.bytes.start..note.definition.bytes.end;
+        let (within, elsewhere): (Vec<Range<usize>>, Vec<Range<usize>>) = note
+            .references
+            .iter()
+            .map(|r| r.bytes.start..r.bytes.end)
+            .partition(|r| inside(r));
+        let defined_inside = inside(&definition);
+        if !defined_inside && within.is_empty() {
+            continue;
+        }
+        if !elsewhere.is_empty() {
+            return Err(ReorderError::Footnote(note.label.clone()));
+        }
+        if !defined_inside {
+            notes.carried.push(definition.clone());
+        }
+        if taken.contains(&note.label.to_lowercase()) {
+            let label = free_label(&note.label, &used);
+            used.insert(label.to_lowercase());
+            let mark = format!("[^{label}]");
+            for reference in within {
+                notes.renames.push((reference, mark.clone()));
+            }
+            let head = source[definition.clone()]
+                .find(']')
+                .map_or(definition.start, |end| definition.start + end + 1);
+            notes.renames.push((definition.start..head, mark));
+        }
+    }
+    notes.carried.sort_by_key(|r| r.start);
+    Ok(notes)
+}
+
+/// Every footnote name written in `text` as `[^name]`, defined or not, in lower case.
+fn labels(text: &str) -> BTreeSet<String> {
+    let mut found: BTreeSet<String> = parse(text)
+        .footnotes
+        .iter()
+        .map(|note| note.label.to_lowercase())
+        .collect();
+    let mut rest = text;
+    while let Some(start) = rest.find("[^") {
+        rest = &rest[start + 2..];
+        if let Some(end) = rest.find(']') {
+            let label = &rest[..end];
+            if !label.is_empty() && !label.contains(char::is_whitespace) {
+                found.insert(label.to_lowercase());
+            }
+        }
+    }
+    found
+}
+
+/// A name for the footnote `label` that is not in `used`: for a number one more than the
+/// largest number used, else the name with `-2`, `-3` and so on.
+fn free_label(label: &str, used: &BTreeSet<String>) -> String {
+    if !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()) {
+        let largest = used
+            .iter()
+            .filter_map(|name| name.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        return (largest.saturating_add(1)).to_string();
+    }
+    (2u32..)
+        .map(|n| format!("{label}-{n}"))
+        .find(|name| !used.contains(&name.to_lowercase()))
+        .unwrap_or_else(|| label.to_owned())
+}
+
+/// The text of `range` of `text` with the places of `renames` in it rewritten.
+fn relabeled(text: &str, range: &Range<usize>, renames: &[(Range<usize>, String)]) -> String {
+    let mut inside: Vec<&(Range<usize>, String)> = renames
+        .iter()
+        .filter(|(at, _)| at.start >= range.start && at.end <= range.end)
+        .collect();
+    inside.sort_by_key(|(at, _)| at.start);
+    let mut out = String::with_capacity(range.len());
+    let mut copied = range.start;
+    for (at, mark) in inside {
+        out.push_str(&text[copied..at.start]);
+        out.push_str(mark);
+        copied = at.end;
+    }
+    out.push_str(&text[copied..range.end]);
+    out
+}
+
+/// What leaves the source with scene `index`: the scene and the break before it (for the
+/// first scene the break after it), with the blank lines that belong to the break.
+fn scene_cut(source: &str, bodies: &[Range<usize>], index: usize) -> Option<Range<usize>> {
+    let all = blocks(source);
+    let is_break = |i: usize| matches!(all[i].kind, BlockKind::ThematicBreak);
+    let body = &bodies[index];
+    if index > 0 {
+        let brk = (0..all.len())
+            .rev()
+            .find(|&i| is_break(i) && all[i].pos.bytes.end <= body.start)?;
+        let start = brk
+            .checked_sub(1)
+            .map_or(all[brk].pos.bytes.start, |i| all[i].pos.bytes.end);
+        Some(start..body.end)
+    } else {
+        let brk = (0..all.len()).find(|&i| is_break(i) && all[i].pos.bytes.start >= body.end)?;
+        let next = all.get(brk + 1)?;
+        Some(body.start..next.pos.bytes.start)
+    }
+}
+
+/// The block at `range` with the blank lines before it.
+fn block_cut(text: &str, range: &Range<usize>) -> Range<usize> {
+    let start = text[..range.start].trim_end().len();
+    start..range.end
+}
+
+/// `cuts` in order, overlapping ones joined.
+fn merged(mut cuts: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    cuts.sort_by_key(|r| r.start);
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(cuts.len());
+    for cut in cuts {
+        match out.last_mut() {
+            Some(last) if cut.start <= last.end => last.end = last.end.max(cut.end),
+            _ => out.push(cut),
+        }
+    }
+    out
+}
+
+/// The text of `range` of `text` without what `cuts` (in order, not overlapping) take.
+fn without(text: &str, range: Range<usize>, cuts: &[Range<usize>]) -> String {
+    let mut out = String::with_capacity(range.len());
+    let mut copied = range.start;
+    for cut in cuts {
+        let (start, end) = (cut.start.max(range.start), cut.end.min(range.end));
+        if start >= end {
+            continue;
+        }
+        if start > copied {
+            out.push_str(&text[copied..start]);
+        }
+        copied = copied.max(end);
+    }
+    if copied < range.end {
+        out.push_str(&text[copied..range.end]);
+    }
+    out
+}
+
+/// `target` with `scene` at place `place` of its scenes `bodies`.
+fn inserted(target: &str, bodies: &[Range<usize>], place: usize, scene: &str) -> String {
+    let all = blocks(target);
+    let end = workshop_start(&all).unwrap_or(all.len());
+    let brk = all[..end]
+        .iter()
+        .find(|b| matches!(b.kind, BlockKind::ThematicBreak))
+        .map_or(BREAK, |b| target[b.pos.bytes.start..b.pos.bytes.end].trim());
+    let (at, piece) = if let Some(next) = bodies.get(place) {
+        (next.start, format!("{scene}\n\n{brk}\n\n"))
+    } else if let Some(last) = bodies.last() {
+        (last.end, format!("\n\n{brk}\n\n{scene}"))
+    } else if let Some(last) = end.checked_sub(1) {
+        (all[last].pos.bytes.end, format!("\n\n{scene}"))
+    } else if let Some(first) = all.first() {
+        (first.pos.bytes.start, format!("{scene}\n\n"))
+    } else {
+        let head = target.trim_end();
+        let gap = if head.is_empty() { "" } else { "\n\n" };
+        return format!("{head}{gap}{scene}\n");
+    };
+    let mut out = String::with_capacity(target.len() + piece.len());
+    out.push_str(&target[..at]);
+    out.push_str(&piece);
+    out.push_str(&target[at..]);
+    out
+}
+
+/// Moves scene `from.scene` of the chapter `from` to place `to.scene` of the chapter `to`
+/// in the series at `root`, if both files hold what their `expected` says. Saves `to`
+/// first, then `from`. Returns what changed in that order, for [`take_back_texts`].
+///
+/// # Errors
+///
+/// See [`move_scene_out`] and [`ReorderError`]; [`ReorderError::Changed`] also if both
+/// name the same chapter. Only [`ReorderError::Partial`] leaves anything changed: then
+/// the scene stands in both chapters.
+pub fn move_scene_to(
+    root: &Path,
+    from: SceneAt<'_>,
+    to: SceneAt<'_>,
+) -> Result<Vec<TextStep>, ReorderError> {
+    move_scene_to_with(root, from, to, &mut |_| {})
+}
+
+/// [`move_scene_to`], calling `between` at [`Stage::Listed`], [`Stage::Planned`] and
+/// [`Stage::Saved`] (the other chapter saved); for tests.
+///
+/// # Errors
+///
+/// As [`move_scene_to`].
+#[doc(hidden)]
+pub fn move_scene_to_with(
+    root: &Path,
+    from: SceneAt<'_>,
+    to: SceneAt<'_>,
+    between: &mut dyn FnMut(Stage),
+) -> Result<Vec<TextStep>, ReorderError> {
+    if from.book == to.book && from.file == to.file {
+        return Err(ReorderError::Changed);
+    }
+    let source_dir = manuscript_folder(root, from.book)?;
+    listed(&source_dir, from.file)?;
+    let target_dir = manuscript_folder(root, to.book)?;
+    listed(&target_dir, to.file)?;
+    between(Stage::Listed);
+    let source_doc = open_chapter(&source_dir, from.file)?;
+    let source = source_doc.text();
+    let target_doc = open_chapter(&target_dir, to.file)?;
+    let target = target_doc.text();
+    if !holds(&source, from.expected) || !holds(&target, to.expected) {
+        return Err(ReorderError::Changed);
+    }
+    let (new_source, new_target) = move_scene_out(&source, from.scene, &target, to.scene)?;
+
+    between(Stage::Planned);
+    check_folder_writable(&target_dir)?;
+    check_folder_writable(&source_dir)?;
+    save_chapter(&target_dir, to.file, &target_doc, &new_target)?;
+    between(Stage::Saved);
+    if let Err(cause) = save_chapter(&source_dir, from.file, &source_doc, &new_source) {
+        return Err(
+            match save_chapter(&target_dir, to.file, &target_doc, &target) {
+                Ok(()) => cause,
+                Err(_) => ReorderError::Partial {
+                    reason: one_sentence(&cause),
+                    files: vec![to.file.to_owned()],
+                },
+            },
+        );
+    }
+    Ok(vec![
+        TextStep {
+            book: to.book.to_owned(),
+            file: to.file.to_owned(),
+            before: target,
+            after: new_target,
+        },
+        TextStep {
+            book: from.book.to_owned(),
+            file: from.file.to_owned(),
+            before: source,
+            after: new_source,
+        },
+    ])
+}
+
+/// Takes `steps` back: if every file holds exactly its `after`, writes `before` into them,
+/// the last step first. If a save fails, the files already written get their `after`
+/// again.
+///
+/// # Errors
+///
+/// [`ReorderError::ChangedOnDisk`] if a file holds something else, then nothing is
+/// written; otherwise see [`ReorderError`]. Only [`ReorderError::Partial`] leaves
+/// anything changed.
+pub fn take_back_texts(root: &Path, steps: &[TextStep]) -> Result<(), ReorderError> {
+    let mut open: Vec<(OpenDir, Document, &TextStep)> = Vec::with_capacity(steps.len());
+    for step in steps {
+        let dir = manuscript_folder(root, &step.book)?;
+        listed(&dir, &step.file).map_err(|e| match e {
+            ReorderError::Changed => ReorderError::ChangedOnDisk(step.file.clone()),
+            other => other,
+        })?;
+        let document = open_chapter(&dir, &step.file)?;
+        if document.text() != step.after {
+            return Err(ReorderError::ChangedOnDisk(step.file.clone()));
+        }
+        open.push((dir, document, step));
+    }
+    for (dir, _, _) in &open {
+        check_folder_writable(dir)?;
+    }
+    let mut written: Vec<&(OpenDir, Document, &TextStep)> = Vec::new();
+    for entry in open.iter().rev() {
+        let (dir, document, step) = entry;
+        if let Err(cause) = save_chapter(dir, &step.file, document, &step.before) {
+            let mut left: Vec<String> = written
+                .iter()
+                .rev()
+                .filter(|(dir, document, step)| {
+                    save_chapter(dir, &step.file, document, &step.after).is_err()
+                })
+                .map(|(_, _, step)| step.file.clone())
+                .collect();
+            return Err(if left.is_empty() {
+                cause
+            } else {
+                left.sort();
+                ReorderError::Partial {
+                    reason: one_sentence(&cause),
+                    files: left,
+                }
+            });
+        }
+        written.push(entry);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ReorderError, move_scene_out};
+
+    const SOURCE: &str = "---\ntitel: Quelle\n---\n# Flutmarke\n\n> Motto\n\nEins.\n\n---\n\nZwei.\n\n---\n\nDrei.\n\n## Werkstatt\n\n- Notiz\n";
+    const TARGET: &str = "# Abschied\n\nHafen.\n\n***\n\nLetztes Mal.\n\n## Werkstatt\n\n- Rest\n";
+
+    fn out(from: u32, to: u32) -> (String, String) {
+        move_scene_out(SOURCE, from, TARGET, to).expect("move")
+    }
+
+    #[test]
+    fn a_middle_scene_leaves_with_the_break_before_it() {
+        let (source, _) = out(2, 1);
+        assert_eq!(
+            source,
+            "---\ntitel: Quelle\n---\n# Flutmarke\n\n> Motto\n\nEins.\n\n---\n\nDrei.\n\n## Werkstatt\n\n- Notiz\n"
+        );
+    }
+
+    #[test]
+    fn the_first_scene_leaves_with_the_break_after_it_and_the_head_stays() {
+        let (source, _) = out(1, 1);
+        assert_eq!(
+            source,
+            "---\ntitel: Quelle\n---\n# Flutmarke\n\n> Motto\n\nZwei.\n\n---\n\nDrei.\n\n## Werkstatt\n\n- Notiz\n"
+        );
+    }
+
+    #[test]
+    fn the_last_scene_leaves_before_the_workshop() {
+        let (source, _) = out(3, 1);
+        assert_eq!(
+            source,
+            "---\ntitel: Quelle\n---\n# Flutmarke\n\n> Motto\n\nEins.\n\n---\n\nZwei.\n\n## Werkstatt\n\n- Notiz\n"
+        );
+    }
+
+    #[test]
+    fn the_scene_comes_in_with_the_break_of_the_other_chapter() {
+        assert_eq!(
+            out(2, 1).1,
+            "# Abschied\n\nZwei.\n\n***\n\nHafen.\n\n***\n\nLetztes Mal.\n\n## Werkstatt\n\n- Rest\n"
+        );
+        assert_eq!(
+            out(2, 2).1,
+            "# Abschied\n\nHafen.\n\n***\n\nZwei.\n\n***\n\nLetztes Mal.\n\n## Werkstatt\n\n- Rest\n"
+        );
+        // At the end, before the workshop.
+        assert_eq!(
+            out(2, 3).1,
+            "# Abschied\n\nHafen.\n\n***\n\nLetztes Mal.\n\n***\n\nZwei.\n\n## Werkstatt\n\n- Rest\n"
+        );
+    }
+
+    #[test]
+    fn without_a_break_in_the_other_chapter_it_gets_the_usual_one() {
+        let (_, target) = move_scene_out(SOURCE, 2, "# Kurz\n\nNur eine.\n", 2).expect("move");
+        assert_eq!(target, "# Kurz\n\nNur eine.\n\n---\n\nZwei.\n");
+        let (_, empty) = move_scene_out(SOURCE, 2, "# Leer\n", 1).expect("move");
+        assert_eq!(empty, "# Leer\n\nZwei.\n");
+    }
+
+    #[test]
+    fn the_last_scene_of_a_chapter_does_not_leave_and_places_must_exist() {
+        assert_eq!(
+            move_scene_out("Allein.\n", 1, TARGET, 1),
+            Err(ReorderError::LastScene)
+        );
+        assert_eq!(
+            move_scene_out(SOURCE, 4, TARGET, 1),
+            Err(ReorderError::Changed)
+        );
+        assert_eq!(
+            move_scene_out(SOURCE, 1, TARGET, 4),
+            Err(ReorderError::Changed)
+        );
+        assert_eq!(
+            move_scene_out(SOURCE, 0, TARGET, 1),
+            Err(ReorderError::Changed)
+        );
+    }
+
+    #[test]
+    fn a_footnote_in_the_scene_goes_along() {
+        let source = "Eins.\n\n---\n\nZwei.[^a]\n\n[^a]: Notiz.\n\n---\n\nDrei.\n";
+        let (rest, target) = move_scene_out(source, 2, TARGET, 3).expect("move");
+        assert_eq!(rest, "Eins.\n\n---\n\nDrei.\n");
+        assert!(target.contains("***\n\nZwei.[^a]\n\n[^a]: Notiz.\n\n## Werkstatt"));
+    }
+
+    #[test]
+    fn a_collected_footnote_used_only_here_goes_to_the_end_of_the_scene() {
+        let source =
+            "Eins.[^1]\n\n---\n\nZwei.[^2]\n\n---\n\nDrei.\n\n[^1]: Erste.\n\n[^2]: Zweite.\n";
+        let (rest, target) = move_scene_out(source, 2, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Eins.[^1]\n\n---\n\nDrei.\n\n[^1]: Erste.\n");
+        assert_eq!(target, "Hier.\n\n---\n\nZwei.[^2]\n\n[^2]: Zweite.\n");
+    }
+
+    #[test]
+    fn a_footnote_shared_with_another_scene_refuses_the_move() {
+        let source = "Eins.[^1]\n\n---\n\nZwei.[^1]\n\n---\n\nDrei.\n\n[^1]: Geteilt.\n";
+        assert_eq!(
+            move_scene_out(source, 2, TARGET, 1),
+            Err(ReorderError::Footnote("1".into()))
+        );
+        // Defined in the scene, used by another one.
+        let defined = "Eins.[^x]\n\n---\n\nZwei.\n\n[^x]: Hier.\n";
+        assert_eq!(
+            move_scene_out(defined, 2, TARGET, 1),
+            Err(ReorderError::Footnote("x".into()))
+        );
+    }
+
+    #[test]
+    fn a_footnote_name_the_other_chapter_has_gets_a_free_one() {
+        let source = "Eins.\n\n---\n\nZwei.[^1] und[^Note]\n\n[^1]: Mit.\n\n[^note]: Auch.\n";
+        let target =
+            "Hier.[^1][^note][^3]\n\n[^1]: Schon da.\n\n[^note]: Auch da.\n\n[^3]: Drei.\n";
+        let (rest, moved) = move_scene_out(source, 2, target, 2).expect("move");
+        assert_eq!(rest, "Eins.\n");
+        assert_eq!(
+            moved,
+            "Hier.[^1][^note][^3]\n\n[^1]: Schon da.\n\n[^note]: Auch da.\n\n[^3]: Drei.\n\n---\n\nZwei.[^4] und[^note-2]\n\n[^4]: Mit.\n\n[^note-2]: Auch.\n"
+        );
+    }
+
+    #[test]
+    fn a_scene_with_a_heading_does_not_become_the_first_of_the_rest() {
+        let source = "Eins.\n\n---\n\n### Später\n\nZwei.\n";
+        assert_eq!(
+            move_scene_out(source, 1, TARGET, 1),
+            Err(ReorderError::Scenes)
+        );
+    }
+}

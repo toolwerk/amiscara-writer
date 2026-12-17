@@ -17,6 +17,29 @@ use std::time::SystemTime;
 use crate::open::{OpenRefusal, WriteRefusal};
 
 /// What lies at a name in an [`OpenDir`], without following a link.
+/// Where a folder path led when the folder was opened, for [`OpenDir::is_still_at`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderAnchor {
+    via_link: bool,
+    resolved: Option<PathBuf>,
+}
+
+impl FolderAnchor {
+    /// Takes where `path` leads now: whether it is a link and its path with links
+    /// resolved.
+    #[must_use]
+    pub fn of(path: &Path) -> Self {
+        Self {
+            via_link: is_link(path),
+            resolved: std::fs::canonicalize(path).ok(),
+        }
+    }
+}
+
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirEntryKind {
     /// An ordinary file.
@@ -133,6 +156,55 @@ impl OpenDir {
             fd: self.fd.try_clone()?,
             path: self.path.clone(),
         })
+    }
+
+    /// Whether `other` is the same folder as this one: on macOS and Linux the same
+    /// device and inode, so a folder moved elsewhere and another one put at its path are
+    /// told apart; on other systems the same path after resolving links.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system.
+    pub fn is_same_folder(&self, other: &OpenDir) -> io::Result<bool> {
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        {
+            let (a, b) = (rustix::fs::fstat(&self.fd)?, rustix::fs::fstat(&other.fd)?);
+            Ok(a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        {
+            Ok(std::fs::canonicalize(&self.path)? == std::fs::canonicalize(&other.path)?)
+        }
+    }
+
+    /// Whether the folder path `path` still leads to this folder the way it did when
+    /// `anchor` was taken: to the same folder, through the same resolved path, and not
+    /// through a link put at its place later. A folder moved away, also one further up
+    /// with a link back in its place, is no longer there. Nothing is read or written
+    /// through the path.
+    ///
+    /// # Errors
+    ///
+    /// The error of the system if the folder at the path exists but cannot be opened.
+    pub fn is_still_at(&self, path: &Path, anchor: &FolderAnchor) -> io::Result<bool> {
+        if is_link(path) && !anchor.via_link {
+            return Ok(false);
+        }
+        match OpenDir::below(path, Path::new("")) {
+            Ok(now) => {
+                Ok(self.is_same_folder(&now)?
+                    && std::fs::canonicalize(path).ok() == anchor.resolved)
+            }
+            Err(OpenRefusal::Unreadable(e))
+                if !matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Err(e)
+            }
+            Err(_) => Ok(false),
+        }
     }
 
     /// The path the folder was opened at, for messages. After a swap it may lead
@@ -1198,6 +1270,18 @@ mod tests {
         open.create_folder("leer", false).expect("folder");
         open.remove_folder("leer").expect("removed");
         assert!(!dir.path().join("a/b/leer").exists());
+    }
+
+    #[test]
+    fn the_same_folder_is_told_from_another_at_its_path() {
+        let (dir, _) = folder();
+        let first = OpenDir::below(dir.path(), Path::new("a")).expect("open");
+        let again = OpenDir::below(dir.path(), Path::new("a")).expect("open");
+        assert!(first.is_same_folder(&again).expect("compare"));
+        std::fs::rename(dir.path().join("a"), dir.path().join("weg")).expect("rename");
+        std::fs::create_dir(dir.path().join("a")).expect("folder");
+        let other = OpenDir::below(dir.path(), Path::new("a")).expect("open");
+        assert!(!first.is_same_folder(&other).expect("compare"));
     }
 
     #[test]

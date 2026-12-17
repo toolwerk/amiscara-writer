@@ -584,7 +584,7 @@ final class SeriesSession {
     /// and closes the chapter.
     func copyAndClose() async {
         await choose { document, text in
-            let copy = try writeConflictCopy(chapterPath: document.path(), text: text.text)
+            let copy = try document.writeConflictCopy(text: text.text)
             return { session in
                 session.closeChapter()
                 session.info = copyInfo(copy, of: String(localized: "Der Text des Kapitels"))
@@ -653,7 +653,7 @@ final class SeriesSession {
             await settleRecovery()
             return nil
         }
-        let result = await Task.detached { Result { try writeConflictCopy(chapterPath: document.path(), text: text.text) } }.value
+        let result = await Task.detached { Result { try document.writeConflictCopy(text: text.text) } }.value
         // Without a copy in the series the one on this Mac stays for the next start.
         if case .failure(let error) = result { return documentFailureText(error) }
         rescued = true

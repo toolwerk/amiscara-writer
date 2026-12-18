@@ -13,6 +13,11 @@ struct EntryFormPane: View {
     @FocusState private var focus: EntrySlot?
     /// The selection in each text of several lines, for the entry it was set in.
     @State private var selections: (ref: EntryRef?, places: [EntrySlot: TextSelection]) = (nil, [:])
+    /// The chosen row of the history table, for the entry it was chosen in.
+    @State private var historyRow: (ref: EntryRef?, index: UInt64?) = (nil, nil)
+    /// Whether the text of the section `Verlauf` is open below its table,
+    /// for the entry it was set in; `nil` there: open if it holds free text.
+    @State private var historyTextOpen: (ref: EntryRef?, open: Bool?) = (nil, nil)
 
     var body: some View {
         Group {
@@ -83,6 +88,16 @@ struct EntryFormPane: View {
         store.handledMark(target.revision)
         guard let title = target.title, let index = target.index else { return }
         let slot = EntrySlot.section(title)
+        if title == HistoryText.section {
+            if historyRows(text: store.text(slot)).contains(where: { $0.index == UInt64(index) }) {
+                // A line of the table: chosen there.
+                historyRow = (store.selection, UInt64(index))
+                withAnimation { proxy.scrollTo(slot, anchor: .center) }
+                return
+            }
+            // Free text: the text below the table opens and the line is selected there.
+            historyTextOpen = (store.selection, true)
+        }
         guard let range = EntryFindingPlace.range(ofLine: index, in: store.text(slot)) else { return }
         selections = (store.selection, [slot: TextSelection(range: range)])
         focus = slot
@@ -239,11 +254,45 @@ struct EntryFormPane: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: title)
                         .font(.headline)
-                    editor(.section(title), label: title, height: 110)
+                    if title == HistoryText.section {
+                        history(title)
+                    } else {
+                        editor(.section(title), label: title, height: 110)
+                    }
                 }
                 .id(EntrySlot.section(title))
             }
         }
+    }
+
+    /// The section `Verlauf`: its table, and below it the whole text of the
+    /// section, open from the start if it holds free text.
+    private func history(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HistoryTable(store: store, selection: historyRowBinding)
+                .id(store.selection)
+            DisclosureGroup("Text des Abschnitts", isExpanded: historyTextOpenBinding(title)) {
+                editor(.section(title), label: title, height: 110)
+                    .padding(.top, 4)
+            }
+        }
+    }
+
+    private var historyRowBinding: Binding<UInt64?> {
+        Binding(
+            get: { historyRow.ref == store.selection ? historyRow.index : nil },
+            set: { historyRow = (store.selection, $0) })
+    }
+
+    private func historyTextOpenBinding(_ title: String) -> Binding<Bool> {
+        Binding(
+            get: {
+                if historyTextOpen.ref == store.selection, let open = historyTextOpen.open { return open }
+                let text = store.text(.section(title))
+                let rows = Set(historyRows(text: text).map { Int($0.index) })
+                return HistoryText.hasFreeText(text, rows: rows)
+            },
+            set: { historyTextOpen = (store.selection, $0) })
     }
 
     private func labeled(_ title: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {

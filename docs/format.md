@@ -406,7 +406,9 @@ Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines e
 - Lässt sich ein Kapitel nicht lesen, entsteht kein Manuskript, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn das Kapitel oder alle Kapitel des Bands keinen Manuskripttext haben oder die Kapitel eines Bands zusammen größer als 256 MB sind.
 - Die Datei braucht eine Textverarbeitung, die Fußnoten und Seitenränder aus RTF liest. Ein Programm, das nur einen Teil von RTF liest, zeigt den Text, aber unter Umständen keine Fußnoten und keine Kopfzeile.
 
-Bis der Befehl `amiscara-writer` und die App den Export anbieten, erzeugt ein Probeaufruf im Repository die Datei:
+In der App exportiert "Ablage > Exportieren …" das Manuskript: Band wählen, Ziel "Manuskript (RTF)", für das gewählte Kapitel auf Wunsch nur dieses, Layout und Name des Autors. Den Namen behält die App auf dem Mac für den nächsten Export. Writer sichert vorher das offene Kapitel, erzeugt die Datei und fragt erst dann nach dem Speicherort, vorgeschlagen ist der Name des Bandordners, bei einem Kapitel dazu der Name seiner Datei. Eine Meldung steht im Blatt, eine Datei entsteht dann nicht.
+
+Bis der Befehl `amiscara-writer` den Export anbietet, erzeugt ein Probeaufruf im Repository die Datei auch ohne App:
 
 ```bash
 cargo run -p writer-export --example manuskript -- <reihe> <band> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>] <ziel.rtf>
@@ -429,7 +431,9 @@ Zum Lesen und Weitergeben schreibt Writer einen Band als E-Book (EPUB 3). Hinein
 - Die Dateien im E-Book heißen `chapter-001.xhtml`, `chapter-002.xhtml` und so weiter. Namen von Kapiteldateien und Ordnern der Reihe stehen nicht im E-Book.
 - Lässt sich ein Kapitel nicht lesen, entsteht kein E-Book, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn alle Kapitel des Bands keinen Manuskripttext haben, die Kapitel zusammen größer als 256 MB sind oder die Dateien des E-Books zusammen größer als 512 MB würden.
 
-Bis der Befehl `amiscara-writer` und die App den Export anbieten, erzeugt ein Probeaufruf im Repository die Datei:
+In der App exportiert "Ablage > Exportieren …" mit dem Ziel "E-Book (EPUB)" den gewählten Band, mit dem Namen des Autors wie beim Manuskript; vorgeschlagen ist der Name des Bandordners.
+
+Bis der Befehl `amiscara-writer` den Export anbietet, erzeugt ein Probeaufruf im Repository die Datei auch ohne App:
 
 ```bash
 cargo run -p writer-export --example ebook -- <reihe> <band> [--autor <name>] <ziel.epub>

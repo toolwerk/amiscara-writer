@@ -586,11 +586,14 @@ pub(crate) struct Hidden {
 
 impl Hidden {
     pub(crate) fn new(text: &str) -> Self {
-        let rows: Vec<&str> = lines(text).collect();
+        // Only an open comment needs the lines, and a text without blocks keeps nothing
+        // per line (#272).
+        let mut rows: Option<Vec<&str>> = None;
         let mut hidden: Vec<RangeInclusive<usize>> = Vec::new();
         for block in writer_markdown::hidden_blocks(text) {
             let (start, mut end) = (*block.lines.start(), *block.lines.end());
             if block.open_comment {
+                let rows = rows.get_or_insert_with(|| lines(text).collect());
                 // The line behind the block is `rows[end]`.
                 end = rows
                     .iter()

@@ -113,6 +113,9 @@ struct SeriesWindow: View {
         .sheet(isPresented: $session.showsFigureCourse) {
             FigureCourseSheet(session: session)
         }
+        .sheet(isPresented: $session.showsExport) {
+            ExportSheet(session: session)
+        }
         .focusedSceneValue(session)
         .task { await session.reload() }
         .onAppear {

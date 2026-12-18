@@ -11,7 +11,8 @@
 //! `writer_model::course`. `almanac` passes on the forms of the entries, the entries
 //! with their relations and appearances, and the file of an entry open for the changes
 //! of its form. `import` passes on the import of Markdown and CSV files into the almanac
-//! of `writer_model::import` and what the import sheet may offer as targets. `review` passes on the list of findings of `writer-check`
+//! of `writer_model::import` and what the import sheet may offer as targets. `export` passes
+//! on the manuscript (RTF) and the e-book (EPUB) of `writer_export`. `review` passes on the list of findings of `writer-check`
 //! and what the author decides about a finding. `settings` passes on the settings a
 //! series keeps in its `reihe.yml` (typography, calendar file).
 
@@ -21,6 +22,7 @@ use std::time::SystemTime;
 mod almanac;
 mod chapter;
 mod course;
+mod export;
 mod goals;
 mod import;
 mod reorder;
@@ -51,6 +53,7 @@ pub use course::{
     CourseAppearance, CourseBook, CourseFigure, CourseLine, CourseLineKind, CourseState,
     FigureCourse, FigureCourses, load_figure_course,
 };
+pub use export::{ExportFailure, ExportedFile, ManuscriptLayout, export_ebook, export_manuscript};
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
 pub use import::{
     ImportColumn, ImportColumnTarget, ImportConflict, ImportContent, ImportEntry, ImportFailure,

@@ -87,6 +87,7 @@ struct SeriesCommands: Commands {
                 session.showsImport = true
             }
             .disabled(session?.outline == nil || session?.hasOpenSheet == true)
+            Divider()
             Button("Exportieren …") {
                 guard let session, session.outline != nil, !session.hasOpenSheet else { return }
                 session.showsExport = true

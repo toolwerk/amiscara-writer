@@ -12,7 +12,7 @@ struct ExportSheet: View {
     @AppStorage(ExportDraft.authorKey) private var author = ""
     @State private var book: String?
     @State private var format: ExportFormat = .manuscript
-    @State private var layout: ExportLayout = .normPage
+    @State private var layout: ManuscriptLayout = .normPage
     @State private var chapterAlone = false
     @State private var problem: String?
     @State private var isBusy = false
@@ -58,8 +58,8 @@ struct ExportSheet: View {
                     }
                     if format == .manuscript {
                         Picker("Layout:", selection: $layout) {
-                            Text("Normseite").tag(ExportLayout.normPage)
-                            Text("Standardmanuskript").tag(ExportLayout.standard)
+                            Text("Normseite").tag(ManuscriptLayout.normPage)
+                            Text("Standardmanuskript").tag(ManuscriptLayout.standard)
                         }
                         .pickerStyle(.radioGroup)
                     }
@@ -105,17 +105,18 @@ struct ExportSheet: View {
                 problem = failure.text
                 isBusy = false
             case .success(let file):
-                await save(file, format: format)
+                await save(file)
             }
         }
     }
 
     /// Asks where the file goes and writes it there; a cancelled dialog writes
     /// nothing and leaves the sheet open.
-    private func save(_ file: ExportedFile, format: ExportFormat) async {
+    private func save(_ file: ExportedFile) async {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = file.fileName
-        if let type = UTType(filenameExtension: format.fileExtension) {
+        // The type follows the extension of the name the core suggests.
+        if let type = UTType(filenameExtension: (file.fileName as NSString).pathExtension) {
             panel.allowedContentTypes = [type]
         }
         panel.canCreateDirectories = true

@@ -4,6 +4,8 @@ import Foundation
 /// offers the chosen chapter alone, how the name of the author is taken.
 /// Foundation only, so `scripts/app-logic-test.sh` tests them without the
 /// app; `SeriesSession+Export.swift` and `ExportSheet.swift` carry them out.
+/// The layout is the `ManuscriptLayout` of the core, the extension of the
+/// file comes with the name the core suggests.
 
 /// What the export makes of a book.
 enum ExportFormat: String, CaseIterable, Hashable, Sendable {
@@ -11,22 +13,6 @@ enum ExportFormat: String, CaseIterable, Hashable, Sendable {
     case manuscript
     /// The e-book, as EPUB; only of a whole book.
     case ebook
-
-    /// The extension of the file the core makes.
-    var fileExtension: String {
-        switch self {
-        case .manuscript: "rtf"
-        case .ebook: "epub"
-        }
-    }
-}
-
-/// The layout of a manuscript.
-enum ExportLayout: String, CaseIterable, Hashable, Sendable {
-    /// 30 lines of at most 60 characters.
-    case normPage
-    /// Double-spaced.
-    case standard
 }
 
 enum ExportDraft {

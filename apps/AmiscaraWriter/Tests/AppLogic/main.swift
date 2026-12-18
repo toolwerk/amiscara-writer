@@ -576,8 +576,6 @@ do {
 
     check(ExportDraft.author("  Ada Autorin \n") == "Ada Autorin", "der Name soll ohne Leerraum außen gelten")
     check(ExportDraft.author(" ") == nil && ExportDraft.author("") == nil, "ein leerer Name gilt als nicht angegeben")
-    check(ExportFormat.manuscript.fileExtension == "rtf" && ExportFormat.ebook.fileExtension == "epub",
-          "Endungen der Dateien")
     check(ExportDraft.authorKey == "export.autor", "Schlüssel für den Namen des Autors")
 }
 

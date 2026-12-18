@@ -14,19 +14,18 @@ extension SeriesSession {
     /// the almanac, so that it holds what the window shows. `chapter` only
     /// for a manuscript of that chapter alone.
     func export(
-        book: String, format: ExportFormat, layout: ExportLayout, chapter: ChapterRef?, author typed: String
+        book: String, format: ExportFormat, layout: ManuscriptLayout, chapter: ChapterRef?, author typed: String
     ) async -> Result<ExportedFile, ExportProblem> {
         if let problem = await saveFirst() { return .failure(ExportProblem(text: problem.text)) }
         let path = path
         let author = ExportDraft.author(typed)
         let file = chapter?.file
-        let coreLayout: ManuscriptLayout = layout == .standard ? .standard : .normPage
         let result = await Task.detached {
             Result { () throws -> ExportedFile in
                 switch format {
                 case .manuscript:
                     try exportManuscript(
-                        seriesPath: path, bookFolder: book, chapterFile: file, layout: coreLayout, author: author)
+                        seriesPath: path, bookFolder: book, chapterFile: file, layout: layout, author: author)
                 case .ebook:
                     try exportEbook(seriesPath: path, bookFolder: book, author: author)
                 }

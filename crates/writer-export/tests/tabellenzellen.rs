@@ -23,8 +23,8 @@ fn allow(more: usize) {
         .expect("limit");
 }
 
-/// At most this much more is held while a chapter of 192 KB is read and exported. Without
-/// the limit on table cells it was over 4 GB.
+/// At most this much more is held while a chapter of about 125 KB is read and exported.
+/// Without the limit on table cells it would be some 3 GB.
 const MAX_HELD: usize = 64 * 1024 * 1024;
 
 fn write(root: &Path, path: &str, text: impl AsRef<[u8]>) {
@@ -33,11 +33,12 @@ fn write(root: &Path, path: &str, text: impl AsRef<[u8]>) {
     fs::write(path, text).expect("file");
 }
 
-/// Tables of 1000 columns and 500 rows of one cell each, up to 192 KB, behind a
-/// reference without definition and a comment, so that every reader parses it.
+/// 25 tables of 1000 columns and 500 rows of one cell each, behind a reference without
+/// definition and a comment, so that every reader parses it. They stay below the limit on
+/// marks (#272), above which the text would not be read as Markdown at all.
 fn wide_tables() -> String {
     let mut text = String::from("# Kapitel\n\nSiehe [Hafen].\n\n<!-- Notiz -->\n\n");
-    while text.len() < 192 * 1024 {
+    for _ in 0..25 {
         text.push('|');
         text.push_str(&"a|".repeat(1000));
         text.push_str("\n|");
@@ -52,6 +53,7 @@ fn wide_tables() -> String {
 #[test]
 fn many_wide_tables_bind_bounded_memory() {
     let chapter = wide_tables();
+    assert_eq!(writer_markdown::too_many_marks(&chapter), None);
 
     allow(MAX_HELD);
     let manuscript = manuscript_text(&chapter);

@@ -319,3 +319,78 @@ enum EntryFindingPlace {
         return lines.indices.contains(index) ? lines[index] : nil
     }
 }
+
+/// Changes to the text of the section `Verlauf` from its table: one line is
+/// replaced, removed or added, every other line and its break stay as they
+/// are. Lines are counted as the core counts them
+/// (`EntryFindingPlace.lines(of:)`).
+enum HistoryText {
+    /// Name of the section that holds the history.
+    static let section = "Verlauf"
+
+    /// Whether `text` holds a line with more than blanks that is no row of
+    /// the table; `rows` are the 0-based lines of the rows.
+    static func hasFreeText(_ text: String, rows: Set<Int>) -> Bool {
+        EntryFindingPlace.lines(of: text).enumerated().contains { index, range in
+            !rows.contains(index) && !text[range].allSatisfy(\.isWhitespace)
+        }
+    }
+
+    /// The 0-based line of the line `appending(_:after:in:)` adds to `text`.
+    static func appendedIndex(after: Int?, in text: String) -> Int {
+        let count = EntryFindingPlace.lines(of: text).count
+        if let after, after >= 0, after + 1 < count { return after + 1 }
+        return count
+    }
+
+    /// `text` with the line `index` (0-based) replaced by `line`; `text`
+    /// itself if there is no such line.
+    static func replacing(line index: Int, with line: String, in text: String) -> String {
+        guard let range = EntryFindingPlace.range(ofLine: index, in: text) else { return text }
+        var new = text
+        new.replaceSubrange(range, with: line)
+        return new
+    }
+
+    /// `text` without the line `index` (0-based) and its break; `text`
+    /// itself if there is no such line.
+    static func removing(line index: Int, in text: String) -> String {
+        let lines = EntryFindingPlace.lines(of: text)
+        guard lines.indices.contains(index) else { return text }
+        var new = text
+        if index + 1 < lines.count {
+            // The line and its break, up to the start of the next line.
+            new.removeSubrange(lines[index].lowerBound..<lines[index + 1].lowerBound)
+        } else if lines[index].upperBound < text.endIndex || index == 0 {
+            // The last line with the break behind it.
+            new.removeSubrange(lines[index].lowerBound..<text.endIndex)
+        } else {
+            // The last line goes with the break before it.
+            new.removeSubrange(lines[index - 1].upperBound..<text.endIndex)
+        }
+        return new
+    }
+
+    /// `text` with `line` behind the line `after` (0-based), or at its end if
+    /// `after` is `nil` or no line of it. The new line takes the break of the
+    /// line before it.
+    static func appending(_ line: String, after: Int?, in text: String) -> String {
+        let lines = EntryFindingPlace.lines(of: text)
+        if let after, lines.indices.contains(after), after + 1 < lines.count {
+            let lineEnd = lines[after].upperBound
+            let next = lines[after + 1].lowerBound
+            let lineBreak = String(text[lineEnd..<next])
+            var new = text
+            new.insert(contentsOf: line + lineBreak, at: next)
+            return new
+        }
+        // At the end of the text.
+        guard let last = lines.last else { return text.isEmpty ? line : text + line }
+        if last.upperBound < text.endIndex {
+            // The text ends with a break.
+            let lineBreak = String(text[last.upperBound...])
+            return text + line + lineBreak
+        }
+        return text + "\n" + line
+    }
+}

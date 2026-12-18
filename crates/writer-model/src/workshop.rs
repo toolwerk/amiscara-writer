@@ -128,9 +128,9 @@ pub fn manuscript_text(markdown: &str) -> String {
 /// read without Markdown. Rather too much than too little is left out, so that no note
 /// of the author gets into an export or the statistics:
 ///
-/// - The workshop starts at the first line that may be a heading of level 2 whose text,
-///   behind all that is no letter or digit, starts with "Werkstatt" or "Anmerkungen" in
-///   any case, no matter whether a paragraph stands before it. Such a heading is a line
+/// - The workshop starts at the first line that may be a heading of level 2 whose text
+///   holds "Werkstatt" or "Anmerkungen" anywhere and in any case, whatever markup stands
+///   around, no matter whether a paragraph stands before it. Such a heading is a line
 ///   starting with `##` and then blank space or its end, or a line followed by a line of
 ///   only `-`; blank space of any kind before, behind and between counts.
 /// - A comment reaches from `<!--` to the next `-->` or to the end.
@@ -167,10 +167,8 @@ fn plain_workshop_start(body: &str) -> Option<usize> {
                 None
             };
         if let Some(heading) = heading {
-            let words = heading
-                .trim_start_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase();
-            if words.starts_with("werkstatt") || words.starts_with("anmerkungen") {
+            let words = heading.to_lowercase();
+            if words.contains("werkstatt") || words.contains("anmerkungen") {
                 return Some(at);
             }
         }
@@ -318,6 +316,8 @@ mod tests {
             "## [Anmerkungen](x.md)",
             "\u{a0}##\u{2003}`werkstatt`",
             "\t## Werkstatt ##",
+            "## <b>Werkstatt</b>",
+            "## Notizen und Anmerkungen",
         ] {
             let text = format!("Eins.\n{lines}{heading}\nGeheim.\n");
             let kept = &text[..text.find(heading).expect("heading")];

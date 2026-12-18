@@ -738,3 +738,125 @@ impl EntryDocument {
         Ok(self.file.set_section(&title, &text)?)
     }
 }
+
+/// Whether a line of the history holds from a date on or at one date, mirrors
+/// `writer_model::HistoryKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum EntryHistoryKind {
+    /// `ab`
+    From,
+    /// `am`
+    At,
+}
+
+/// The parts of a line of the history as written, mirrors `writer_model::HistoryParts`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct EntryHistoryParts {
+    pub kind: EntryHistoryKind,
+    /// The date behind `ab` or `am`.
+    pub start: String,
+    /// The date behind `bis`.
+    pub end: Option<String>,
+    pub statement: String,
+    pub value: String,
+    pub source: Option<String>,
+}
+
+/// A list line of the section `Verlauf` as a row of the table in the form.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct EntryHistoryRow {
+    /// 0-based line in the text of the section.
+    pub index: u64,
+    /// The parts, `nil` if the line cannot be split into them.
+    pub parts: Option<EntryHistoryParts>,
+    /// The line behind its list marker.
+    pub text: String,
+    /// Why the parts cannot be told apart, in German; `nil` with parts.
+    pub reason: Option<String>,
+}
+
+/// Why a line of the history was not written: the German text of the core.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum HistoryLineFailure {
+    Refused { message: String },
+}
+
+impl std::fmt::Display for HistoryLineFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused { message } => f.write_str(message),
+        }
+    }
+}
+
+impl From<writer_model::HistoryKind> for EntryHistoryKind {
+    fn from(kind: writer_model::HistoryKind) -> Self {
+        match kind {
+            writer_model::HistoryKind::From => Self::From,
+            writer_model::HistoryKind::At => Self::At,
+        }
+    }
+}
+
+impl From<EntryHistoryKind> for writer_model::HistoryKind {
+    fn from(kind: EntryHistoryKind) -> Self {
+        match kind {
+            EntryHistoryKind::From => Self::From,
+            EntryHistoryKind::At => Self::At,
+        }
+    }
+}
+
+/// The rows of the history whose section text is `text`: every list line outside
+/// comments and code blocks, see `writer_model::history_rows`. Dates are not read.
+#[uniffi::export]
+#[must_use]
+pub fn history_rows(text: String) -> Vec<EntryHistoryRow> {
+    writer_model::history_rows(&text)
+        .into_iter()
+        .map(|row| {
+            let index = row.index as u64;
+            match row.content {
+                writer_model::HistoryRowContent::Parts(parts) => EntryHistoryRow {
+                    index,
+                    parts: Some(EntryHistoryParts {
+                        kind: parts.kind.into(),
+                        start: parts.start,
+                        end: parts.end,
+                        statement: parts.statement,
+                        value: parts.value,
+                        source: parts.source,
+                    }),
+                    text: row.text,
+                    reason: None,
+                },
+                writer_model::HistoryRowContent::Unreadable { reason } => EntryHistoryRow {
+                    index,
+                    parts: None,
+                    text: row.text,
+                    reason: Some(reason),
+                },
+            }
+        })
+        .collect()
+}
+
+/// The line of the history with list marker that holds `parts`, see
+/// `writer_model::history_line`.
+///
+/// # Errors
+///
+/// [`HistoryLineFailure::Refused`] with the German reason if the line would not read
+/// back as `parts`, e.g. an empty value or a `|` in a part.
+#[uniffi::export]
+pub fn history_line(parts: EntryHistoryParts) -> Result<String, HistoryLineFailure> {
+    writer_model::history_line(&writer_model::HistoryParts {
+        kind: parts.kind.into(),
+        start: parts.start,
+        end: parts.end,
+        statement: parts.statement,
+        value: parts.value,
+        source: parts.source,
+    })
+    .map_err(|message| HistoryLineFailure::Refused { message })
+}

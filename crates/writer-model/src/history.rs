@@ -151,13 +151,146 @@ pub fn read_history(
     }
 }
 
-/// Reads `rest`, a line of the history behind its list marker.
-fn read_line(
-    rest: &str,
-    number: usize,
-    calendar: &Calendar,
-    anchors: &Anchors,
-) -> Result<HistoryLine, String> {
+/// The parts of a line of the history as written, before its dates are read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryParts {
+    pub kind: HistoryKind,
+    /// The date behind `ab` or `am`.
+    pub start: String,
+    /// The date behind `bis`; only with `ab`.
+    pub end: Option<String>,
+    pub statement: String,
+    pub value: String,
+    pub source: Option<String>,
+}
+
+/// What a list line of the history holds for a table: its parts, or its text if they
+/// cannot be told apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryRowContent {
+    Parts(HistoryParts),
+    /// A list line whose parts cannot be told apart, with the reason.
+    Unreadable {
+        reason: String,
+    },
+}
+
+/// A list line of the history with its 0-based line in the text of the section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryRow {
+    pub index: usize,
+    /// The line behind its list marker, trimmed.
+    pub text: String,
+    pub content: HistoryRowContent,
+}
+
+/// The list lines of the history `text` (the text of the section) as rows of a table,
+/// in the order of the text. The dates are not read; whether a date fits the calendar
+/// is told by [`read_history`]. Lines that are no list item or lie in a comment or code
+/// block are free text and give no row. At most [`MAX_HISTORY_LINES`] rows.
+#[must_use]
+pub fn history_rows(text: &str) -> Vec<HistoryRow> {
+    let hidden = Hidden::new(text);
+    let mut rows = Vec::new();
+    for (index, line) in lines(text).enumerate() {
+        if hidden.holds(index) {
+            continue;
+        }
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) else {
+            continue;
+        };
+        if rows.len() == MAX_HISTORY_LINES {
+            break;
+        }
+        let rest = rest.trim();
+        let content = match split_line(rest) {
+            Ok(parts) => HistoryRowContent::Parts(parts),
+            Err(reason) => HistoryRowContent::Unreadable { reason },
+        };
+        rows.push(HistoryRow {
+            index,
+            text: rest.to_owned(),
+            content,
+        });
+    }
+    rows
+}
+
+/// The line of the history that holds `parts`, with its list marker and without a line
+/// break: `- ab <start>[ bis <end>] | <statement> | <value>[ | <source>]`. The parts are
+/// trimmed; an empty source or end is left out.
+///
+/// # Errors
+///
+/// A message in German if the date, the statement or the value is empty, if `am` has an
+/// end, or if a part holds `|` or a line break, since the line would then not read back
+/// as these parts.
+pub fn history_line(parts: &HistoryParts) -> Result<String, String> {
+    let start = parts.start.trim();
+    let end = parts
+        .end
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty());
+    let statement = parts.statement.trim();
+    let value = parts.value.trim();
+    let source = parts
+        .source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    for (part, name) in [
+        (Some(start), "Datum"),
+        (end, "Bis"),
+        (Some(statement), "Aussage"),
+        (Some(value), "Wert"),
+        (source, "Quelle"),
+    ] {
+        if let Some(part) = part
+            && part.contains(['|', '\n', '\r'])
+        {
+            return Err(format!(
+                "{name} darf weder `|` noch einen Zeilenumbruch enthalten."
+            ));
+        }
+    }
+    if start.contains(" bis ") {
+        return Err(
+            "Das Datum darf kein ` bis ` enthalten, dafür gibt es das Feld Bis.".to_owned(),
+        );
+    }
+    for (part, name) in [
+        (start, "das Datum"),
+        (statement, "die Aussage"),
+        (value, "der Wert"),
+    ] {
+        if part.is_empty() {
+            return Err(format!("Es fehlt {name}."));
+        }
+    }
+    let mut line = format!("- {} {start}", parts.kind.word());
+    if let Some(end) = end {
+        if parts.kind == HistoryKind::At {
+            return Err("Nach `am` steht kein `bis`.".to_owned());
+        }
+        line.push_str(" bis ");
+        line.push_str(end);
+    }
+    line.push_str(" | ");
+    line.push_str(statement);
+    line.push_str(" | ");
+    line.push_str(value);
+    if let Some(source) = source {
+        line.push_str(" | ");
+        line.push_str(source);
+    }
+    Ok(line)
+}
+
+/// The parts of `rest`, a line of the history behind its list marker, without reading
+/// its dates.
+fn split_line(rest: &str) -> Result<HistoryParts, String> {
     let (word, behind) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
     let kind = match word {
         "ab" => HistoryKind::From,
@@ -184,33 +317,55 @@ fn read_line(
             return Err(format!("Es fehlt {name}."));
         }
     }
-    let (start_text, end_text) = match date.split_once(" bis ") {
+    let (start, end) = match date.split_once(" bis ") {
         Some(_) if kind == HistoryKind::At => {
             return Err("Nach `am` steht kein `bis`.".to_owned());
         }
-        Some((start, end)) => (start.trim(), Some(end.trim())),
+        Some((start, end)) => (start.trim(), Some(end.trim().to_owned())),
         None => (date, None),
     };
+    Ok(HistoryParts {
+        kind,
+        start: start.to_owned(),
+        end,
+        statement: statement.to_owned(),
+        value: value.to_owned(),
+        source: (!source.is_empty()).then(|| source.to_owned()),
+    })
+}
+
+/// Reads `rest`, a line of the history behind its list marker.
+fn read_line(
+    rest: &str,
+    number: usize,
+    calendar: &Calendar,
+    anchors: &Anchors,
+) -> Result<HistoryLine, String> {
+    let parts = split_line(rest)?;
     let parse = |text: &str, word: &str| {
         calendar
             .parse_date(text, anchors)
             .map_err(|e| format!("`{word}`: {e}"))
     };
-    let start = parse(start_text, kind.word())?;
-    let end = end_text.map(|text| parse(text, "bis")).transpose()?;
+    let start = parse(&parts.start, parts.kind.word())?;
+    let end = parts
+        .end
+        .as_deref()
+        .map(|text| parse(text, "bis"))
+        .transpose()?;
     if let Some(end) = &end
         && end.last < start.first
     {
         return Err("Das Ende nach `bis` liegt vor dem Beginn.".to_owned());
     }
     Ok(HistoryLine {
-        kind,
+        kind: parts.kind,
         start,
-        start_text: start_text.to_owned(),
+        start_text: parts.start,
         end,
-        statement: statement.to_owned(),
-        value: value.to_owned(),
-        source: (!source.is_empty()).then(|| source.to_owned()),
+        statement: parts.statement,
+        value: parts.value,
+        source: parts.source,
         line: number,
     })
 }

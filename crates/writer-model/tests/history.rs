@@ -3,7 +3,8 @@
 
 use writer_model::{
     Anchors, Calendar, EntryKind, EntrySection, HISTORY_SECTION, HistoryKind, HistoryLine,
-    MAX_HISTORY_LINES, Severity, StoryTime, read_calendar, read_entry, read_history, state_at,
+    HistoryParts, HistoryRow, HistoryRowContent, MAX_HISTORY_LINES, Severity, StoryTime,
+    history_line, history_rows, read_calendar, read_entry, read_history, state_at,
 };
 
 /// Story times of the series of the spike (`daten/reihe.md`), by month.
@@ -474,4 +475,159 @@ fn comments_follow_the_rule_of_the_sections() {
     );
     let found: Vec<_> = read.iter().map(|l| l.value.as_str()).collect();
     assert_eq!(found, ["Wirt", "Lotse"]);
+}
+
+fn parts(
+    kind: HistoryKind,
+    start: &str,
+    end: Option<&str>,
+    statement: &str,
+    value: &str,
+    source: Option<&str>,
+) -> HistoryParts {
+    HistoryParts {
+        kind,
+        start: start.to_owned(),
+        end: end.map(str::to_owned),
+        statement: statement.to_owned(),
+        value: value.to_owned(),
+        source: source.map(str::to_owned),
+    }
+}
+
+#[test]
+fn rows_hold_the_list_lines_with_their_index_and_skip_free_text() {
+    let text = "Vorweg ein Satz.\n\n- ab 1488 | Beruf | Lotsin\n* ab um März 1488 bis 1490 | Nebenamt | Lotsin | Hafenbuch, Blatt 3\n- 1490 Wärterin\n<!--\n- ab 1500 | Alt | x\n-->\n- am Band 1 | Alter | um die dreißig\r\n1. nummeriert\n";
+    let rows = history_rows(text);
+    assert_eq!(
+        rows,
+        vec![
+            HistoryRow {
+                index: 2,
+                text: "ab 1488 | Beruf | Lotsin".to_owned(),
+                content: HistoryRowContent::Parts(parts(
+                    HistoryKind::From,
+                    "1488",
+                    None,
+                    "Beruf",
+                    "Lotsin",
+                    None
+                ))
+            },
+            HistoryRow {
+                index: 3,
+                text: "ab um März 1488 bis 1490 | Nebenamt | Lotsin | Hafenbuch, Blatt 3"
+                    .to_owned(),
+                content: HistoryRowContent::Parts(parts(
+                    HistoryKind::From,
+                    "um März 1488",
+                    Some("1490"),
+                    "Nebenamt",
+                    "Lotsin",
+                    Some("Hafenbuch, Blatt 3")
+                )),
+            },
+            HistoryRow {
+                index: 4,
+                text: "1490 Wärterin".to_owned(),
+                content: HistoryRowContent::Unreadable {
+                    reason: "Sie beginnt nicht mit `ab` oder `am`.".to_owned(),
+                },
+            },
+            HistoryRow {
+                index: 8,
+                text: "am Band 1 | Alter | um die dreißig".to_owned(),
+                content: HistoryRowContent::Parts(parts(
+                    HistoryKind::At,
+                    "Band 1",
+                    None,
+                    "Alter",
+                    "um die dreißig",
+                    None
+                ))
+            },
+        ]
+    );
+}
+
+#[test]
+fn rows_stop_at_the_limit() {
+    let text = "- ab 1 | A | b\n".repeat(MAX_HISTORY_LINES + 5);
+    assert_eq!(history_rows(&text).len(), MAX_HISTORY_LINES);
+}
+
+#[test]
+fn a_written_line_reads_back_as_its_parts() {
+    for written in [
+        parts(HistoryKind::From, "1488", None, "Beruf", "Lotsin", None),
+        parts(
+            HistoryKind::From,
+            "um März 1488",
+            Some("1490"),
+            "Nebenamt",
+            "Lotsin",
+            Some("Hafenbuch, Blatt 3"),
+        ),
+        parts(
+            HistoryKind::At,
+            "Band 1",
+            None,
+            "Alter",
+            "um die dreißig",
+            Some("Band 1, Kapitel 2"),
+        ),
+    ] {
+        let line = history_line(&written).expect("line");
+        let rows = history_rows(&line);
+        assert_eq!(
+            rows,
+            vec![HistoryRow {
+                index: 0,
+                text: line.trim_start_matches("- ").to_owned(),
+                content: HistoryRowContent::Parts(written.clone())
+            }],
+            "{line}"
+        );
+    }
+    assert_eq!(
+        history_line(&parts(
+            HistoryKind::From,
+            " 1488 ",
+            Some(" "),
+            " Beruf ",
+            " Lotsin ",
+            Some("")
+        ))
+        .as_deref(),
+        Ok("- ab 1488 | Beruf | Lotsin")
+    );
+}
+
+#[test]
+fn a_line_that_would_not_read_back_is_refused() {
+    let refused = |p: HistoryParts| history_line(&p).expect_err("refused");
+    assert_eq!(
+        refused(parts(HistoryKind::From, "", None, "A", "b", None)),
+        "Es fehlt das Datum."
+    );
+    assert_eq!(
+        refused(parts(HistoryKind::From, "1", None, " ", "b", None)),
+        "Es fehlt die Aussage."
+    );
+    assert_eq!(
+        refused(parts(HistoryKind::From, "1", None, "A", "", None)),
+        "Es fehlt der Wert."
+    );
+    assert_eq!(
+        refused(parts(HistoryKind::At, "1", Some("2"), "A", "b", None)),
+        "Nach `am` steht kein `bis`."
+    );
+    assert!(
+        refused(parts(HistoryKind::From, "1", None, "A|B", "b", None)).starts_with("Aussage darf")
+    );
+    assert!(
+        refused(parts(HistoryKind::From, "1", None, "A", "b", Some("x\ny")))
+            .starts_with("Quelle darf")
+    );
+    assert!(refused(parts(HistoryKind::From, "1 bis 2", None, "A", "b", None)).contains("Bis"));
 }

@@ -3088,6 +3088,7 @@ dependencies = [
  "writer-export",
  "writer-model",
  "writer-versions",
+ "zip",
 ]
 
 [[package]]

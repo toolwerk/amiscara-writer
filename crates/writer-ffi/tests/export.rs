@@ -1,5 +1,9 @@
 //! The export of the wrapper gives the files of the core and its messages.
 
+use std::fs;
+use std::io::{Cursor, Read};
+use std::path::Path;
+
 use writer_ffi::{ExportFailure, ManuscriptLayout, export_ebook, export_manuscript};
 use writer_model::testdaten::reihe_pfad;
 
@@ -59,6 +63,61 @@ fn the_ebook_of_a_book_is_an_archive() {
     .expect("e-book");
     assert_eq!(file.file_name, "01-steuerpruefung.epub");
     assert!(file.bytes.starts_with(b"PK"));
+    let mut archive = zip::ZipArchive::new(Cursor::new(&file.bytes)).expect("archive");
+    let mut package = String::new();
+    archive
+        .by_name("OEBPS/content.opf")
+        .expect("package")
+        .read_to_string(&mut package)
+        .expect("UTF-8");
+    assert!(package.contains(">Ada Autorin</dc:creator>"), "{package}");
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+    fs::write(path, text).expect("file");
+}
+
+#[test]
+fn a_book_without_chapters_or_text_comes_as_the_text_of_the_core() {
+    let dir = tempfile::tempdir().expect("temp");
+    write(dir.path(), "reihe.yml", "titel: Die Reihe\n");
+    write(dir.path(), "baende/leer/band.yml", "titel: Leer\n");
+    write(dir.path(), "baende/still/band.yml", "titel: Still\n");
+    write(dir.path(), "baende/still/manuskript/01.md", "");
+    let path = dir.path().to_str().expect("UTF-8").to_owned();
+
+    for failure in [
+        export_manuscript(
+            path.clone(),
+            "leer".into(),
+            None,
+            ManuscriptLayout::NormPage,
+            None,
+        )
+        .expect_err("no chapters"),
+        export_ebook(path.clone(), "leer".into(), None).expect_err("no chapters"),
+    ] {
+        assert!(matches!(failure, ExportFailure::Refused { .. }));
+        assert!(failure.to_string().contains("keine Kapitel"), "{failure}");
+    }
+    for failure in [
+        export_manuscript(
+            path.clone(),
+            "still".into(),
+            None,
+            ManuscriptLayout::Standard,
+            None,
+        )
+        .expect_err("no text"),
+        export_ebook(path, "still".into(), None).expect_err("no text"),
+    ] {
+        assert!(
+            failure.to_string().contains("keinen Manuskripttext"),
+            "{failure}"
+        );
+    }
 }
 
 #[test]

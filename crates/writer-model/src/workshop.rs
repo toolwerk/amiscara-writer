@@ -14,6 +14,7 @@ use writer_markdown::{
 };
 
 use crate::scene::{span, workshop_start};
+use crate::text::lines;
 
 /// The workshop of a chapter.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -123,33 +124,20 @@ pub fn manuscript_text(markdown: &str) -> String {
     out
 }
 
-/// `markdown[from..to]` with the ranges in `cut` replaced by what they insert. A cut that
-/// starts inside another one inserts nothing.
 /// The manuscript text of the body of a chapter file above [`writer_markdown::MAX_MARKS`],
-/// read without Markdown: the workshop starts at the first line that is a heading `##`
-/// whose text, behind `*` and `_`, starts with "Werkstatt" or "Anmerkungen" (no matter
-/// whether a paragraph stands before it), and a comment reaches from `<!--` to the next
-/// `-->` or to the end. Both are left out, so that no note of the author gets into an
-/// export; all else stays as it is.
+/// read without Markdown. Rather too much than too little is left out, so that no note
+/// of the author gets into an export or the statistics:
+///
+/// - The workshop starts at the first line that may be a heading of level 2 whose text,
+///   behind all that is no letter or digit, starts with "Werkstatt" or "Anmerkungen" in
+///   any case, no matter whether a paragraph stands before it. Such a heading is a line
+///   starting with `##` and then blank space or its end, or a line followed by a line of
+///   only `-`; blank space of any kind before, behind and between counts.
+/// - A comment reaches from `<!--` to the next `-->` or to the end.
+///
+/// Lines end with `\n`, `\r\n` or a single `\r`. All else stays as it is.
 fn plain_manuscript(body: &str) -> String {
-    let mut end = body.len();
-    let mut at = 0;
-    for line in body.split_inclusive('\n') {
-        let indent = line.len() - line.trim_start_matches(' ').len();
-        if indent <= 3
-            && let Some(rest) = line[indent..].strip_prefix("##")
-            && rest.starts_with([' ', '\t'])
-        {
-            let text = rest
-                .trim_start_matches([' ', '\t', '*', '_'])
-                .to_lowercase();
-            if text.starts_with("werkstatt") || text.starts_with("anmerkungen") {
-                end = at;
-                break;
-            }
-        }
-        at += line.len();
-    }
+    let end = plain_workshop_start(body).unwrap_or(body.len());
     let mut out = String::with_capacity(end);
     let mut rest = &body[..end];
     while let Some(open) = rest.find("<!--") {
@@ -162,6 +150,48 @@ fn plain_manuscript(body: &str) -> String {
     out
 }
 
+/// Where the workshop of [`plain_manuscript`] starts in `body`, in bytes.
+fn plain_workshop_start(body: &str) -> Option<usize> {
+    let mut at = 0;
+    let mut rows = lines(body).peekable();
+    while let Some(line) = rows.next() {
+        let text = content(line).trim();
+        let hashes = text.len() - text.trim_start_matches('#').len();
+        let behind = &text[hashes..];
+        let heading =
+            if hashes == 2 && (behind.is_empty() || behind.starts_with(char::is_whitespace)) {
+                Some(behind)
+            } else if rows.peek().is_some_and(|next| is_underline(content(next))) {
+                Some(text)
+            } else {
+                None
+            };
+        if let Some(heading) = heading {
+            let words = heading
+                .trim_start_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase();
+            if words.starts_with("werkstatt") || words.starts_with("anmerkungen") {
+                return Some(at);
+            }
+        }
+        at += line.len();
+    }
+    None
+}
+
+/// `line` without its line break.
+fn content(line: &str) -> &str {
+    line.trim_end_matches(['\n', '\r'])
+}
+
+/// Whether `line` holds only `-`, at least one, with blank space around and between.
+fn is_underline(line: &str) -> bool {
+    let mut marks = line.chars().filter(|c| !c.is_whitespace());
+    marks.next() == Some('-') && marks.all(|c| c == '-')
+}
+
+/// `markdown[from..to]` with the ranges in `cut` replaced by what they insert. A cut that
+/// starts inside another one inserts nothing.
 fn without(markdown: &str, from: usize, to: usize, mut cut: Vec<CommentCut>) -> String {
     cut.sort_unstable_by_key(|c| (c.bytes.start, c.bytes.end));
     let mut out = String::with_capacity(to - from);
@@ -280,6 +310,25 @@ mod tests {
         // A heading of another level or text opens no workshop.
         let text = format!("{lines}### Werkstatt\n#Werkstatt\nWerkstatt\n");
         assert_eq!(manuscript_text(&text), text);
+        // Any heading of level 2 that may open it does, however it is written.
+        for heading in [
+            "Werkstatt\n---",
+            "WERKSTATT\n  - - -  ",
+            "## **Werkstatt**",
+            "## [Anmerkungen](x.md)",
+            "\u{a0}##\u{2003}`werkstatt`",
+            "\t## Werkstatt ##",
+        ] {
+            let text = format!("Eins.\n{lines}{heading}\nGeheim.\n");
+            let kept = &text[..text.find(heading).expect("heading")];
+            assert_eq!(manuscript_text(&text), kept, "{heading:?}");
+        }
+        // Lines may end with a single `\r`.
+        let lines = "x\r".repeat(writer_markdown::MAX_MARKS);
+        let text = format!("Eins.\r{lines}Werkstatt\r---\rGeheim.\r");
+        assert_eq!(manuscript_text(&text), format!("Eins.\r{lines}"));
+        let text = format!("Eins.\r\n{lines}## Werkstatt\r\nGeheim.\r\n");
+        assert_eq!(manuscript_text(&text), format!("Eins.\r\n{lines}"));
     }
 
     #[test]

@@ -1551,6 +1551,23 @@ mod tests {
             assert_eq!(open.read("eins.md", 100).expect("read"), b"Neu.\n");
         }
 
+        /// Saving compares with what the file holds, also with a second name, and then
+        /// puts a new file in place of the name; the other name keeps its text.
+        #[test]
+        fn a_file_with_a_second_name_is_saved_over_without_touching_the_other() {
+            let (dir, open) = folder();
+            let Some((_outside, other)) = second_name(dir.path()) else {
+                return;
+            };
+            open.replace("eins.md", b"Neu.\n", 100, |current| current == b"Privat.\n")
+                .expect("replaced");
+            assert_eq!(
+                fs::read(dir.path().join("a/b/eins.md")).expect("read"),
+                b"Neu.\n"
+            );
+            assert_eq!(fs::read(&other).expect("read"), b"Privat.\n");
+        }
+
         #[test]
         fn a_file_without_the_right_to_read_it_is_still_written() {
             let (dir, open) = folder();

@@ -127,13 +127,17 @@ if let row = finnRows.first, var parts = row.parts {
         kind: .at, start: "Band 3", end: nil, statement: "Alter", value: "40", source: nil))) ?? ""
     store.setText(historySlot, HistoryText.appending(added, after: Int(row.index), in: store.text(historySlot)))
     check(await store.flush(), "angefügte Verlauf-Zeile nicht gesichert: \(store.problem ?? "-")")
-    check(read(finnFile).contains("- ab Band 2 | Beruf | Fundbüro | Figurendatei\n- am Band 3 | Alter | 40\n"),
-          "angefügte Zeile fehlt hinter der Zeile: \(read(finnFile))")
+    let finnChanged = finnBefore.replacingOccurrences(
+        of: "- ab Band 2 | Beruf | arbeitslos | Figurendatei", with: "- ab Band 2 | Beruf | Fundbüro | Figurendatei")
+    check(read(finnFile) == finnChanged.replacingOccurrences(
+              of: "- ab Band 2 | Beruf | Fundbüro | Figurendatei",
+              with: "- ab Band 2 | Beruf | Fundbüro | Figurendatei\n- am Band 3 | Alter | 40"),
+          "Anfügen soll nur die neue Zeile hinter die Zeile setzen: \(read(finnFile))")
     let rows = historyRows(text: store.text(historySlot))
     check(rows.count == 2 && rows[1].parts?.value == "40", "angefügte Zeile nicht in der Tabelle: \(rows)")
     store.setText(historySlot, HistoryText.removing(line: Int(rows[1].index), in: store.text(historySlot)))
     check(await store.flush(), "Entfernen nicht gesichert: \(store.problem ?? "-")")
-    check(!read(finnFile).contains("Alter"), "entfernte Zeile steht noch in der Datei")
+    check(read(finnFile) == finnChanged, "Entfernen soll genau die angefügte Zeile nehmen: \(read(finnFile))")
 }
 
 // Eintrag anlegen

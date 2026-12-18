@@ -220,17 +220,12 @@ struct HistoryTable: View {
     private func apply(_ row: EntryHistoryRow) {
         let new: String
         if row.parts == nil {
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, !trimmed.contains(where: \.isNewline) else {
-                problem = String(localized: "Die Zeile darf weder leer sein noch einen Zeilenumbruch enthalten.")
+            switch HistoryText.freeLine(raw) {
+            case .line(let line): new = line
+            case .refused(let reason):
+                problem = reason
                 return
             }
-            // These would hide the lines below as a comment or code block.
-            guard !["<!--", "```", "~~~"].contains(where: { trimmed.hasPrefix($0) }) else {
-                problem = String(localized: "Die Zeile darf nicht mit <!--, ``` oder ~~~ beginnen; das geht im Text des Abschnitts.")
-                return
-            }
-            new = "- " + trimmed
         } else {
             guard let line = line() else { return }
             new = line
@@ -249,7 +244,15 @@ struct HistoryTable: View {
         guard let line = line() else { return }
         let base = text
         let index = HistoryText.appendedIndex(after: after.map { Int($0) }, in: base)
-        write(HistoryText.appending(line, after: after.map { Int($0) }, in: base))
+        let new = HistoryText.appending(line, after: after.map { Int($0) }, in: base)
+        // At the end of a section that ends in an open comment or code block,
+        // or behind the last line the table reads, the line would be hidden.
+        guard historyRows(text: new).contains(where: { $0.index == UInt64(index) }) else {
+            problem = String(localized:
+                "Die Zeile käme in einen Kommentar oder Codeblock am Ende des Abschnitts oder hinter die letzte Zeile, die Writer liest. Ergänze sie im Text des Abschnitts.")
+            return
+        }
+        write(new)
         target = nil
         selection = UInt64(index)
     }

@@ -328,6 +328,30 @@ enum HistoryText {
     /// Name of the section that holds the history.
     static let section = "Verlauf"
 
+    /// What the field of a row the table cannot split writes.
+    enum FreeLine: Equatable {
+        /// The line with its list marker.
+        case line(String)
+        /// Why nothing is written, for the author.
+        case refused(String)
+    }
+
+    /// The list line for `text`, typed in the field of a row the table
+    /// cannot split: `- ` and the trimmed text. Refused if it is empty,
+    /// holds a line break, or begins a comment or code block, which would
+    /// hide the lines below it.
+    static func freeLine(_ text: String) -> FreeLine {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty || trimmed.contains(where: \.isNewline) {
+            return .refused(String(localized: "Die Zeile darf weder leer sein noch einen Zeilenumbruch enthalten."))
+        }
+        if ["<!--", "```", "~~~"].contains(where: { trimmed.hasPrefix($0) }) {
+            return .refused(String(
+                localized: "Die Zeile darf nicht mit <!--, ``` oder ~~~ beginnen; das geht im Text des Abschnitts."))
+        }
+        return .line("- " + trimmed)
+    }
+
     /// Whether `text` holds a line with more than blanks that is no row of
     /// the table; `rows` are the 0-based lines of the rows.
     static func hasFreeText(_ text: String, rows: Set<Int>) -> Bool {

@@ -1942,6 +1942,12 @@ do {
         check(EntryFindingPlace.range(ofLine: index, in: new).map { String(new[$0]) } == "- neu",
               "die gezählte Zeile soll die neue sein: \(after) in \(base.debugDescription)")
     }
+    check(HistoryText.freeLine("  1490 Wärterin ") == .line("- 1490 Wärterin"), "eine freie Zeile bekommt ihr Listenzeichen")
+    for refused in ["", "   ", "a\nb", "<!-- alt", "``` code", "~~~"] {
+        if case .line = HistoryText.freeLine(refused) {
+            check(false, "\(refused.debugDescription) darf nicht als Zeile geschrieben werden")
+        }
+    }
     check(HistoryText.hasFreeText(text, rows: [1, 2]), "Sätze sind Freitext")
     check(!HistoryText.hasFreeText("- a\n\n  \n- b", rows: [0, 3]), "Leerzeilen sind kein Freitext")
 }

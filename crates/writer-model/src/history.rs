@@ -255,9 +255,9 @@ pub fn history_line(parts: &HistoryParts) -> Result<String, String> {
             ));
         }
     }
-    if start.contains(" bis ") {
+    if start.contains(" bis ") || start.ends_with(" bis") {
         return Err(
-            "Das Datum darf kein ` bis ` enthalten, dafür gibt es das Feld Bis.".to_owned(),
+            "Das Datum darf weder ` bis ` enthalten noch auf ` bis` enden, dafür gibt es das Feld Bis.".to_owned(),
         );
     }
     for (part, name) in [

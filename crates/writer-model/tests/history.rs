@@ -630,4 +630,15 @@ fn a_line_that_would_not_read_back_is_refused() {
             .starts_with("Quelle darf")
     );
     assert!(refused(parts(HistoryKind::From, "1 bis 2", None, "A", "b", None)).contains("Bis"));
+    assert!(
+        refused(parts(
+            HistoryKind::From,
+            "1488 bis",
+            Some("1490"),
+            "A",
+            "b",
+            None
+        ))
+        .contains("Bis")
+    );
 }

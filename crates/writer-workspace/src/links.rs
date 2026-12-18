@@ -1024,8 +1024,9 @@ mod tests {
 
     #[test]
     fn many_links_in_one_line_share_it_and_take_linear_time() {
-        // About 400 KB in one line.
-        let count = 400_000 / "ä [[Ziel]] ".len();
+        // About 160 KB in one line, below the limit on marks, above which the text is
+        // plain text without links.
+        let count = 160_000 / "ä [[Ziel]] ".len();
         let text = "ä [[Ziel]] ".repeat(count);
         let start = std::time::Instant::now();
         let found = text_links(&text);
@@ -1041,7 +1042,8 @@ mod tests {
     fn backlinks_from_one_long_line_share_it() {
         let dir = TempDir::new("links-long-line");
         dir.write("Ziel.md", "");
-        let count = 400_000 / "[[Ziel]] ".len();
+        // Below the limit on marks, above which the text is plain text without links.
+        let count = 160_000 / "[[Ziel]] ".len();
         dir.write("Von.md", "[[Ziel]] ".repeat(count));
         let ws = open(&dir);
         let start = std::time::Instant::now();

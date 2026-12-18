@@ -674,8 +674,9 @@ mod tests {
     fn renaming_with_many_links_in_one_line_takes_linear_time() {
         let dir = TempDir::new("relink-long-line");
         dir.write("Ziel.md", "");
-        // About 400 KB in one line, then one link in the next line.
-        let count = 400_000 / "[[Ziel]] ".len();
+        // About 160 KB in one line, then one link in the next line: below the limit on
+        // marks, above which the text is plain text without links.
+        let count = 160_000 / "[[Ziel]] ".len();
         dir.write("Von.md", "[[Ziel]] ".repeat(count) + "\n[[Ziel]]\n");
         let ws = open(&dir);
         let start = std::time::Instant::now();

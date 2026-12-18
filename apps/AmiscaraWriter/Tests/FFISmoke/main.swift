@@ -2,8 +2,8 @@
 // Argument ist, und prüft Gliederung (samt Erzählzeit und letzter Änderung), Typografie und Fehler, dazu Sichern,
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele,
 // das Umordnen von Kapiteln und Szenen, den Zeitstrahl, den Figurenverlauf und den Almanach (Formulare,
-// Beziehungen, Auftritte, Eintrag anlegen und ändern), den Import einer Tabelle
-// und die Fundliste mit "gewollt" und Annehmen. Aufruf über
+// Beziehungen, Auftritte, Eintrag anlegen und ändern), den Import einer Tabelle,
+// die Fundliste mit "gewollt" und Annehmen und den Export. Aufruf über
 // scripts/ffi-smoke.sh.
 import Foundation
 
@@ -530,6 +530,37 @@ do {
     fail("Import: unerwarteter Fehler \(error)")
 }
 try? FileManager.default.removeItem(at: importRoot)
+
+// Export: Manuskript eines Bands in beiden Layouts und eines Kapitels, E-Book eines Bands;
+// eine Meldung des Kerns kommt als Text, eine Datei gibt es dann nicht.
+do {
+    let normPage = try exportManuscript(
+        seriesPath: seriesPath, bookFolder: "01-steuerpruefung", chapterFile: nil, layout: .normPage, author: "Ada")
+    let standard = try exportManuscript(
+        seriesPath: seriesPath, bookFolder: "01-steuerpruefung", chapterFile: nil, layout: .standard, author: nil)
+    guard normPage.fileName == "01-steuerpruefung.rtf", standard.fileName == normPage.fileName,
+        normPage.bytes.starts(with: Data("{\\rtf1".utf8)), standard.bytes.starts(with: Data("{\\rtf1".utf8)),
+        normPage.bytes != standard.bytes
+    else { fail("Export: Manuskript des Bands weicht ab") }
+    let chapter = try exportManuscript(
+        seriesPath: seriesPath, bookFolder: "01-steuerpruefung", chapterFile: "01-kapitel.md", layout: .normPage,
+        author: nil)
+    guard chapter.fileName == "01-steuerpruefung-01-kapitel.rtf" else {
+        fail("Export: Name des Kapitel-Manuskripts weicht ab: \(chapter.fileName)")
+    }
+    let ebook = try exportEbook(seriesPath: seriesPath, bookFolder: "01-steuerpruefung", author: "Ada")
+    guard ebook.fileName == "01-steuerpruefung.epub", ebook.bytes.starts(with: Data("PK".utf8)) else {
+        fail("Export: E-Book weicht ab: \(ebook.fileName)")
+    }
+    do {
+        _ = try exportEbook(seriesPath: seriesPath, bookFolder: "99-fehlt", author: nil)
+        fail("Export: unbekannter Band exportiert")
+    } catch ExportFailure.Refused(let message) {
+        guard message.contains("keinen Band") else { fail("Export: Meldung weicht ab: \(message)") }
+    }
+} catch {
+    fail("Export: unerwarteter Fehler \(error)")
+}
 
 let chapters = outline.books.reduce(0) { $0 + $1.chapters.count }
 let scenes = outline.books.reduce(0) { $0 + $1.chapters.reduce(0) { $0 + $1.scenes.count } }

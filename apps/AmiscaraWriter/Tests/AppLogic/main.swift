@@ -3,7 +3,8 @@
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
-// Schnappschüsse samt Vergleich zweier Fassungen (Versions), die
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions), das
+// Export-Blatt (ExportRules), die
 // Reihenübersicht (SeriesOverview), das Umordnen in der Gliederung
 // (OutlineReorder), die Lage der Einträge auf dem Zeitstrahl (Timeline),
 // den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
@@ -552,6 +553,32 @@ do {
     check(SnapshotDraft.isValid(name: "Fa\u{00AD}ssung \u{1F469}\u{200D}\u{1F4BB}"), "Formatzeichen wie der weiche Trennstrich sollen gelten, wie im Kern")
     check(!SnapshotDraft.isValid(name: String(repeating: "e\u{0301}", count: 41)), "gezählt werden Zeichen wie im Kern, nicht sichtbare Buchstaben")
     check(SnapshotDraft.suggestedNames == ["Rohfassung", "Probelese", "Lektorat"], "Vorschläge für Namen")
+}
+
+// Export: Band zum Start, Kapitel allein nur beim Manuskript, Name des Autors
+do {
+    let chapter = ChapterRef(bookFolder: "02-zwei", file: "01-anfang.md")
+    let chosen = OutlineSelection(chapter: chapter, scene: 2)
+    let books = ["01-eins", "02-zwei"]
+    check(ExportDraft.defaultBook(selection: nil, books: books) == "01-eins", "ohne Kapitel soll der erste Band gewählt sein")
+    check(ExportDraft.defaultBook(selection: chosen, books: books) == "02-zwei", "mit Kapitel soll sein Band gewählt sein")
+    check(ExportDraft.defaultBook(selection: chosen, books: ["01-eins"]) == "01-eins",
+          "fehlt der Band des Kapitels, soll der erste gelten")
+    check(ExportDraft.defaultBook(selection: chosen, books: []) == nil, "ohne Bände gibt es keinen Band")
+
+    check(ExportDraft.chapter(for: .manuscript, book: "02-zwei", selection: chosen) == chapter,
+          "das gewählte Kapitel soll beim Manuskript seines Bands allein wählbar sein")
+    check(ExportDraft.chapter(for: .manuscript, book: "01-eins", selection: chosen) == nil,
+          "in einem anderen Band soll das Kapitel nicht wählbar sein")
+    check(ExportDraft.chapter(for: .ebook, book: "02-zwei", selection: chosen) == nil,
+          "ein E-Book eines einzelnen Kapitels gibt es nicht")
+    check(ExportDraft.chapter(for: .manuscript, book: "02-zwei", selection: nil) == nil, "ohne Kapitel nur der Band")
+
+    check(ExportDraft.author("  Ada Autorin \n") == "Ada Autorin", "der Name soll ohne Leerraum außen gelten")
+    check(ExportDraft.author(" ") == nil && ExportDraft.author("") == nil, "ein leerer Name gilt als nicht angegeben")
+    check(ExportFormat.manuscript.fileExtension == "rtf" && ExportFormat.ebook.fileExtension == "epub",
+          "Endungen der Dateien")
+    check(ExportDraft.authorKey == "export.autor", "Schlüssel für den Namen des Autors")
 }
 
 // Fassungen: Vorgabe und Erhalt der beiden Seiten im Vergleich

@@ -2,7 +2,7 @@
 # Prüft die Regeln der Mac-App, die ohne AppKit auskommen (z. B. das Öffnen
 # von Reihen über Adressen von außen, das Sichern eines Kapitels, die
 # Statistik, die Schreibmodi, Schnappschüsse, den Vergleich zweier
-# Fassungen, die Reihenübersicht, das Umordnen in der Gliederung, die Lage
+# Fassungen, das Export-Blatt, die Reihenübersicht, das Umordnen in der Gliederung, die Lage
 # der Einträge auf dem Zeitstrahl, den Figurenverlauf, Liste und Formular
 # des Almanachs samt der Warteschlange für Sichern und Laden, die Zuordnung beim Import von Dateien, die Fundliste, die
 # Einstellungen und die Notkopien für die Wiederherstellung), mit einem
@@ -28,6 +28,7 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/WritingLogStore.swift" \
     "$APP/AmiscaraWriter/Editor/WritingMode.swift" \
     "$APP/AmiscaraWriter/Series/Versions.swift" \
+    "$APP/AmiscaraWriter/Series/ExportRules.swift" \
     "$APP/AmiscaraWriter/Series/SeriesOverview.swift" \
     "$APP/AmiscaraWriter/Series/Timeline.swift" \
     "$APP/AmiscaraWriter/Series/FigureCourse.swift" \

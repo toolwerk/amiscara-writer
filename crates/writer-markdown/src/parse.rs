@@ -102,6 +102,46 @@ fn add_run(
     None
 }
 
+/// The most line breaks and ASCII punctuation marks a text may hold together; above,
+/// Writer reads it as plain text. Each of them costs at most some 750 bytes in the tree,
+/// so a text at the limit binds about 75 MB, while 4 MB of short lines or of `*a* `
+/// would bind more than a gigabyte (#272). Ordinary prose holds about one per 16 bytes,
+/// so the limit lies near 1.6 MB of it.
+pub const MAX_MARKS: usize = 100_000;
+
+/// Whether `text` holds more than [`MAX_MARKS`] line breaks and ASCII punctuation marks,
+/// and if so the 1-based line of the mark with which the count passes the limit. `None`
+/// up to the limit.
+///
+/// A line break is `\n`, `\r\n` or a single `\r` and counts once; it belongs to the line
+/// it ends. Every byte for which `u8::is_ascii_punctuation` holds counts too: all that
+/// comrak reads as markup starts with a line or such a mark.
+#[must_use]
+pub fn too_many_marks(text: &str) -> Option<usize> {
+    let (mut marks, mut line) = (0usize, 1usize);
+    let mut bytes = text.bytes().peekable();
+    while let Some(b) = bytes.next() {
+        let brk = match b {
+            b'\n' => true,
+            b'\r' => {
+                bytes.next_if_eq(&b'\n');
+                true
+            }
+            _ => false,
+        };
+        if brk || b.is_ascii_punctuation() {
+            marks += 1;
+            if marks > MAX_MARKS {
+                return Some(line);
+            }
+        }
+        if brk {
+            line += 1;
+        }
+    }
+    None
+}
+
 /// [`options`] for reading `text`: without tables if `text` may give more than
 /// [`MAX_TABLE_CELLS`] cells ([`too_many_table_cells`]).
 #[must_use]
@@ -181,10 +221,39 @@ pub(crate) fn tree_in_place<'a>(arena: &'a Arena<'a>, body: &str) -> &'a AstNode
 
 fn tree_with<'a>(arena: &'a Arena<'a>, body: &str, options: &Options) -> &'a AstNode<'a> {
     // The callers have passed over one byte order mark already, comrak passes over one more.
-    let trimmed = trim_behind(body, fields_start_behind(body, 1));
+    let open = fields_start_behind(body, 1);
+    let trimmed = trim_behind(body, open);
+    // Above the limit only the front matter is read, the rest is plain text.
+    let trimmed = if too_many_marks(&trimmed).is_some() {
+        Cow::Borrowed(&trimmed[..front_matter_end(&trimmed, open)])
+    } else {
+        trimmed
+    };
     let mut options = options.clone();
     limit_tables(&mut options, &trimmed);
     parse_document(arena, &trimmed, &options)
+}
+
+/// The byte behind the closing line `---` of the front matter of `markdown` (after
+/// [`trim_behind`]) whose fields start at byte `open`, with its line break; 0 without
+/// front matter or if it is not closed. As for comrak, the closing line is the first
+/// `---` behind the line that follows the opening one.
+fn front_matter_end(markdown: &str, open: Option<usize>) -> usize {
+    let Some(open) = open else {
+        return 0;
+    };
+    let mut at = open;
+    for (number, line) in markdown[open..].split_inclusive('\n').enumerate() {
+        let content = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line);
+        if number > 0 && content == "---" {
+            return at + line.len();
+        }
+        at += line.len();
+    }
+    0
 }
 
 /// `markdown` without the blanks and tabs behind the closing line `---` of its front
@@ -444,7 +513,62 @@ fn add_sections(headings: &mut [Heading], index: &LineIndex<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_TABLE_CELLS, options_for, parse, too_many_table_cells};
+    use super::{
+        MAX_MARKS, MAX_TABLE_CELLS, options_for, parse, too_many_marks, too_many_table_cells,
+    };
+
+    #[test]
+    fn counts_line_breaks_and_punctuation_up_to_the_limit() {
+        let at_limit = "x\n".repeat(MAX_MARKS);
+        assert_eq!(too_many_marks(&at_limit), None);
+        assert_eq!(too_many_marks(&format!("{at_limit}x")), None);
+        // The mark beyond the limit stands on the line behind the last counted break.
+        assert_eq!(
+            too_many_marks(&format!("{at_limit}x.")),
+            Some(MAX_MARKS + 1)
+        );
+        // `\r\n` is one break, a single `\r` one too.
+        assert_eq!(too_many_marks(&"x\r\n".repeat(MAX_MARKS)), None);
+        let mixed = format!(
+            "{}{}",
+            "x\r".repeat(MAX_MARKS / 2),
+            "x\r\n".repeat(MAX_MARKS / 2)
+        );
+        assert_eq!(too_many_marks(&mixed), None);
+        assert_eq!(too_many_marks(&format!("{mixed}\n")), Some(MAX_MARKS + 1));
+        // Punctuation on a single line counts as well, letters and other bytes do not.
+        assert_eq!(too_many_marks(&"*a* ".repeat(MAX_MARKS / 2)), None);
+        assert_eq!(too_many_marks(&"*a* ".repeat(MAX_MARKS / 2 + 1)), Some(1));
+        assert_eq!(too_many_marks(&"aä\t „“ ".repeat(MAX_MARKS)), None);
+    }
+
+    #[test]
+    fn a_text_beyond_the_limit_keeps_only_its_front_matter() {
+        let body = format!("# Kapitel\n\n[a](b) *x*\n\n{}", "x\n".repeat(MAX_MARKS));
+        let text = format!("---\ntitel: T\n---\n{body}");
+        let model = parse(&text);
+        assert!(model.front_matter.is_some());
+        assert!(model.headings.is_empty());
+        assert!(model.links.is_empty());
+        let model = parse(&body);
+        assert!(model.front_matter.is_none());
+        assert!(model.headings.is_empty());
+        // Up to the limit it is Markdown.
+        let below = format!(
+            "---\ntitel: T\n---\n# Kapitel\n\n{}",
+            "x\n".repeat(MAX_MARKS / 2)
+        );
+        assert_eq!(parse(&below).headings.len(), 1);
+    }
+
+    #[test]
+    fn formatting_a_text_beyond_the_limit_changes_nothing() {
+        let text = format!("# Kapitel\n\n\n\n* a\n{}", "x\n".repeat(MAX_MARKS));
+        let rules = crate::FormatRules::default();
+        assert!(!crate::format(&text, &rules).changed);
+        let below = format!("# Kapitel\n\n\n\n* a\n{}", "x\n".repeat(10));
+        assert!(crate::format(&below, &rules).changed);
+    }
 
     /// A table of `columns` columns and `rows` rows of one cell each.
     fn table(columns: usize, rows: usize, brk: &str) -> String {

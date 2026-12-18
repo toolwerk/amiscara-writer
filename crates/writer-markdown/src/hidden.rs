@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use comrak::nodes::NodeValue;
 use comrak::{Arena, parse_document};
 
-use crate::parse::options_for;
+use crate::parse::{options_for, too_many_marks};
 
 /// A comment block `<!-- -->` or a fenced code block of a text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +19,7 @@ pub struct HiddenBlock {
 /// The comment blocks `<!-- -->` and fenced code blocks of `text`, as the other functions
 /// of this crate read them, ordered by their first line. A block in a list item or quote
 /// ends with it at the latest. `text` has no front matter: a first line `---` opens none.
+/// None above [`crate::MAX_MARKS`], where the text is plain text.
 #[must_use]
 pub fn hidden_blocks(text: &str) -> Vec<HiddenBlock> {
     // Without these marks there is neither, and long texts need no parse.
@@ -26,6 +27,10 @@ pub fn hidden_blocks(text: &str) -> Vec<HiddenBlock> {
         .iter()
         .any(|mark| text.contains(mark))
     {
+        return Vec::new();
+    }
+    // Above the limit the text is plain text, without blocks.
+    if too_many_marks(text).is_some() {
         return Vec::new();
     }
     let mut o = options_for(text);

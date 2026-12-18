@@ -2155,10 +2155,11 @@ mod tests {
     fn many_open_comments_in_a_footnote_take_no_long() {
         let text = format!(
             "T[^1]\n\n[^1]: Eins.\n{}",
-            "    <!-- a --> b <!-- c\n\n".repeat(16_000)
+            "    <!-- a --> b <!-- c\n\n".repeat(7_000)
         );
+        assert_eq!(crate::too_many_marks(&text), None);
         let start = std::time::Instant::now();
-        assert_eq!(comment_cuts(&text).len(), 16_000);
+        assert_eq!(comment_cuts(&text).len(), 7_000);
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
@@ -2271,9 +2272,10 @@ mod tests {
 
     #[test]
     fn many_comment_blocks_in_a_row_take_no_long() {
-        let text = "<!-- x -->\n".repeat(20_000);
+        let text = "<!-- x -->\n".repeat(12_000);
+        assert_eq!(crate::too_many_marks(&text), None);
         let start = std::time::Instant::now();
-        assert_eq!(cut(&text), "\n".repeat(20_000));
+        assert_eq!(cut(&text), "\n".repeat(12_000));
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 }

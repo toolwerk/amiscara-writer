@@ -62,9 +62,14 @@ pub enum Inline {
 }
 
 /// Reads the manuscript text of a chapter (`writer_model::manuscript_text`), which has no
-/// front matter: a `---` on its first line is a scene break.
+/// front matter: a `---` on its first line is a scene break. Above
+/// [`writer_markdown::MAX_MARKS`] it is plain text: a single paragraph of its lines that
+/// are not blank, trimmed and set apart by a blank, none if there are none.
 #[must_use]
 pub fn read_prose(manuscript: &str) -> Prose {
+    if writer_markdown::too_many_marks(manuscript).is_some() {
+        return plain_prose(manuscript);
+    }
     let mut options = writer_markdown::options_for(manuscript);
     options.extension.front_matter_delimiter = None;
     let arena = Arena::new();
@@ -82,6 +87,27 @@ pub fn read_prose(manuscript: &str) -> Prose {
     Prose {
         blocks: reader.blocks(root, 0, false),
     }
+}
+
+/// [`read_prose`] above the limit. One paragraph, so that nothing is held per line.
+fn plain_prose(manuscript: &str) -> Prose {
+    let mut text = String::with_capacity(manuscript.len());
+    for line in manuscript.split(['\n', '\r']) {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(line);
+    }
+    let blocks = if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![Block::Paragraph(vec![Inline::Text(text)])]
+    };
+    Prose { blocks }
 }
 
 struct Reader<'a> {

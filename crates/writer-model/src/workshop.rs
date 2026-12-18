@@ -47,7 +47,8 @@ pub fn read_workshop(markdown: &str) -> Workshop {
 /// line: footnote definitions that the text before the workshop or a footnote kept this
 /// way refers to, in their order in the file and without comments, then the definitions
 /// of the reference links in all of it, as the parser reads them, written anew as
-/// `[label]: <target> "title"`. Never fails.
+/// `[label]: <target> "title"`. Above [`writer_markdown::MAX_MARKS`], where the text is
+/// plain text, see [`plain_manuscript`]. Never fails.
 #[must_use]
 pub fn manuscript_text(markdown: &str) -> String {
     let workshop = read_workshop(markdown);
@@ -72,6 +73,9 @@ pub fn manuscript_text(markdown: &str) -> String {
             .map_or(0, str::len);
         body_start = end + blanks + brk;
         cut.push(leave_out(front.pos.bytes.start..body_start));
+    }
+    if writer_markdown::too_many_marks(markdown).is_some() {
+        return plain_manuscript(&markdown[body_start..]);
     }
     let Some(section) = workshop.section else {
         cut.extend(comments);
@@ -121,6 +125,43 @@ pub fn manuscript_text(markdown: &str) -> String {
 
 /// `markdown[from..to]` with the ranges in `cut` replaced by what they insert. A cut that
 /// starts inside another one inserts nothing.
+/// The manuscript text of the body of a chapter file above [`writer_markdown::MAX_MARKS`],
+/// read without Markdown: the workshop starts at the first line that is a heading `##`
+/// whose text, behind `*` and `_`, starts with "Werkstatt" or "Anmerkungen" (no matter
+/// whether a paragraph stands before it), and a comment reaches from `<!--` to the next
+/// `-->` or to the end. Both are left out, so that no note of the author gets into an
+/// export; all else stays as it is.
+fn plain_manuscript(body: &str) -> String {
+    let mut end = body.len();
+    let mut at = 0;
+    for line in body.split_inclusive('\n') {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        if indent <= 3
+            && let Some(rest) = line[indent..].strip_prefix("##")
+            && rest.starts_with([' ', '\t'])
+        {
+            let text = rest
+                .trim_start_matches([' ', '\t', '*', '_'])
+                .to_lowercase();
+            if text.starts_with("werkstatt") || text.starts_with("anmerkungen") {
+                end = at;
+                break;
+            }
+        }
+        at += line.len();
+    }
+    let mut out = String::with_capacity(end);
+    let mut rest = &body[..end];
+    while let Some(open) = rest.find("<!--") {
+        out.push_str(&rest[..open]);
+        rest = rest[open + 4..]
+            .find("-->")
+            .map_or("", |close| &rest[open + 4 + close + 3..]);
+    }
+    out.push_str(rest);
+    out
+}
+
 fn without(markdown: &str, from: usize, to: usize, mut cut: Vec<CommentCut>) -> String {
     cut.sort_unstable_by_key(|c| (c.bytes.start, c.bytes.end));
     let mut out = String::with_capacity(to - from);
@@ -221,6 +262,24 @@ mod tests {
         );
         assert_eq!(w.comments.len(), 1);
         assert_eq!(&text[w.comments[0].bytes.start..][..10], "<!-- a -->");
+    }
+
+    #[test]
+    fn beyond_the_limit_on_marks_comments_and_workshop_stay_out_too() {
+        let lines = "x\n".repeat(writer_markdown::MAX_MARKS);
+        let text = format!(
+            "---\ntitel: A\n---\n# T\n\nEins <!-- a --> zwei <!--\nNotiz\n--> drei.\n\n{lines}  ## *Werkstatt* intern\n\nGeheim.\n"
+        );
+        assert_eq!(
+            manuscript_text(&text),
+            format!("# T\n\nEins  zwei  drei.\n\n{lines}")
+        );
+        // An open comment reaches to the end.
+        let text = format!("Eins.\n{lines}<!-- offen\nGeheim.\n");
+        assert_eq!(manuscript_text(&text), format!("Eins.\n{lines}"));
+        // A heading of another level or text opens no workshop.
+        let text = format!("{lines}### Werkstatt\n#Werkstatt\nWerkstatt\n");
+        assert_eq!(manuscript_text(&text), text);
     }
 
     #[test]

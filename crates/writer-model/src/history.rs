@@ -88,18 +88,9 @@ pub fn read_history(
     let mut found: Vec<HistoryLine> = Vec::new();
     let mut starts = Starts::default();
     let mut d = Vec::new();
-    let hidden = Hidden::new(&section.text);
-    let mut items = 0;
-    for (index, (number, text)) in (section.text_line..).zip(lines(&section.text)).enumerate() {
-        if hidden.holds(index) {
-            continue;
-        }
-        let text = text.trim();
-        let Some(rest) = text.strip_prefix("- ").or_else(|| text.strip_prefix("* ")) else {
-            continue;
-        };
-        items += 1;
-        if items > MAX_HISTORY_LINES {
+    for (items, (index, rest)) in list_lines(&section.text).enumerate() {
+        let number = section.text_line + index;
+        if items == MAX_HISTORY_LINES {
             push(
                 &mut d,
                 Diagnostic::hint(
@@ -113,7 +104,7 @@ pub fn read_history(
             );
             break;
         }
-        match read_line(rest.trim(), number, calendar, anchors) {
+        match read_line(rest, number, calendar, anchors) {
             Ok(line) => {
                 if let Some(earlier) = starts.earlier(&line) {
                     push(
@@ -190,31 +181,35 @@ pub struct HistoryRow {
 /// block are free text and give no row. At most [`MAX_HISTORY_LINES`] rows.
 #[must_use]
 pub fn history_rows(text: &str) -> Vec<HistoryRow> {
-    let hidden = Hidden::new(text);
-    let mut rows = Vec::new();
-    for (index, line) in lines(text).enumerate() {
-        if hidden.holds(index) {
-            continue;
-        }
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) else {
-            continue;
-        };
-        if rows.len() == MAX_HISTORY_LINES {
-            break;
-        }
-        let rest = rest.trim();
-        let content = match split_line(rest) {
-            Ok(parts) => HistoryRowContent::Parts(parts),
-            Err(reason) => HistoryRowContent::Unreadable { reason },
-        };
-        rows.push(HistoryRow {
+    list_lines(text)
+        .take(MAX_HISTORY_LINES)
+        .map(|(index, rest)| HistoryRow {
             index,
             text: rest.to_owned(),
-            content,
-        });
-    }
-    rows
+            content: match split_line(rest) {
+                Ok(parts) => HistoryRowContent::Parts(parts),
+                Err(reason) => HistoryRowContent::Unreadable { reason },
+            },
+        })
+        .collect()
+}
+
+/// The list lines of the history `text` that count, for [`read_history`] and
+/// [`history_rows`] alike: the 0-based line in `text` and the line behind its marker
+/// (`- ` or `* `), trimmed. Lines in a comment or code block and lines that are no list
+/// item are left out.
+fn list_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let hidden = Hidden::new(text);
+    lines(text)
+        .enumerate()
+        .filter(move |(index, _)| !hidden.holds(*index))
+        .filter_map(|(index, line)| {
+            let line = line.trim();
+            let rest = line
+                .strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))?;
+            Some((index, rest.trim()))
+        })
 }
 
 /// The line of the history that holds `parts`, with its list marker and without a line

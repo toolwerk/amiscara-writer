@@ -3085,6 +3085,7 @@ dependencies = [
  "uniffi",
  "writer-check",
  "writer-core",
+ "writer-export",
  "writer-model",
  "writer-versions",
 ]

@@ -19,6 +19,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 uniffi = "0.32.2"
 writer-check = { path = "../writer-check" }
 writer-core = { path = "../writer-core" }
+writer-export = { path = "../writer-export" }
 writer-model = { path = "../writer-model" }
 writer-versions = { path = "../writer-versions" }
 

@@ -393,6 +393,9 @@ fn open_chapter(manuscript: &OpenDir, name: &str) -> Result<Document, ReorderErr
             OpenRefusal::NotPlainFile => {
                 ReorderError::Read(format!("„{name}“ ist keine gewöhnliche Datei."))
             }
+            OpenRefusal::SecondName => ReorderError::Read(format!(
+                "„{name}“ hat einen zweiten Namen (harte Verknüpfung), Writer liest die Datei nicht."
+            )),
             OpenRefusal::TooLarge => ReorderError::Read(format!(
                 "„{name}“ ist größer als {} MB.",
                 MAX_MARKDOWN_BYTES / 1024 / 1024

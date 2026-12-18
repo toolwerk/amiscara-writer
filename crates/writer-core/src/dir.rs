@@ -232,13 +232,14 @@ impl OpenDir {
     }
 
     /// Reads the ordinary file `name` of this folder, at most `limit` bytes. A pipe is
-    /// refused without waiting for someone to write into it.
+    /// refused without waiting for someone to write into it, and a file with a second
+    /// name (a hard link) is not read: that name may lie outside the folder.
     ///
     /// # Errors
     ///
     /// [`OpenRefusal::Link`] for a link, [`OpenRefusal::NotPlainFile`] for anything that
-    /// is no ordinary file, [`OpenRefusal::TooLarge`] above `limit`, else
-    /// [`OpenRefusal::Unreadable`].
+    /// is no ordinary file, [`OpenRefusal::SecondName`] for a file with a second name,
+    /// [`OpenRefusal::TooLarge`] above `limit`, else [`OpenRefusal::Unreadable`].
     pub fn read(&self, name: &str, limit: u64) -> Result<Vec<u8>, OpenRefusal> {
         use std::io::Read as _;
 
@@ -255,7 +256,8 @@ impl OpenDir {
     }
 
     /// Opens the ordinary file `name` of this folder for reading, without following a
-    /// link; the kind is checked at the open file, and a pipe is refused without waiting.
+    /// link; the kind and the number of names are checked at the open file, and a pipe
+    /// is refused without waiting.
     ///
     /// # Errors
     ///
@@ -678,8 +680,17 @@ impl OpenDir {
                 .write(access != Access::Read)
                 .open(&path)
                 .map_err(OpenRefusal::Unreadable)?;
-            if !file.metadata().map_err(OpenRefusal::Unreadable)?.is_file() {
+            let meta = file.metadata().map_err(OpenRefusal::Unreadable)?;
+            if !meta.is_file() {
                 return Err(OpenRefusal::NotPlainFile);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                // A second name may lie outside the folder; its text is not read.
+                if access == Access::Read && meta.nlink() > 1 {
+                    return Err(OpenRefusal::SecondName);
+                }
             }
             Ok(file)
         }
@@ -888,6 +899,12 @@ pub(crate) mod unix {
         let stat = fstat(&file).map_err(unreadable)?;
         if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
             return Err(OpenRefusal::NotPlainFile);
+        }
+        // A second name (a hard link) may lie outside the folder; its text is not read.
+        // Replacing and writing go on: they put a new file in the place of this name and
+        // leave the other one alone.
+        if access == OFlags::RDONLY && stat.st_nlink > 1 {
+            return Err(OpenRefusal::SecondName);
         }
         let flags = fcntl_getfl(&file).map_err(unreadable)?;
         fcntl_setfl(&file, flags - OFlags::NONBLOCK).map_err(unreadable)?;
@@ -1491,6 +1508,64 @@ mod tests {
             // the folder is replaced. Either way the other name keeps its text.
             drop(written);
             assert_eq!(fs::read(&other).expect("read"), b"Fremd.\n");
+        }
+
+        /// Puts a second name of a file outside in place of `a/b/eins.md`; `None` if the
+        /// system cannot link across the two folders.
+        fn second_name(dir: &Path) -> Option<(tempfile::TempDir, std::path::PathBuf)> {
+            let outside = tempfile::tempdir().expect("tempdir");
+            let other = outside.path().join("privat.md");
+            fs::write(&other, "Privat.\n").expect("file");
+            fs::remove_file(dir.join("a/b/eins.md")).expect("remove");
+            fs::hard_link(&other, dir.join("a/b/eins.md")).ok()?;
+            Some((outside, other))
+        }
+
+        #[test]
+        fn a_file_with_a_second_name_is_not_read() {
+            let (dir, open) = folder();
+            let Some((_outside, _other)) = second_name(dir.path()) else {
+                // Another volume; nothing to test.
+                return;
+            };
+            assert!(matches!(
+                open.read("eins.md", 100),
+                Err(OpenRefusal::SecondName)
+            ));
+            assert!(matches!(open.open("eins.md"), Err(OpenRefusal::SecondName)));
+        }
+
+        #[test]
+        fn a_file_with_a_second_name_is_replaced_without_touching_the_other() {
+            let (dir, open) = folder();
+            let Some((_outside, other)) = second_name(dir.path()) else {
+                return;
+            };
+            open.write("eins.md", b"Neu.\n").expect("written");
+            assert_eq!(
+                fs::read(dir.path().join("a/b/eins.md")).expect("read"),
+                b"Neu.\n"
+            );
+            assert_eq!(fs::read(&other).expect("read"), b"Privat.\n");
+            // Now the file has one name again and is read.
+            assert_eq!(open.read("eins.md", 100).expect("read"), b"Neu.\n");
+        }
+
+        /// Saving compares with what the file holds, also with a second name, and then
+        /// puts a new file in place of the name; the other name keeps its text.
+        #[test]
+        fn a_file_with_a_second_name_is_saved_over_without_touching_the_other() {
+            let (dir, open) = folder();
+            let Some((_outside, other)) = second_name(dir.path()) else {
+                return;
+            };
+            open.replace("eins.md", b"Neu.\n", 100, |current| current == b"Privat.\n")
+                .expect("replaced");
+            assert_eq!(
+                fs::read(dir.path().join("a/b/eins.md")).expect("read"),
+                b"Neu.\n"
+            );
+            assert_eq!(fs::read(&other).expect("read"), b"Privat.\n");
         }
 
         #[test]

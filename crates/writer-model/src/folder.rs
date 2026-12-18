@@ -57,6 +57,7 @@ const CALENDAR: &str = "zeit";
 
 const LINK: &str = "Verknüpfung, Writer folgt ihr nicht.";
 const NOT_PLAIN_FILE: &str = "Keine gewöhnliche Datei, Writer liest sie nicht.";
+const SECOND_NAME: &str = "Zweiter Name einer Datei (harte Verknüpfung), Writer liest sie nicht.";
 const NOT_UTF8: &str = "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.";
 const CALENDAR_MISSING: &str = "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.";
 const SUBFOLDER: &str = "Unterordner, sein Inhalt wird nicht geladen.";
@@ -647,7 +648,10 @@ impl Loader<'_> {
                 None
             }
             Err(
-                refused @ (ReadRefused::Link | ReadRefused::NotPlainFile | ReadRefused::NotUtf8),
+                refused @ (ReadRefused::Link
+                | ReadRefused::NotPlainFile
+                | ReadRefused::SecondName
+                | ReadRefused::NotUtf8),
             ) => {
                 self.error(path, refused.message().unwrap_or(NOT_PLAIN_FILE));
                 None
@@ -1203,6 +1207,8 @@ pub enum ReadRefused {
     Link,
     /// The path is no ordinary file, e.g. a folder or a pipe.
     NotPlainFile,
+    /// The file has a second name (a hard link), which may lie outside the series.
+    SecondName,
     /// The file has more bytes than allowed.
     TooLarge,
     /// The file is no UTF-8.
@@ -1213,13 +1219,14 @@ pub enum ReadRefused {
 
 impl ReadRefused {
     /// The message for a refusal that reads the same wherever the file is read: a link,
-    /// no ordinary file, no UTF-8. `None` for a size or an error of the system, which
+    /// no ordinary file, a second name, no UTF-8. `None` for a size or an error of the system, which
     /// each reader words for its limit.
     #[must_use]
     pub fn message(&self) -> Option<&'static str> {
         match self {
             Self::Link => Some(LINK),
             Self::NotPlainFile => Some(NOT_PLAIN_FILE),
+            Self::SecondName => Some(SECOND_NAME),
             Self::NotUtf8 => Some(NOT_UTF8),
             Self::TooLarge | Self::Unreadable(_) => None,
         }
@@ -1240,6 +1247,7 @@ pub fn read_text(root: &Path, relative: &Path, limit: u64) -> Result<String, Rea
     let file = open_below(root, relative).map_err(|refusal| match refusal {
         OpenRefusal::Link => ReadRefused::Link,
         OpenRefusal::NotPlainFile => ReadRefused::NotPlainFile,
+        OpenRefusal::SecondName => ReadRefused::SecondName,
         OpenRefusal::TooLarge => ReadRefused::TooLarge,
         OpenRefusal::Unreadable(e) => ReadRefused::Unreadable(e),
     })?;
@@ -2674,6 +2682,44 @@ mod tests {
         assert_eq!(found(&load(&other)), vec![hint("almanach"), hint("baende")]);
         symlink(other.path(), root.join("verweis")).expect("link");
         assert!(load_series(&root.join("verweis")).is_ok());
+    }
+
+    /// A chapter that is a second name of a file outside the series is not read: neither
+    /// by `read_text` nor by loading, which names the reason and keeps the chapter.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_a_second_name_is_not_read() {
+        use super::{ReadRefused, SECOND_NAME, read_text};
+
+        let outside = TempDir::new().expect("temp folder");
+        let private = outside.path().join("privat.md");
+        fs::write(&private, "---\ntitel: Geheim\n---\nPrivat.\n").expect("file");
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/band.yml", "titel: Eins\n");
+        write(root, "baende/01/manuskript/01-a.md", "Text.\n");
+        let path = Path::new("baende/01/manuskript/01-a.md");
+        fs::remove_file(root.join(path)).expect("remove");
+        if fs::hard_link(&private, root.join(path)).is_err() {
+            // Another volume; nothing to test.
+            return;
+        }
+        assert!(matches!(
+            read_text(root, path, 100),
+            Err(ReadRefused::SecondName)
+        ));
+
+        let folder = load(&dir);
+        assert_eq!(found(&folder), vec![error("baende/01/manuskript/01-a.md")]);
+        assert_eq!(
+            folder.messages[0].message, SECOND_NAME,
+            "{:?}",
+            folder.messages
+        );
+        let chapters = &folder.books[0].chapters;
+        assert_eq!(chapters.len(), 1);
+        assert_eq!(chapters[0].chapter.title, None);
+        assert_eq!(chapters[0].words, 0);
     }
 
     #[cfg(unix)]

@@ -276,6 +276,17 @@ struct EntryFormPane: View {
                     .padding(.top, 4)
             }
         }
+        .task(id: store.selection) {
+            // Decided once per entry, so the text does not close while the
+            // author types in it.
+            if historyTextOpen.ref != store.selection {
+                historyTextOpen = (store.selection, Self.hasFreeText(store.text(.section(title))))
+            }
+        }
+    }
+
+    private static func hasFreeText(_ text: String) -> Bool {
+        HistoryText.hasFreeText(text, rows: Set(historyRows(text: text).map { Int($0.index) }))
     }
 
     private var historyRowBinding: Binding<UInt64?> {
@@ -288,9 +299,7 @@ struct EntryFormPane: View {
         Binding(
             get: {
                 if historyTextOpen.ref == store.selection, let open = historyTextOpen.open { return open }
-                let text = store.text(.section(title))
-                let rows = Set(historyRows(text: text).map { Int($0.index) })
-                return HistoryText.hasFreeText(text, rows: rows)
+                return Self.hasFreeText(store.text(.section(title)))
             },
             set: { historyTextOpen = (store.selection, $0) })
     }

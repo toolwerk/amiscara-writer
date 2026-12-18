@@ -15,7 +15,9 @@ struct HistoryTable: View {
 
     /// What the fields below the table edit.
     private enum Target: Equatable {
-        case row(UInt64)
+        /// A row by its line and its text when it was chosen, so that a
+        /// line that has moved or changed since is not written over.
+        case row(UInt64, text: String)
         case new
     }
 
@@ -29,10 +31,16 @@ struct HistoryTable: View {
     /// The whole line of a row the table cannot split.
     @State private var raw = ""
     @State private var problem: String?
+    /// The rows of the last text read, so that the core reads the text once
+    /// per change and not on every redraw.
+    @State private var cache: (text: String, rows: [EntryHistoryRow]) = ("", [])
 
     private var slot: EntrySlot { .section(HistoryText.section) }
     private var text: String { store.text(slot) }
-    private var rows: [EntryHistoryRow] { historyRows(text: text) }
+    private var rows: [EntryHistoryRow] {
+        let text = text
+        return cache.text == text ? cache.rows : historyRows(text: text)
+    }
 
     var body: some View {
         let current = rows
@@ -44,9 +52,12 @@ struct HistoryTable: View {
                 table(current)
             }
             editor(current)
-            if target == nil {
+            if target != .new {
                 Button("+ Zeile") { startNew() }
             }
+        }
+        .onChange(of: text, initial: true) { _, new in
+            cache = (new, historyRows(text: new))
         }
         .onChange(of: selection, initial: true) { _, new in
             take(new, from: self.rows)
@@ -88,14 +99,18 @@ struct HistoryTable: View {
 
     @ViewBuilder private func editor(_ rows: [EntryHistoryRow]) -> some View {
         if let target {
-            let row: EntryHistoryRow? = if case .row(let index) = target {
-                rows.first { $0.index == index }
+            let row: EntryHistoryRow? = if case .row(let index, let text) = target {
+                rows.first { $0.index == index && $0.text == text }
             } else { nil }
             VStack(alignment: .leading, spacing: 6) {
                 Text(target == .new ? "Neue Zeile" : "Gewählte Zeile")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if let row, row.parts == nil {
+                if target != .new, row == nil {
+                    Text("Die Zeile hat sich inzwischen geändert. Wähle sie in der Tabelle neu.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else if let row, row.parts == nil {
                     TextField("Zeile", text: $raw)
                         .textFieldStyle(.roundedBorder)
                     if let reason = row.reason {
@@ -163,7 +178,7 @@ struct HistoryTable: View {
             if case .row = target { target = nil }
             return
         }
-        target = .row(index)
+        target = .row(index, text: row.text)
         raw = row.text
         let parts = row.parts
         kind = parts?.kind ?? .from

@@ -5,8 +5,9 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    AlmanacEntry, EntryDocument, EntryFailure, EntryRef, EntryType, FieldNeed, FieldType,
-    FormValue, RelationDirection, entry_forms, load_almanac,
+    AlmanacEntry, EntryDocument, EntryFailure, EntryHistoryKind, EntryHistoryParts, EntryRef,
+    EntryType, FieldNeed, FieldType, FormValue, HistoryLineFailure, RelationDirection, entry_forms,
+    history_line, history_rows, load_almanac,
 };
 use writer_model::EntryKind;
 use writer_model::testdaten::reihe_pfad;
@@ -465,4 +466,42 @@ fn only_a_plain_file_name_is_opened() {
             Err(EntryFailure::Read { .. })
         ));
     }
+}
+
+#[test]
+fn the_history_comes_as_rows_and_a_row_goes_back_as_a_line() {
+    let text = "Ein Satz.\n- ab 1488 bis 1490 | Beruf | Lotsin | Hafenbuch\r\n- 1490 Wärterin\n"
+        .to_owned();
+    let rows = history_rows(text);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].index, 1);
+    assert_eq!(rows[0].reason, None);
+    let parts = rows[0].parts.clone().expect("parts");
+    assert_eq!(
+        parts,
+        EntryHistoryParts {
+            kind: EntryHistoryKind::From,
+            start: "1488".to_owned(),
+            end: Some("1490".to_owned()),
+            statement: "Beruf".to_owned(),
+            value: "Lotsin".to_owned(),
+            source: Some("Hafenbuch".to_owned()),
+        }
+    );
+    assert_eq!(rows[1].index, 2);
+    assert_eq!(rows[1].parts, None);
+    assert_eq!(rows[1].text, "1490 Wärterin");
+    assert!(rows[1].reason.is_some());
+
+    assert_eq!(
+        history_line(parts.clone()).as_deref(),
+        Ok("- ab 1488 bis 1490 | Beruf | Lotsin | Hafenbuch")
+    );
+    let refused = history_line(EntryHistoryParts {
+        value: "a | b".to_owned(),
+        ..parts
+    });
+    assert!(
+        matches!(refused, Err(HistoryLineFailure::Refused { message }) if message.starts_with("Wert darf"))
+    );
 }

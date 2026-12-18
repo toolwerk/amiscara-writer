@@ -106,6 +106,40 @@ check(read(bernadetteFile).contains("art: Elfe\n") && read(bernadetteFile).conta
       "Datei enthält nicht beide Änderungen")
 check(!store.hasUnsavedInput && store.problem == nil, "nach dem zweiten Sichern bleibt Eingabe oder Meldung")
 
+// Verlauf als Tabelle: eine Zeile ändern, anfügen und entfernen
+let finn = EntryRef(kind: .figure, id: "finn")
+let finnFile = "almanach/figuren/finn.md"
+await store.open(finn)
+await settle("Formular von Finn") { store.draft != nil && store.selection == finn }
+let historySlot = EntrySlot.section(HistoryText.section)
+let finnBefore = read(finnFile)
+let finnRows = historyRows(text: store.text(historySlot))
+check(finnRows.count == 1 && finnRows[0].parts?.statement == "Beruf", "Verlauf von Finn nicht als Zeile gelesen: \(finnRows)")
+if let row = finnRows.first, var parts = row.parts {
+    parts.value = "Fundbüro"
+    let line = (try? historyLine(parts: parts)) ?? ""
+    store.setText(historySlot, HistoryText.replacing(line: Int(row.index), with: line, in: store.text(historySlot)))
+    check(await store.flush(), "geänderte Verlauf-Zeile nicht gesichert: \(store.problem ?? "-")")
+    check(read(finnFile) == finnBefore.replacingOccurrences(
+              of: "- ab Band 2 | Beruf | arbeitslos | Figurendatei", with: "- ab Band 2 | Beruf | Fundbüro | Figurendatei"),
+          "Ändern einer Zeile soll nur diese Zeile der Datei ändern")
+    let added = (try? historyLine(parts: EntryHistoryParts(
+        kind: .at, start: "Band 3", end: nil, statement: "Alter", value: "40", source: nil))) ?? ""
+    store.setText(historySlot, HistoryText.appending(added, after: Int(row.index), in: store.text(historySlot)))
+    check(await store.flush(), "angefügte Verlauf-Zeile nicht gesichert: \(store.problem ?? "-")")
+    let finnChanged = finnBefore.replacingOccurrences(
+        of: "- ab Band 2 | Beruf | arbeitslos | Figurendatei", with: "- ab Band 2 | Beruf | Fundbüro | Figurendatei")
+    check(read(finnFile) == finnChanged.replacingOccurrences(
+              of: "- ab Band 2 | Beruf | Fundbüro | Figurendatei",
+              with: "- ab Band 2 | Beruf | Fundbüro | Figurendatei\n- am Band 3 | Alter | 40"),
+          "Anfügen soll nur die neue Zeile hinter die Zeile setzen: \(read(finnFile))")
+    let rows = historyRows(text: store.text(historySlot))
+    check(rows.count == 2 && rows[1].parts?.value == "40", "angefügte Zeile nicht in der Tabelle: \(rows)")
+    store.setText(historySlot, HistoryText.removing(line: Int(rows[1].index), in: store.text(historySlot)))
+    check(await store.flush(), "Entfernen nicht gesichert: \(store.problem ?? "-")")
+    check(read(finnFile) == finnChanged, "Entfernen soll genau die angefügte Zeile nehmen: \(read(finnFile))")
+}
+
 // Eintrag anlegen
 await store.choose(kind: .place)
 check(store.kind == .place && store.selection == nil, "Wechsel zu den Orten hat nicht geklappt")

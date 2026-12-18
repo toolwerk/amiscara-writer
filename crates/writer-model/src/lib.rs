@@ -80,7 +80,8 @@ pub use folder::{
 pub use form::{Form, FormField, Need, ValueKind};
 pub use goal::{GoalError, set_book_word_goal, set_daily_word_goal};
 pub use history::{
-    HISTORY_SECTION, HistoryKind, HistoryLine, MAX_HISTORY_LINES, StateLine, read_history, state_at,
+    HISTORY_SECTION, HistoryKind, HistoryLine, HistoryParts, HistoryRow, HistoryRowContent,
+    MAX_HISTORY_LINES, StateLine, history_line, history_rows, read_history, state_at,
 };
 pub use reorder::{
     ExpectedChapter, ReorderError, SceneAt, Stage, TextStep, move_scene, move_scene_out,

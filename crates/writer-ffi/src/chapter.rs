@@ -902,6 +902,43 @@ mod tests {
         assert!(names(&conflicts(&dir)).is_empty());
     }
 
+    /// Someone puts a second name of a private file outside in place of the chapter:
+    /// Writer neither opens it nor copies its text into `werkstatt/konflikte`, and the
+    /// private file stays as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_chapter_with_a_second_name_is_neither_read_nor_copied() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let outside = TempDir::new().expect("temp");
+        let private = outside.path().join("privat.md");
+        fs::write(&private, b"privat\n").expect("file");
+        fs::remove_file(&path).expect("remove");
+        if fs::hard_link(&private, &path).is_err() {
+            // Another volume; nothing to test.
+            return;
+        }
+        let reason =
+            "Die Datei hat einen zweiten Namen (eine harte Verknüpfung), Writer liest sie nicht.";
+        match ChapterDocument::open(path.to_string_lossy().into_owned()) {
+            Err(DocumentFailure::Read { reason: got }) => assert_eq!(got, reason),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChangeKind::Modified)));
+        assert_eq!(
+            doc.keep_mine("meins\n".into()),
+            Err(DocumentFailure::Read {
+                reason: reason.into()
+            })
+        );
+        assert!(matches!(
+            doc.take_theirs("meins\n".into()),
+            Err(DocumentFailure::Read { .. })
+        ));
+        assert!(names(&conflicts(&dir)).is_empty());
+        assert_eq!(fs::read(&private).expect("private"), b"privat\n");
+    }
+
     #[test]
     fn take_theirs_copies_mine_then_reads_theirs() {
         let (dir, path) = chapter(b"alt\n");

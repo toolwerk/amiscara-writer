@@ -1932,6 +1932,51 @@ do {
     check(alone == 42, "eine leere Warteschlange soll den Vorgang ausführen und sein Ergebnis geben")
 }
 
+// Verlauf als Tabelle: eine Zeile ersetzen, entfernen und anfügen
+do {
+    let text = "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- 1490 Wärterin\n\nNoch ein Satz."
+    check(HistoryText.replacing(line: 1, with: "- ab 1489 | Beruf | Lotsin", in: text)
+          == "Ein Satz.\n- ab 1489 | Beruf | Lotsin\r\n- 1490 Wärterin\n\nNoch ein Satz.",
+          "Ersetzen soll nur die Zeile ändern, ihr Zeilenende bleibt")
+    check(HistoryText.replacing(line: 9, with: "x", in: text) == text, "eine fehlende Zeile ändert nichts")
+    check(HistoryText.removing(line: 1, in: text) == "Ein Satz.\n- 1490 Wärterin\n\nNoch ein Satz.",
+          "Entfernen soll die Zeile samt ihrem Zeilenende nehmen")
+    check(HistoryText.removing(line: 4, in: text) == "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- 1490 Wärterin\n",
+          "die letzte Zeile geht mit dem Zeilenende davor")
+    check(HistoryText.removing(line: 0, in: "- a | b | c\n") == "", "die einzige Zeile geht ganz")
+    check(HistoryText.removing(line: 1, in: "x\n- a\n") == "x\n", "die letzte Zeile mit Zeilenende dahinter")
+    check(HistoryText.removing(line: 7, in: text) == text, "eine fehlende Zeile entfernt nichts")
+    check(HistoryText.appending("- am 1 | A | b", after: 2, in: text)
+          == "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- 1490 Wärterin\n- am 1 | A | b\n\nNoch ein Satz.",
+          "Anfügen soll hinter der Zeile einfügen, mit deren Zeilenende")
+    check(HistoryText.appending("- am 1 | A | b", after: 1, in: text)
+          == "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- am 1 | A | b\r\n- 1490 Wärterin\n\nNoch ein Satz.",
+          "die neue Zeile übernimmt den Zeilenumbruch der Zeile davor")
+    check(HistoryText.appending("- am 1 | A | b", after: nil, in: text) == text + "\n- am 1 | A | b",
+          "ohne Tabellenzeile kommt die neue Zeile ans Ende")
+    check(HistoryText.appending("- am 1 | A | b", after: nil, in: "") == "- am 1 | A | b", "ein leerer Abschnitt")
+    check(HistoryText.appending("- am 1 | A | b", after: 0, in: "- a\n") == "- a\n- am 1 | A | b\n",
+          "hinter der letzten Zeile mit Zeilenende")
+    check(HistoryText.appendedIndex(after: 2, in: text) == 3, "die neue Zeile steht hinter der Zeile")
+    check(HistoryText.appendedIndex(after: nil, in: text) == 5, "am Ende ohne Zeilenende davor")
+    check(HistoryText.appendedIndex(after: nil, in: "") == 0, "im leeren Abschnitt die erste Zeile")
+    check(HistoryText.appendedIndex(after: 0, in: "- a\n") == 1, "hinter der letzten Zeile")
+    for (after, base) in [(2, text), (1, text), (0, "- a\n"), (0, "- a")] {
+        let new = HistoryText.appending("- neu", after: after, in: base)
+        let index = HistoryText.appendedIndex(after: after, in: base)
+        check(EntryFindingPlace.range(ofLine: index, in: new).map { String(new[$0]) } == "- neu",
+              "die gezählte Zeile soll die neue sein: \(after) in \(base.debugDescription)")
+    }
+    check(HistoryText.freeLine("  1490 Wärterin ") == .line("- 1490 Wärterin"), "eine freie Zeile bekommt ihr Listenzeichen")
+    for refused in ["", "   ", "a\nb", "<!-- alt", "``` code", "~~~"] {
+        if case .line = HistoryText.freeLine(refused) {
+            check(false, "\(refused.debugDescription) darf nicht als Zeile geschrieben werden")
+        }
+    }
+    check(HistoryText.hasFreeText(text, rows: [1, 2]), "Sätze sind Freitext")
+    check(!HistoryText.hasFreeText("- a\n\n  \n- b", rows: [0, 3]), "Leerzeilen sind kein Freitext")
+}
+
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))
     exit(1)

@@ -33,8 +33,10 @@ mod versions;
 
 pub use almanac::{
     Almanac, AlmanacEntry, EntryAppearance, EntryContent, EntryDocument, EntryFailure,
-    EntryFieldValue, EntryForm, EntryFormField, EntryRef, EntryRelation, EntrySectionText,
-    EntryType, FieldNeed, FieldType, FormValue, RelationDirection, entry_forms, load_almanac,
+    EntryFieldValue, EntryForm, EntryFormField, EntryHistoryKind, EntryHistoryParts,
+    EntryHistoryRow, EntryRef, EntryRelation, EntrySectionText, EntryType, FieldNeed, FieldType,
+    FormValue, HistoryLineFailure, RelationDirection, entry_forms, history_line, history_rows,
+    load_almanac,
 };
 
 pub use chapter::{

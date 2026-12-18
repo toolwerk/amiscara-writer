@@ -142,6 +142,9 @@ pub(crate) fn change_file<E: std::fmt::Display>(
                 format!("„{name}“ führt über eine Verknüpfung, Writer ändert sie nicht.")
             }
             OpenRefusal::NotPlainFile => format!("„{name}“ ist keine gewöhnliche Datei."),
+            OpenRefusal::SecondName => {
+                format!("„{name}“ hat einen zweiten Namen, Writer ändert sie nicht.")
+            }
             OpenRefusal::TooLarge => format!("„{name}“ ist zu groß."),
             OpenRefusal::Unreadable(e) => format!("„{name}“ ist nicht zu lesen ({e})."),
         },

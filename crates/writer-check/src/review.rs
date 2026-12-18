@@ -328,6 +328,7 @@ fn read_for_change(root: &Path, path: &Path, gone: ReviewError) -> Result<String
         Err(
             ReadRefused::Link
             | ReadRefused::NotPlainFile
+            | ReadRefused::SecondName
             | ReadRefused::TooLarge
             | ReadRefused::NotUtf8,
         ) => Err(ReviewError::Path),
@@ -458,6 +459,9 @@ fn read_store(root: &Path) -> Result<Vec<IntendedMark>, String> {
             } else {
                 format!("`{REVIEW_FOLDER}` ist kein Ordner.")
             });
+        }
+        Err(ReadRefused::SecondName) => {
+            return Err("Die Datei hat einen zweiten Namen (eine harte Verknüpfung).".to_owned());
         }
         Err(ReadRefused::TooLarge) => return Err(too_large()),
         Err(ReadRefused::NotUtf8) => return Err("Die Datei ist kein UTF-8.".to_owned()),

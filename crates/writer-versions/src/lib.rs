@@ -313,11 +313,15 @@ fn read_file(base: &OpenDir, relative: &Path, limit: u64) -> Result<Vec<u8>, Ope
 }
 
 /// The error for a file `relative` below `base` that cannot be read: gone (also a link
-/// or no plain file now), or the error of the system.
+/// or no plain file now), a second name, or the error of the system.
 fn unreadable(base: &OpenDir, relative: &Path, refusal: OpenRefusal) -> VersionError {
     let path = base.path().join(relative);
     match refusal {
         OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => read_error(&path, &e),
+        OpenRefusal::SecondName => VersionError::Read(format!(
+            "{}: Die Datei hat einen zweiten Namen (eine harte Verknüpfung), Writer liest sie nicht.",
+            path.display()
+        )),
         _ => VersionError::Read(format!("{}: Die Datei ist nicht mehr da.", path.display())),
     }
 }

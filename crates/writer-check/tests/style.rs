@@ -450,6 +450,23 @@ fn a_chapter_that_is_a_link_is_not_read() {
     assert_eq!(found[0].path, Path::new(CHAPTER));
 }
 
+/// A chapter that became a second name of a file outside since loading is not read by
+/// the checks (#275).
+#[cfg(unix)]
+#[test]
+fn a_chapter_that_became_a_second_name_since_loading_is_not_read() {
+    let root = series("  fuellwoerter: [quasi]\n", &[(CHAPTER, "Hier.\n")]);
+    let loaded = load_series(root.path()).expect("series");
+    let outside = tempfile::tempdir().expect("dir");
+    write(outside.path(), "privat.md", "Quasi privat.\n");
+    fs::remove_file(root.path().join(CHAPTER)).expect("remove");
+    if fs::hard_link(outside.path().join("privat.md"), root.path().join(CHAPTER)).is_err() {
+        // Another volume; nothing to test.
+        return;
+    }
+    assert_eq!(check_style(&loaded), Vec::new());
+}
+
 /// A folder on the way to the chapter that became a link since loading is not followed,
 /// whichever of `baende`, the book or `manuskript` it is.
 #[cfg(unix)]

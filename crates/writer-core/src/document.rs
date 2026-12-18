@@ -163,6 +163,7 @@ fn refused_text(refusal: &OpenRefusal, limit: u64) -> String {
     match refusal {
         OpenRefusal::Link => "Die Datei ist eine Verknüpfung, Writer folgt ihr nicht.".to_owned(),
         OpenRefusal::NotPlainFile => "Die Datei ist keine gewöhnliche Datei.".to_owned(),
+        OpenRefusal::SecondName => crate::open::SECOND_NAME_MESSAGE.to_owned(),
         OpenRefusal::TooLarge => format!(
             "Die Datei ist größer als {}, Writer öffnet sie nicht.",
             shown_size(limit)

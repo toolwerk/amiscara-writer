@@ -11,6 +11,10 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::dir::OpenDir;
 
+/// The message for [`OpenRefusal::SecondName`], as the editor and versions word it.
+pub const SECOND_NAME_MESSAGE: &str =
+    "Die Datei hat einen zweiten Namen (eine harte Verknüpfung), Writer liest sie nicht.";
+
 /// Why [`open_below`] gives no file.
 #[derive(Debug)]
 pub enum OpenRefusal {
@@ -22,6 +26,10 @@ pub enum OpenRefusal {
     /// The file is larger than allowed (only [`OpenDir::read`] and
     /// [`OpenDir::replace`]).
     TooLarge,
+    /// The file has a second name (a hard link), which may lie outside the folder. Only
+    /// when a file is opened for reading, and only on macOS, Linux and other Unix
+    /// systems; Windows lacks the call to count the names of a file.
+    SecondName,
     /// The system refused, e.g. because nothing lies at the path.
     Unreadable(io::Error),
 }
@@ -42,7 +50,7 @@ pub enum WriteRefusal {
 impl From<OpenRefusal> for WriteRefusal {
     fn from(refusal: OpenRefusal) -> Self {
         match refusal {
-            OpenRefusal::Link => Self::Link,
+            OpenRefusal::Link | OpenRefusal::SecondName => Self::Link,
             OpenRefusal::NotPlainFile | OpenRefusal::TooLarge => Self::NotPlainFile,
             OpenRefusal::Unreadable(e) => Self::Failed(e),
         }
@@ -59,8 +67,8 @@ impl From<OpenRefusal> for WriteRefusal {
 /// # Errors
 ///
 /// [`OpenRefusal::Link`] for a link on the way, [`OpenRefusal::NotPlainFile`] for
-/// anything that is no ordinary file, else [`OpenRefusal::Unreadable`] with the error of
-/// the system.
+/// anything that is no ordinary file, [`OpenRefusal::SecondName`] for a file with a
+/// second name, else [`OpenRefusal::Unreadable`] with the error of the system.
 pub fn open_below(root: &Path, relative: &Path) -> Result<File, OpenRefusal> {
     let (way, name) = split(relative).ok_or(OpenRefusal::NotPlainFile)?;
     OpenDir::below(root, &way)?.open(name)

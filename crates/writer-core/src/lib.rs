@@ -29,7 +29,9 @@ pub use files::{Cleanup, FileIndex, FileIndexError, Moved};
 pub use images::{ImageError, StoredImage, document_image, is_image, store_image, store_image_now};
 pub use launch::{LaunchError, LaunchRequest, append_text, parse_url};
 pub use links::{FolderCheck, check_document, check_folder};
-pub use open::{OpenRefusal, WriteRefusal, create_folder_below, open_below, replace_below};
+pub use open::{
+    OpenRefusal, SECOND_NAME_MESSAGE, WriteRefusal, create_folder_below, open_below, replace_below,
+};
 pub use rename::rename_exclusive;
 pub use settings::{
     AiFolder, AiRule, AiSettings, Appearance, DEFAULT_MCP_PORT, ExportFormat, ExportProfile,

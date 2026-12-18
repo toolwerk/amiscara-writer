@@ -37,10 +37,8 @@ struct HistoryTable: View {
 
     private var slot: EntrySlot { .section(HistoryText.section) }
     private var text: String { store.text(slot) }
-    private var rows: [EntryHistoryRow] {
-        let text = text
-        return cache.text == text ? cache.rows : historyRows(text: text)
-    }
+    /// Read once per text in `onChange(of: text)`, never while drawing.
+    private var rows: [EntryHistoryRow] { cache.rows }
 
     var body: some View {
         let current = rows
@@ -58,9 +56,17 @@ struct HistoryTable: View {
         }
         .onChange(of: text, initial: true) { _, new in
             cache = (new, historyRows(text: new))
+            // A chosen line that moved or changed is chosen no more, so it
+            // can be chosen again and is not written over.
+            if case .row(let index, let line) = target,
+               !cache.rows.contains(where: { $0.index == index && $0.text == line }) {
+                target = nil
+                selection = nil
+            }
         }
         .onChange(of: selection, initial: true) { _, new in
-            take(new, from: self.rows)
+            let text = text
+            take(new, from: cache.text == text ? cache.rows : historyRows(text: text))
         }
     }
 
@@ -129,11 +135,9 @@ struct HistoryTable: View {
                 HStack {
                     if target == .new {
                         Button("Hinzufügen") { add(after: rows.last?.index) }
-                            .keyboardShortcut(.defaultAction)
                         Button("Abbrechen") { self.target = nil; problem = nil }
                     } else if let row {
                         Button("Übernehmen") { apply(row) }
-                            .keyboardShortcut(.defaultAction)
                         Button("Entfernen") { remove(row) }
                     }
                 }
@@ -219,6 +223,11 @@ struct HistoryTable: View {
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty, !trimmed.contains(where: \.isNewline) else {
                 problem = String(localized: "Die Zeile darf weder leer sein noch einen Zeilenumbruch enthalten.")
+                return
+            }
+            // These would hide the lines below as a comment or code block.
+            guard !["<!--", "```", "~~~"].contains(where: { trimmed.hasPrefix($0) }) else {
+                problem = String(localized: "Die Zeile darf nicht mit <!--, ``` oder ~~~ beginnen; das geht im Text des Abschnitts.")
                 return
             }
             new = "- " + trimmed

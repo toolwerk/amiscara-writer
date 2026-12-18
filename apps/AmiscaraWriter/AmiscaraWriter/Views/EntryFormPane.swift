@@ -298,8 +298,8 @@ struct EntryFormPane: View {
     private func historyTextOpenBinding(_ title: String) -> Binding<Bool> {
         Binding(
             get: {
-                if historyTextOpen.ref == store.selection, let open = historyTextOpen.open { return open }
-                return Self.hasFreeText(store.text(.section(title)))
+                // Until the task below has decided, closed: the rows are not read while drawing.
+                historyTextOpen.ref == store.selection ? historyTextOpen.open ?? false : false
             },
             set: { historyTextOpen = (store.selection, $0) })
     }

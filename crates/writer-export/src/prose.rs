@@ -90,7 +90,7 @@ pub fn read_prose(manuscript: &str) -> Prose {
 }
 
 /// [`read_prose`] above the limit. One paragraph, so that nothing is held per line.
-fn plain_prose(manuscript: &str) -> Prose {
+pub(crate) fn plain_prose(manuscript: &str) -> Prose {
     let mut text = String::with_capacity(manuscript.len());
     for line in manuscript.split(['\n', '\r']) {
         let line = line.trim();

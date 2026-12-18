@@ -11,6 +11,10 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::dir::OpenDir;
 
+/// The message for [`OpenRefusal::SecondName`], as the editor and versions word it.
+pub const SECOND_NAME_MESSAGE: &str =
+    "Die Datei hat einen zweiten Namen (eine harte Verknüpfung), Writer liest sie nicht.";
+
 /// Why [`open_below`] gives no file.
 #[derive(Debug)]
 pub enum OpenRefusal {

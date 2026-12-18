@@ -23,7 +23,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::NaiveDateTime;
-use writer_core::{DirEntryKind, OpenDir, OpenRefusal, WriteRefusal};
+use writer_core::{DirEntryKind, OpenDir, OpenRefusal, SECOND_NAME_MESSAGE, WriteRefusal};
 use writer_model::{
     ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, yaml_quoted as quoted,
 };
@@ -318,10 +318,9 @@ fn unreadable(base: &OpenDir, relative: &Path, refusal: OpenRefusal) -> VersionE
     let path = base.path().join(relative);
     match refusal {
         OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => read_error(&path, &e),
-        OpenRefusal::SecondName => VersionError::Read(format!(
-            "{}: Die Datei hat einen zweiten Namen (eine harte Verknüpfung), Writer liest sie nicht.",
-            path.display()
-        )),
+        OpenRefusal::SecondName => {
+            VersionError::Read(format!("{}: {SECOND_NAME_MESSAGE}", path.display()))
+        }
         _ => VersionError::Read(format!("{}: Die Datei ist nicht mehr da.", path.display())),
     }
 }
@@ -1484,6 +1483,31 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 12, 12)
             .and_then(|d| d.and_hms_opt(14, 30, 0))
             .expect("date")
+    }
+
+    /// A file of the series with a second name outside is not copied into a snapshot;
+    /// the snapshot is refused with the reason.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_a_second_name_is_not_held() {
+        let dir = tempfile::tempdir().expect("dir");
+        let outside = tempfile::tempdir().expect("outside");
+        let private = outside.path().join("privat.yml");
+        fs::write(&private, "titel: Privat\n").expect("file");
+        if fs::hard_link(&private, dir.path().join("reihe.yml")).is_err() {
+            // Another volume; nothing to test.
+            return;
+        }
+        match super::create(dir.path(), &Scope::Series, None, now()) {
+            Err(super::VersionError::Read(message)) => {
+                assert!(
+                    message.ends_with(writer_core::SECOND_NAME_MESSAGE),
+                    "{message}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(!dir.path().join("fassungen").exists());
     }
 
     #[test]

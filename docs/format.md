@@ -28,13 +28,14 @@ meine-reihe/
   fassungen/       Schnappschüsse und benannte Fassungen, legt Writer an
   pruefung/
     gewollt.yml    Funde, die als gewollt markiert sind; legt Writer bei Bedarf an
+  schreibverlauf/  Wörter je Tag, je Gerät eine Datei, legt Writer an
 ```
 
 Bände liegen nur unter `baende/`, jeder mit einer `band.yml`. Die Reihenfolge der Bände und Kapitel ergibt sich aus den Ordner- und Dateinamen.
 
 ### Was Writer lädt
 
-Beim Laden liest Writer den Reihenordner und schreibt nichts hinein: Er legt keine Datei an und ändert keine. So bleibt ein Reihenordner, der zugleich ein Obsidian-Vault ist, unverändert.
+Beim Laden liest Writer den Reihenordner und schreibt nichts hinein: Er legt keine Datei an und ändert keine. So bleiben die Dateien eines Reihenordners, der zugleich ein Obsidian-Vault ist, unverändert. Einzige Ausnahme ist der Schreibverlauf: Hat die Mac-App noch geschriebene Wörter nachzutragen, schreibt sie nach dem Öffnen die Datei dieses Geräts unter `schreibverlauf/` (siehe "Schreibverlauf").
 
 Geladen werden:
 
@@ -49,7 +50,7 @@ Ohne Meldung übergeht Writer:
 
 - Dateien und Ordner, deren Name mit einem Punkt beginnt, zum Beispiel `.obsidian`,
 - in den Typ-Ordnern und in `manuskript/` Dateien ohne die Endung `.md`, zum Beispiel Bilder,
-- alles Weitere direkt im Reihenordner, zum Beispiel `ausgabe/` und `fassungen/`,
+- alles Weitere direkt im Reihenordner, zum Beispiel `ausgabe/`, `fassungen/` und `schreibverlauf/`,
 - im Ordner eines Bandes alles außer `band.yml` und `manuskript/`,
 - Dateien direkt in `baende/` und Dateien ohne die Endung `.md` direkt in `almanach/`,
 - `almanach/zeit/` beim Laden der Einträge: Er hält keine Einträge. Den Kalender liest Writer aus der Datei, die `kalender` nennt, wo immer sie im Reihenordner liegt.
@@ -85,6 +86,9 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Alle Dateien einer Reihe zusammen | 256 MB | Fehler an jeder Datei, die nicht mehr in den Rest passt; alles andere bleibt geladen |
 | Zeilen mit `- ` oder `* ` im Verlauf eines Eintrags | 1000 | Hinweis, Writer liest die übrigen nicht |
 | Tabellenzellen in einem Markdown-Text | 100.000 | Writer liest die Tabellen dieses Texts als gewöhnlichen Text; beim Laden der Reihe ein Hinweis an der Datei |
+| Datei eines Geräts im Schreibverlauf | 64 KB | Writer zählt sie nicht mit und überschreibt sie nicht |
+| Dateien im Schreibverlauf | 200 | Writer zählt die übrigen nicht mit |
+| Tage in der Datei eines Geräts | 400 | Die ältesten fallen weg, wenn neue dazukommen |
 | Zeichen in einem Datum | 500 | Das Datum ist nicht lesbar; wo Writer es beim Laden prüft, ein Hinweis |
 | Zeilenumbrüche und ASCII-Satzzeichen in einem Markdown-Text, zusammen | 100.000 | Writer liest den Text als einfachen Text; beim Laden der Reihe ein Hinweis an der Datei |
 
@@ -508,9 +512,35 @@ Writer zählt die Wörter des Manuskripttexts, also ohne Front Matter, Werkstatt
 
 Der Ziel-Umfang eines Bandes steht als `ziel_woerter` in seiner `band.yml`, das Tagesziel als `tagesziel_woerter` in der `reihe.yml`. Beide lassen sich in Writer einstellen. Writer ändert dabei nur die eine Zeile des Felds: Er ersetzt die Zahl, hängt die Zeile am Ende der Datei an, wenn sie fehlt, und entfernt sie, wenn das Ziel geleert wird. Ein Kommentar hinter der Zahl bleibt stehen. Steht das Feld doppelt in der Datei, reicht sein Wert über mehrere Zeilen, ist die Datei als eine Tabelle in geschweiften Klammern geschrieben oder hat sie gemischte Zeilenenden, ändert Writer nichts und meldet das; der Wert lässt sich dann von Hand eintragen.
 
-Wie viele Wörter in einer Sitzung und an einem Tag dazugekommen sind, merkt sich Writer auf dem Rechner und nicht im Reihenordner.
+### Schreibverlauf
 
-Vorgemerkt (#288): Der Verlauf kommt in den Reihenordner, je Gerät in eine eigene Datei, und Writer zählt die Dateien beim Anzeigen zusammen. So wandert er mit der Reihe, ohne dass sich zwei Geräte beim Abgleich überschreiben. Der bisherige Verlauf auf dem Rechner wird übernommen.
+Wie viele Wörter an einem Tag dazugekommen sind, steht im Ordner `schreibverlauf/` der Reihe, je Gerät in einer eigenen Datei. Writer schreibt nur die Datei des eigenen Geräts und zählt für Tageswert, Tagesziel und Verlauf alle zusammen. So wandert der Verlauf mit der Reihe, ohne dass sich zwei Geräte beim Abgleich überschreiben.
+
+```yaml
+# schreibverlauf/3f9c0a7be1d24c5f8a6b7c8d9e0f1a2b.yml
+version: 1
+geraet: "3f9c0a7be1d24c5f8a6b7c8d9e0f1a2b"
+buchung: "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+tage:
+  "2026-12-20": 512
+  "2026-12-21": -40
+```
+
+| Feld | Bedeutung |
+|---|---|
+| `version` | immer `1` |
+| `geraet` | Kennung des Geräts, dieselbe wie im Dateinamen |
+| `buchung` | Kennung des letzten Eintragens, damit Writer nach einem Absturz nichts doppelt zählt |
+| `tage` | Wörter je Tag (`JJJJ-MM-TT` in Ortszeit): dazugekommene minus gestrichene, auch negativ |
+
+- Die Kennung sind 32 zufällige Zeichen `0-9a-f`. Writer würfelt sie einmal je Gerät aus; sie sagt nichts über das Gerät oder seinen Besitzer.
+- Es zählt nur eine Datei, deren Name genau eine Kennung mit der Endung `.yml` ist und deren `geraet` dieselbe nennt. Eine Konfliktkopie, die ein Abgleich daneben legt, heißt anders und zählt deshalb nicht doppelt.
+- Eine Datei, die Writer nicht versteht (anderes Feld, andere Version, zu groß, Verknüpfung, zweiter Name), übergeht er ohne Meldung und überschreibt sie nie. Ist es die des eigenen Geräts, bleiben neue Wörter auf dem Mac und zählen dort mit.
+- Wer den Verlauf nicht mehr haben will, löscht den Ordner.
+
+Die Mac-App schreibt jede Änderung zuerst auf den Mac (`~/Library/Application Support/AmiscaraWriter/schreibverlauf.json`) und trägt sie dann in den Reihenordner ein. Lässt sich dort nicht schreiben, bleiben die Wörter auf dem Mac, zählen dort weiter mit und werden beim nächsten Sichern oder Öffnen der Reihe nachgetragen. Der Verlauf früherer Versionen, der nur auf dem Mac lag, kommt beim ersten Öffnen einer Reihe auf demselben Weg in ihren Ordner; vorher legt die App daneben die Kopie `schreibverlauf-vor-uebernahme.json` ab und löscht sie nie.
+
+Eine Grenze: Wird ein Mac mit allen Daten auf einen zweiten übertragen und an beiden weitergeschrieben, haben beide dieselbe Kennung und schreiben dieselbe Datei. Dann kann der Abgleich Wörter des einen verwerfen. Abhilfe: auf einem der beiden bei beendeter App die Zeile `geraet` in der `schreibverlauf.json` löschen, das nächste Eintragen legt eine neue Kennung an.
 
 ## Almanach-Einträge
 

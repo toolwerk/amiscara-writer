@@ -21,7 +21,8 @@
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes. [`reorder`]
-//! puts the chapters of a book and the scenes of a chapter into another order. These two,
+//! puts the chapters of a book and the scenes of a chapter into another order.
+//! [`writing_log`] keeps the words written per day, one file for each device. These three,
 //! [`import`], which creates entries from Markdown and CSV files an author already has, and
 //! [`convert`], which turns an existing book repository into a series folder, are the only
 //! modules that write files. Layout and fields are described for authors in
@@ -56,6 +57,7 @@ pub mod text;
 pub mod timeline;
 pub mod wiki;
 pub mod workshop;
+pub mod writing_log;
 mod yaml;
 
 pub use yaml::quoted as yaml_quoted;
@@ -107,6 +109,7 @@ pub use timeline::{
 };
 pub use wiki::{LinkSource, Resolution, Resolver, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};
+pub use writing_log::{LogDays, LogError, WritingLog, book_writing, is_log_id, read_writing_log};
 pub use yaml::MAX_YAML_BYTES;
 
 /// A value of a file as Writer shows it in a message: control characters, line breaks and

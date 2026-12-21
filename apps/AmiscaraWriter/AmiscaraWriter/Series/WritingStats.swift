@@ -3,7 +3,7 @@ import Foundation
 /// Rules of the statistics: the words written per day and session, the
 /// goals and how far they are reached. Foundation only, so
 /// `scripts/app-logic-test.sh` tests them without the app; `SeriesSession`
-/// counts with them, `WritingLogStore` keeps the days on this Mac.
+/// counts with them, `WritingLogStore` keeps the days.
 ///
 /// "Written" is the balance of the words of the manuscript text between two
 /// saves of a chapter in the app: new words add, deleted ones take away. A
@@ -55,6 +55,11 @@ struct WritingLog: Codable, Equatable, Sendable {
         trim()
     }
 
+    /// Adds every day of `other`.
+    mutating func add(_ other: WritingLog) {
+        for (day, words) in other.days { add(words, on: day) }
+    }
+
     private mutating func trim() {
         guard days.count > Self.keptDays else { return }
         for day in days.keys.sorted().dropLast(Self.keptDays) {
@@ -78,14 +83,46 @@ extension WritingLog {
     }
 }
 
-/// The file of `WritingLogStore`: the log of every series by its folder.
+/// The file of `WritingLogStore`: what is not in the series folders yet, by
+/// the path of the series. Version 1 kept the whole log in `reihen`; it reads
+/// as days not yet in the folder, which is what they are.
 struct WritingLogFile: Codable, Equatable, Sendable {
-    var version = 1
+    static let currentVersion = 2
+
+    /// Days on their way into the series folder.
+    struct Booking: Codable, Equatable, Sendable {
+        /// Tells whether the folder knows it already.
+        let id: String
+        let days: WritingLog
+
+        enum CodingKeys: String, CodingKey {
+            case id = "kennung"
+            case days = "tage"
+        }
+    }
+
+    var version = Self.currentVersion
+    /// The random id of this Mac, the name of its file in every series
+    /// folder; `nil` before the first booking.
+    var device: String?
     var series: [String: WritingLog] = [:]
+    var bookings: [String: Booking] = [:]
 
     enum CodingKeys: String, CodingKey {
         case version
+        case device = "geraet"
         case series = "reihen"
+        case bookings = "buchungen"
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        version = try values.decode(Int.self, forKey: .version)
+        device = try values.decodeIfPresent(String.self, forKey: .device)
+        series = try values.decode([String: WritingLog].self, forKey: .series)
+        bookings = try values.decodeIfPresent([String: Booking].self, forKey: .bookings) ?? [:]
     }
 }
 

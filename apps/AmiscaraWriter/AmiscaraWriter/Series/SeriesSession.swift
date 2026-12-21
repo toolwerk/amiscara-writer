@@ -136,7 +136,7 @@ final class SeriesSession {
     private var booking = WordBooking()
     /// The words written in this window since it opened; negative if more went than came.
     var sessionWords: Int { booking.session }
-    /// The words written in this series per day, on this Mac.
+    /// The words written in this series per day, on all devices.
     private(set) var writingLog: WritingLog
     /// The words of the open chapter as its file holds them.
     var chapterWords: Int? { booking.chapterWords }
@@ -710,6 +710,7 @@ final class SeriesSession {
             savedAt = RecentChapters.kept(savedAt, afterLoadFrom: loadStart)
             loadError = nil
             outlineRevision += 1
+            settleWritingLog()
             guard let selection else { return }
             if chapter(selection.chapter) == nil {
                 // Never drop unsaved text: the chapter stays until it is saved or copied.
@@ -985,6 +986,19 @@ final class SeriesSession {
         if let chapter = openSelection?.chapter { savedAt[chapter] = Date() }
         guard delta != 0 else { return }
         writingLog = logStore.add(delta, on: WritingDay.key(for: Date()), forSeriesAt: path)
+        settleWritingLog()
+    }
+
+    /// Brings the words of this Mac into the series folder and takes over
+    /// what other devices wrote there.
+    func settleWritingLog() {
+        let settled = logStore.settle(forSeriesAt: path)
+        Task { [weak self] in
+            await settled.value
+            guard let self else { return }
+            let now = self.logStore.log(forSeriesAt: self.path)
+            if now != self.writingLog { self.writingLog = now }
+        }
     }
 
     /// The words written today.

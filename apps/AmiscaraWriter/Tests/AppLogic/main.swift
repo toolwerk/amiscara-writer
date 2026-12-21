@@ -502,6 +502,173 @@ do {
     try? FileManager.default.removeItem(at: temp)
 }
 
+/// Der Schreibverlauf in den Reihenordnern, nachgestellt wie im Kern: je Reihe
+/// und Gerät die Tage und die letzte Buchung.
+final class FakeLogFolder: @unchecked Sendable {
+    struct Failure: Error {}
+    private let lock = NSLock()
+    private var logs: [String: [String: WritingLogFolder.Log]] = [:]
+    private var refused = false
+    private var losesAnswer = false
+    private var booked = 0
+
+    /// Wie oft wirklich etwas dazukam.
+    var bookings: Int { lock.withLock { booked } }
+    func devices(_ path: String) -> [String] { lock.withLock { (logs[path] ?? [:]).keys.sorted() } }
+    /// Ohne Schreibrecht im Reihenordner.
+    func refuse(_ value: Bool) { lock.withLock { refused = value } }
+    /// Schreibt noch, meldet danach aber einen Fehler: wie ein Ende der App dazwischen.
+    func loseAnswer(_ value: Bool) { lock.withLock { losesAnswer = value } }
+    func put(_ days: [String: Int], device: String, path: String) {
+        lock.withLock { logs[path, default: [:]][device] = .init(days: days, lastBooking: "x") }
+    }
+
+    var folder: WritingLogFolder {
+        WritingLogFolder(
+            read: { path, device in
+                self.lock.withLock {
+                    var sum = WritingLogFolder.Log()
+                    for (name, log) in self.logs[path] ?? [:] {
+                        sum.days.merge(log.days, uniquingKeysWith: +)
+                        if name == device { sum.lastBooking = log.lastBooking }
+                    }
+                    return sum
+                }
+            },
+            book: { path, device, booking, days in
+                try self.lock.withLock {
+                    if self.refused { throw Failure() }
+                    var own = self.logs[path]?[device] ?? .init()
+                    if own.lastBooking != booking {
+                        own.days.merge(days, uniquingKeysWith: +)
+                        own.lastBooking = booking
+                        self.logs[path, default: [:]][device] = own
+                        self.booked += 1
+                    }
+                    if self.losesAnswer { throw Failure() }
+                }
+            }
+        )
+    }
+}
+
+// Verlauf im Reihenordner: Übernahme genau einmal, alle Geräte zusammen, nichts geht verloren
+do {
+    let fm = FileManager.default
+    let place = temp.appendingPathComponent("verlauf-reihe")
+    try? fm.removeItem(at: place)
+    try! fm.createDirectory(at: place, withIntermediateDirectories: true)
+    let file = place.appendingPathComponent("schreibverlauf.json")
+    let copy = place.appendingPathComponent("schreibverlauf-vor-uebernahme.json")
+    let a = "/reihe/a", b = "/reihe/b", day = "2026-12-20", today = "2026-12-21"
+    let old = Data(#"{"version":1,"reihen":{"/reihe/a":{"days":{"2026-12-20":300,"2026-12-21":40}},"/reihe/b":{"days":{"2026-12-20":7}}}}"#.utf8)
+    try! old.write(to: file)
+    let fake = FakeLogFolder()
+
+    // Ohne Schreibrecht bleibt der bisherige Verlauf auf dem Mac
+    fake.refuse(true)
+    let first = WritingLogStore(file: file, folder: fake.folder)
+    check(first.log(forSeriesAt: a).days == [day: 300, today: 40], "der bisherige Verlauf zählt schon vor der Übernahme")
+    await first.settle(forSeriesAt: a).value
+    check(first.log(forSeriesAt: a).days == [day: 300, today: 40] && fake.bookings == 0,
+          "ohne Schreibrecht zeigt Writer dieselben Werte")
+    check((try? Data(contentsOf: copy)) == old, "vor der Übernahme liegt eine Kopie des bisherigen Verlaufs da")
+    first.add(5, on: today, forSeriesAt: a)
+    await first.settle(forSeriesAt: a).value
+    check(first.log(forSeriesAt: a).words(on: today) == 45, "auch neue Wörter zählen ohne Schreibrecht")
+
+    // Neuer Start, jetzt mit Schreibrecht: Übernahme, dann Nachtrag
+    fake.refuse(false)
+    let second = WritingLogStore(file: file, folder: fake.folder)
+    check(second.log(forSeriesAt: a).days == [day: 300, today: 45], "nichts geht mit dem Lauf verloren")
+    await second.settle(forSeriesAt: a).value
+    check(second.log(forSeriesAt: a).days == [day: 300, today: 45], "nach der Übernahme stehen dieselben Werte da")
+    check(fake.devices(a).count == 1 && fake.devices(b).isEmpty, "eine Datei für dieses Gerät, nur in der geöffneten Reihe")
+    let id = fake.devices(a).first ?? ""
+    check(id.count == 32 && id.allSatisfy { "0123456789abcdef".contains($0) }, "die Kennung ist zufällig und kein Name")
+    let count = fake.bookings
+    for _ in 0..<3 {
+        let again = WritingLogStore(file: file, folder: fake.folder)
+        await again.settle(forSeriesAt: a).value
+        check(again.log(forSeriesAt: a).days == [day: 300, today: 45], "jeder weitere Start zeigt dieselben Werte")
+    }
+    check(fake.bookings == count, "übernommen wird genau einmal")
+    check((try? Data(contentsOf: copy)) == old, "die Kopie bleibt, wie sie war")
+
+    // Ein anderes Gerät zählt mit
+    fake.put([today: 1000], device: "anderes", path: a)
+    let third = WritingLogStore(file: file, folder: fake.folder)
+    await third.settle(forSeriesAt: a).value
+    check(third.log(forSeriesAt: a).words(on: today) == 1045, "alle Geräte zählen zusammen")
+    check(third.add(-45, on: today, forSeriesAt: a).words(on: today) == 1000, "gestrichene Wörter gehen vom eigenen Teil ab")
+    check(third.log(forSeriesAt: b).days == [day: 7], "die andere Reihe wartet auf ihr Öffnen")
+    await third.settle(forSeriesAt: b).value
+    check(third.log(forSeriesAt: b).days == [day: 7] && fake.devices(b) == [id], "auch sie wird dann übernommen")
+    await third.settle(forSeriesAt: a).value
+    check(third.log(forSeriesAt: a).words(on: today) == 1000, "nach dem Eintragen steht derselbe Wert da")
+
+    // Ende der App nach dem Eintragen, bevor der Mac es weiß
+    fake.loseAnswer(true)
+    let crashed = WritingLogStore(file: file, folder: fake.folder)
+    crashed.add(60, on: today, forSeriesAt: a)
+    await crashed.settle(forSeriesAt: a).value
+    check(crashed.log(forSeriesAt: a).words(on: today) == 1060, "schon eingetragen zählt nicht noch einmal")
+    fake.loseAnswer(false)
+    let after = WritingLogStore(file: file, folder: fake.folder)
+    after.add(1, on: today, forSeriesAt: a)
+    await after.settle(forSeriesAt: a).value
+    check(after.log(forSeriesAt: a).words(on: today) == 1061, "nach dem Absturz wird nichts doppelt gebucht")
+
+    // Schreiben, während eingetragen wird
+    for _ in 0..<20 {
+        after.add(1, on: today, forSeriesAt: a)
+        after.settle(forSeriesAt: a)
+        await Task.yield()
+        check(after.log(forSeriesAt: a).words(on: today) >= 1061, "zwischendurch fehlt nichts")
+    }
+    await after.finish()
+    check(after.log(forSeriesAt: a).words(on: today) == 1081, "jedes Sichern zählt einmal")
+    let last = WritingLogStore(file: file, folder: fake.folder)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1081, "das Beenden wartet auf das Eintragen")
+
+    // Der Mac kann nichts festhalten: dann geht auch nichts in die Reihe, es könnte doppelt zählen
+    let before = fake.bookings
+    try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: place.path)
+    if !fm.isWritableFile(atPath: place.path) {
+        last.add(9, on: today, forSeriesAt: a)
+        await last.settle(forSeriesAt: a).value
+        check(last.log(forSeriesAt: a).words(on: today) == 1090 && fake.bookings == before,
+              "was der Mac nicht festhält, wird nicht eingetragen und zählt im Lauf")
+    }
+    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: place.path)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == fake.folder.read(a, id).days[today], "danach steht alles in der Reihe")
+
+    // Nur Nullen: keine Datei wegen nichts
+    last.add(4, on: today, forSeriesAt: "/reihe/c")
+    last.add(-4, on: today, forSeriesAt: "/reihe/c")
+    await last.settle(forSeriesAt: "/reihe/c").value
+    check(fake.devices("/reihe/c").isEmpty, "ohne Wörter entsteht keine Datei")
+
+    // Ohne Kopie des bisherigen Verlaufs keine Übernahme
+    let stuck = place.appendingPathComponent("ohne-kopie")
+    try! fm.createDirectory(at: stuck, withIntermediateDirectories: true)
+    let stuckFile = stuck.appendingPathComponent("schreibverlauf.json")
+    try! old.write(to: stuckFile)
+    try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: stuck.path)
+    if !fm.isWritableFile(atPath: stuck.path) {
+        let other = FakeLogFolder()
+        let uncopied = WritingLogStore(file: stuckFile, folder: other.folder)
+        await uncopied.settle(forSeriesAt: a).value
+        check(uncopied.log(forSeriesAt: a).days == [day: 300, today: 40] && other.bookings == 0,
+              "ohne Kopie bleibt der Verlauf auf dem Mac")
+    }
+    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stuck.path)
+    check((try? Data(contentsOf: stuckFile)) == old, "und bleibt unverändert")
+    try? fm.removeItem(at: temp)
+}
+
 // Schreibmodi: Abbildung auf die Editor-Fläche, Rückfall und Ablage
 do {
     check(FocusMode.allCases.map(\.surfaceValue) == ["aus", "absatz", "satz"], "Stufen des Fokus falsch abgebildet")

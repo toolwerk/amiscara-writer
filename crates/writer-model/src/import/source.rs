@@ -689,7 +689,8 @@ impl<'a> Parts<'a> {
             self.groups.push(GroupOutline {
                 title: above
                     .and_then(|row| document.headings[row])
-                    .map_or_else(String::new, |(_, t)| crate::one_line(t)),
+                    // Trimmed once here: it is the category of every entry below it.
+                    .map_or_else(String::new, |(_, t)| crate::one_line(t).trim().to_owned()),
                 line: above.map(|row| document.first_line + row),
                 entries: 0,
                 paragraphs: 0,

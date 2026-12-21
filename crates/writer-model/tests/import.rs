@@ -1875,16 +1875,22 @@ fn a_label_begins_its_own_paragraph_and_needs_a_text() {
 #[test]
 fn a_long_heading_of_a_section_costs_little_for_every_entry() {
     let root = series();
-    let mut text = format!("## {}\n\n### Nachträge\n\n", "x".repeat(3_000_000));
-    for i in 0..4000 {
-        text.push_str(&format!("**N{i}:** x\n\n"));
+    // The second one becomes spaces only.
+    for heading in [
+        "x".repeat(3_000_000),
+        format!("x{}", "\u{1}".repeat(3_000_000)),
+    ] {
+        let mut text = format!("## {heading}\n\n### Nachträge\n\n");
+        for i in 0..4000 {
+            text.push_str(&format!("**N{i}:** x\n\n"));
+        }
+        let mut source = paragraphs_of(root.path(), "quellen/lang.md", &text, &[false]);
+        source.mapping.labelled = vec![true];
+        let started = std::time::Instant::now();
+        let found = plan(root.path(), &[source]).expect("plan");
+        assert_eq!(found.entries.len(), 4000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
-    let mut source = paragraphs_of(root.path(), "quellen/lang.md", &text, &[false]);
-    source.mapping.labelled = vec![true];
-    let started = std::time::Instant::now();
-    let found = plan(root.path(), &[source]).expect("plan");
-    assert_eq!(found.entries.len(), 4000);
-    assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }
 
 #[test]

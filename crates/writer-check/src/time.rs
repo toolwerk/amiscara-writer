@@ -1,18 +1,19 @@
-//! Story times: the order of the chapters of a book and the time between them.
+//! Story times: the order of the chapters and scenes of a book and the time between them.
 //!
 //! The check compares the story time of each chapter with that of its book and with the
-//! chapter before, and a jump in time at the start of its text, such as "Zehn Monate
-//! später", with the days between the two chapters. Like [`crate::consistency`] it
-//! reports only certain contradictions. Books are not compared with each other, because a
-//! series may tell a prequel later; the dates of scenes are not checked yet.
+//! chapter before, the date of each scene with the story time of its chapter and with the
+//! last date before it, and a jump in time at the start of a chapter or scene, such as
+//! "Zehn Monate später", with the days since what was told right before. Like
+//! [`crate::consistency`] it reports only certain contradictions. Books are not compared
+//! with each other, because a series may tell a prequel later.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use writer_model::text::line_starts;
 use writer_model::{
-    BOOKS, Calendar, DateSpan, MANUSCRIPT, SeriesFolder, StorySpan, StoryTime, one_line, shown,
-    word_key, word_len,
+    BOOKS, Calendar, ChapterFile, DateSpan, MANUSCRIPT, Scene, SeriesFolder, StorySpan, StoryTime,
+    one_line, shown, word_key, word_len,
 };
 
 use crate::consistency::MAX_FINDINGS;
@@ -23,7 +24,7 @@ use crate::review::ReviewScope;
 /// Digits a number of a jump may have; a longer one is no jump.
 const MAX_DIGITS: usize = 3;
 
-/// Checks the story times of the chapters of `folder`.
+/// Checks the story times of the chapters and scenes of `folder`.
 ///
 /// Reads the chapter files again for the jumps in time and writes nothing. Without a
 /// readable calendar there are no findings. The findings are sorted by path, then by
@@ -34,7 +35,7 @@ pub fn check_time(folder: &SeriesFolder) -> Vec<Finding> {
 }
 
 /// Like [`check_time`], but only with findings in the chapters of `scope`; no other is
-/// read. The story time of the chapter before counts also if it lies outside.
+/// read. The story time of what comes before counts also if it lies outside.
 #[must_use]
 pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
     let Some(calendar) = &folder.calendar else {
@@ -42,76 +43,126 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
     };
     let anchors = folder.anchors();
     let mut findings = Vec::new();
-    // The chapters whose text may tell the time since the chapter before.
-    let mut pairs: HashMap<PathBuf, (DateSpan, DateSpan)> = HashMap::new();
+    // The places of each chapter whose text may tell the time since the place before.
+    let mut jumps: HashMap<PathBuf, Vec<Gap>> = HashMap::new();
     for book in &folder.books {
         let frame = match (&book.book, folder.book_story_span(book, &anchors)) {
-            (Some(file), StorySpan::Span(span)) => Some(Frame::new(span, &file.story_time)),
+            (Some(file), StorySpan::Span(span)) => Some(Frame::new(&span, &file.story_time)),
             _ => None,
         };
-        // The last chapter with a story time, and whether it is the one right before.
-        let mut before: Option<(DateSpan, String, bool)> = None;
+        // The last chapter with a story time, and the last place with a date.
+        let mut last_chapter: Option<Place> = None;
+        let mut last: Option<Place> = None;
         for chapter in &book.chapters {
-            let StorySpan::Span(span) = folder.chapter_story_span(chapter, &anchors) else {
-                if let Some((_, _, adjacent)) = &mut before {
-                    *adjacent = false;
-                }
-                continue;
-            };
             let path = Path::new(BOOKS)
                 .join(&book.folder)
                 .join(MANUSCRIPT)
                 .join(&chapter.file);
             let wanted = scope.contains(&path);
-            let mut finding = |kind, message| {
+            let mut report = |kind, line: Option<usize>, message: &dyn Fn() -> String| {
                 if wanted && findings.len() < MAX_FINDINGS {
                     findings.push(Finding {
                         kind,
                         path: path.clone(),
-                        line: None,
-                        message,
+                        line,
+                        message: message(),
                         suggestion: None,
                     });
                 }
             };
-            if let Some(frame) = &frame
-                && frame.excludes(&span)
-            {
-                finding(
-                    FindingKind::StoryFrame,
-                    format!(
-                        "Das Kapitel spielt außerhalb der Erzählzeit des Bandes ({}).",
-                        frame.written
-                    ),
-                );
-            }
-            if let Some((earlier, name, adjacent)) = &before
-                && !earlier.same_anchor(&span)
-            {
-                if span.last < earlier.first {
-                    finding(
-                        FindingKind::Chronology,
-                        format!("Das Kapitel spielt vor dem vorigen Kapitel {name}."),
-                    );
-                } else if *adjacent && wanted {
-                    pairs.insert(path, (earlier.clone(), span.clone()));
+            let mut gaps = Vec::new();
+
+            let own = match folder.chapter_story_span(chapter, &anchors) {
+                StorySpan::Span(span) => Some(Place::new(span, chapter, None)),
+                _ => None,
+            };
+            // Whether the chapter as a whole plays before what was told before it.
+            let mut early = false;
+            if let Some(own) = &own {
+                if let Some(frame) = frame.as_ref().filter(|f| f.excludes(&own.span)) {
+                    report(FindingKind::StoryFrame, None, &|| {
+                        format!(
+                            "Das Kapitel spielt außerhalb der Erzählzeit des Bandes ({}).",
+                            frame.written
+                        )
+                    });
+                }
+                let before = [&last_chapter, &last].into_iter().flatten();
+                if let Some(before) = before.into_iter().find(|b| own.is_before(b)) {
+                    early = true;
+                    report(FindingKind::Chronology, None, &|| {
+                        format!("Das Kapitel spielt vor {}.", before.name(chapter))
+                    });
                 }
             }
-            let name = format!(
-                "{} ({})",
-                one_line(&chapter.file),
-                period(&chapter.chapter.story_time)
-            );
-            before = Some((span, name, true));
+
+            let mut scene_frame = None;
+            let mut in_chapter = false;
+            for (index, scene) in chapter.scenes.iter().enumerate() {
+                let (Some(info), StorySpan::Span(span)) =
+                    (&scene.info, folder.scene_story_span(scene, &anchors))
+                else {
+                    if index == 0
+                        && let (Some(own), Some(before)) = (&own, &last)
+                        && !early
+                    {
+                        gaps.extend(Gap::new(before, own));
+                    }
+                    if let Some(last) = &mut last {
+                        last.adjacent = false;
+                    }
+                    continue;
+                };
+                let place = Place::new(span, chapter, Some(scene));
+                let (of, scene_frame) = scene_frame.get_or_insert_with(|| match &own {
+                    Some(own) => (
+                        "Kapitels",
+                        Some(Frame::new(&own.span, &chapter.chapter.story_time)),
+                    ),
+                    None => ("Bandes", frame.clone()),
+                });
+                if let Some(frame) = scene_frame.as_ref().filter(|f| f.excludes(&place.span)) {
+                    report(FindingKind::StoryFrame, Some(info.line), &|| {
+                        format!(
+                            "Die Szene spielt außerhalb der Erzählzeit des {of} ({}).",
+                            frame.written
+                        )
+                    });
+                }
+                // A chapter told too early has its finding, its first date needs no other.
+                if let Some(before) = last.as_ref().filter(|_| in_chapter || !early) {
+                    if place.is_before(before) {
+                        report(FindingKind::Chronology, Some(info.line), &|| {
+                            format!("Die Szene spielt vor {}.", before.name(chapter))
+                        });
+                    } else {
+                        gaps.extend(Gap::new(before, &place));
+                    }
+                }
+                in_chapter = true;
+                last = Some(place);
+            }
+
+            if let Some(own) = own {
+                if !in_chapter {
+                    last = Some(own.clone());
+                }
+                last_chapter = Some(own);
+            } else if chapter.scenes.is_empty()
+                && let Some(last) = &mut last
+            {
+                last.adjacent = false;
+            }
+            if wanted && !gaps.is_empty() {
+                jumps.insert(path, gaps);
+            }
         }
     }
-    if !pairs.is_empty() {
-        findings.extend(chapters_findings(folder, scope, |text, path, _| {
-            pairs
-                .get(path)
-                .and_then(|(earlier, span)| jump_finding(text, path, calendar, earlier, span))
-                .into_iter()
-                .collect()
+    if !jumps.is_empty() {
+        findings.extend(chapters_findings(folder, scope, |text, path, limit| {
+            jumps.get(path).map_or_else(Vec::new, |gaps| {
+                jump_findings(text, path, calendar, gaps, limit)
+            })
         }));
     }
     findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
@@ -119,8 +170,87 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
     findings
 }
 
-/// The story time of a book. If `beginn` or `ende` is missing, that side is open: the
-/// author may not know yet how long the book goes on.
+/// A scene with a date, or a chapter with a story time.
+#[derive(Clone)]
+struct Place<'a> {
+    span: DateSpan,
+    chapter: &'a ChapterFile,
+    /// `None` for the chapter as a whole.
+    scene: Option<&'a Scene>,
+    /// Whether nothing without a date was told since.
+    adjacent: bool,
+}
+
+impl<'a> Place<'a> {
+    fn new(span: DateSpan, chapter: &'a ChapterFile, scene: Option<&'a Scene>) -> Self {
+        Self {
+            span,
+            chapter,
+            scene,
+            adjacent: true,
+        }
+    }
+
+    /// Whether this certainly plays before `other`.
+    fn is_before(&self, other: &Place) -> bool {
+        self.span.last < other.span.first && !self.span.same_anchor(&other.span)
+    }
+
+    /// The place for a message about `chapter`, behind "vor". It has no number of a scene:
+    /// a finding the author wants would come back with every scene put in before.
+    fn name(&self, chapter: &ChapterFile) -> String {
+        let file = one_line(&self.chapter.file);
+        match self.scene.and_then(|scene| scene.info.as_ref()) {
+            Some(info) => {
+                let date = period(&info.story_time);
+                if self.chapter.file == chapter.file {
+                    format!("der vorigen Szene mit Datum ({date})")
+                } else {
+                    format!("der vorigen Szene mit Datum in {file} ({date})")
+                }
+            }
+            None => format!(
+                "dem vorigen Kapitel {file} ({})",
+                period(&self.chapter.chapter.story_time)
+            ),
+        }
+    }
+}
+
+/// A place whose text may tell the time since the place right before.
+struct Gap {
+    /// The first byte of the first paragraph of the scene; `None` for the start of the
+    /// chapter.
+    at: Option<usize>,
+    earlier: DateSpan,
+    later: DateSpan,
+    /// The two places for the message.
+    between: &'static str,
+}
+
+impl Gap {
+    /// `None` if something without a date lies between, or if both are the same time.
+    fn new(before: &Place, place: &Place) -> Option<Self> {
+        if !before.adjacent || before.span.same_anchor(&place.span) {
+            return None;
+        }
+        Some(Self {
+            at: place.scene.map(|scene| scene.opening.bytes.start),
+            earlier: before.span.clone(),
+            later: place.span.clone(),
+            between: match (before.scene, place.scene) {
+                (None, None) => "dem vorigen Kapitel und diesem",
+                (None, Some(_)) => "dem vorigen Kapitel und dieser Szene",
+                (Some(_), None) => "der vorigen Szene und diesem Kapitel",
+                (Some(_), Some(_)) => "der vorigen Szene und dieser",
+            },
+        })
+    }
+}
+
+/// The story time of a book or chapter for what is told in it. If `beginn` or `ende` is
+/// missing, that side is open: the author may not know yet how long it goes on.
+#[derive(Clone)]
 struct Frame {
     from: Option<i64>,
     to: Option<i64>,
@@ -129,7 +259,7 @@ struct Frame {
 }
 
 impl Frame {
-    fn new(span: DateSpan, time: &StoryTime) -> Self {
+    fn new(span: &DateSpan, time: &StoryTime) -> Self {
         let (start, end) = (written(time.start.as_ref()), written(time.end.as_ref()));
         Self {
             from: start.is_some().then_some(span.first),
@@ -148,7 +278,7 @@ impl Frame {
     }
 }
 
-/// A date of a front matter for a message; `None` if there is none.
+/// A date of a front matter or scene for a message; `None` if there is none.
 fn written(date: Option<&String>) -> Option<String> {
     date.map(|date| date.trim())
         .filter(|date| !date.is_empty())
@@ -164,46 +294,76 @@ fn period(time: &StoryTime) -> String {
     }
 }
 
-/// The finding for a jump in time at the start of the chapter `markdown` at `path` that
-/// does not fit the days from `earlier` to `span`.
-fn jump_finding(
+/// The findings for the jumps in time of the chapter `markdown` at `path` that do not fit
+/// the days of their `gaps`, at most `limit`.
+fn jump_findings(
     markdown: &str,
     path: &Path,
     calendar: &Calendar,
-    earlier: &DateSpan,
-    span: &DateSpan,
-) -> Option<Finding> {
+    gaps: &[Gap],
+    limit: usize,
+) -> Vec<Finding> {
     let (prose, paragraphs) = chapter_prose(markdown);
+    let starts = line_starts(markdown);
+    gaps.iter()
+        .filter_map(|gap| {
+            let (from, text) = start_of(&prose, &paragraphs, gap.at)?;
+            let line = starts.partition_point(|&start| start <= from);
+            Some(Finding {
+                kind: FindingKind::TimeJump,
+                path: path.to_owned(),
+                line: Some(line),
+                message: jump_message(text, calendar, gap)?,
+                suggestion: None,
+            })
+        })
+        .take(limit)
+        .collect()
+}
+
+/// The first text of the chapter with its byte, or that of the paragraph that starts at
+/// byte `at`; `None` if there is none any more, because the file changed since loading.
+fn start_of<'a>(
+    prose: &'a str,
+    paragraphs: &[(usize, usize)],
+    at: Option<usize>,
+) -> Option<(usize, &'a str)> {
     // A paragraph that is nothing but a comment is none to the reader.
-    let (from, text) = paragraphs.iter().find_map(|&(from, to)| {
+    let text = |&(from, to): &(usize, usize)| {
         let raw = prose.get(from..to)?;
         let text = raw.trim_start_matches(|c: char| c.is_whitespace() || c == char::from(MASK));
         (!text.is_empty()).then(|| (from + raw.len() - text.len(), text))
-    })?;
+    };
+    match at {
+        None => paragraphs.iter().find_map(text),
+        Some(at) => {
+            let index = paragraphs
+                .binary_search_by_key(&at, |&(from, _)| from)
+                .ok()?;
+            text(&paragraphs[index])
+        }
+    }
+}
+
+/// The message about the jump in time at the start of `text` if it does not fit `gap`.
+fn jump_message(text: &str, calendar: &Calendar, gap: &Gap) -> Option<String> {
     let jump = Jump::read(text)?;
     let (least, most) = jump.days(calendar)?;
-    let (min, max) = calendar.distance(earlier, span);
+    let (min, max) = calendar.distance(&gap.earlier, &gap.later);
     if max >= least && min <= most {
         return None;
     }
-    // Dates that overlap: the chapters may lie on the same day.
+    // Dates that overlap: both may lie on the same day.
     let min = min.max(0);
-    let between = match (min, max) {
+    let days = match (min, max) {
         (1, 1) => "liegt 1 Tag".to_owned(),
         _ if min == max => format!("liegen {min} Tage"),
         _ => format!("liegen {min} bis {max} Tage"),
     };
-    let line = line_starts(markdown).partition_point(|&start| start <= from);
-    Some(Finding {
-        kind: FindingKind::TimeJump,
-        path: path.to_owned(),
-        line: Some(line),
-        message: format!(
-            "Der Text sagt „{}“, zwischen dem vorigen Kapitel und diesem {between}.",
-            jump.text
-        ),
-        suggestion: None,
-    })
+    Some(format!(
+        "Der Text sagt „{}“, zwischen {} {days}.",
+        jump.text, gap.between
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

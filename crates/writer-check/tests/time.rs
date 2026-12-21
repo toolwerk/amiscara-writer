@@ -1,4 +1,4 @@
-//! Order of the chapters and jumps in time in small series.
+//! Order of the chapters and scenes and jumps in time in small series.
 
 use std::fs;
 use std::path::Path;
@@ -444,6 +444,284 @@ fn the_findings_stand_in_the_list_with_their_origin() {
         .map(|f| f.kind.origin())
         .collect();
     assert_eq!(origins, [Origin::Time]);
+}
+
+/// A chapter text of scenes, each with its date (empty for none) and its text.
+fn scenes(scenes: &[(&str, &str)]) -> String {
+    let scenes: Vec<String> = scenes
+        .iter()
+        .map(|(date, text)| {
+            if date.is_empty() {
+                (*text).to_owned()
+            } else {
+                format!("<!-- datum: {date} -->\n{text}")
+            }
+        })
+        .collect();
+    scenes.join("\n\n---\n\n")
+}
+
+/// Chapter, line and message of every finding of `chapters`.
+fn told(chapters: &[(&str, &str)]) -> Vec<(usize, Option<usize>, String)> {
+    let root = series(chapters);
+    findings(root.path())
+        .into_iter()
+        .map(|f| {
+            let chapter = (1..=chapters.len()).find(|&n| f.path == Path::new(&file(n)));
+            (chapter.expect("chapter"), f.line, f.message)
+        })
+        .collect()
+}
+
+#[test]
+fn a_scene_before_the_last_date_is_found_with_its_line() {
+    let text = scenes(&[
+        ("2026-05-20", "Eins."),
+        ("", "Zwei."),
+        ("2026-05-10", "Drei."),
+        ("2026-05-12", "Vier."),
+    ]);
+    // Front matter of three lines without a story time.
+    assert_eq!(
+        told(&[("", &text)]),
+        [(
+            1,
+            Some(16),
+            "Die Szene spielt vor der vorigen Szene mit Datum (2026-05-20).".to_owned()
+        )]
+    );
+    for (first, second) in [("2026-05-20", "2026-05"), ("Band 1", "Band 1")] {
+        let text = scenes(&[(first, "Eins."), (second, "Zwei.")]);
+        assert_eq!(told(&[("", &text)]), [], "{first}, {second}");
+    }
+}
+
+#[test]
+fn the_order_of_scenes_goes_on_in_the_next_chapter() {
+    let first = scenes(&[("2026-05-20", "Eins."), ("2026-05-25", "Zwei.")]);
+    let second = scenes(&[("", "Eins."), ("2026-05-22", "Zwei.")]);
+    // The chapter between says nothing about its time.
+    assert_eq!(
+        told(&[("", &first), ("", "Text."), ("", &second)]),
+        [(
+            3,
+            Some(11),
+            "Die Szene spielt vor der vorigen Szene mit Datum in 01-kapitel.md (2026-05-25)."
+                .to_owned()
+        )]
+    );
+    // A chapter counts as a whole if none of its scenes has a date.
+    assert_eq!(
+        told(&[("2026-05-24", "Text."), ("", &second)]),
+        [(
+            2,
+            Some(11),
+            "Die Szene spielt vor dem vorigen Kapitel 01-kapitel.md (2026-05-24).".to_owned()
+        )]
+    );
+    assert_eq!(
+        told(&[("2026-05", &first), ("2026-05-22", "Text.")]),
+        [(
+            2,
+            None,
+            "Das Kapitel spielt vor der vorigen Szene mit Datum in 01-kapitel.md (2026-05-25)."
+                .to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_chapter_told_too_early_has_one_finding_for_its_order() {
+    let text = scenes(&[("2026-05-10", "Drei Tage später."), ("2026-05-08", "Zwei.")]);
+    let found = told(&[("2026-06-01", "Text."), ("2026-05", &text)]);
+    assert_eq!(
+        found,
+        [
+            (
+                2,
+                None,
+                "Das Kapitel spielt vor dem vorigen Kapitel 01-kapitel.md (2026-06-01).".to_owned()
+            ),
+            (
+                2,
+                Some(14),
+                "Die Szene spielt vor der vorigen Szene mit Datum (2026-05-10).".to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_scene_outside_its_chapter_is_found() {
+    let text = scenes(&[("2026-05-20", "Eins."), ("2026-06-01", "Zwei.")]);
+    assert_eq!(
+        told(&[("2026-05\n  ende: 2026-05", &text)]),
+        [(
+            1,
+            Some(15),
+            "Die Szene spielt außerhalb der Erzählzeit des Kapitels (2026-05).".to_owned()
+        )]
+    );
+    // Only a start: the chapter may go on.
+    assert_eq!(told(&[("2026-05", &text)]), []);
+    assert_eq!(
+        told(&[("2026-05-21", &text)]),
+        [(
+            1,
+            Some(9),
+            "Die Szene spielt außerhalb der Erzählzeit des Kapitels (ab 2026-05-21).".to_owned()
+        )]
+    );
+    // Without a story time of the chapter that of the book counts.
+    assert_eq!(
+        told(&[("", &scenes(&[("1926-05-20", "Eins.")]))]),
+        [(
+            1,
+            Some(7),
+            "Die Szene spielt außerhalb der Erzählzeit des Bandes (2026-01 bis 2027-12)."
+                .to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_jump_at_the_start_of_a_scene_must_fit_the_scene_before() {
+    let jump = "### Am Kai\n\nZehn Monate später stand sie wieder da.";
+    let text = |second: &str| scenes(&[("2026-05-10", "Eins."), (second, jump)]);
+    assert_eq!(told(&[("", &text("2027-02-10"))]), []);
+    assert_eq!(
+        told(&[("", &text("2026-07-10"))]),
+        [(
+            1,
+            Some(15),
+            "Der Text sagt „Zehn Monate später“, zwischen der vorigen Szene und dieser liegen 61 Tage."
+                .to_owned()
+        )]
+    );
+    // Without a date of the scene or of the one right before it, nobody knows.
+    assert_eq!(told(&[("2026-05-10", &text(""))]), []);
+    let gap = scenes(&[("2026-05-10", "Eins."), ("", "Zwei."), ("2026-07-10", jump)]);
+    assert_eq!(told(&[("2026-05-10", &gap)]), []);
+}
+
+#[test]
+fn a_jump_at_the_start_of_a_chapter_counts_from_the_last_scene() {
+    let days = scenes(&[("2026-05-10", "Eins."), ("2026-05-20", "Zwei.")]);
+    let jump = "Drei Tage später regnete es.";
+    assert_eq!(told(&[("2026-05-10", &days), ("2026-05-23", jump)]), []);
+    let between = |text: &str| told(&[("2026-05-10", &days), ("2026-05-13", text)]);
+    // Dates against the order have no second finding.
+    assert_eq!(between(jump).len(), 1);
+    for (first, second, places) in [
+        (
+            days.as_str(),
+            ("2026-05-30", jump.to_owned()),
+            "der vorigen Szene und diesem Kapitel",
+        ),
+        (
+            &days,
+            ("", scenes(&[("2026-05-30", jump)])),
+            "der vorigen Szene und dieser",
+        ),
+        (
+            "Text.",
+            ("", scenes(&[("2026-05-20", jump)])),
+            "dem vorigen Kapitel und dieser Szene",
+        ),
+    ] {
+        let found = told(&[("2026-05-10", first), (second.0, &second.1)]);
+        assert_eq!(found.len(), 1, "{places}");
+        assert_eq!(
+            found[0].2,
+            format!("Der Text sagt „Drei Tage später“, zwischen {places} liegen 10 Tage.")
+        );
+    }
+    // The last scene before has no date: its chapter lasted longer than the date it has.
+    let open = scenes(&[("2026-05-10", "Eins."), ("", "Zwei.")]);
+    assert_eq!(told(&[("2026-05-10", &open), ("2026-05-30", jump)]), []);
+}
+
+#[test]
+fn scenes_without_a_readable_date_have_no_finding() {
+    for date in [
+        "",
+        "noch offen",
+        "2026-13-40",
+        "2026-05-10; ende: 2026-05-01",
+    ] {
+        let text = scenes(&[
+            ("2026-05-20", "Eins."),
+            (date, "Zehn Jahre später."),
+            ("2026-05-21", "Drei."),
+        ]);
+        assert_eq!(told(&[("2026-05-20", &text)]), [], "{date}");
+    }
+}
+
+#[test]
+fn a_byte_order_mark_moves_no_scene() {
+    let root = series(&[("", "Text.")]);
+    let text = scenes(&[
+        ("2026-05-10", "Eins."),
+        ("2026-05-11", "Zehn Jahre später."),
+    ]);
+    write(
+        root.path(),
+        &file(1),
+        &format!("\u{feff}{}", chapter("", &text)),
+    );
+    let lines: Vec<_> = findings(root.path()).iter().map(|f| f.line).collect();
+    assert_eq!(lines, [Some(13)]);
+}
+
+#[test]
+fn a_file_changed_since_loading_gives_no_wrong_place() {
+    let text = scenes(&[
+        ("2026-05-10", "Eins."),
+        ("2026-05-11", "Zehn Jahre später."),
+    ]);
+    let root = series(&[("", &text)]);
+    let folder = load_series(root.path()).expect("series");
+    assert_eq!(check_time(&folder).len(), 1);
+    write(root.path(), &file(1), "Neu.\n");
+    assert_eq!(check_time(&folder), Vec::new());
+}
+
+#[test]
+fn a_scope_keeps_the_scene_before_as_measure() {
+    let second = scenes(&[
+        ("2026-05-10", "Eins."),
+        ("2026-05-11", "Zehn Jahre später."),
+    ]);
+    let root = series(&[
+        (
+            "",
+            &scenes(&[("2026-05-20", "Eins."), ("2026-05-19", "Zwei.")]),
+        ),
+        ("", &second),
+    ]);
+    let folder = load_series(root.path()).expect("series");
+    let scope = ReviewScope::Chapter {
+        book: "01-erster".to_owned(),
+        file: "02-kapitel.md".to_owned(),
+    };
+    let kinds: Vec<_> = check_time_in(&folder, &scope)
+        .iter()
+        .map(|f| f.kind)
+        .collect();
+    assert_eq!(kinds, [FindingKind::Chronology, FindingKind::TimeJump]);
+}
+
+#[test]
+fn scenes_return_no_more_than_the_limit() {
+    let many: Vec<(&str, &str)> = (0..2 * MAX_FINDINGS + 10)
+        .map(|n| match n % 2 {
+            0 => ("2026-05-20", "Zehn Jahre später."),
+            _ => ("2026-05-10", "Zehn Jahre später."),
+        })
+        .collect();
+    let root = series(&[("", &scenes(&many))]);
+    assert_eq!(findings(root.path()).len(), MAX_FINDINGS);
 }
 
 #[test]

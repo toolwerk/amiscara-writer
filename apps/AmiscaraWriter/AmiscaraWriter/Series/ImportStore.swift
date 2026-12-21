@@ -245,6 +245,7 @@ final class ImportStore {
     /// `outline` with the mapping the core suggests, as the sheet shows it.
     private func file(path: String, outline: ImportOutline) -> ImportFile {
         let suggestion = outline.suggestion
+        let leftOut = Set(suggestion.leftOut)
         let content: ImportFile.Content
         switch outline.content {
         case .markdown(let headingCounts, let entryLevel, let groups, let labels, let textBlocks):
@@ -262,7 +263,7 @@ final class ImportStore {
                             headings: group.headings.map { heading in
                                 ImportHeadingRow(
                                     line: Int(heading.line), title: heading.title, collection: heading.collection,
-                                    taken: !suggestion.leftOut.contains(heading.line))
+                                    taken: !leftOut.contains(heading.line))
                             })
                     },
                     labels: labels.map { label in

@@ -873,10 +873,8 @@ fn markdown(
         return Err(ImportError::TooManyEntries);
     }
     let left_out: HashSet<usize> = mapping.left_out.iter().copied().collect();
-    if left_out
-        .iter()
-        .any(|line| !parts.entries.iter().any(|raw| raw.line == *line))
-    {
+    let heading_lines: HashSet<usize> = parts.entries.iter().map(|raw| raw.line).collect();
+    if !left_out.is_subset(&heading_lines) {
         return Err(mapping_error(
             &source.file,
             "Die Zuordnung passt nicht zu den Überschriften der Datei.",

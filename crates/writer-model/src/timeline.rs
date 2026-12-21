@@ -193,6 +193,16 @@ impl ChapterKeys {
         }
         sort_lists(&mut self.shared, &mut self.scenes);
         sort_lists(&mut self.mentioned_shared, &mut self.mentioned_scenes);
+        // A mention of what is written down at the same place adds nothing.
+        let shared = &self.shared;
+        self.mentioned_shared
+            .retain(|key| shared.binary_search(key).is_err());
+        for (at, named) in self.mentioned_scenes.iter_mut().enumerate() {
+            let own = self.scenes.get(at).map_or(&[][..], Vec::as_slice);
+            named.retain(|key| {
+                shared.binary_search(key).is_err() && own.binary_search(key).is_err()
+            });
+        }
     }
 
     /// How often the scenes lie on a track at most, after [`ChapterKeys::sort`].

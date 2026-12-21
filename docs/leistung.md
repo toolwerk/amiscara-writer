@@ -60,11 +60,11 @@ Das Laden hat #40 nicht beschleunigt: Das Verzeichnis der Namen, das dabei rund 
 ## Was geändert wurde
 
 - **Verweise auflösen.** Der Almanach, der Zeitstrahl und mit ihm Figurenverlauf und Prüflauf gingen für jeden neuen Namen einmal durch alle Einträge. Jetzt entsteht je Laden ein Verzeichnis der Kennungen, Namen und Aliase, in dem jeder Name direkt zu finden ist. Die Regeln in `docs/format.md`, Abschnitt "Verweise", gelten unverändert.
+- **Reihe öffnen.** Beim Öffnen lud die App die Reihe zweimal nacheinander: einmal, um den Ordner zu prüfen, und noch einmal im neuen Fenster. Jetzt bekommt das Fenster das Ergebnis der Prüfung (#315), "Reihe laden (einmal)" ist damit die Zeit fürs Öffnen. Nur wenn das Fenster länger als 5 Sekunden auf sich warten lässt, lädt es neu, damit es keinen alten Stand zeigt.
 - **Schnappschuss.** Auf dem Mac leerte Writer nach jeder kopierten Datei den Zwischenspeicher der Platte. Jetzt übergibt er jede Datei der Platte und leert den Zwischenspeicher einmal am Ende, mit `fassung.yml`. Erst danach bekommt der Ordner seinen Namen: Eine Fassung in der Liste liegt weiter vollständig auf der Platte.
 
 ## Offen
 
-- Beim Öffnen lädt die App die Reihe zweimal nacheinander: einmal, um den Ordner zu prüfen, und noch einmal im neuen Fenster. Der Autor wartet also rund doppelt so lange, wie "Reihe laden (einmal)" zeigt, und damit länger als 0,5 s. Reicht die App das erste Ergebnis weiter, ist die Grenze eingehalten (#315).
 - Zur Grenze von 0,5 s bleibt beim Laden nur ein Viertel Luft. Almanach, Zeitstrahl, Figurenverlauf und Prüflauf laden jeweils die ganze Reihe neu, und beim Laden liest der Markdown-Parser jedes Kapitel viermal (Werkstatt, Manuskripttext, Szenen, Verweise). Das ist fast die ganze verbleibende Zeit. Wird es dort zu eng, hilft zuerst, das Ergebnis eines Durchgangs weiterzugeben.
 
 ### Nach #26

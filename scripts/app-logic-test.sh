@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prüft die Regeln der Mac-App, die ohne AppKit auskommen (z. B. das Öffnen
-# von Reihen über Adressen von außen, das Sichern eines Kapitels, die
+# von Reihen über Adressen von außen, die Übergabe der geladenen Reihe an ihr
+# neues Fenster, das Sichern eines Kapitels, die
 # Statistik, die Schreibmodi, Schnappschüsse, den Vergleich zweier
 # Fassungen, das Export-Blatt, die Reihenübersicht, das Umordnen in der Gliederung, die Lage
 # der Einträge auf dem Zeitstrahl, den Figurenverlauf, Liste und Formular
@@ -17,6 +18,7 @@ OUT="$ROOT/target/app-logic"
 mkdir -p "$OUT"
 swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/ExternalOpen.swift" \
+    "$APP/AmiscaraWriter/Series/SeriesHandover.swift" \
     "$APP/AmiscaraWriter/Series/OutlineSelection.swift" \
     "$APP/AmiscaraWriter/Series/OutlineReorder.swift" \
     "$APP/AmiscaraWriter/Series/StartWindowGate.swift" \

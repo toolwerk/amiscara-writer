@@ -374,9 +374,9 @@ fn key_of(kind: EntryKind, name: &str) -> Option<Key> {
 #[derive(Default)]
 struct Seen {
     taken: HashSet<Key>,
-    /// Those with a heading of their own, wherever it stands in the file: no paragraph
-    /// takes their place.
-    headings: HashSet<Key>,
+    /// Those with a heading of their own and its line, wherever it stands in the file: no
+    /// paragraph and no other heading takes their place.
+    headings: HashMap<Key, usize>,
 }
 
 /// The plan under way.
@@ -427,6 +427,15 @@ impl Run<'_> {
         }
     }
 
+    /// Counts `more` names towards what an import takes at most.
+    fn count(&mut self, more: usize) -> Result<(), ImportError> {
+        self.total += more;
+        if self.total > MAX_IMPORT_ENTRIES {
+            return Err(ImportError::TooManyEntries);
+        }
+        Ok(())
+    }
+
     /// Takes the entry `draft` of the source `summary` is about. `line` is where it
     /// stands. Says whether the source added something by it.
     fn take(
@@ -436,10 +445,7 @@ impl Run<'_> {
         seen: &mut Seen,
         summary: &mut SourceSummary,
     ) -> Result<bool, ImportError> {
-        self.total += 1;
-        if self.total > MAX_IMPORT_ENTRIES {
-            return Err(ImportError::TooManyEntries);
-        }
+        self.count(1)?;
         summary.entries += 1;
         let file = summary.file.clone();
         let Some(key) = key_of(draft.kind, &draft.name) else {
@@ -453,13 +459,14 @@ impl Run<'_> {
             return Ok(false);
         };
         draft.id.clone_from(&key.1);
-        let reason = if draft.paragraph && seen.headings.contains(&key) {
-            Some(
-                "Ein Eintrag dieses Typs mit demselben Dateinamen hat in der Datei eine eigene Überschrift.",
-            )
-        } else if !seen.taken.insert(key.clone()) {
+        let reason = if seen.taken.contains(&key) {
             Some("Ein Eintrag dieses Typs mit demselben Dateinamen steht weiter oben in der Datei.")
+        } else if seen.headings.get(&key).is_some_and(|own| *own != line) {
+            Some(
+                "Ein Eintrag dieses Typs mit demselben Dateinamen hat weiter unten in der Datei eine eigene Überschrift.",
+            )
         } else {
+            seen.taken.insert(key.clone());
             None
         };
         if let Some(reason) = reason {
@@ -689,17 +696,18 @@ impl Heading {
 }
 
 /// Which of the paragraphs of `parts` become entries of their own, and the entries that
-/// have a heading. Decided for the whole file before any text leaves its entry: a heading
+/// have a heading, each with the line of it. Decided for the whole file before any text leaves its entry: a heading
 /// goes before a paragraph of the same name, else the first paragraph takes the name.
 /// A paragraph within an entry that gets none stays there, which makes the heading above
-/// it an entry even if nothing else stands below it.
+/// it an entry even if nothing else stands below it. Such a heading steps back behind
+/// one of the same name that is an entry anyway.
 fn own_entries(
     parts: &source::Parts<'_>,
     mapping: &Mapping,
     targets: &Targets<'_>,
-) -> (Vec<bool>, HashSet<Key>) {
+) -> (Vec<bool>, HashMap<Key, usize>) {
     let mut own = vec![false; parts.paragraphs.len()];
-    let mut headings = HashSet::new();
+    let mut headings: HashMap<Key, usize> = HashMap::new();
     if parts.paragraphs.is_empty() {
         return (own, headings);
     }
@@ -714,6 +722,7 @@ fn own_entries(
     let mut is_entry = vec![false; parts.entries.len()];
     // The entries whose names no paragraph has given way to yet.
     let mut open: Vec<usize> = Vec::new();
+    // The key of every heading.
     let mut names: Vec<Option<Key>> = Vec::with_capacity(parts.entries.len());
     let mut rest = &parts.paragraphs[..];
     for (index, raw) in parts.entries.iter().enumerate() {
@@ -737,6 +746,14 @@ fn own_entries(
             open.push(index);
         }
     }
+    // First the headings that are entries in any case, in the order of the file.
+    for index in &open {
+        if let Some(key) = &names[*index] {
+            headings
+                .entry(key.clone())
+                .or_insert(parts.entries[*index].line);
+        }
+    }
     let mut stays = |i: usize, open: &mut Vec<usize>| {
         if let Some(entry) = parts.paragraphs[i].inside
             && !std::mem::replace(&mut is_entry[entry], true)
@@ -748,15 +765,19 @@ fn own_entries(
         stays(i, &mut open);
     }
     while let Some(entry) = open.pop() {
-        let Some(key) = names[entry].take() else {
+        let Some(key) = &names[entry] else {
             continue;
         };
-        for i in by_key.remove(&key).unwrap_or_default() {
+        for i in by_key.remove(key).unwrap_or_default() {
             if std::mem::take(&mut own[i]) {
                 stays(i, &mut open);
             }
         }
-        headings.insert(key);
+    }
+    for (index, key) in names.into_iter().enumerate() {
+        if let Some(key) = key.filter(|_| is_entry[index]) {
+            headings.entry(key).or_insert(parts.entries[index].line);
+        }
     }
     (own, headings)
 }
@@ -947,6 +968,8 @@ fn markdown(
         // the paragraph that is dealt with already.
         let mut next = 0;
         let mut done = 0;
+        // The names that stay in this entry.
+        let mut stayed: Vec<&source::BoldParagraph> = Vec::new();
         for line in &raw.body {
             if line.line <= done {
                 continue;
@@ -961,6 +984,8 @@ fn markdown(
                     .zip(&own[next..next + names]);
                 next += names;
                 let staying: Vec<_> = unit.filter(|(_, own)| !**own).map(|(p, _)| p).collect();
+                run.count(staying.len())?;
+                stayed.extend(&staying);
                 for p in &staying {
                     draft.note(no_entry_of_its_own(p, kind, &source.file));
                 }
@@ -1045,6 +1070,17 @@ fn markdown(
                 &mut seen,
                 summary,
             )?;
+            // The heading is not taken: its paragraphs go with it and are named.
+            if summary.not_imported > left_out {
+                for p in stayed {
+                    run.skip(
+                        &source.file,
+                        Some(p.text_line),
+                        &p.name,
+                        "Der Absatz steht unter einer Überschrift, die nicht übernommen wird, und sein Name gibt keinen eigenen Eintrag.",
+                    );
+                }
+            }
             if let Some((heading, found)) = retitle.filter(|_| summary.not_imported == left_out) {
                 let found = Some(found);
                 run.retitled

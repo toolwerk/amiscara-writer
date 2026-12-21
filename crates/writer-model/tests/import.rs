@@ -2293,7 +2293,11 @@ fn a_paragraph_whose_name_is_taken_stays_in_its_entry() {
             flut.contains(&format!("Vorher.\n\n{second}\n\nNachher.")),
             "{flut}"
         );
-        let flut = found.entries.iter().find(|e| e.name == "Flut").unwrap();
+        let flut = found
+            .entries
+            .iter()
+            .find(|e| e.name == "Flut")
+            .expect("Flut");
         assert!(
             flut.notes
                 .iter()
@@ -2414,10 +2418,55 @@ fn a_paragraph_that_stays_makes_its_heading_an_entry_that_takes_its_name() {
 }
 
 #[test]
+fn a_heading_with_text_goes_before_one_with_only_a_paragraph_that_stays() {
+    let root = series();
+    for (first, rest) in [
+        ("**Hafenbuch:** kurz genannt.", ""),
+        ("**Ada** zwei.", "\n### Ada\n\nText.\n"),
+    ] {
+        let text = format!(
+            "## Figuren\n\n### Hafenbuch\n\n{first}\n\n### Hafenbuch\n\nDas Verzeichnis.\n{rest}"
+        );
+        let source = all_paragraphs_of(root.path(), &text);
+        let found = plan(root.path(), &[source]).expect("plan");
+        let book = entry_text(&found, "Hafenbuch");
+        assert!(book.contains("Das Verzeichnis."), "{book}");
+        // The other heading and its paragraph are named with their lines.
+        let skipped: Vec<_> = found
+            .skipped
+            .iter()
+            .map(|s| (s.what.as_str(), s.line))
+            .collect();
+        let name = if rest.is_empty() { "Hafenbuch" } else { "Ada" };
+        assert_eq!(skipped, [("Hafenbuch", Some(3)), (name, Some(5))]);
+    }
+}
+
+#[test]
+fn paragraphs_that_stay_count_towards_the_limit_of_an_import() {
+    let root = series();
+    let text = format!(
+        "## Figuren\n\n### Merle\n\n{}",
+        "**Ada** x\n\n".repeat(MAX_IMPORT_ENTRIES / 2 + 1)
+    );
+    let mut sources = Vec::new();
+    for file in ["a.md", "b.md"] {
+        let mut source = all_paragraphs_of(root.path(), &text);
+        source.path = write(root.path(), &format!("quellen/{file}"), &text);
+        sources.push(source);
+    }
+    assert!(plan(root.path(), &sources[..1]).is_ok());
+    assert!(matches!(
+        plan(root.path(), &sources),
+        Err(ImportError::TooManyEntries)
+    ));
+}
+
+#[test]
 fn many_paragraphs_of_few_names_cost_little() {
     let root = series();
     let mut text = String::from("## Figuren\n\n");
-    for n in 0..2000 {
+    for n in 0..1500 {
         text.push_str(&format!("### K{n}\n\n**K{}** x\n\n**Ada** y\n\n", n + 1));
     }
     let source = all_paragraphs_of(root.path(), &text);
@@ -2430,7 +2479,7 @@ fn many_paragraphs_of_few_names_cost_little() {
             .iter()
             .filter(|e| e.name.starts_with('K'))
             .count()
-            >= 1999
+            >= 1499
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }

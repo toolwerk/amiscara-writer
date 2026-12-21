@@ -547,6 +547,7 @@ final class FakeLogFolder: @unchecked Sendable {
                 }
             },
             book: { path, device, booking, days in
+                Thread.sleep(forTimeInterval: self.lock.withLock { self.delay })
                 try self.lock.withLock {
                     if self.refused || self.isAway { throw Failure() }
                     var own = self.logs[path]?[device] ?? .init()
@@ -631,13 +632,18 @@ do {
     check(after.log(forSeriesAt: a).words(on: today) == 1061, "nach dem Absturz wird nichts doppelt gebucht")
 
     // Schreiben, während eingetragen wird
+    fake.slow(0.02)
     for n in 1...20 {
         after.add(1, on: today, forSeriesAt: a)
         after.settle(forSeriesAt: a)
         await Task.yield()
         check(after.log(forSeriesAt: a).words(on: today) == 1061 + n, "zwischendurch fehlt nichts und zählt nichts doppelt")
     }
+    fake.slow(0.2)
+    after.settle(forSeriesAt: a)
+    check((try? fake.folder.read(a, id))?.days[today] != 1081, "vor dem Beenden ist noch etwas einzutragen")
     await after.finish(within: .seconds(60))
+    fake.slow(0)
     check((try? fake.folder.read(a, id))?.days[today] == 1081, "das Beenden wartet auf das Eintragen")
     check(after.log(forSeriesAt: a).words(on: today) == 1081, "jedes Sichern zählt einmal")
     let last = WritingLogStore(file: file, folder: fake.folder)
@@ -720,16 +726,26 @@ do {
     try! fm.createDirectory(at: stuck, withIntermediateDirectories: true)
     let stuckFile = stuck.appendingPathComponent("schreibverlauf.json")
     try! old.write(to: stuckFile)
-    try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: stuck.path)
-    if !fm.isWritableFile(atPath: stuck.path) {
+    // Eine Verknüpfung ins Leere: der Ordner ist beschreibbar, nur die Kopie gelingt nicht
+    let stuckCopy = stuck.appendingPathComponent("schreibverlauf-vor-uebernahme.json")
+    try! fm.createSymbolicLink(at: stuckCopy, withDestinationURL: stuck.appendingPathComponent("fehlt/ziel.json"))
+    do {
         let other = FakeLogFolder()
         let uncopied = WritingLogStore(file: stuckFile, folder: other.folder)
         await uncopied.settle(forSeriesAt: a).value
         check(uncopied.log(forSeriesAt: a).days == [day: 300, today: 40] && other.bookings == 0,
               "ohne Kopie bleibt der Verlauf auf dem Mac")
     }
-    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stuck.path)
     check((try? Data(contentsOf: stuckFile)) == old, "und bleibt unverändert")
+    // Eine Kopie liegt schon da: sie bleibt, die Übernahme läuft
+    try! fm.removeItem(at: stuckCopy)
+    try! Data("frühere Kopie".utf8).write(to: stuckCopy)
+    let another = FakeLogFolder()
+    let copied = WritingLogStore(file: stuckFile, folder: another.folder)
+    await copied.settle(forSeriesAt: a).value
+    check(copied.log(forSeriesAt: a).days == [day: 300, today: 40] && another.bookings == 1,
+          "mit vorhandener Kopie wird übernommen")
+    check((try? String(contentsOf: stuckCopy, encoding: .utf8)) == "frühere Kopie", "eine vorhandene Kopie wird nie ersetzt")
     try? fm.removeItem(at: temp)
 }
 

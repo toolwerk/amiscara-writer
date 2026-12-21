@@ -193,7 +193,8 @@ final class SeriesLibrary {
 
     /// Waits until every window, open or closed in this run, has finished
     /// its work on the copies for recovery (`SeriesSession.finishRecoveryWork`),
-    /// the start window too, and the words written are in the series folders.
+    /// the start window too, and a few seconds at most for the words written to
+    /// get into the series folders.
     func finishRecoveryWork() async {
         for work in closedRecoveryWork {
             await work.value

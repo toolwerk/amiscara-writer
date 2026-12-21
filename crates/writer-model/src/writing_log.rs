@@ -211,7 +211,9 @@ pub fn book_writing(
         }
     }
     // Without the right to create files the file would be written in place, and a failure
-    // midway would lose what no other place holds anymore.
+    // midway would lose what no other place holds anymore. The file tried stays behind if
+    // it cannot be removed: then it has to go first, or every attempt would leave one more.
+    remove_tried(&folder).map_err(|e| LogError::Write(e.to_string()))?;
     check_writable(&folder, LOG_FOLDER).map_err(|refusal| match refusal {
         NotWritable::Create(e) | NotWritable::Remove { error: e, .. } => {
             LogError::Write(e.to_string())
@@ -227,6 +229,20 @@ pub fn book_writing(
             }
             WriteRefusal::Failed(e) => LogError::Write(e.to_string()),
         })
+}
+
+/// Removes files [`check_writable`] left behind earlier.
+fn remove_tried(folder: &OpenDir) -> std::io::Result<()> {
+    let prefix = format!(".{LOG_FOLDER}-");
+    for (name, kind) in folder.entries()? {
+        if kind == DirEntryKind::File
+            && name.starts_with(&prefix)
+            && name.ends_with(".amiscara-tmp")
+        {
+            folder.remove_file(&name)?;
+        }
+    }
+    Ok(())
 }
 
 /// The text of the file of `device`.
@@ -321,7 +337,7 @@ fn parse(text: &str, device: &str) -> Option<DeviceLog> {
     })
 }
 
-/// The table `tage`: a day once, each with a whole number.
+/// The table `tage`: a day once, each with a whole number, at most [`MAX_LOG_DAYS`].
 fn parse_days(next: &mut impl FnMut() -> Option<Event>) -> Option<LogDays> {
     let mut days = LogDays::new();
     if !matches!(next()?, Event::MappingStart(0, _)) {
@@ -330,7 +346,7 @@ fn parse_days(next: &mut impl FnMut() -> Option<Event>) -> Option<LogDays> {
     loop {
         let day = match next()? {
             Event::MappingEnd => return Some(days),
-            Event::Scalar(day, _, 0, _) if is_day(&day) => day,
+            Event::Scalar(day, _, 0, _) if is_day(&day) && days.len() < MAX_LOG_DAYS => day,
             _ => return None,
         };
         let Event::Scalar(words, _, 0, _) = next()? else {

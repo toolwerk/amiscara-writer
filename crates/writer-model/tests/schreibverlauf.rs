@@ -126,6 +126,10 @@ fn what_is_not_understood_is_skipped_and_never_written_over() {
         format!("{good}  \"2026-12-21\": 99999999999999999999\n"),
         format!("{good}  \"2026-12-21\": &a 3\n  \"2026-12-22\": *a\n"),
         format!("{own}#{}\n", "x".repeat(MAX_LOG_BYTES as usize)),
+        // One day more than Writer keeps.
+        (0..=MAX_LOG_DAYS).fold(good.clone(), |text, n| {
+            text + &format!("  \"{:04}-01-01\": 1\n", 1000 + n)
+        }),
     ] {
         let dir = series();
         fs::create_dir(dir.path().join(LOG_FOLDER)).expect("folder");
@@ -144,6 +148,22 @@ fn what_is_not_understood_is_skipped_and_never_written_over() {
         );
         assert_eq!(fs::read_to_string(file(dir.path(), A)).expect("file"), text);
     }
+}
+
+#[test]
+fn removes_a_file_tried_earlier_and_nothing_else() {
+    let dir = series();
+    let folder = dir.path().join(LOG_FOLDER);
+    fs::create_dir(&folder).expect("folder");
+    fs::write(folder.join(".schreibverlauf-1-0.amiscara-tmp"), "").expect("left");
+    fs::write(folder.join("notiz.md"), "").expect("note");
+    book_writing(dir.path(), A, ONE, &days(&[("2026-12-21", 1)])).expect("booked");
+    let mut names: Vec<String> = fs::read_dir(&folder)
+        .expect("folder")
+        .map(|e| e.expect("entry").file_name().into_string().expect("name"))
+        .collect();
+    names.sort();
+    assert_eq!(names, [format!("{A}.yml"), "notiz.md".to_owned()]);
 }
 
 #[test]

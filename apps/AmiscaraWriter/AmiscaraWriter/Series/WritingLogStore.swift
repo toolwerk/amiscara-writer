@@ -187,7 +187,7 @@ final class WritingLogStore {
             }
             guard booking != nil else { return }
             if let failure {
-                // The words stay here; the next save or opening tries again.
+                // The words stay here; the next save, opening or return to the app tries again.
                 log.error("Schreibverlauf nicht in die Reihe geschrieben: \(String(describing: failure), privacy: .private)")
                 return
             }

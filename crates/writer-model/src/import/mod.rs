@@ -154,6 +154,25 @@ pub struct GroupOutline {
     /// Number of paragraphs and list items with a label `**Name:**` in the text of its
     /// entries, field lines among them: entries if [`Mapping::labelled`] says so.
     pub labelled: usize,
+    /// The headings of its entries, in the order of the file.
+    pub headings: Vec<HeadingOutline>,
+}
+
+/// A heading of the entry level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadingOutline {
+    /// 1-based line of the heading.
+    pub line: usize,
+    /// Text of the heading.
+    pub title: String,
+    /// Whether it only gathers other things. With a date in its title (not a span of
+    /// dates such as those of a life): under it stand, after at most one paragraph of
+    /// introduction, at least two list items or paragraphs with a bold start and nothing
+    /// else. Without one: nothing but such units, which name at least two entries in
+    /// bold; a label such as `**Beruf:** Lotsin` names none. A deeper heading, a code
+    /// block or a comment below it makes it none. Such a heading is in
+    /// [`Mapping::left_out`] of the suggestion.
+    pub collection: bool,
 }
 
 /// Where a named value of an entry stands in a Markdown file.
@@ -211,6 +230,9 @@ pub struct Mapping {
     pub labelled: Vec<bool>,
     /// Markdown: where named values go; one that is not listed stays in the prose.
     pub labels: Vec<LabelMapping>,
+    /// Markdown: the 1-based lines of headings of the entry level that give no entry;
+    /// paragraphs below them that are entries of their own still are. Empty: none.
+    pub left_out: Vec<usize>,
     /// CSV: the kind of every row.
     pub csv_kind: Option<EntryKind>,
     /// CSV: where every column goes, in the order of the columns.

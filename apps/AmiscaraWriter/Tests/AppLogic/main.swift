@@ -2421,6 +2421,27 @@ do {
             && ImportRules.title(of: ImportChoice.prose, part: .headingDash, kinds: kinds) == "bleibt im Namen",
           "Namen der Ziele")
 
+    // Überschriften der Eintragsebene: eine Sammelüberschrift ist ausgenommen, bis sie übernommen wird.
+    var headings = ImportFile.Markdown(
+        level: 3, headingCounts: [0, 2, 3, 0, 0, 0],
+        groups: [
+            ImportGroupRow(title: "A", entries: 2, kind: "figuren", headings: [
+                ImportHeadingRow(line: 3, title: "Merle", collection: false, taken: true),
+                ImportHeadingRow(line: 7, title: "Nachträge (2026-12-12)", collection: true, taken: false),
+            ]),
+            ImportGroupRow(title: "B", entries: 1, kind: "figuren", headings: [
+                ImportHeadingRow(line: 12, title: "Jakob", collection: false, taken: true),
+            ]),
+        ],
+        labels: [], textBlocks: 0)
+    check(ImportRules.leftOut(of: headings) == [7], "ausgenommen ist anfangs nur die Sammelüberschrift")
+    ImportRules.setTaken(true, line: 7, group: 0, in: &headings)
+    ImportRules.setTaken(false, line: 12, group: 1, in: &headings)
+    check(ImportRules.leftOut(of: headings) == [12], "der Autor nimmt eine Sammelüberschrift doch und eine andere aus")
+    ImportRules.setTaken(false, line: 12, group: 0, in: &headings)
+    ImportRules.setTaken(false, line: 99, group: 5, in: &headings)
+    check(ImportRules.leftOut(of: headings) == [12], "eine Zeile, die der Abschnitt nicht hat, ändert nichts")
+
     // Der Typ wechselt: was das neue Formular nicht hat, geht zurück.
     markdown.groups[0].kind = "orte"
     file.content = .markdown(markdown)

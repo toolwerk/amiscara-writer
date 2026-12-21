@@ -119,6 +119,15 @@ final class ImportStore {
         }
     }
 
+    /// Whether the heading at `line` of a section gives an entry.
+    func setTaken(_ taken: Bool, line: Int, group: Int, path: String) {
+        change(path) { file in
+            guard case .markdown(var markdown) = file.content else { return }
+            ImportRules.setTaken(taken, line: line, group: group, in: &markdown)
+            file.content = .markdown(markdown)
+        }
+    }
+
     func setChoice(_ choice: ImportChoice, label: Int, path: String) {
         change(path) { file in
             guard case .markdown(var markdown) = file.content, markdown.labels.indices.contains(label) else { return }
@@ -236,6 +245,7 @@ final class ImportStore {
     /// `outline` with the mapping the core suggests, as the sheet shows it.
     private func file(path: String, outline: ImportOutline) -> ImportFile {
         let suggestion = outline.suggestion
+        let leftOut = Set(suggestion.leftOut)
         let content: ImportFile.Content
         switch outline.content {
         case .markdown(let headingCounts, let entryLevel, let groups, let labels, let textBlocks):
@@ -249,7 +259,12 @@ final class ImportStore {
                             paragraphs: Int(group.paragraphs),
                             asEntries: suggestion.paragraphs.indices.contains(index) && suggestion.paragraphs[index],
                             labelled: Int(group.labelled),
-                            labelledAsEntries: suggestion.labelled.indices.contains(index) && suggestion.labelled[index])
+                            labelledAsEntries: suggestion.labelled.indices.contains(index) && suggestion.labelled[index],
+                            headings: group.headings.map { heading in
+                                ImportHeadingRow(
+                                    line: Int(heading.line), title: heading.title, collection: heading.collection,
+                                    taken: !leftOut.contains(heading.line))
+                            })
                     },
                     labels: labels.map { label in
                         let part = Self.part(label.part)
@@ -279,13 +294,14 @@ final class ImportStore {
         files.map { file in
             var mapping = ImportMapping(
                 fingerprint: file.fingerprint, entryLevel: 0, groups: [], paragraphs: [], labelled: [], labels: [],
-                csvKind: nil, columns: [])
+                leftOut: [], csvKind: nil, columns: [])
             switch file.content {
             case .markdown(let markdown):
                 mapping.entryLevel = UInt8(clamping: markdown.level)
                 mapping.groups = markdown.groups.map { group in group.kind.flatMap { types[$0] } }
                 mapping.paragraphs = markdown.groups.map(\.asEntries)
                 mapping.labelled = markdown.groups.map(\.labelledAsEntries)
+                mapping.leftOut = ImportRules.leftOut(of: markdown).map { UInt64($0) }
                 mapping.labels = markdown.labels.filter { $0.choice != .prose }.map { label in
                     ImportLabelMapping(part: Self.part(label.part), label: label.label, target: Self.target(label.choice))
                 }

@@ -855,6 +855,13 @@ impl Calendar {
         week.days.get(index).map(|w| w.name.as_str())
     }
 
+    /// The number of days of a week; `None` without a week.
+    #[must_use]
+    pub fn week_length(&self) -> Option<i64> {
+        let week = self.week.as_ref()?;
+        i64::try_from(week.days.len()).ok()
+    }
+
     fn weekday_index(&self, week: &Week, number: i64) -> usize {
         let n = week.days.len() as i64;
         let index = (number - week.anchor + week.anchor_index as i64).rem_euclid(n);

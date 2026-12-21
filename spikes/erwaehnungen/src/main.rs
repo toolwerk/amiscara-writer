@@ -261,13 +261,30 @@ fn bereite_vor(z: &Path) -> Result<(), String> {
             ));
         }
     }
+    keine_verknuepfung(z, &[MARKE, ".gitignore"])?;
     fs::write(z.join(MARKE), "").map_err(err)?;
     fs::write(z.join(".gitignore"), "*\n").map_err(err)?;
     Ok(())
 }
 
+/// Refuses to write through a link, which could lead to a chapter.
+fn keine_verknuepfung(z: &Path, names: &[&str]) -> Result<(), String> {
+    for name in names {
+        let path = z.join(name);
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink()) {
+            return Err(format!(
+                "{}: Verknüpfung, das Werkzeug schreibt nicht hindurch",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Writes `files` into `z`; an existing file only with `ersetzen`.
 fn schreibe(z: &Path, files: &[(&str, String)], ersetzen: bool) -> Result<(), String> {
+    let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+    keine_verknuepfung(z, &names)?;
     for (name, _) in files {
         if z.join(name).exists() && !ersetzen {
             return Err(format!(
@@ -493,5 +510,21 @@ mod tests {
         assert!(schreibe(&own, &[("a.tsv", "2".into())], false).is_err());
         schreibe(&own, &[("a.tsv", "2".into())], true).expect("ersetzen");
         assert!(bereite_vor(&own).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_written_through_a_link() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let chapter = tmp.path().join("kapitel.md");
+        fs::write(&chapter, "Text").expect("write");
+        let own = tmp.path().join("eigen");
+        bereite_vor(&own).expect("anlegen");
+        std::os::unix::fs::symlink(&chapter, own.join("a.tsv")).expect("link");
+        assert!(schreibe(&own, &[("a.tsv", "2".into())], true).is_err());
+        fs::remove_file(own.join(".gitignore")).expect("remove");
+        std::os::unix::fs::symlink(&chapter, own.join(".gitignore")).expect("link");
+        assert!(bereite_vor(&own).is_err());
+        assert_eq!(fs::read_to_string(&chapter).expect("lesen"), "Text");
     }
 }

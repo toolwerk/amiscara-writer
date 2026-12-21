@@ -10,7 +10,7 @@ Eine Erkennung aus Namen und Aliasen trägt den Erwähnungsindex (#26), aber nic
 
 - **Namensteile sind Pflicht.** Figuren werden fast nie mit vollem Namen genannt. Nur mit Name und Alias (S0, S1) findet die Erkennung 3,5 % der Figuren-Erwähnungen, mit Namensteilen (S2) 99,9 %.
 - **Titel sind keine Namensteile.** Magister, Magistra und Doktor erzeugen in S2 1135 der 1597 Fehlalarme (71 %) und keinen einzigen Treffer. Ohne sie steigt die Genauigkeit in S2 von 49,2 % auf 77,0 %, bei gleicher Trefferquote.
-- **Gleiche Namen in mehreren Einträgen brauchen eine Bestätigung.** In S2 nennen 217 Treffer mehrere Einträge, nur bei 94 ist der gemeinte dabei. Aktenberg allein (drei Figuren und ein Brettspiel tragen den Namen, die Hauptstadt wird so nicht erkannt) erzeugt 243 Fehlalarme. Von 71 Treffern in S2 meinen 27 die Hauptstadt, 41 eine Figur.
+- **Gleiche Namen in mehreren Einträgen brauchen eine Bestätigung.** In S2 nennen 217 Treffer mehrere Einträge, nur bei 119 ist der gemeinte dabei. Aktenberg allein (drei Figuren und ein Brettspiel tragen den Namen, die Hauptstadt wird so nicht erkannt) erzeugt 243 Fehlalarme. Von 71 Treffern in S2 meinen 27 die Hauptstadt, 41 eine Figur.
 - **Zusammensetzungen nur als Vorschlag.** S3 bringt 70 Treffer mehr und 203 Fehlalarme mehr. Automatisch in den Index gehören sie nicht.
 - **Ortsnamen müssen sauber im Eintrag stehen.** Orte heißen im Almanach z. B. "Aktenberg - Hauptstadt". So findet keine Stufe mehr als 4,9 % der Orts-Erwähnungen. Der Teil vor dem Strich gehört als Name oder Alias in den Eintrag.
 - **Die Erwähnung im Index sollte eine Stufe tragen.** Name und Alias genau: sicher. Namensteil eines einzigen Eintrags: sicher. Mehrere Einträge oder Zusammensetzung: Vorschlag zur Bestätigung.
@@ -95,8 +95,8 @@ Die Beispielsätze sind für diesen Bericht neu geschrieben und stammen nicht au
 
 ### Gleicher Name in mehreren Einträgen
 
-- Gezählt: 217 Treffer in S2 nennen mehrere Einträge, bei 94 ist der gemeinte dabei. Häufigste Formen: Aktenberg 71, Konrad 50, Magister 40, Habenwill 15, Doktor 13, Magistra 11, Konrads 7, Reichsformulardirektion 7, Aktenbergs 2, Eberhard 1; die Titel sind oben gezählt. Im Almanach teilen sich 25 Formen mehrere Einträge, z. B. Aktenberg (drei Figuren und ein Brettspiel), Konrad (zwei Figuren), Aktenstille (Begriff und Regel), Amt der Ämter (Gruppe und Ort), RP (Reichspolizei und Reichspost).
-- Sonderfall Aktenberg: Der Ort heißt im Almanach "Aktenberg - Hauptstadt" und wird deshalb nie als "Aktenberg" erkannt. Stellen, die die Stadt meinen, schreibt die Erkennung den vier anderen Einträgen zu (108 der 243 Fehlalarme); an den übrigen Stellen ist eine der Figuren gemeint, die Doppeldeutigkeit unter ihnen bleibt. Hier hilft zuerst der saubere Ortsname (siehe "Woran die Typen scheitern"), danach bleibt die Doppeldeutigkeit zwischen Ort und Figuren.
+- Gezählt: 217 Treffer in S2 nennen mehrere Einträge, bei 119 ist der gemeinte dabei. Häufigste Formen: Aktenberg 71, Konrad 50, Magister 40, Habenwill 15, Doktor 13, Magistra 11, Konrads 7, Reichsformulardirektion 7, Aktenbergs 2, Eberhard 1; die Titel sind oben gezählt. Im Almanach teilen sich 25 Formen mehrere Einträge, z. B. Aktenberg (drei Figuren und ein Brettspiel), Konrad (zwei Figuren), Aktenstille (Begriff und Regel), Amt der Ämter (Gruppe und Ort), RP (Reichspolizei und Reichspost).
+- Sonderfall Aktenberg: Der Ort heißt im Almanach "Aktenberg - Hauptstadt" und wird deshalb nie als "Aktenberg" erkannt. Stellen, die die Stadt meinen, schreibt die Erkennung den vier anderen Einträgen zu (108 der 243 Fehlalarme); an den übrigen Stellen ist bis auf 3 (kein Eintrag gemeint) eine der Figuren gemeint, die Doppeldeutigkeit unter ihnen bleibt. Hier hilft zuerst der saubere Ortsname (siehe "Woran die Typen scheitern"), danach bleibt die Doppeldeutigkeit zwischen Ort und Figuren.
 - Beispiel: "In Aktenberg regnete es seit Tagen." (der Ort) neben "Frau Aktenberg sah von der Akte auf." (eine Figur).
 - Behandlung: Vorrang nach Zusammenhang, wenn er eindeutig ist (Präposition vor einem Ort, Anrede vor einer Figur, im selben Kapitel zuvor voll genannter Eintrag). Sonst Vorschlag mit allen Einträgen zur Bestätigung; die Entscheidung des Autors wird je Stelle gemerkt.
 
@@ -110,7 +110,7 @@ Die Beispielsätze sind für diesen Bericht neu geschrieben und stammen nicht au
 
 - Gezählt: 136 Kandidaten sind Zusammensetzung oder Ableitung, 88 davon meinen einen Eintrag. S3 bringt 70 Treffer und 203 Fehlalarme. Treffer z. B. Reichsstempel, Drachenhöhle, Reichsbahn-Hauptbahnhof; Fehlalarme z. B. Stempelfels und Stempelblick (eigene Namen, die nicht im Almanach stehen), Lichtschutt-Akte und Aktenberg-Mitte (gemeint ist der Ort, erkannt werden die Figuren, 24 Fehlalarme).
 - Beispiel: "Hinter dem Stempelwerk begann die Altstadt." Das Wort enthält "Stempel", meint aber ein Gebäude.
-- Der Bindestrich trennt gut (einmal nachgezählt über alle Kandidaten, die nur als Zusammensetzung passen): Mit Bindestrich meinen 43 von 79 einen der erkannten Einträge, 13 weitere einen anderen (meist die Stadt Aktenberg, siehe oben). Ohne Bindestrich sind es 27 von 133.
+- Der Bindestrich trennt gut (einmal nachgezählt über alle Kandidaten, die nur als Zusammensetzung passen): Mit Bindestrich meinen 43 von 79 einen der erkannten Einträge, 13 weitere einen anderen (meist die Stadt Aktenberg, siehe oben). Ohne Bindestrich sind es 27 von 124.
 - Behandlung: Steht ein Name als eigener Teil in einem Wort mit Bindestrich (auch ein Kürzel im Aktenzeichen), ist die Stelle ein Vorschlag. Alle übrigen nur auf Anfrage ("verwandte Wörter zeigen"), nicht im Index.
 
 ### Name eines Eintrags, gemeint ist etwas anderes
@@ -127,7 +127,7 @@ Großgeschriebene Wörter ohne Kandidat, ohne Satzanfänge und Alltagswörter: K
 
 - Die Vergleichsliste stammt von einem KI-Agenten. Eine Stichprobe hat eine KI gesichtet, nur drei Zweifelsfälle hat ein Mensch entschieden (siehe "Stichprobe"). Die Zahlen oben gelten unter dieser Einschränkung.
 - Erwähnungen ohne Kandidat (158) kennt die Liste nur, soweit der Agent sie beim Lesen der Umgebungen und beim Durchsuchen nachgetragen hat. Die Stichprobe zieht nur aus den Urteilen zu Kandidaten; die Zusatzzeilen prüft sie nicht, und das gelesene Kapitel deckt nur Übersehenes auf. An ihnen hängen 103 der 154 übersehenen Orts-Erwähnungen. Erwähnungen durch Pronomen und Umschreibungen ("der alte Mann") zählen bewusst nicht als Erwähnung.
-- Die Urteile hängen am Almanach: Ändert sich ein Name oder kommt ein Eintrag dazu, der an einer Stelle passt, passt die Kandidatenliste nicht mehr, und das Werkzeug bricht ab, bis Kandidaten und Urteile nachgezogen sind.
+- Die Urteile hängen am Almanach: Ändert sich ein Name oder kommt ein Eintrag dazu, der an einer Stelle passt, passt die Kandidatenliste nicht mehr, und das Werkzeug bricht ab. Nach `kandidaten --ersetzen` rechnet es wieder, auch mit alten Urteilen: Sie hängen nur an der laufenden Nummer und sind vorher von Hand nachzuziehen.
 
 ## Stichprobe
 
@@ -165,8 +165,8 @@ Dieser Bericht enthält nur Zahlen, Namen und Wortformen. Er ist mit `pruefe-tex
 
 ### #26 Erwähnungsindex
 
-- Namensformen je Eintrag: Name, Aliase, bei Figuren Vorname und Familienname einzeln (Partikel wie "von" und "zu" abtrennen), Endungen wie in S1. Titel und Anreden aus einer Liste je Reihe nie allein.
-- Jede Erwähnung trägt ihre Sicherheit: genau (Name, Alias), Namensteil eines einzigen Eintrags, mehrdeutig, Zusammensetzung. Nur die ersten beiden gehen ohne Bestätigung in den Index.
+- Namensformen je Eintrag: Name, Aliase, bei Figuren Vorname und Familienname einzeln (Partikel wie "von" und "zu" abtrennen), Endungen nach der Regel, die der Kern für Namen schon hat (`writer_check::NameForms`, `docs/format.md`, Abschnitt "Namen prüfen", "Was als Name gilt"), statt einer zweiten. Sie weicht von S1 ab: `ns` dazu, `e` nicht bei Figuren, kein `'`, und sie beugt jedes Wort und auch Beiwörter im Namen ("des Obersten Reichsamts"). Titel und Anreden aus einer Liste je Reihe nie allein.
+- Jede Erwähnung trägt ihre Sicherheit: genau (Name, Alias), Namensteil eines einzigen Eintrags, mehrdeutig, Zusammensetzung. Nur die ersten beiden gehen ohne Bestätigung in den Index. Das weicht vom Konzept ab (`docs/konzept.md`, Abschnitt "Erwähnungen": "Erkennung ist Vorschlag, der Autor bestätigt Treffer"): Bei über 1000 Figuren-Erwähnungen im Band wäre die Bestätigung jeder Stelle nicht zu leisten. #26 zieht das Konzept nach.
 - Mehrdeutige Stellen mit allen Einträgen als Vorschlag; die Bestätigung des Autors wird je Stelle gespeichert und übersteht Änderungen im Text, solange die Stelle zu finden ist.
 - Ausnahmeliste je Reihe für Wörter, die nie oder nur bestätigt als Erwähnung gelten (Stempel, Menschen, Mantel).
 - Zusammensetzungen mit Bindestrich, in denen ein Name als eigener Teil steht, nur als Vorschlag; geschlossene Zusammensetzungen nicht im Index, nur als Hilfe beim Suchen.

@@ -445,6 +445,8 @@ pub fn lies_stichprobe(text: &str, vorlaeufig: bool) -> Result<Probe, String> {
         if let Some(rest) = line.strip_prefix("Kapitel zum Lesen:") {
             kapitel = Some(rest.trim().trim_matches('`').to_string());
         } else if let Some(rest) = line.strip_prefix("## ") {
+            // A judgement without a line `Stimmt:` is open.
+            open.extend(current.take());
             current = rest.split(" · ").nth(1).map(|s| s.trim().to_string());
         } else if let Some(rest) = line.strip_prefix("Stimmt:") {
             let Some(id) = current.take() else {
@@ -457,6 +459,7 @@ pub fn lies_stichprobe(text: &str, vorlaeufig: bool) -> Result<Probe, String> {
             }
         }
     }
+    open.extend(current);
     if !open.is_empty() && !vorlaeufig {
         return Err(format!(
             "{STICHPROBE}: {} Urteile ohne ja oder nein, zuerst {} (vorläufige Zahlen mit --vorlaeufig)",
@@ -549,6 +552,7 @@ pub struct Stufenergebnis {
     pub zusammensetzung: Zahlen,
     /// Matches that name more than one entry.
     pub mehrdeutig: usize,
+    /// Those of them that name the meant entry, also inside a longer mention.
     pub mehrdeutig_richtig: usize,
     pub mehrdeutig_formen: BTreeMap<String, usize>,
     /// Positions with at least one false alarm, and false alarms per word form.
@@ -604,6 +608,9 @@ pub fn miss_stufe(
         // Every predicted entry other than the meant one is a false alarm: it would be a
         // wrong line in the index.
         if let Some(p) = pred {
+            if p.entries.len() > 1 && p.entries.iter().any(|&(e, _)| u.eintrag == Some(e)) {
+                r.mehrdeutig_richtig += 1;
+            }
             if p.entries.iter().any(|&(e, _)| u.eintrag != Some(e)) {
                 r.stellen_mit_fehlalarm += 1;
             }
@@ -631,9 +638,6 @@ pub fn miss_stufe(
             Some(&(_, art)) => {
                 r.je_typ.entry(kind(e)).or_default().treffer += 1;
                 r.gesamt.treffer += 1;
-                if pred.is_some_and(|p| p.entries.len() > 1) {
-                    r.mehrdeutig_richtig += 1;
-                }
                 if art == Art::Zusammensetzung {
                     r.zusammensetzung.treffer += 1;
                 }
@@ -1190,6 +1194,41 @@ mod tests {
         assert!(read("01.md\tvier\tMahler\tort/mahl\tableitung").is_err());
         assert!(read("01.md\t4\tMahler\tkeine\tableitung").is_err());
         assert!(read("01.md\t4\tMahler\tort/mahl\tsonst").is_err());
+    }
+
+    #[test]
+    fn measurement_knows_inner_words_extra_rows_and_compounds() {
+        // The first `Mahl` belongs to the longer mention, both are figure or place; the
+        // compound counts from S3 on.
+        let (band, entries) = setup("Otto von Mahl kam. Mahl ging. Die Kellenhalle.");
+        let erkennung = Erkennung::new(&entries);
+        let list = kandidaten(&band, &erkennung);
+        let words: Vec<String> = list.iter().map(|t| wortform(&band, t)).collect();
+        assert_eq!(words, ["Otto", "Mahl", "Mahl", "Kellenhalle"]);
+        let urteile = [
+            urteil(Some(0), "name"),
+            urteil(Some(0), "innen"),
+            urteil(Some(1), "name"),
+            urteil(Some(2), "zusammensetzung"),
+        ];
+        let zusatz = lies_zusatz(
+            &format!("{KOPF_ZUSATZ}\n01.md\t1\tHalle\tort/mahl\tname\n"),
+            &entries,
+        )
+        .expect("lesen");
+        let miss = |stufe| {
+            miss_stufe(&band, &entries, &erkennung, &list, &urteile, &zusatz, stufe)
+                .expect("messen")
+        };
+        let s2 = miss(Stufe::S2);
+        // The inner word is no hit and no miss, the extra row is always missed.
+        assert_eq!((s2.gesamt.treffer, s2.gesamt.uebersehen), (2, 2));
+        assert_eq!(s2.zusammensetzung.treffer, 0);
+        // It counts on both sides of the ambiguous matches.
+        assert_eq!((s2.mehrdeutig, s2.mehrdeutig_richtig), (2, 2));
+        let s3 = miss(Stufe::S3);
+        assert_eq!((s3.gesamt.treffer, s3.gesamt.uebersehen), (3, 1));
+        assert_eq!(s3.zusammensetzung.treffer, 1);
     }
 
     #[test]

@@ -400,6 +400,39 @@ impl MentionIndex {
         Ok(found)
     }
 
+    /// Every place that surely means one entry, with that entry, in the order of the series
+    /// and by line; suggestions are left out. Empty for an empty index.
+    ///
+    /// # Errors
+    ///
+    /// If the index cannot be read.
+    pub fn certain_places(&self) -> Result<Vec<(EntryRef, Place)>, IndexError> {
+        let mut statement = self.db.prepare_cached(&format!(
+            "SELECT c.kind, c.entry, ch.book, ch.file, m.line
+             FROM mention m
+             JOIN chapter ch ON ch.id = m.chapter
+             JOIN candidate c ON c.mention = m.id
+             WHERE m.certainty < {FIRST_SUGGESTION}
+             ORDER BY ch.position, m.line, m.start, c.rank"
+        ))?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Some(entry) = entry_ref(row, 0)? else {
+                continue;
+            };
+            found.push((
+                entry,
+                Place {
+                    book: row.get(2)?,
+                    file: row.get(3)?,
+                    line: row.get(4)?,
+                },
+            ));
+        }
+        Ok(found)
+    }
+
     /// The mentions of every book with a chapter in the index, in the order of the series.
     ///
     /// # Errors

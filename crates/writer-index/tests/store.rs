@@ -143,6 +143,31 @@ fn appearances_per_book_and_chapter_with_the_first_and_the_last() {
 }
 
 #[test]
+fn certain_places_leave_out_the_suggestions() {
+    let dir = tempfile::tempdir().expect("temp");
+    let folder = load(&series(dir.path()));
+    let mut index = MentionIndex::open(&dir.path().join("cache"), &folder.root).expect("open");
+    assert!(index.certain_places().expect("read").is_empty());
+    index.update(&folder).expect("update");
+
+    let places = index.certain_places().expect("read");
+    let found: Vec<_> = places
+        .iter()
+        .map(|(e, p)| (e.kind, e.id.as_str(), p.book.as_str(), p.file.as_str(), p.line))
+        .collect();
+    // `Tann` in `02-b.md` may mean both figures and is left out.
+    assert_eq!(
+        found,
+        [
+            (EntryKind::Figure, "greta", "band-1", "01-a.md", 3),
+            (EntryKind::Figure, "greta", "band-1", "01-a.md", 4),
+            (EntryKind::Place, "hafen", "band-2", "01-c.md", 1),
+            (EntryKind::Figure, "greta", "band-2", "01-c.md", 3),
+        ]
+    );
+}
+
+#[test]
 fn an_update_follows_the_files_like_a_new_index() {
     let dir = tempfile::tempdir().expect("temp");
     let root = series(dir.path());

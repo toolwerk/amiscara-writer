@@ -359,6 +359,26 @@ impl<'a> Present<'a> {
     }
 }
 
+/// Kind and file name of an entry, by which two of them are the same.
+type Key = (EntryKind, String);
+
+/// The key of an entry of `kind` called `name`; `None` if the name gives no file name or
+/// is too long.
+fn key_of(kind: EntryKind, name: &str) -> Option<Key> {
+    file_id(name)
+        .filter(|_| name.chars().count() <= MAX_NAME_CHARS)
+        .map(|id| (kind, id))
+}
+
+/// The entries of one source so far.
+#[derive(Default)]
+struct Seen {
+    taken: HashSet<Key>,
+    /// Those with a heading of their own, wherever it stands in the file: no paragraph
+    /// takes their place.
+    headings: HashSet<Key>,
+}
+
 /// The plan under way.
 struct Run<'a> {
     present: Present<'a>,
@@ -413,7 +433,7 @@ impl Run<'_> {
         &mut self,
         mut draft: Draft,
         line: usize,
-        seen: &mut HashSet<(EntryKind, String)>,
+        seen: &mut Seen,
         summary: &mut SourceSummary,
     ) -> Result<bool, ImportError> {
         self.total += 1;
@@ -422,8 +442,7 @@ impl Run<'_> {
         }
         summary.entries += 1;
         let file = summary.file.clone();
-        let id = file_id(&draft.name).filter(|_| draft.name.chars().count() <= MAX_NAME_CHARS);
-        let Some(id) = id else {
+        let Some(key) = key_of(draft.kind, &draft.name) else {
             summary.not_imported += 1;
             let reason = if draft.name.chars().count() > MAX_NAME_CHARS {
                 "Der Name ist länger als 200 Zeichen."
@@ -433,16 +452,19 @@ impl Run<'_> {
             self.skip(&file, Some(line), &draft.name, reason);
             return Ok(false);
         };
-        draft.id.clone_from(&id);
-        let key = (draft.kind, id);
-        if !seen.insert(key.clone()) {
+        draft.id.clone_from(&key.1);
+        let reason = if draft.paragraph && seen.headings.contains(&key) {
+            Some(
+                "Ein Eintrag dieses Typs mit demselben Dateinamen hat in der Datei eine eigene Überschrift.",
+            )
+        } else if !seen.taken.insert(key.clone()) {
+            Some("Ein Eintrag dieses Typs mit demselben Dateinamen steht weiter oben in der Datei.")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
             summary.not_imported += 1;
-            self.skip(
-                &file,
-                Some(line),
-                &draft.name,
-                "Ein Eintrag dieses Typs mit demselben Dateinamen steht weiter oben in der Datei.",
-            );
+            self.skip(&file, Some(line), &draft.name, reason);
             return Ok(false);
         }
         if self.present.has(&key) {
@@ -636,6 +658,123 @@ impl<'a> Targets<'a> {
     }
 }
 
+/// A heading of the entry level as an entry of `kind`: its name and the parts that go into
+/// a field.
+struct Heading {
+    name: String,
+    dash: Option<(&'static FormField, FieldValue)>,
+    brackets: Option<(&'static FormField, FieldValue)>,
+}
+
+impl Heading {
+    fn of(title: &str, kind: EntryKind, targets: &Targets<'_>) -> Self {
+        let title = Title::of(title);
+        let part = |text: Option<&str>, key: Option<&str>| {
+            let field = field_of(kind, key?)?;
+            Some((field, value_for(field, text?)?))
+        };
+        let dash = part(title.dash, targets.dash);
+        // Two parts for one field: the first fills it, the second stays in the name.
+        let brackets = part(title.brackets, targets.brackets).filter(|(field, _)| {
+            dash.as_ref()
+                .is_none_or(|(taken, _)| taken.key != field.key)
+        });
+        let name = crate::one_line(&title.name(dash.is_none(), brackets.is_none()));
+        Self {
+            name: name.trim().to_owned(),
+            dash,
+            brackets,
+        }
+    }
+}
+
+/// Which of the paragraphs of `parts` become entries of their own, and the entries that
+/// have a heading. Decided for the whole file before any text leaves its entry: a heading
+/// goes before a paragraph of the same name, else the first paragraph takes the name.
+/// A paragraph within an entry that gets none stays there, which makes the heading above
+/// it an entry even if nothing else stands below it.
+fn own_entries(
+    parts: &source::Parts<'_>,
+    mapping: &Mapping,
+    targets: &Targets<'_>,
+) -> (Vec<bool>, HashSet<Key>) {
+    let mut own = vec![false; parts.paragraphs.len()];
+    let mut headings = HashSet::new();
+    if parts.paragraphs.is_empty() {
+        return (own, headings);
+    }
+    let mut by_key: HashMap<Key, Vec<usize>> = HashMap::new();
+    for (i, p) in parts.paragraphs.iter().enumerate() {
+        if let Some(key) = mapping.groups[p.group].and_then(|kind| key_of(kind, p.name.trim())) {
+            let same = by_key.entry(key).or_default();
+            own[i] = same.is_empty();
+            same.push(i);
+        }
+    }
+    let mut is_entry = vec![false; parts.entries.len()];
+    // The entries whose names no paragraph has given way to yet.
+    let mut open: Vec<usize> = Vec::new();
+    let mut names: Vec<Option<Key>> = Vec::with_capacity(parts.entries.len());
+    let mut rest = &parts.paragraphs[..];
+    for (index, raw) in parts.entries.iter().enumerate() {
+        rest = &rest[rest.partition_point(|p| p.line < raw.line)..];
+        let inner = &rest[..rest.partition_point(|p| p.inside == Some(index))];
+        let Some(kind) = mapping.groups[raw.group] else {
+            names.push(None);
+            continue;
+        };
+        let heading = Heading::of(raw.title, kind, targets);
+        names.push(key_of(kind, &heading.name));
+        let mut next = 0;
+        let other_text = raw.body.iter().any(|line| {
+            while inner.get(next).is_some_and(|p| p.last_line < line.line) {
+                next += 1;
+            }
+            !line.text.trim().is_empty() && inner.get(next).is_none_or(|p| line.line < p.line)
+        });
+        if inner.is_empty() || heading.dash.is_some() || heading.brackets.is_some() || other_text {
+            is_entry[index] = true;
+            open.push(index);
+        }
+    }
+    let mut stays = |i: usize, open: &mut Vec<usize>| {
+        if let Some(entry) = parts.paragraphs[i].inside
+            && !std::mem::replace(&mut is_entry[entry], true)
+        {
+            open.push(entry);
+        }
+    };
+    for i in (0..own.len()).filter(|i| !own[*i]) {
+        stays(i, &mut open);
+    }
+    while let Some(entry) = open.pop() {
+        let Some(key) = names[entry].take() else {
+            continue;
+        };
+        for i in by_key.remove(&key).unwrap_or_default() {
+            if std::mem::take(&mut own[i]) {
+                stays(i, &mut open);
+            }
+        }
+        headings.insert(key);
+    }
+    (own, headings)
+}
+
+/// The note that the paragraph `p` stays in the entry whose text holds it.
+fn no_entry_of_its_own(p: &source::BoldParagraph, kind: EntryKind, file: &str) -> String {
+    let reason = if key_of(kind, p.name.trim()).is_some() {
+        "Einen Eintrag dieses Typs mit demselben Dateinamen gibt es in der Datei schon."
+    } else {
+        "Aus dem Namen lässt sich kein Eintrag bilden."
+    };
+    format!(
+        "Der Absatz `{}` aus {} bleibt im Freitext: {reason}",
+        crate::shown(&p.name),
+        place(file, p.text_line)
+    )
+}
+
 /// The note that a value mapped to `field` stays in the prose: the field has a value
 /// already or the value does not fit it.
 fn stays(field: &FormField, label: &str, file: &str, line: usize) -> String {
@@ -749,7 +888,11 @@ fn markdown(
         }
     }
     run.skipped_total += unlisted;
-    let mut seen = HashSet::new();
+    let (own, headings) = own_entries(&parts, mapping, &targets);
+    let mut seen = Seen {
+        taken: HashSet::new(),
+        headings,
+    };
     let mut added = false;
     let draft_of = |p: &source::BoldParagraph| {
         mapping.groups[p.group]
@@ -766,7 +909,9 @@ fn markdown(
         }
         // Lines of paragraphs that become entries of their own leave this one. They come
         // first of the rest: loose text has no place before the next heading.
+        let first_inner = parts.paragraphs.len() - rest.len();
         let (inner, rest) = rest.split_at(rest.partition_point(|p| p.inside == Some(index_of_raw)));
+        let own = &own[first_inner..first_inner + inner.len()];
         paragraphs = rest;
         let Some(kind) = mapping.groups[raw.group] else {
             summary.left_out += 1;
@@ -779,24 +924,17 @@ fn markdown(
             continue;
         };
         let at = place(&source.file, raw.line);
-        let title = Title::of(raw.title);
-        let part = |text: Option<&str>, key: Option<&str>| {
-            let field = field_of(kind, key?)?;
-            Some((field, value_for(field, text?)?))
-        };
-        let dash = part(title.dash, targets.dash);
-        // Two parts for one field: the first fills it, the second stays in the name.
-        let brackets = part(title.brackets, targets.brackets).filter(|(field, _)| {
-            dash.as_ref()
-                .is_none_or(|(taken, _)| taken.key != field.key)
-        });
-        let name = crate::one_line(&title.name(dash.is_none(), brackets.is_none()));
+        let Heading {
+            name,
+            dash,
+            brackets,
+        } = Heading::of(raw.title, kind, &targets);
         let heading = raw.title.trim();
         // A heading longer than the name of its entry, noted once the entry is taken.
-        let retitle = file_id(name.trim())
-            .filter(|_| name.trim() != heading)
+        let retitle = file_id(&name)
+            .filter(|_| name != heading)
             .map(|id| (crate::wiki::fold(heading), (kind, id)));
-        let mut draft = Draft::new(kind, name.trim().to_owned(), index, at.clone());
+        let mut draft = Draft::new(kind, name, index, at.clone());
         for (field, value) in dash.into_iter().chain(brackets) {
             draft.set(field, value, &at);
         }
@@ -805,12 +943,43 @@ fn markdown(
         let mut kept_lines: Vec<usize> = Vec::new();
         // Whether a line was taken out since the last one kept.
         let mut gap = false;
+        // The first name of `inner` in a paragraph not yet reached, and the last line of
+        // the paragraph that is dealt with already.
+        let mut next = 0;
+        let mut done = 0;
         for line in &raw.body {
-            // The first paragraph that does not end before the line.
-            let next = inner.partition_point(|p| p.last_line < line.line);
-            if inner.get(next).is_some_and(|p| p.line <= line.line) {
-                gap = true;
+            if line.line <= done {
                 continue;
+            }
+            let names = inner[next..]
+                .iter()
+                .take_while(|p| p.line == line.line)
+                .count();
+            if names > 0 {
+                let unit = inner[next..next + names]
+                    .iter()
+                    .zip(&own[next..next + names]);
+                next += names;
+                let staying: Vec<_> = unit.filter(|(_, own)| !**own).map(|(p, _)| p).collect();
+                for p in &staying {
+                    draft.note(no_entry_of_its_own(p, kind, &source.file));
+                }
+                // All of its names stay: its lines are text like any other.
+                if staying.len() < names {
+                    done = inner[next - 1].last_line;
+                    gap = staying.is_empty();
+                    for p in staying {
+                        if kept.last().is_some_and(|l| !l.trim().is_empty()) {
+                            kept.push("");
+                            kept_lines.push(p.text_line);
+                        }
+                        for (n, text) in p.text.split('\n').enumerate() {
+                            kept.push(text);
+                            kept_lines.push(p.text_line + n);
+                        }
+                    }
+                    continue;
+                }
             }
             let taken =
                 line.field
@@ -888,7 +1057,7 @@ fn markdown(
                     .or_insert(found);
             }
         }
-        for p in inner {
+        for (p, _) in inner.iter().zip(own).filter(|(_, own)| **own) {
             if let Some(draft) = draft_of(p) {
                 added |= run.take(draft, p.line, &mut seen, summary)?;
             }
@@ -912,7 +1081,7 @@ fn heading_entry(
     groups: &[super::GroupOutline],
     kind: EntryKind,
     at: &str,
-    seen: &mut HashSet<(EntryKind, String)>,
+    seen: &mut Seen,
     summary: &mut SourceSummary,
 ) -> Result<bool, ImportError> {
     // The heading of the section is the category, unless a line names one; as a field
@@ -985,7 +1154,7 @@ fn csv(
             "Genau eine Spalte muss der Name des Eintrags sein.",
         ));
     };
-    let mut seen = HashSet::new();
+    let mut seen = Seen::default();
     let mut added = false;
     for row in &table.rows {
         let name = crate::one_line(&row.cells[name_column]);

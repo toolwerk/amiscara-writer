@@ -2263,3 +2263,174 @@ fn a_shortened_heading_of_two_entries_renames_no_link() {
     assert!(bo.text.contains("[[Ada - Hund]]"), "{}", bo.text);
     assert!(bo.notes.iter().all(|n| !n.contains("heißt jetzt")));
 }
+
+/// `text` as a file of figures with both switches for paragraphs.
+fn all_paragraphs_of(root: &Path, text: &str) -> MappedSource {
+    let mut source = markdown_source(root, "quellen/doppelt.md", text);
+    source.mapping.paragraphs = vec![true; source.mapping.groups.len()];
+    source.mapping.labelled = vec![true; source.mapping.groups.len()];
+    source.mapping.labels.clear();
+    source
+}
+
+#[test]
+fn a_paragraph_whose_name_is_taken_stays_in_its_entry() {
+    let root = series();
+    for (first, second) in [
+        // One for each switch, the second one over two lines.
+        ("**Siehe auch:** Hafen", "**Siehe auch:** Mole\nund **Tor**"),
+        ("**Ada** (Katze)", "- **Ada** schläft\n  am Tor"),
+    ] {
+        let text = format!(
+            "## Figuren\n\n### Ebbe\n\nText.\n\n{first}\n\n### Flut\n\nVorher.\n\n{second}\n\nNachher.\n"
+        );
+        let source = all_paragraphs_of(root.path(), &text);
+        let found = plan(root.path(), &[source]).expect("plan");
+        assert_eq!(found.entries.len(), 3, "{:?}", new_ids(&found));
+        assert!(!entry_text(&found, "Ebbe").contains(first));
+        let flut = entry_text(&found, "Flut");
+        assert!(
+            flut.contains(&format!("Vorher.\n\n{second}\n\nNachher.")),
+            "{flut}"
+        );
+        let flut = found.entries.iter().find(|e| e.name == "Flut").unwrap();
+        assert!(
+            flut.notes
+                .iter()
+                .any(|n| n.contains("doppelt.md, Zeile 13 bleibt im Freitext")),
+            "{:?}",
+            flut.notes
+        );
+        // Nothing is left out, so nothing is listed as such.
+        assert_eq!(found.skipped_total, 0, "{:?}", found.skipped);
+    }
+}
+
+#[test]
+fn a_heading_goes_before_a_paragraph_of_its_name() {
+    let root = series();
+    let ebbe = "### Ebbe\n\nText.\n\n**Hafenbuch:** kurz genannt.\n\n";
+    let book = "### Hafenbuch\n\nDas Verzeichnis der Schiffe.\n\n";
+    for text in [
+        format!("## Figuren\n\n{ebbe}{book}"),
+        format!("## Figuren\n\n{book}{ebbe}"),
+    ] {
+        let source = all_paragraphs_of(root.path(), &text);
+        let found = plan(root.path(), &[source]).expect("plan");
+        let mut names = names_and_stages(&found);
+        names.sort_unstable();
+        assert_eq!(names, [("Ebbe", false), ("Hafenbuch", false)]);
+        assert!(entry_text(&found, "Hafenbuch").contains("Das Verzeichnis der Schiffe."));
+        assert!(entry_text(&found, "Ebbe").contains("**Hafenbuch:** kurz genannt."));
+        assert_eq!(found.skipped_total, 0, "{:?}", found.skipped);
+    }
+}
+
+#[test]
+fn a_loose_paragraph_whose_name_is_taken_is_listed_as_left_out() {
+    let root = series();
+    let text = "## Figuren\n\n**Ada** (Katze)\n\n**Bo** (Hund)\n\n**Ada** (Robbe)\n\n### Bo\n\nText.\n\n**Ada** im Eintrag.\n";
+    let source = all_paragraphs_of(root.path(), text);
+    let found = plan(root.path(), &[source]).expect("plan");
+    let skipped: Vec<_> = found
+        .skipped
+        .iter()
+        .map(|s| (s.what.as_str(), s.line))
+        .collect();
+    assert_eq!(skipped, [("Bo", Some(5)), ("Ada", Some(7))]);
+    assert!(found.skipped[0].reason.contains("eigene Überschrift"));
+    assert!(entry_text(&found, "Ada").contains("**Ada** (Katze)"));
+    assert!(entry_text(&found, "Bo").contains("Text.\n\n**Ada** im Eintrag."));
+    let summary = &found.sources[0];
+    assert_eq!((summary.entries, summary.new_entries), (4, 2));
+    assert_eq!(summary.not_imported, 2);
+}
+
+#[test]
+fn only_the_part_of_a_paragraph_whose_name_is_taken_stays() {
+    let root = series();
+    let text = "## Figuren\n\n**Bo** (Hund)\n\n### Merle\n\nText.\n- **Ada** (Katze) \u{b7}\n  **Bo** kennt\n  [[Weltkarte]] \u{b7} **Cy**\n- Ende.\n";
+    let source = all_paragraphs_of(root.path(), text);
+    let found = plan(root.path(), &[source]).expect("plan");
+    let merle = entry_text(&found, "Merle");
+    assert!(
+        merle.contains("Text.\n\n**Bo** kennt\n  [[Weltkarte]]\n- Ende.\n"),
+        "{merle}"
+    );
+    assert!(entry_text(&found, "Ada").contains("**Ada** (Katze)\n"));
+    assert!(entry_text(&found, "Cy").contains("**Cy**\n"));
+    assert_eq!(open_links(&found), [("Merle", "Weltkarte", 10)]);
+}
+
+#[test]
+fn a_paragraph_whose_name_gives_no_file_name_stays_in_its_entry() {
+    let root = series();
+    let long = "x".repeat(201);
+    let text = format!("## Figuren\n\n### Merle\n\n**???** wer?\n\n**{long}** zu lang\n");
+    let source = all_paragraphs_of(root.path(), &text);
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(names_and_stages(&found), [("Merle", false)]);
+    let merle = entry_text(&found, "Merle");
+    assert!(merle.contains("**???** wer?"), "{merle}");
+    assert!(merle.contains(&format!("**{long}** zu lang")), "{merle}");
+}
+
+#[test]
+fn a_paragraph_that_stays_makes_its_heading_an_entry_that_takes_its_name() {
+    let root = series();
+    // "Bo" stays below "Ada", which makes "Ada" an entry; so the paragraph "Ada" stays
+    // below "Cy", which makes that one an entry too.
+    let text = "## Figuren\n\n### Cy\n\n**Ada** bei Cy.\n\n### Ada\n\n**Bo** bei Ada.\n\n### Bo\n\nText.\n\n### Weitere\n\n**Dy** allein.\n";
+    let source = all_paragraphs_of(root.path(), text);
+    let found = plan(root.path(), std::slice::from_ref(&source)).expect("plan");
+    let mut names = names_and_stages(&found);
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [("Ada", false), ("Bo", false), ("Cy", false), ("Dy", true)]
+    );
+    assert!(entry_text(&found, "Cy").contains("**Ada** bei Cy."));
+    assert!(entry_text(&found, "Ada").contains("**Bo** bei Ada."));
+    // The heading over nothing but a paragraph with an entry of its own is still none.
+    assert_eq!(found.skipped_total, 1);
+    assert_eq!(found.skipped[0].what, "Weitere");
+
+    // A second import of the file finds nothing new.
+    apply(
+        root.path(),
+        std::slice::from_ref(&source),
+        &found.fingerprint,
+    )
+    .expect("apply");
+    let again = plan(root.path(), &[source]).expect("plan");
+    assert!(
+        again
+            .entries
+            .iter()
+            .all(|e| e.status == PlanStatus::Existing && e.notes.is_empty()),
+        "{:?}",
+        again.entries
+    );
+}
+
+#[test]
+fn many_paragraphs_of_few_names_cost_little() {
+    let root = series();
+    let mut text = String::from("## Figuren\n\n");
+    for n in 0..2000 {
+        text.push_str(&format!("### K{n}\n\n**K{}** x\n\n**Ada** y\n\n", n + 1));
+    }
+    let source = all_paragraphs_of(root.path(), &text);
+    let started = std::time::Instant::now();
+    let found = plan(root.path(), &[source]).expect("plan");
+    // Every heading keeps a paragraph but the first, whose "Ada" is the first one.
+    assert!(
+        found
+            .entries
+            .iter()
+            .filter(|e| e.name.starts_with('K'))
+            .count()
+            >= 1999
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}

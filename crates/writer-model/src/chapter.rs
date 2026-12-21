@@ -8,6 +8,22 @@ use crate::book::{StoryTime, story_time};
 use crate::diagnostic::Read;
 use crate::yaml::{self, Fields};
 
+/// The fields of a chapter: those [`read_chapter`] reads, then those it knows from existing
+/// chapters and passes over.
+pub(crate) const FIELDS: [&str; 11] = [
+    "titel",
+    "kapitel",
+    "stand",
+    "pov",
+    "erzaehlzeit",
+    "buch",
+    "status",
+    "date",
+    "tags",
+    "typ",
+    "wortzahl",
+];
+
 /// What the front matter of a chapter says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Chapter {

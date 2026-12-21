@@ -30,7 +30,7 @@ use std::path::Path;
 use writer_core::{DirEntryKind, Document, DocumentError, OpenDir, OpenRefusal};
 
 use crate::chapter::read_chapter;
-use crate::folder::{BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, natural};
+use crate::folder::{BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, NotWritable, check_writable, natural};
 use crate::goal::{after_key, split_comment};
 use crate::scene::{read_scenes, scene_bodies};
 use crate::stats::manuscript_words;
@@ -430,31 +430,19 @@ fn save_chapter(
         })
 }
 
-/// Checks that files can be created in `manuscript`. Without that right a save would
-/// write into the file in place, where a failure midway cuts the text short, and no file
-/// could be renamed anyway. Nothing of the series is changed.
+/// Checks that files can be created and removed in `manuscript`. Nothing of the series is
+/// changed.
 fn check_folder_writable(manuscript: &OpenDir) -> Result<(), ReorderError> {
-    let denied = |e: io::Error| {
-        ReorderError::Write(format!(
-            "Im Ordner „manuskript“ lassen sich keine Dateien anlegen ({e})."
-        ))
-    };
-    for n in 0..MAX_WAITING {
-        let probe = format!(".{WAITING}-{}-{n}.amiscara-tmp", std::process::id());
-        match manuscript.create_empty(&probe) {
-            Ok(()) => {
-                // Where files can be made but not removed, none can be renamed either.
-                return manuscript.remove_file(&probe).map_err(|e| {
-                    ReorderError::Write(format!(
-                        "Im Ordner „manuskript“ lassen sich keine Dateien entfernen ({e}). Dort liegt jetzt die leere Datei „{probe}“, sie kann gelöscht werden."
-                    ))
-                });
+    check_writable(manuscript, WAITING).map_err(|e| {
+        ReorderError::Write(match e {
+            NotWritable::Create(e) => {
+                format!("Im Ordner „manuskript“ lassen sich keine Dateien anlegen ({e}).")
             }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(denied(e)),
-        }
-    }
-    Err(denied(io::ErrorKind::AlreadyExists.into()))
+            NotWritable::Remove { error, left } => format!(
+                "Im Ordner „manuskript“ lassen sich keine Dateien entfernen ({error}). Dort liegt jetzt die leere Datei „{left}“, sie kann gelöscht werden."
+            ),
+        })
+    })
 }
 
 /// Where [`reorder_chapters_with`] and [`move_scene_with`] stand when they call back, for

@@ -17,39 +17,24 @@ use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use unicode_normalization::UnicodeNormalization;
 use writer_core::{DirEntryKind, OpenDir, OpenRefusal, ReplaceError};
 
 use crate::book::read_book;
-use crate::chapter::read_chapter;
+use crate::chapter::{self, read_chapter};
 use crate::diagnostic::{Diagnostic, Severity, write_located};
 use crate::folder::{
-    BOOK_FILE, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, SERIES_FILE, natural, printable_path,
+    BOOK_FILE, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, NotWritable, SERIES_FILE, check_writable,
+    is_markdown, natural, printable_path, size,
 };
 use crate::goal::{after_key, split_comment};
 use crate::series::read_series;
 use crate::text::lines;
+use crate::wiki::fold;
 use crate::yaml::{self, MAX_YAML_BYTES, Value, quoted, shown};
 
 const NO_FOLDER: &str = "Unter diesem Pfad liegt kein Ordner.";
 const LOCKED: &str = "Die Datei ist schreibgeschützt, Writer kann sie nicht ändern.";
 const LINK: &str = "Verknüpfung, Writer ändert dort nichts.";
-
-/// Fields that tell the front matter of a chapter from text between two rules: those Writer
-/// reads and those it knows from existing chapters (see [`crate::chapter`]).
-const CHAPTER_FIELDS: [&str; 11] = [
-    "titel",
-    "kapitel",
-    "stand",
-    "pov",
-    "erzaehlzeit",
-    "buch",
-    "status",
-    "date",
-    "tags",
-    "typ",
-    "wortzahl",
-];
 
 /// How the repository names what a series folder calls `baende/` and `band.yml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,8 +136,13 @@ pub enum ConvertError {
     Problems,
     /// The folder no longer gives the plan.
     Changed,
-    /// In the folder at the path no files can be created.
-    NotWritable { path: PathBuf, reason: String },
+    /// In the folder at the path no files can be created, or none removed: then the empty
+    /// file `left` stays there.
+    NotWritable {
+        path: PathBuf,
+        reason: String,
+        left: Option<String>,
+    },
     /// A step failed; the steps in `done` are made and stay.
     Stopped {
         done: Vec<ConvertStep>,
@@ -171,11 +161,23 @@ impl fmt::Display for ConvertError {
             Self::Changed => f.write_str(
                 "Der Ordner hat sich seit der Vorschau geändert. Nichts wurde geändert, bitte noch einmal versuchen.",
             ),
-            Self::NotWritable { path, reason } => write!(
-                f,
-                "Im Ordner `{}/` lassen sich keine Dateien anlegen ({reason}). Nichts wurde geändert.",
-                printable_path(path)
-            ),
+            Self::NotWritable { path, reason, left } => {
+                let folder = if path.as_os_str().is_empty() {
+                    printable_path(Path::new("."))
+                } else {
+                    printable_path(path)
+                };
+                match left {
+                    None => write!(
+                        f,
+                        "Im Ordner `{folder}/` lassen sich keine Dateien anlegen ({reason}). Nichts wurde geändert."
+                    ),
+                    Some(left) => write!(
+                        f,
+                        "Im Ordner `{folder}/` lassen sich keine Dateien entfernen ({reason}). Dort liegt jetzt die leere Datei `{left}`, sie kann gelöscht werden. Sonst wurde nichts geändert."
+                    ),
+                }
+            }
             Self::Stopped { failed, reason, .. } => write!(
                 f,
                 "Abgebrochen bei \"{failed}\": {reason} Die Schritte davor sind erledigt, ein neuer Aufruf macht danach weiter."
@@ -222,6 +224,23 @@ pub fn apply(
     title: Option<&str>,
     plan: &ConvertPlan,
 ) -> Result<Vec<ConvertStep>, ConvertError> {
+    apply_with(root, source, title, plan, &mut |_| {})
+}
+
+/// [`apply`], calling `before` ahead of every step; for tests that change the folder in
+/// between.
+///
+/// # Errors
+///
+/// See [`apply`].
+#[doc(hidden)]
+pub fn apply_with(
+    root: &Path,
+    source: &Source,
+    title: Option<&str>,
+    plan: &ConvertPlan,
+    before: &mut dyn FnMut(&ConvertStep),
+) -> Result<Vec<ConvertStep>, ConvertError> {
     let dir = open_root(root)?;
     let (now, edits) = survey(&dir, source, title)?;
     if now != *plan {
@@ -237,14 +256,25 @@ pub fn apply(
             }
             ConvertStep::CreateSeries { .. } | ConvertStep::RenameBooks { .. } => Path::new(""),
         };
-        check_writable(&dir, folder).map_err(|reason| ConvertError::NotWritable {
+        let refused = |reason, left| ConvertError::NotWritable {
             path: folder.to_owned(),
             reason,
+            left,
+        };
+        let open = dir
+            .folder_below(folder)
+            .map_err(|e| refused(refusal(&e), None))?;
+        // Without that right a chapter would be written in place, where a failure midway
+        // cuts the text short.
+        check_writable(&open, "umwandeln").map_err(|e| match e {
+            NotWritable::Create(e) => refused(e.to_string(), None),
+            NotWritable::Remove { error, left } => refused(error.to_string(), Some(left)),
         })?;
     }
     let mut edits = edits.iter();
     let mut done = Vec::new();
     for step in now.steps {
+        before(&step);
         if let Err(reason) = run(&dir, source, &step, &mut edits) {
             return Err(ConvertError::Stopped {
                 done,
@@ -335,15 +365,6 @@ fn refusal(refusal: &OpenRefusal) -> String {
     }
 }
 
-/// Checks that files can be created in the folder at `relative`: without that right a
-/// chapter would be written in place, where a failure midway cuts the text short.
-fn check_writable(dir: &OpenDir, relative: &Path) -> Result<(), String> {
-    let folder = dir.folder_below(relative).map_err(|e| refusal(&e))?;
-    let probe = format!(".umwandeln-{}.amiscara-tmp", std::process::id());
-    folder.create_empty(&probe).map_err(|e| e.to_string())?;
-    folder.remove_file(&probe).map_err(|e| e.to_string())
-}
-
 /// Collects the steps and problems of a folder.
 struct Survey {
     plan: ConvertPlan,
@@ -374,7 +395,7 @@ impl Survey {
         if let Some((_, kind)) = entries.iter().find(|(n, _)| n == name) {
             return Some(*kind);
         }
-        if let Some((other, _)) = entries.iter().find(|(n, _)| folded(n) == folded(name)) {
+        if let Some((other, _)) = entries.iter().find(|(n, _)| fold(n) == fold(name)) {
             self.problem(
                 &parent.join(other),
                 format!("Anders geschrieben als `{name}`, bitte von Hand umbenennen."),
@@ -486,10 +507,7 @@ impl Survey {
             return;
         };
         for (file, kind) in &manuscript.entries {
-            let markdown = Path::new(file)
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("md"));
-            if !markdown || file.starts_with('.') {
+            if !is_markdown(Path::new(file)) || file.starts_with('.') {
                 continue;
             }
             match kind {
@@ -543,14 +561,12 @@ impl Survey {
             Ok(Ok(text)) => return Some(text),
             Ok(Err(_)) => self.problem(path, "Die Datei ist kein gültiges UTF-8."),
             Err(OpenRefusal::TooLarge) => {
-                let size = if limit < 1024 * 1024 {
-                    format!("{} KB", limit / 1024)
-                } else {
-                    format!("{} MB", limit / 1024 / 1024)
-                };
                 self.problem(
                     path,
-                    format!("Die Datei ist größer als {size}, Writer liest sie nicht."),
+                    format!(
+                        "Die Datei ist größer als {}, Writer liest sie nicht.",
+                        size(limit)
+                    ),
                 );
             }
             Err(e) => self.problem(path, refusal(&e)),
@@ -578,12 +594,7 @@ impl Survey {
 fn is_book_file(name: &str, source: &Source) -> bool {
     [source.book_file.as_str(), BOOK_FILE]
         .iter()
-        .any(|file| folded(file) == folded(name))
-}
-
-/// `name` for comparing names whatever their case and the form of their umlauts.
-fn folded(name: &str) -> String {
-    name.nfc().flat_map(char::to_lowercase).collect()
+        .any(|file| fold(file) == fold(name))
 }
 
 /// Whether the file `name` of `folder` can be opened for writing. Asked before anything is
@@ -678,7 +689,7 @@ fn survey(
         .steps
         .sort_by_key(|step| !matches!(step, ConvertStep::QuoteFrontMatter { .. }));
     // Anything else at the name is a problem already.
-    if !series && !entries.iter().any(|(n, _)| folded(n) == SERIES_FILE) {
+    if !series && !entries.iter().any(|(n, _)| fold(n) == SERIES_FILE) {
         match title.map(str::trim).filter(|t| !t.is_empty()) {
             Some(title) => s.plan.steps.push(ConvertStep::CreateSeries {
                 title: title.to_owned(),
@@ -706,7 +717,7 @@ fn quote_values(text: &str) -> Option<(String, Vec<String>)> {
     // A text that begins with a rule `---` reads as front matter too, for example a
     // dialogue `Merle: Komm: jetzt.`: without a field of a chapter it stays as it is.
     let known = |line: &&str| {
-        CHAPTER_FIELDS
+        chapter::FIELDS
             .iter()
             .any(|key| after_key(line, key).is_some())
     };

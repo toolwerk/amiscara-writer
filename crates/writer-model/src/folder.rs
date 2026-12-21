@@ -1187,7 +1187,7 @@ fn chapter_source(path: &Path) -> LinkSource {
 }
 
 /// Whether the extension of `path` is `md` in any case.
-fn is_markdown(path: &Path) -> bool {
+pub(crate) fn is_markdown(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
 }
@@ -1269,13 +1269,45 @@ fn thousands(n: usize) -> String {
 }
 
 /// A limit as shown in a message.
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     const KB: u64 = 1024;
     if bytes >= KB * KB {
         format!("{} MB", bytes / (KB * KB))
     } else {
         format!("{} KB", bytes / KB)
     }
+}
+
+/// Why [`check_writable`] refuses a folder.
+#[derive(Debug)]
+pub(crate) enum NotWritable {
+    /// No file can be created.
+    Create(io::Error),
+    /// Files can be created but not removed; the empty file `left` stays behind.
+    Remove { error: io::Error, left: String },
+}
+
+/// Checks that files can be created and removed in `folder`. Without the first a save would
+/// write into a file in place, where a failure midway cuts the text short; without the
+/// second no file can be renamed. `purpose` is a part of the name of the file tried.
+pub(crate) fn check_writable(
+    folder: &writer_core::OpenDir,
+    purpose: &str,
+) -> Result<(), NotWritable> {
+    const TRIES: u32 = 100;
+    for n in 0..TRIES {
+        let probe = format!(".{purpose}-{}-{n}.amiscara-tmp", std::process::id());
+        match folder.create_empty(&probe) {
+            Ok(()) => {
+                return folder
+                    .remove_file(&probe)
+                    .map_err(|error| NotWritable::Remove { error, left: probe });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(NotWritable::Create(e)),
+        }
+    }
+    Err(NotWritable::Create(io::ErrorKind::AlreadyExists.into()))
 }
 
 /// Whether the error says that there is nothing at the path.

@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use writer_model::convert::{ConvertError, ConvertPlan, ConvertStep, Source, apply, plan};
+use writer_model::convert::{
+    ConvertError, ConvertPlan, ConvertStep, Source, apply, apply_with, plan,
+};
 use writer_model::{Severity, load_series};
 
 const TITLE: Option<&str> = Some("Die \"Küste\": Alles");
@@ -276,6 +278,8 @@ fn a_folder_that_holds_no_books_is_not_renamed() {
         let plan = plan(dir.path(), &source, TITLE).expect("plan");
         assert_eq!(plan.problems.len(), 1, "{books}: {:?}", plan.problems);
         assert_eq!(plan.problems[0].path, Path::new(books));
+        let hidden = plan.problems[0].message.contains("versteckter Ordner");
+        assert_eq!(hidden, books == ".git", "{:?}", plan.problems);
     }
     // Also with a `reihe.yml`: a run with another name may have stopped before the end.
     let dir = tempfile::tempdir().expect("temp");
@@ -366,6 +370,145 @@ fn a_folder_changed_since_the_preview_is_left_alone() {
     let result = apply(dir.path(), &Source::default(), TITLE, &plan);
     assert_eq!(result, Err(ConvertError::Changed));
     assert_eq!(files(dir.path()), before);
+}
+
+/// Converts [`repo`], calling `change` with the folder right before the first step
+/// `wanted` picks; the steps made, the one that failed and why.
+fn stopped(
+    root: &Path,
+    wanted: fn(&ConvertStep) -> bool,
+    change: impl Fn(&Path),
+) -> (usize, ConvertStep, String) {
+    let mut open = true;
+    let result = apply_with(
+        root,
+        &Source::default(),
+        TITLE,
+        &planned(root),
+        &mut |step| {
+            if open && wanted(step) {
+                open = false;
+                change(root);
+            }
+        },
+    );
+    let error = result.expect_err("a step fails");
+    let message = error.to_string();
+    assert!(
+        message.contains("Die Schritte davor sind erledigt"),
+        "{message}"
+    );
+    match error {
+        ConvertError::Stopped {
+            done,
+            failed,
+            reason,
+        } => {
+            assert_eq!(done, planned_steps()[..done.len()]);
+            (done.len(), failed, reason)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The steps for a fresh [`repo`].
+fn planned_steps() -> Vec<ConvertStep> {
+    planned(repo().path()).steps
+}
+
+#[test]
+fn a_chapter_saved_meanwhile_is_not_overwritten() {
+    let dir = repo();
+    let chapter = "buecher/band-1/manuskript/01-flut.md";
+    let new = "---\ntitel: Neu: anders\n---\nGerade gesichert.\n";
+    let (done, failed, reason) = stopped(
+        dir.path(),
+        |step| matches!(step, ConvertStep::QuoteFrontMatter { .. }),
+        |root| write(root, chapter, new),
+    );
+    assert_eq!(done, 0);
+    assert!(matches!(failed, ConvertStep::QuoteFrontMatter { .. }));
+    assert!(reason.contains("von außen geändert"), "{reason}");
+    let text = fs::read_to_string(dir.path().join(chapter)).expect("read");
+    assert_eq!(text, new);
+}
+
+#[test]
+fn a_failed_step_names_what_is_done_and_a_new_run_goes_on() {
+    let dir = repo();
+    let second = Path::new("buecher/band-2/buch.yml");
+    let (done, failed, reason) = stopped(
+        dir.path(),
+        |step| matches!(step, ConvertStep::RenameBookFile { path } if path.starts_with("buecher/band-2")),
+        |root| {
+            fs::rename(root.join("buecher/band-2/buch.yml"), root.join("weg.yml")).expect("away");
+            fs::create_dir(root.join("buecher/band-2/buch.yml")).expect("folder");
+        },
+    );
+    assert_eq!(done, 2);
+    assert_eq!(
+        failed,
+        ConvertStep::RenameBookFile {
+            path: second.into()
+        }
+    );
+    assert!(reason.contains("von außen geändert"), "{reason}");
+    assert!(dir.path().join("buecher/band-1/band.yml").is_file());
+    assert!(dir.path().join(second).is_dir());
+    assert!(!dir.path().join("reihe.yml").exists());
+
+    fs::remove_dir(dir.path().join(second)).expect("remove");
+    fs::rename(dir.path().join("weg.yml"), dir.path().join(second)).expect("back");
+    assert_eq!(convert(dir.path()).len(), 3);
+    assert_eq!(planned(dir.path()), ConvertPlan::default());
+}
+
+#[test]
+fn a_chapter_that_cannot_be_read_is_a_problem() {
+    let path = "buecher/band-1/manuskript/03-c.md";
+    let large = vec![b'a'; 4 * 1024 * 1024 + 1];
+    for (bytes, message) in [
+        (&b"Text \xff\n"[..], "kein gültiges UTF-8"),
+        (&large, "größer als 4 MB"),
+    ] {
+        let dir = repo();
+        fs::write(dir.path().join(path), bytes).expect("write");
+        let found = problems(dir.path(), TITLE);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].starts_with(path) && found[0].contains(message),
+            "{found:?}"
+        );
+    }
+    let dir = repo();
+    fs::hard_link(dir.path().join("README.md"), dir.path().join(path)).expect("link");
+    let found = problems(dir.path(), TITLE);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with(path) && found[0].contains("harte Verknüpfung"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn every_value_yaml_does_not_read_gets_quotes() {
+    for value in [
+        "Ort: Zimmer",
+        "Ort:\tZimmer",
+        "Ende:",
+        "%Rest",
+        "@Merle",
+        "`Kode`",
+    ] {
+        let dir = repo();
+        let chapter = "band-1/manuskript/03-c.md";
+        let text = format!("---\ntitel: {value}\n---\nText\n");
+        write(dir.path(), &format!("buecher/{chapter}"), &text);
+        assert_eq!(convert(dir.path()).len(), 6, "{value}");
+        let series = load_series(dir.path()).expect("series");
+        let title = series.books[0].chapters[2].chapter.title.as_deref();
+        assert_eq!(title, Some(value));
+    }
 }
 
 #[cfg(unix)]

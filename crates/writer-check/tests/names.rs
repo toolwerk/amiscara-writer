@@ -133,6 +133,28 @@ fn a_name_in_another_case_is_no_misspelling() {
 }
 
 #[test]
+fn every_entry_with_a_word_tells_its_cases() {
+    // The figure comes first in the almanac.
+    let root = series(&[
+        "Goldener Ritter, Goldener Hirsch, Goldener Hirsch. Im Goldenen Hirsch.",
+        "Altar, Altar, Altar. Alte Burg, alter Turm. Alter!",
+    ]);
+    entry(root.path(), "figuren/ritter", "Goldener Ritter");
+    entry(root.path(), "orte/hirsch", "Goldener Hirsch");
+    entry(root.path(), "orte/altar", "Altar");
+    entry(root.path(), "orte/burg", "Alte Burg");
+    assert_eq!(spellings(root.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_word_two_letters_away_is_no_misspelling() {
+    // Without one letter each, both are "Hage".
+    let root = series(&["Hagen, Hagen, Hagen. Hange."]);
+    entry(root.path(), "figuren/hagen", "Hagen");
+    assert_eq!(spellings(root.path()), Vec::<String>::new());
+}
+
+#[test]
 fn the_name_of_a_person_does_not_change_its_ending() {
     let root = series(&[
         "Walter Hagen, Walter Hagen, Walter Hagen. Walte, Hager, Walten, Walters Hut, Waltere.",
@@ -150,7 +172,7 @@ fn the_name_of_a_person_does_not_change_its_ending() {
 fn short_words_and_lower_case_words_of_a_name_are_not_compared() {
     let root = series(&[
         "Jost, Jost, Jost. Josta kam.",
-        "Der Orden vom heiligen Stuhl, vom heiligen, vom heiligen. Heilagen.",
+        "Der Orden vom heiligen Stuhl, Heiligen, Heiligen, Heiligen. Heilagen.",
     ]);
     entry(root.path(), "gruppen/orden", "Orden vom heiligen Stuhl");
     assert_eq!(spellings(root.path()), Vec::<String>::new());
@@ -192,8 +214,10 @@ fn the_length_of_a_link_decides_how_close_it_must_be() {
     let root = series(&[&format!(
         "[[Ug]] [[Uga]] [[Tannbar]] [[Tannbari]] [[{long}xb]] [[{long}xxb]]"
     )]);
-    entry(root.path(), "orte/ug", "Ugx");
-    entry(root.path(), "orte/tann", "Tannbxxi");
+    entry(root.path(), "orte/fluss", "Ugx");
+    // Two letters from the link with seven and from the one with eight.
+    entry(root.path(), "orte/kurz", "Tannbxx");
+    entry(root.path(), "orte/wald", "Tannbxxi");
     entry(root.path(), "orte/lang", &format!("{long}xx"));
     assert_eq!(
         spellings(root.path()),
@@ -231,6 +255,8 @@ fn a_name_in_a_link_counts_for_how_often_it_occurs() {
 #[test]
 fn a_word_as_frequent_as_the_name_is_no_misspelling() {
     let root = series(&["Bernadette kam. Bernadotte ging."]);
+    assert_eq!(findings(root.path()), Vec::new());
+    let root = series(&["Bernadette, Bernadette. Bernadotte, Bernadotte, Bernadotte."]);
     assert_eq!(findings(root.path()), Vec::new());
     // The name in the ending of another case counts for the name.
     let root = series(&["Bernadette kam. Bernadettes Hut. Bernadotte ging."]);

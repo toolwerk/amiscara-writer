@@ -49,6 +49,9 @@ const ARTICLES: [&str; 6] = ["der", "die", "das", "den", "dem", "des"];
 const MAX_NAMES: usize = 20_000;
 const MAX_SPELLINGS: usize = 100_000;
 
+/// Other cases of words of names a run keeps, about as many as [`MAX_NAMES`] words have.
+const MAX_CASES: usize = 5 * MAX_NAMES;
+
 /// Names one spelling is compared with at most for each trace, the most frequent first;
 /// only a made-up almanac has more names that differ in the same letter.
 const MAX_NEAR: usize = 50;
@@ -126,6 +129,13 @@ impl<'a> NameWords<'a> {
                     }
                     names.compared.push((letters, entry));
                     names.positions.insert(key.clone(), at);
+                }
+                // For every entry with the word, and for shorter words too: "Goldener" may
+                // be the first name of a figure and an adjective in a later place.
+                if word.starts_with(char::is_uppercase)
+                    && word.len() <= 4 * MAX_LETTERS
+                    && names.cases.len() < MAX_CASES
+                {
                     for case in cases(&key, entry.kind, adjective) {
                         names.cases.entry(case).or_insert_with(|| key.clone());
                     }
@@ -200,8 +210,8 @@ fn parts(name: &str, kind: EntryKind) -> impl Iterator<Item = (&str, bool)> {
     })
 }
 
-/// The other cases of `key`, a word in the name of an entry of `kind`, that are only one
-/// letter away from it and no [`ENDINGS`].
+/// The other cases of `key`, a word in the name of an entry of `kind`, beyond the
+/// [`ENDINGS`] any name may have; some of those are among them again.
 fn cases(key: &str, kind: EntryKind, adjective: bool) -> Vec<String> {
     let mut cases = Vec::new();
     if adjective {
@@ -252,7 +262,8 @@ fn traces(letters: &[char]) -> impl Iterator<Item = u64> {
 }
 
 /// Whether one letter is missing, too many or different between `a` and `b`, or two
-/// neighbours are swapped.
+/// neighbours are swapped: [`distance`] is 1. Every word of the series may be compared, so
+/// this goes through both only once and without a table.
 fn one_apart(a: &[char], b: &[char]) -> bool {
     let same = a.iter().zip(b).take_while(|(a, b)| a == b).count();
     let (a, b) = (&a[same..], &b[same..]);

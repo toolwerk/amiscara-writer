@@ -255,10 +255,11 @@ fn sources_of_a_chapter_in_a_book_without_a_number_are_named() {
 
 #[test]
 fn a_chapter_without_a_number_at_the_end_stays_in_both_books() {
+    let feast = "---\nname: Fest\nquelle: [\"Band 2, Kapitel 3\"]\n---\n";
     let dir = series(
         &[("01-a.md", "1"), ("02-b.md", "2"), ("anhang.md", "Anhang")],
         &[("01-x.md", "1"), ("02-y.md", "2"), ("dank.md", "3")],
-        &[],
+        &[("ereignisse/fest.md", feast)],
     );
     let root = dir.path();
     let before = files(root);
@@ -280,6 +281,10 @@ fn a_chapter_without_a_number_at_the_end_stays_in_both_books() {
         // Its whole number in `kapitel` goes on with the others, its name stays.
         let right = list(&[&right[..], &[("dank.md", "4")]].concat());
         assert_eq!(outline(root), [left.clone(), right]);
+        assert_eq!(
+            entry(root, "ereignisse/fest.md"),
+            feast.replace("Kapitel 3", "Kapitel 4")
+        );
         assert_eq!(undo_move_chapter(root, &done), Ok(vec![]));
         assert_eq!(files(root), before);
     }

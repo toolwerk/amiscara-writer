@@ -280,7 +280,7 @@ private struct DailyGoalCard: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Wörter, die heute beim Schreiben in Writer auf diesem Mac dazukamen oder wegfielen.")
+            Text("Wörter, die heute beim Schreiben in Writer dazukamen oder wegfielen, auf allen Geräten.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

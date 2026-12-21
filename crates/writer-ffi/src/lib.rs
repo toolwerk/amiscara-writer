@@ -30,6 +30,7 @@ mod review;
 mod settings;
 mod timeline;
 mod versions;
+mod writing_log;
 
 pub use almanac::{
     Almanac, AlmanacEntry, EntryAppearance, EntryContent, EntryDocument, EntryFailure,
@@ -77,6 +78,7 @@ pub use timeline::{
     SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,
     TimelineTrackKind, load_timeline,
 };
+pub use writing_log::{SeriesWritingLog, WritingLogFailure, book_writing, read_writing_log};
 
 uniffi::setup_scaffolding!();
 

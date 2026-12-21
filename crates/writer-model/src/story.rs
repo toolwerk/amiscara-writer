@@ -1,17 +1,19 @@
-//! The story time of a book or chapter, read in the calendar of the series.
+//! The story time of a book, chapter or scene, read in the calendar of the series.
 
 use crate::book::StoryTime;
 use crate::calendar::{Anchors, Calendar, DateError, DateSpan};
 use crate::folder::{BookFolder, ChapterFile, SeriesFolder};
+use crate::scene::Scene;
 
-/// The story time of a book or chapter as far as Writer can read it.
+/// The story time of a book, chapter or scene as far as Writer can read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StorySpan {
-    /// There is no `erzaehlzeit`, or it has neither `beginn` nor `ende`.
+    /// There is no `erzaehlzeit`, or it has neither `beginn` nor `ende`; for a scene, there
+    /// is neither `datum` nor `ende`.
     Missing,
     /// Something is written that Writer cannot read as a period.
     Unreadable,
-    /// From `beginn` to `ende`; if one is missing, the other stands for both.
+    /// From `beginn` (`datum` of a scene) to `ende`; if one is missing, the other stands for both.
     Span(DateSpan),
 }
 
@@ -34,6 +36,15 @@ impl SeriesFolder {
         self.story_span(&chapter.chapter.story_time, anchors, false)
     }
 
+    /// The story time of `scene` itself, without that of its chapter, with the anchors of
+    /// [`SeriesFolder::anchors`].
+    #[must_use]
+    pub fn scene_story_span(&self, scene: &Scene, anchors: &Anchors) -> StorySpan {
+        scene.info.as_ref().map_or(StorySpan::Missing, |info| {
+            self.story_span(&info.story_time, anchors, false)
+        })
+    }
+
     fn story_span(&self, time: &StoryTime, anchors: &Anchors, of_book: bool) -> StorySpan {
         match &self.calendar {
             Some(calendar) => read_span(calendar, time, anchors, of_book),
@@ -43,7 +54,7 @@ impl SeriesFolder {
     }
 }
 
-/// `beginn` or `ende` of a story time as a date.
+/// The start or end of a story time as a date.
 pub(crate) fn story_date(
     calendar: &Calendar,
     text: &str,
@@ -51,7 +62,7 @@ pub(crate) fn story_date(
     of_book: bool,
 ) -> Result<DateSpan, DateError> {
     let span = calendar.parse_date(text, anchors)?;
-    // A book must not refer to another book; a chapter may.
+    // A book must not refer to another book; a chapter or scene may.
     if of_book && span.anchor.is_some() {
         return Err(DateError(
             "In der Erzählzeit eines Bandes ist kein `Band <n>` erlaubt.".to_owned(),

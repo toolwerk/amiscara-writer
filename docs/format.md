@@ -85,6 +85,7 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Alle Dateien einer Reihe zusammen | 256 MB | Fehler an jeder Datei, die nicht mehr in den Rest passt; alles andere bleibt geladen |
 | Zeilen mit `- ` oder `* ` im Verlauf eines Eintrags | 1000 | Hinweis, Writer liest die übrigen nicht |
 | Tabellenzellen in einem Markdown-Text | 100.000 | Writer liest die Tabellen dieses Texts als gewöhnlichen Text; beim Laden der Reihe ein Hinweis an der Datei |
+| Zeichen in einem Datum | 500 | Das Datum ist nicht lesbar; wo Writer es beim Laden prüft, ein Hinweis |
 | Zeilenumbrüche und ASCII-Satzzeichen in einem Markdown-Text, zusammen | 100.000 | Writer liest den Text als einfachen Text; beim Laden der Reihe ein Hinweis an der Datei |
 
 Ein KB sind 1024 Byte.
@@ -180,6 +181,7 @@ Hinweise beim Laden sind außerdem:
 | "Unterordner, sein Inhalt wird nicht geladen." | In einem Typ-Ordner oder in `manuskript/` liegt ein Ordner. |
 | "Der Name ist kein gültiges UTF-8, wird nicht geladen." | Der Datei- oder Ordnername ist in einer anderen Zeichenkodierung gespeichert. |
 | "Feld `erzaehlzeit.beginn`: ..." (ebenso `erzaehlzeit.ende`) | Der Kalender kann die Erzählzeit eines Bandes oder Kapitels nicht lesen, die Meldung nennt den Grund. Sie nennt keine Zeile. |
+| "Feld `datum`: ..." (ebenso `ende`) in einem Kapitel | Der Kalender kann das Datum in der Kommentarzeile einer Szene nicht lesen (siehe "Szenen"), die Meldung nennt den Grund und die Zeile. |
 | "Der Verweis [[Name]] passt zu mehreren Einträgen: ... Writer zählt ihn bei keinem." | Ein Verweis im Text eines Kapitels oder Eintrags führt zu mehr als einem Eintrag, siehe "Verweise". Die Meldung nennt die Zeile und die passenden Einträge als `<typ-ordner>/<kennung>`, höchstens fünf, dazu wie viele es außerdem sind. |
 
 ## reihe.yml
@@ -299,7 +301,7 @@ erzaehlzeit:
 | `pov` | Erzählperspektive, Text |
 | `erzaehlzeit` | `beginn` und `ende` als Datum im Kalender der Reihe |
 
-Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und werden ohne Meldung übergangen. Der Stand heißt `stand` und nicht `status`, damit ein vorhandenes `status` nicht anders gelesen wird. Angaben je Szene sind vorgemerkt, siehe "Szenen".
+Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und werden ohne Meldung übergangen. Der Stand heißt `stand` und nicht `status`, damit ein vorhandenes `status` nicht anders gelesen wird. Angaben je Szene stehen im Text, siehe "Szenen".
 
 ### Szenen
 
@@ -325,16 +327,28 @@ Die zweite Szene beginnt hier.
 - Die Werkstatt (siehe "Werkstatt und Kommentare") beendet die Szenen des Kapitels. Was danach folgt, ist keine Szene.
 - Szenen werden ab 1 gezählt. Die Gliederung zeigt eine Szene mit Nummer und ihren ersten Worten (höchstens etwa 60 Zeichen) unter dem Kapitel, aber nur bei Kapiteln mit mehr als einer Szene. Ein Klick setzt den Cursor an den Anfang ihres ersten Absatzes.
 
-**Angaben je Szene (vorgemerkt, #287).** Angaben wie Perspektive und Ort einer Szene stehen als eine Kommentarzeile direkt am Anfang der Szene:
+**Angaben je Szene.** Wer eine Szene erzählt, wo und wann sie spielt, steht in einer Kommentarzeile direkt am Anfang der Szene. Sie ist freiwillig; ohne sie hat die Szene keine eigenen Angaben:
 
 ```markdown
 ---
 
-<!-- perspektive: Bernadette; ort: Hafen -->
+<!-- perspektive: Bernadette; ort: Hafen; datum: 1488-04-02 -->
 Am Kai war es still.
 ```
 
-Die Zeile wandert beim Umordnen mit ihrer Szene mit und geht wie jeder Kommentar nie in den Export. Eine Liste im Front Matter des Kapitels wurde verworfen, weil Writer sie bei jedem Umordnen umschreiben müsste. Bis zur Umsetzung ist die Zeile für Writer ein gewöhnlicher Kommentar.
+| Schlüssel | Inhalt |
+|---|---|
+| `perspektive` | Erzählperspektive der Szene, Text wie `pov` im Kapitel |
+| `ort` | Ort der Szene, Text |
+| `datum` | wann die Szene spielt oder beginnt, eine der Datumsformen des Kalenders (siehe "Datumsformen") |
+| `ende` | wann sie endet, wenn sie länger dauert; Tag, Monat oder Jahr in `ende` gehört noch dazu |
+
+- Alles steht auf einer Zeile zwischen `<!--` und `-->`, je Angabe `schlüssel: wert`, dazwischen ein Semikolon. Jede Angabe darf fehlen, die Reihenfolge ist egal. Ein Wert kann kein Semikolon enthalten. Steht ein Schlüssel doppelt, zählt der erste. Steht nur eins von `datum` und `ende` da, gilt es allein.
+- Gewöhnliche Kommentare am Szenenanfang bleiben Kommentare. Als Angaben liest Writer eine Zeile nur, wenn sie allein auf ihrer Zeile steht, jeder Teil zwischen den Semikolons die Form `schlüssel: wert` mit einem einzigen Wort als Schlüssel hat und mindestens einer der vier Schlüssel vorkommt, kleingeschrieben wie oben. `<!-- Ort: noch prüfen -->` und `<!-- ort: Hafen; bitte noch prüfen -->` sind also Notizen. Eine Notiz ergibt nie eine Meldung. Eigene Schlüssel neben den vier bekannten (`stimmung: düster`) übergeht Writer ebenfalls ohne Meldung.
+- Einen Wert in `datum` oder `ende` ohne eine einzige Ziffer (`datum: noch offen`) liest Writer nicht als Datum, das Feld bleibt leer. Kann der Kalender ein Datum nicht lesen, meldet Writer das beim Laden mit der Zeile. Ein `ende` vor dem `datum` macht das Datum der Szene unlesbar, wie bei einem Kapitel.
+- Am Anfang der Szene heißt: vor allem anderen in ihr, auch vor einer Überschrift. In der ersten Szene eines Kapitels muss die Zeile direkt vor dem ersten Absatz stehen, denn was darüber steht (Titel, Untertitel, Motto), gehört zum Kopf des Kapitels. Gewöhnliche Kommentare dürfen davor und dahinter stehen; stehen mehrere Zeilen mit Angaben da, zählt die erste.
+
+Die Zeile wandert beim Umordnen mit ihrer Szene mit, zählt nicht zur Wortzahl und geht wie jeder Kommentar nie in den Export. Eine Liste im Front Matter des Kapitels gibt es nicht, weil Writer sie bei jedem Umordnen umschreiben müsste.
 
 ### Umordnen
 
@@ -378,15 +392,16 @@ vorher                      "Abschied" vor "Sturm" gezogen
 - Quellen im Almanach folgen mit Band und Kapitel: Aus `Band 1, Kapitel 2` wird `Band 2, Kapitel 2`, aus `Band 1, Prolog` wird `Band 2, Prolog`. Hat der neue Band kein Feld `band`, gibt es keine Quelle, die zum Kapitel führt; Writer lässt sie stehen und nennt die Einträge.
 - Ein als gewollt gemerkter Fund hängt am Dateinamen und erscheint für ein verschobenes Kapitel wieder als offen (siehe "Fundliste und gewollte Funde").
 
-**Szenen.** Die Texte der Szenen tauschen in der Kapiteldatei die Plätze. Zeigt die Gliederung nicht mehr die Szenen, die in der Datei stehen, etwa weil seit dem Laden eine dazukam, verschiebt Writer nichts und lädt die Gliederung neu. Was vor dem ersten Absatz des Kapitels steht (Titel, Untertitel, Motto), die Trennlinien, Teile ohne eigenen Absatz und die Werkstatt bleiben an ihrer Stelle. Fußnoten, die in einer Szene stehen, wandern mit ihr. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste des Kapitels werden: Ihr Anfang zählte dort zum Kopf des Kapitels.
+**Szenen.** Die Texte der Szenen tauschen in der Kapiteldatei die Plätze. Zeigt die Gliederung nicht mehr die Szenen, die in der Datei stehen, etwa weil seit dem Laden eine dazukam, verschiebt Writer nichts und lädt die Gliederung neu. Was vor dem ersten Absatz des Kapitels steht (Titel, Untertitel, Motto, gewöhnliche Kommentare), die Trennlinien, Teile ohne eigenen Absatz und die Werkstatt bleiben an ihrer Stelle. Fußnoten, die in einer Szene stehen, wandern mit ihr, ebenso die Kommentarzeile mit ihren Angaben (siehe "Szenen"), auch bei der ersten Szene. Eine Szene, die mit einer Überschrift, einem Zitat, einer Liste oder einem gewöhnlichen Kommentar beginnt, kann nicht die erste des Kapitels werden: Ihr Anfang zählte dort zum Kopf des Kapitels. Steht die Zeile mit den Angaben der ersten Szene direkt unter einem Motto, braucht sie davor eine Leerzeile, sonst rutschte der Text der nachrückenden Szene ins Motto und Writer verschiebt nichts.
 
 **Szenen in ein anderes Kapitel.** Eine Szene lässt sich zwischen die Szenen eines anderen Kapitels ziehen oder auf die Zeile eines Kapitels, dann steht sie an seinem Ende (vor der Werkstatt). Writer schreibt dabei beide Kapiteldateien und nimmt nur den Text der Szene mit:
 
 - Im alten Kapitel fällt mit der Szene eine Trennlinie weg, die davor, bei der ersten Szene die danach. Im neuen Kapitel kommt eine dazu, geschrieben wie die erste Trennlinie, die das Kapitel schon hat, sonst `---`. Kopf, Werkstatt und die übrigen Trennlinien beider Kapitel bleiben, wie sie sind.
 - Die einzige Szene eines Kapitels lässt sich nicht hinausziehen; ein Kapitel ohne Szene entsteht so nie.
+- Hat das neue Kapitel noch keine Szene, aber direkt vor der Stelle schon eine Zeile mit Angaben, verschiebt Writer nichts und nennt den Grund: Die Zeile gälte sonst für die verschobene Szene.
 - Fußnoten, die in der Szene stehen, wandern mit. Eine Fußnote, die außerhalb der Szene steht (etwa gesammelt am Ende des Kapitels) und nur von dieser Szene benutzt wird, wandert ebenfalls mit und steht danach am Ende der Szene. Benutzt noch anderer Text des alten Kapitels eine Fußnote der Szene, verschiebt Writer nichts und nennt die Fußnote. Steht in der Szene die Fußnote eines anderen Teils des Kapitels, die sie selbst nicht benutzt (etwa am Kapitelende gesammelt, also in der letzten Szene), bleibt sie im alten Kapitel. Am Ende des neuen Kapitels kommt die Szene vor die dort gesammelten Fußnoten. Eine Fußnote, auf die nichts verweist, bleibt im alten Kapitel. Zeigte ein Verweis danach auf eine andere Fußnote oder auf keine, verschiebt Writer nichts.
 - Trägt eine Fußnote der Szene einen Namen, den das neue Kapitel schon verwendet (`[^1]` in beiden), bekommt sie in der verschobenen Szene einen freien Namen: eine Zahl die nächste nach der größten verwendeten, ein anderer Name den Zusatz `-2`, `-3` und so weiter.
-- Was künftig zu einer Szene gehören soll (etwa Anmerkungen je Szene), muss innerhalb ihres Textes stehen, damit es mitwandert.
+- Was zu einer Szene gehört, wandert nur mit, wenn es innerhalb ihres Textes steht, wie die Kommentarzeile mit ihren Angaben.
 - Writer sichert zuerst das neue Kapitel, dann das alte. Scheitert das zweite, schreibt er das erste zurück. Bricht der Rechner dazwischen ab, steht die Szene höchstens in beiden Kapiteln, nie in keinem. Zeigt die Gliederung in einem der beiden Kapitel nicht mehr die Szenen, die in der Datei stehen, verschiebt Writer nichts. Danach wählt die Gliederung die Szene in ihrem neuen Kapitel.
 
 **Sicherheit.** Writer plant das Umordnen ganz, bevor er etwas schreibt, und folgt dabei keiner Verknüpfung. Den Ordner `manuskript` jedes beteiligten Bandes öffnet er dafür einmal und liest, schreibt und benennt danach nur noch in dem geöffneten Ordner; tauscht ein anderes Programm währenddessen einen Ordner oder eine Datei gegen eine Verknüpfung, eine Pipe oder eine sehr große Datei, schreibt Writer auf dem Mac und unter Linux nicht an einen anderen Ort und bleibt nicht hängen. Eine Datei, die sich inzwischen von außen geändert hat, überschreibt er nicht; eine Lücke bleibt: Schreibt ein anderes Programm genau zwischen Writers Vergleich und dem Ersetzen in eine Kapiteldatei, geht diese fremde Änderung verloren. Beim Umbenennen ersetzt er keine vorhandene Datei. Auf Laufwerken, die das nicht in einem Schritt können (etwa Netzlaufwerke über SMB oder exFAT), prüft er den Namen unmittelbar davor; legt genau dazwischen ein anderes Programm dort eine Datei an, wird sie ersetzt. Lassen sich im Ordner `manuskript` oder im Ordner eines Eintrags, dessen Quelle sich ändert, keine Dateien anlegen, ordnet Writer nichts um. Vor dem Umordnen von Kapiteln sichert er auch ein offenes Formular des Almanachs; geht das nicht, ordnet er nicht um. Scheitert ein Schritt, nimmt er die Schritte davor zurück. Bricht der Rechner mittendrin ab, liegt jede Datei mit ihrem ganzen Text unter ihrem alten oder ihrem neuen Namen; Writer schreibt erst die Einträge im Almanach, dann die Kapitel, deshalb können Quellen dann schon die neue Zahl nennen und die Kapitel noch die alte tragen. Ein Kapitel auf dem Weg in einen anderen Band liegt dabei immer in genau einem der beiden Ordner; Writer macht im neuen Band erst Platz, verschiebt dann das Kapitel und lässt zuletzt den alten Band nachrücken. Tauschen zwei Kapitel ihre Namen (`01-kapitel.md` und `02-kapitel.md`), trägt eines dazwischen kurz einen Namen mit `.umordnen.md` am Ende; eine solche Datei bleibt ein Kapitel in der Gliederung und lässt sich von Hand zurückbenennen. Wie bei jedem Sichern bekommt eine Datei mit gemischten Zeilenenden dabei einheitliche; das betrifft nur Kapitel, deren `kapitel` sich ändert, Einträge, deren Quelle sich ändert, und das Kapitel einer verschobenen Szene. Das Tagesziel in `reihe.yml` und den Ziel-Umfang in `band.yml` sichert Writer auf demselben Weg.
@@ -667,7 +682,7 @@ Hinweise zu Ereignissen meldet Writer beim Laden mit Datei und Feld, ohne Zeile.
 
 Der Zeitstrahl zeigt die Kapitel aller Bände und die Ereignisse des Almanachs auf Spuren, eine je Figur und eine je Strang. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Zeitstrahl" (⇧⌘T), ein Klick auf einen Eintrag öffnet das Kapitel, in dem er erzählt wird.
 
-Writer zeigt Kapitel, keine einzelnen Szenen: Eine Szene hat bisher keine eigenen Angaben.
+Writer zeigt Kapitel, keine einzelnen Szenen: Die Angaben je Szene (siehe "Szenen") zählen hier noch nicht (#199).
 
 **Spuren.** Es zählt nur, was ausdrücklich geschrieben steht. Namen, die ohne Verweis im Text stehen, zählen noch nicht.
 
@@ -724,7 +739,7 @@ Die Prüfung der Zeit vergleicht die `erzaehlzeit` der Kapitel mit der des Bande
 
 - **Nur sichere Widersprüche.** Überschneiden sich zwei ungenaue Daten auch nur an einem Tag, gibt es keinen Fund: Nach einem Kapitel vom 20. Mai darf eines mit `2026-05` stehen. Hat der Band nur `beginn` oder nur `ende`, ist die andere Seite offen. Zwei Daten mit demselben `Band <n>` gelten als derselbe Zeitpunkt.
 - **Welche Kapitel zählen.** Nur Kapitel mit eigener, lesbarer `erzaehlzeit` (siehe "Konsistenz prüfen", "Datum eines Kapitels"); die des Bandes springt hier nicht ein. Ein Kapitel ohne sie prüft Writer nicht, und für die Reihenfolge zählt dann das letzte Kapitel davor, das eine hat.
-- **Nur innerhalb eines Bandes.** Bände vergleicht Writer nicht miteinander: Eine Vorgeschichte darf später erscheinen. Szenen haben noch kein eigenes Datum und bleiben außen vor.
+- **Nur innerhalb eines Bandes.** Bände vergleicht Writer nicht miteinander: Eine Vorgeschichte darf später erscheinen. Das Datum einer Szene (siehe "Szenen") prüft Writer noch nicht (#303).
 - **Rückblenden.** Ein Kapitel, das absichtlich vor dem vorigen spielt, merkt der Autor in der Fundliste als "Gewollt".
 - **Zeitsprung.** Er zählt nur ganz am Anfang des ersten Absatzes im Fließtext (siehe "Stil prüfen", "Was geprüft wird") und nur in der Form `<Anzahl> <Einheit> später` oder `<Anzahl> <Einheit> danach`, Groß- und Kleinschreibung egal, etwa "Zehn Monate später". Die Anzahl ist eine Zahl von 1 bis 999 in Ziffern oder eines der Wörter ein, eine, einen, zwei bis zwölf, zwanzig, dreißig (auch dreissig) und hundert; die Einheit ist Tag, Woche, Monat oder Jahr, auch in der Mehrzahl. Hervorhebung davor stört nicht, ein Anführungszeichen schon: Das ist Rede. Folgt "als" ("Zwei Tage später als geplant"), ist es kein Zeitsprung.
 - **Spielraum.** Verglichen wird mit dem Abstand in Tagen zum Kapitel unmittelbar davor; hat dieses keine lesbare `erzaehlzeit`, prüft Writer den Zeitsprung nicht. Eine Einheit mehr oder weniger ist erlaubt: "Drei Tage später" passt zu 2 bis 4 Tagen, "Zehn Monate später" zu neun bis elf Monaten. Wie lang Wochen, Monate und Jahre sind, sagt der Kalender der Reihe; bei verschieden langen Monaten und Jahren gilt nach unten die kürzeste, nach oben die längste Dauer, dazu bei Monaten nach oben die Zusatz- und Schalttage, die dazwischen liegen können. Ohne Woche im Kalender rechnet Writer mit sieben Tagen. Spielt das Kapitel sicher vor dem vorigen, gibt es nur den Fund zur Reihenfolge.
@@ -965,7 +980,7 @@ Fehler im Kalender meldet Writer wie bei den anderen Dateien mit Zeile und Feld;
 
 ### Datumsformen
 
-Ein Datum, etwa in `erzaehlzeit`, `geburt`, `datum` oder im Verlauf, steht in einer dieser Formen. Beim Laden prüft Writer bisher nur die `erzaehlzeit` von Bänden und Kapiteln, die Daten im Verlauf und `datum` und `ende` von Ereignissen.
+Ein Datum, etwa in `erzaehlzeit`, `geburt`, `datum` oder im Verlauf, steht in einer dieser Formen. Beim Laden prüft Writer bisher nur die `erzaehlzeit` von Bänden und Kapiteln, die Daten der Szenen und im Verlauf und `datum` und `ende` von Ereignissen.
 
 | Form | Beispiel | Bedeutung |
 |---|---|---|
@@ -980,7 +995,7 @@ Ein Datum, etwa in `erzaehlzeit`, `geburt`, `datum` oder im Verlauf, steht in ei
 
 Hinter dem Jahr darf das Kürzel der Zählung stehen, zum Beispiel `1991 n.A.`. Monatsnamen sind unabhängig von Groß- und Kleinschreibung. Ein ungenaues Datum ist für Writer ein Zeitraum: `1991` reicht vom ersten bis zum letzten Tag des Jahres. Daraus folgen Alter und Abstände als kleinster und größter Wert, zum Beispiel "34 bis 35 Jahre". Ein Geburtstag am Schalttag zählt in Jahren ohne Schalttag am Folgetag. `Band <n>` und `Ende Band <n>` gelten als fester Zeitpunkt: Zwischen `Band 2` und `Band 2` liegen null Tage, auch wenn die Erzählzeit nur auf den Monat genau bekannt ist.
 
-Ein Datum, das es nicht gibt (`2027-02-29`, `31. April 2027`, ein Jahr vor dem ersten Jahr der Zählung oder nach 1.000.000), ein unbekannter Monat und ein `Band <n>` ohne passenden Band oder ohne lesbare Erzählzeit ergeben eine Meldung mit Grund. In der `erzaehlzeit` eines Bandes darf kein `Band <n>` stehen, in der eines Kapitels schon. Ist die `erzaehlzeit` eines Bandes nicht lesbar, gelten `Band <n>` und `Ende Band <n>` auch nicht für die lesbare Angabe.
+Ein Datum, das es nicht gibt (`2027-02-29`, `31. April 2027`, ein Jahr vor dem ersten Jahr der Zählung oder nach 1.000.000), ein unbekannter Monat und ein `Band <n>` ohne passenden Band oder ohne lesbare Erzählzeit ergeben eine Meldung mit Grund. In der `erzaehlzeit` eines Bandes darf kein `Band <n>` stehen, in der eines Kapitels und im Datum einer Szene schon. Ist die `erzaehlzeit` eines Bandes nicht lesbar, gelten `Band <n>` und `Ende Band <n>` auch nicht für die lesbare Angabe.
 
 ## Fassungen
 

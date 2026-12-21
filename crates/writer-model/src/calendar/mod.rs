@@ -73,6 +73,14 @@ pub struct Section {
     pub days: u32,
     /// 1-based number of the month; `None` for extra days.
     pub month: Option<usize>,
+    /// The name as dates are compared with it, see [`name_key`].
+    key: String,
+}
+
+/// A name of a section with single blanks and in lower case.
+fn name_key(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
 
 /// An exact day in its parts.
@@ -353,6 +361,7 @@ fn definition(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Option<Calendar> {
                 name: name.clone(),
                 days: u32::try_from(*days).ok()?,
                 month: Some(i + 1),
+                key: name_key(name),
             });
         }
         for (name, _, days) in extras
@@ -364,6 +373,7 @@ fn definition(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> Option<Calendar> {
                 name: name.clone(),
                 days: u32::try_from(*days).ok()?,
                 month: None,
+                key: name_key(name),
             });
         }
     }

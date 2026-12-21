@@ -649,3 +649,58 @@ fn a_mention_counts_for_the_scene_around_its_line() {
     assert_eq!(tracks_of(&timeline, two), ["Ada", "Cy", "Faden"]);
     assert_eq!(mentioned_of(&timeline, two), ["Ada", "Faden"]);
 }
+
+#[test]
+fn mentions_count_for_the_limit_and_stay_when_scenes_join() {
+    let scene = "<!-- perspektive: Bo -->\nText.\n\n---\n\n";
+    let dir = series_with_scenes("", &scene.repeat(MAX_SCENE_ITEMS));
+    // Every scene lies on Bo and mentions as many figures, together `MAX_SCENE_PLACES`
+    // places, or one figure more.
+    let most = MAX_SCENE_PLACES / MAX_SCENE_ITEMS - 1;
+    for (figures, split) in [(most, true), (most + 1, false)] {
+        let mut folder = load_series(dir.path()).expect("series");
+        folder.entries.retain(|entry| entry.id != "cy");
+        let at = folder.entries.iter().position(|entry| entry.id == "ada");
+        let figure = folder.entries[at.expect("Ada")].clone();
+        for number in 1..figures {
+            let mut other = figure.clone();
+            other.id = format!("ada{number}");
+            folder.entries.push(other);
+        }
+        let ids: Vec<String> = folder
+            .entries
+            .iter()
+            .filter(|entry| entry.id.starts_with("ada"))
+            .map(|entry| entry.id.clone())
+            .collect();
+        assert_eq!(ids.len(), figures);
+        let lines: Vec<usize> = folder.books[0].chapters[0]
+            .scenes
+            .iter()
+            .map(|scene| scene.last_line)
+            .collect();
+        let mentions: Vec<_> = lines
+            .iter()
+            .flat_map(|&line| {
+                ids.iter()
+                    .map(move |id| mention("01-eins", "01.md", line, EntryKind::Figure, id))
+            })
+            .collect();
+        let timeline = folder.timeline_with(&mentions);
+        let items: Vec<_> = timeline
+            .items
+            .iter()
+            .filter(|i| i.slot == Some(0))
+            .collect();
+        if split {
+            assert_eq!(items.len(), MAX_SCENE_ITEMS);
+            assert!(items.iter().all(|i| i.mentioned_only.len() == figures));
+        } else {
+            // Joined into one item, the chapter keeps every mention of its scenes.
+            assert_eq!((items.len(), items[0].kind), (1, ItemKind::Chapter));
+            assert_eq!(items[0].mentioned_only.len(), figures);
+            assert_eq!(items[0].tracks.len(), figures + 1);
+            assert!(tracks_of(&timeline, items[0]).contains(&"Bo"));
+        }
+    }
+}

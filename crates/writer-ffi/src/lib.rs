@@ -14,7 +14,9 @@
 //! of `writer_model::import` and what the import sheet may offer as targets. `export` passes
 //! on the manuscript (RTF) and the e-book (EPUB) of `writer_export`. `review` passes on the list of findings of `writer-check`
 //! and what the author decides about a finding. `settings` passes on the settings a
-//! series keeps in its `reihe.yml` (typography, calendar file).
+//! series keeps in its `reihe.yml` (typography, calendar file). `names` passes on the
+//! names of the almanac that `writer_index` finds in the text of the editor, with the
+//! cards of their entries.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -25,6 +27,7 @@ mod course;
 mod export;
 mod goals;
 mod import;
+mod names;
 mod reorder;
 mod review;
 mod settings;
@@ -63,6 +66,7 @@ pub use import::{
     ImportSource, ImportSourceSummary, ImportTarget, ImportTargetField, ImportTargets,
     import_apply, import_inspect, import_plan, import_targets,
 };
+pub use names::{CardField, ChapterNames, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner};
 pub use reorder::{
     ChapterMove, ChapterMoveUndone, ChapterRename, ChapterReorder, KeptSource, NumberChange,
     RenumberedChapter, ReorderFailure, ScenePlace, TextStep, move_chapter, move_scene,

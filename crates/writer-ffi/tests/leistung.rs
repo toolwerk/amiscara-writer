@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use writer_ffi::{
-    SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series, load_timeline,
-    manuscript_word_count, review_series,
+    NameScanner, SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series,
+    load_timeline, manuscript_word_count, review_series,
 };
 
 const BOOKS: usize = 8;
@@ -29,6 +29,8 @@ const SHEET_LIMIT: f64 = 0.5;
 const RUN_LIMIT: f64 = 3.0;
 /// One keystroke, for what the app computes on its main thread.
 const KEY_LIMIT: f64 = 0.016;
+/// The names in a chapter, found in a pause of typing away from the main thread.
+const NAMES_LIMIT: f64 = 0.1;
 
 /// Invented sentences around one wiki-link; `{}` is the name of the figure.
 const SENTENCES: [&str; 6] = [
@@ -262,6 +264,15 @@ fn misst_grosse_reihe() {
     measure(&mut over, "Wörter im größten Kapitel", KEY_LIMIT, || {
         assert!(manuscript_word_count(large.clone()) > 0);
     });
+    let scanner = NameScanner::open(path.clone()).expect("scanner");
+    measure(
+        &mut over,
+        "Namen im größten Kapitel erkennen",
+        NAMES_LIMIT,
+        || {
+            assert!(!scanner.scan(large.clone()).marks.is_empty());
+        },
+    );
     // Last, as it adds to the series.
     measure(&mut over, "Schnappschuss der Reihe", RUN_LIMIT, || {
         create_snapshot(path.clone(), SnapshotScope::Series, None).expect("snapshot");

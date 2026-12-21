@@ -3233,6 +3233,7 @@ dependencies = [
  "writer-check",
  "writer-core",
  "writer-export",
+ "writer-index",
  "writer-model",
  "writer-versions",
  "zip",

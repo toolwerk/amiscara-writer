@@ -273,9 +273,9 @@ impl From<ChapterMove> for writer_model::ChapterMove {
 }
 
 /// Moves the chapter `file` of the book `from_book` into the book `to_book`, before place
-/// `at` (from 0) of its chapters `seen`, as many as it has for the end. `seen` are the file
-/// names the outline shows: if the book has others by now, nothing is moved. Names, numbers
-/// and sources follow in both books.
+/// `at` (from 0) of its chapters `seen`, `None` for the end: behind its last chapter with a
+/// number in the file name. `seen` are the file names the outline shows: if the book has
+/// others by now, nothing is moved. Names, numbers and sources follow in both books.
 ///
 /// # Errors
 ///
@@ -287,10 +287,10 @@ pub fn move_chapter(
     file: String,
     to_book: String,
     seen: Vec<String>,
-    at: u32,
+    at: Option<u32>,
 ) -> Result<ChapterMove, ReorderFailure> {
     // Past every book, the core refuses it.
-    let at = usize::try_from(at).unwrap_or(usize::MAX);
+    let at = at.map(|at| usize::try_from(at).unwrap_or(usize::MAX));
     Ok(writer_model::move_chapter(
         Path::new(&series_path),
         (&from_book, &file),

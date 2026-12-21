@@ -85,6 +85,7 @@ extension TimelineEntry {
             chapter = ChapterRef(bookFolder: book, file: file)
         }
         self.init(tracks: item.tracks.map(Int.init), days: days, slot: item.slot.map(Int.init), chapter: chapter,
-                  scene: item.scene, slotPart: Int(item.slotPart), slotParts: Int(item.slotParts))
+                  scene: item.scene, slotPart: Int(item.slotPart), slotParts: Int(item.slotParts),
+                  mentionedOnly: Set(item.mentionedOnly.map(Int.init)))
     }
 }

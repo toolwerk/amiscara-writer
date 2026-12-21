@@ -12,8 +12,8 @@ use std::time::Duration;
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, params};
 use sha2::{Digest, Sha256};
 use writer_model::{
-    BOOKS, Entry, EntryKind, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, MentionRules,
-    SeriesFolder, read_text,
+    BOOKS, ChapterMention, Entry, EntryKind, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES,
+    MentionRules, SeriesFolder, read_text,
 };
 
 use crate::recognize::{Certainty, Recognizer};
@@ -395,6 +395,39 @@ impl MentionIndex {
                 file,
                 certain: row.get(4)?,
                 suggested: row.get(5)?,
+            });
+        }
+        Ok(found)
+    }
+
+    /// Every place that surely means one entry, with that entry, in the order of the series
+    /// and by line, as the timeline takes them ([`SeriesFolder::timeline_with`]); suggestions
+    /// are left out. Empty for an empty index.
+    ///
+    /// # Errors
+    ///
+    /// If the index cannot be read.
+    pub fn certain_places(&self) -> Result<Vec<ChapterMention>, IndexError> {
+        let mut statement = self.db.prepare_cached(&format!(
+            "SELECT c.kind, c.entry, ch.book, ch.file, m.line
+             FROM mention m
+             JOIN chapter ch ON ch.id = m.chapter
+             JOIN candidate c ON c.mention = m.id
+             WHERE m.certainty < {FIRST_SUGGESTION}
+             ORDER BY ch.position, m.line, m.start, c.rank"
+        ))?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Some(EntryRef { kind, id }) = entry_ref(row, 0)? else {
+                continue;
+            };
+            found.push(ChapterMention {
+                book: row.get(2)?,
+                chapter: row.get(3)?,
+                line: row.get(4)?,
+                kind,
+                id,
             });
         }
         Ok(found)

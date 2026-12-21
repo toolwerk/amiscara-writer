@@ -480,6 +480,10 @@ do {
     guard timeline.items.allSatisfy({ !$0.tracks.isEmpty && $0.tracks.allSatisfy { Int($0) < timeline.tracks.count } }),
         timeline.ticks.count == 2
     else { fail("Zeitstrahl: Spuren der Einträge oder Marken weichen ab") }
+    // Die Erwähnungen kommen aus dem Index; nur erwähnt ist immer auch eine Spur des Eintrags.
+    guard timeline.mentionProblem.isEmpty,
+        timeline.items.allSatisfy({ Set($0.mentionedOnly).isSubset(of: Set($0.tracks)) })
+    else { fail("Zeitstrahl: Erwähnungen weichen ab: \(timeline.mentionProblem)") }
 } catch {
     fail("Zeitstrahl nicht geladen: \(error)")
 }

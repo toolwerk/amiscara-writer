@@ -6,7 +6,8 @@ use std::path::Path;
 use tempfile::TempDir;
 use writer_model::testdaten::reihe_pfad;
 use writer_model::{
-    ItemKind, MAX_SCENE_PLACES, REST_TRACK, Timeline, TimelineItem, TrackKind, load_series,
+    ItemKind, MAX_SCENE_ITEMS, MAX_SCENE_PLACES, REST_TRACK, Timeline, TimelineItem, TrackKind,
+    load_series,
 };
 
 fn write(root: &Path, path: &str, content: &str) {
@@ -439,18 +440,10 @@ fn a_chapter_with_one_scene_stays_one_item_with_what_the_scene_says() {
 }
 
 #[test]
-fn a_chapter_with_too_many_scenes_stays_one_item() {
-    // Every scene lies on two tracks: its own and that of the source.
-    let most = MAX_SCENE_PLACES / 2;
-    for (count, split) in [(most, true), (most + 1, false)] {
-        // One file holds fewer scenes, all chapters of a series together may have more.
-        let text = "<!-- perspektive: Bo -->\nEins.\n";
-        let dir = series_with_scenes("pov: Ada\n", text);
-        let mut folder = load_series(dir.path()).expect("series");
-        let chapter = &mut folder.books[0].chapters[0];
-        let scene = chapter.scenes[0].clone();
-        chapter.scenes.resize(count, scene);
-        let timeline = folder.timeline();
+fn too_many_scenes_leave_their_chapter_one_item() {
+    let scene = "<!-- perspektive: Bo -->\nText.\n\n---\n\n";
+    for (count, split) in [(MAX_SCENE_ITEMS, true), (MAX_SCENE_ITEMS + 1, false)] {
+        let timeline = timeline(&series_with_scenes("pov: Ada\n", &scene.repeat(count)));
         let of_first = timeline.items.iter().filter(|i| i.slot == Some(0));
         assert_eq!(of_first.count(), if split { count } else { 1 });
         if !split {
@@ -459,4 +452,35 @@ fn a_chapter_with_too_many_scenes_stays_one_item() {
             assert_eq!(tracks_of(&timeline, chapter), ["Ada", "Bo", "Cy"]);
         }
     }
+}
+
+#[test]
+fn scenes_of_all_chapters_have_a_limit_on_the_tracks() {
+    let scene = "<!-- perspektive: Bo -->\nText.\n\n---\n\n";
+    let dir = series_with_scenes("", &scene.repeat(MAX_SCENE_ITEMS));
+    let mut folder = load_series(dir.path()).expect("series");
+    // Every scene lies on one track; the source of Cy names the first chapter only.
+    folder.entries.retain(|entry| entry.id != "cy");
+    let chapters = &mut folder.books[0].chapters;
+    let chapter = chapters[0].clone();
+    let most = MAX_SCENE_PLACES / MAX_SCENE_ITEMS;
+    *chapters = vec![chapter; most + 1];
+    let timeline = folder.timeline();
+    let last = |item: &&TimelineItem| item.slot == Some(most);
+    assert_eq!(timeline.items.len(), MAX_SCENE_PLACES + 1);
+    let last: Vec<_> = timeline.items.iter().filter(last).collect();
+    assert_eq!((last.len(), last[0].kind), (1, ItemKind::Chapter));
+    assert_eq!(tracks_of(&timeline, last[0]), ["Bo"]);
+}
+
+#[test]
+fn a_scene_does_not_repeat_a_long_title() {
+    let title = "ä".repeat(10_000);
+    let dir = series_with_scenes("", "Eins.\n\n---\n\n<!-- datum: 2026-06-20 -->\nZwei.\n");
+    let path = "baende/01-eins/manuskript/01.md";
+    let text = fs::read_to_string(dir.path().join(path)).expect("chapter");
+    write(dir.path(), path, &text.replace("Hafen", &title));
+    let timeline = timeline(&dir);
+    let name = &timeline.items[1].name;
+    assert_eq!(*name, format!("{}…, Szene 2", "ä".repeat(200)));
 }

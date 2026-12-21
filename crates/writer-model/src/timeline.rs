@@ -7,6 +7,7 @@
 //! `pov`, `perspektive`, wiki-links, `beteiligte` and `quelle`. The rules are described for authors in
 //! `docs/format.md`, section "Zeitstrahl".
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crate::calendar::{Calendar, DateSpan, Day};
@@ -22,6 +23,14 @@ pub const REST_TRACK: &str = "Ohne Spur";
 
 /// At most this many marks stand on the axis of the story time.
 pub const MAX_TICKS: usize = 12;
+
+/// A chapter with more scenes stays one item: they share the slot of the chapter, and more
+/// would be too narrow to see and slow to draw.
+pub const MAX_SCENE_ITEMS: usize = 50;
+
+/// Characters of the name, place and date of a scene. A chapter has its texts once, its
+/// scenes would repeat them.
+const MAX_SCENE_TEXT: usize = 200;
 
 /// Scenes stand at most this often on a track, over all chapters; a chapter whose scenes
 /// would exceed it stays one item. A long series needs about a third.
@@ -165,15 +174,23 @@ impl ChapterKeys {
 }
 
 /// Whether the scenes of `chapter` can stand on the timeline one by one: there are at least
-/// two, and one of them says who tells it or when it plays.
+/// two and at most [`MAX_SCENE_ITEMS`], and one of them says who tells it or when it plays.
 fn has_scene_items(chapter: &ChapterFile) -> bool {
-    chapter.scenes.len() > 1
+    (2..=MAX_SCENE_ITEMS).contains(&chapter.scenes.len())
         && chapter.scenes.iter().any(|scene| {
             scene.info.as_ref().is_some_and(|info| {
                 let time = &info.story_time;
                 info.perspective.is_some() || time.start.is_some() || time.end.is_some()
             })
         })
+}
+
+/// `text` for one of many scenes, cut after [`MAX_SCENE_TEXT`] characters.
+fn brief(text: &str) -> String {
+    match text.char_indices().nth(MAX_SCENE_TEXT) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
 }
 
 fn perspective(scene: &Scene) -> Option<&str> {
@@ -243,9 +260,14 @@ impl SeriesFolder {
             };
             let name = chapter_name(chapter);
             let told_in = format!("{}, {}", book_label(book), chapter_label(chapter));
-            let of_chapter = || match self.chapter_story_span(chapter, &anchors) {
-                StorySpan::Missing => self.book_story_span(book, &anchors),
-                span => span,
+            // Read once for all scenes, and only if one needs it.
+            let span = OnceCell::new();
+            let of_chapter = || {
+                let read = || match self.chapter_story_span(chapter, &anchors) {
+                    StorySpan::Missing => self.book_story_span(book, &anchors),
+                    span => span,
+                };
+                span.get_or_init(read).clone()
             };
             let of_scene = |scene: &Scene| match self.scene_story_span(scene, &anchors) {
                 StorySpan::Missing => of_chapter(),
@@ -258,16 +280,20 @@ impl SeriesFolder {
                 };
                 let number = scene.map(|(_, scene)| scene.number);
                 let with_scene = |text: &str| match number {
-                    Some(number) => format!("{text}, Szene {number}"),
+                    Some(number) => format!("{}, Szene {number}", brief(text)),
                     None => text.to_owned(),
                 };
+                let date_text = self.date_text(date.as_ref());
                 TimelineItem {
                     kind: match number {
                         Some(_) => ItemKind::Scene,
                         None => ItemKind::Chapter,
                     },
                     name: with_scene(&name),
-                    date_text: self.date_text(date.as_ref()),
+                    date_text: match number {
+                        Some(_) => brief(&date_text),
+                        None => date_text,
+                    },
                     date,
                     place: Some(place.clone()),
                     scene: number,

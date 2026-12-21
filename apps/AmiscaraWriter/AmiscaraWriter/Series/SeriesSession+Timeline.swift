@@ -29,7 +29,21 @@ extension SeriesSession {
     /// Chooses the chapter of `entry`, with its scene if it is one, in the outline and closes the timeline.
     /// Does nothing if the chapter is gone or a reordering runs.
     func jump(to entry: TimelineEntry) {
-        if jump(to: TimelineLayout.target(of: entry)) { showsTimeline = false }
+        guard let target = TimelineLayout.target(of: entry), target.scene != nil else {
+            if jump(to: TimelineLayout.target(of: entry)) { showsTimeline = false }
+            return
+        }
+        guard canJump(to: entry) else { return }
+        showsTimeline = false
+        let before = selection
+        Task {
+            // The sheet read the files anew. The outline, which says where a
+            // scene begins, may be older than the last change of the text.
+            await reloadAfterChange()
+            // Another chapter chosen meanwhile counts.
+            guard selection == nil || selection?.chapter == before?.chapter else { return }
+            _ = jump(to: target)
+        }
     }
 
     /// Whether a click can open `chapter` now: the outline still has it, and
@@ -47,8 +61,11 @@ extension SeriesSession {
         // A scene that is gone meanwhile leads to its chapter.
         let numbers = chapter(target.chapter)?.scenes.map(\.number) ?? []
         target.scene = OutlineSelection.keptScene(target.scene, among: numbers)
-        if selection?.chapter != target.chapter || (target.scene != nil && selection != target) {
+        if selection?.chapter != target.chapter {
             selection = target
+        } else if target.scene != nil {
+            // Also if it is chosen already: the cursor may be elsewhere.
+            if selection == target { jumpAgain() } else { selection = target }
         }
         // From the almanac the chapter is shown in the writing screen.
         if screen != .writing { Task { await show(.writing) } }

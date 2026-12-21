@@ -85,6 +85,8 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Alle Dateien einer Reihe zusammen | 256 MB | Fehler an jeder Datei, die nicht mehr in den Rest passt; alles andere bleibt geladen |
 | Zeilen mit `- ` oder `* ` im Verlauf eines Eintrags | 1000 | Hinweis, Writer liest die übrigen nicht |
 | Tabellenzellen in einem Markdown-Text | 100.000 | Writer liest die Tabellen dieses Texts als gewöhnlichen Text; beim Laden der Reihe ein Hinweis an der Datei |
+| Szenen eines Kapitels, die einzeln auf dem Zeitstrahl stehen | 50 | Das Kapitel bleibt ein Eintrag |
+| Name, Fundstelle und Datum einer Szene auf dem Zeitstrahl, je Text | 200 Zeichen | Der Text endet mit `…`, die Nummer der Szene bleibt |
 | Plätze einzelner Szenen auf den Spuren des Zeitstrahls, in der ganzen Reihe zusammen | 100.000 | Ein Kapitel, das darüber ginge, bleibt ein Eintrag |
 | Zeichen in einem Datum | 500 | Das Datum ist nicht lesbar; wo Writer es beim Laden prüft, ein Hinweis |
 | Zeilenumbrüche und ASCII-Satzzeichen in einem Markdown-Text, zusammen | 100.000 | Writer liest den Text als einfachen Text; beim Laden der Reihe ein Hinweis an der Datei |
@@ -693,7 +695,7 @@ Der Zeitstrahl zeigt die Kapitel aller Bände, wo Szenen eigene Angaben haben di
 | Szene | ihre `perspektive` nennt die Figur, ohne eigene das `pov` des Kapitels, oder ein Verweis in der Szene führt zu ihr | ein Verweis in der Szene führt zum Strang |
 | Ereignis | die Figur steht in `beteiligte` | der Text des Ereignisses verweist auf den Strang, oder der Text des Strangs auf das Ereignis |
 
-Was das ganze Kapitel meint, zählt für jede seiner Szenen: eine `quelle`, die das Kapitel nennt, und ein Verweis außerhalb der Szenen, etwa in der Werkstatt. Führt eine `perspektive` zu keiner Figur, gibt sie der Szene keine Spur, wie `pov`. Eine `quelle`, die nur einen Band nennt, legt kein Kapitel auf eine Spur. Ein mehrdeutiger Name zählt für keine Spur. Was zu keiner Figur und keinem Strang gehört, liegt auf der letzten Spur "Ohne Spur". Die Spuren stehen in der Reihenfolge der Dateinamen, erst Figuren, dann Stränge; eine Spur ohne Eintrag fehlt.
+Was das ganze Kapitel meint, zählt für jede seiner Szenen: eine `quelle`, die das Kapitel nennt, und ein Verweis außerhalb der Szenen, etwa in der Werkstatt. Ein Verweis in einer Fußnote zählt dort, wo ihre Definition steht: Am Ende des Kapitels gesammelte Fußnoten gehören zur letzten Szene. Führt eine `perspektive` zu keiner Figur, gibt sie der Szene keine Spur, wie `pov`. Eine `quelle`, die nur einen Band nennt, legt kein Kapitel auf eine Spur. Ein mehrdeutiger Name zählt für keine Spur. Was zu keiner Figur und keinem Strang gehört, liegt auf der letzten Spur "Ohne Spur". Die Spuren stehen in der Reihenfolge der Dateinamen, erst Figuren, dann Stränge; eine Spur ohne Eintrag fehlt.
 
 **Erzählte Zeit.** Ein Kapitel steht auf seiner `erzaehlzeit`, ohne eigene auf der seines Bandes. Eine Szene steht auf ihrem eigenen Datum, ohne eigenes dort, wo das Kapitel stünde; kann der Kalender ihr Datum nicht lesen, hat sie keins. Ein Ereignis steht von `datum` bis `ende`. Über der Achse stehen die Jahre, bei vielen Jahren nur jedes n-te. Ein Eintrag ohne lesbares Datum steht nicht auf dieser Achse, ebenso jeder Eintrag einer Reihe ohne lesbaren Kalender; die App nennt ihre Zahl unter dem Zeitstrahl.
 

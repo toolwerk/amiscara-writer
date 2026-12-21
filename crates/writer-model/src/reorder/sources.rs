@@ -17,6 +17,10 @@ use crate::entry_edit::replace_sources;
 use crate::event::{BookIndex, NumberedBook, chapter_key, with_chapter_number};
 use crate::folder::{ALMANAC, MAX_MARKDOWN_BYTES, SeriesFolder, load_series};
 use crate::text::lines;
+use crate::yaml::MAX_YAML_BYTES;
+
+/// The longest number written into a source; a longer one is no number of a chapter.
+const MAX_NUMBER_BYTES: usize = 32;
 
 /// A source that no longer names the chapter it named before, as Writer could not change
 /// it.
@@ -107,6 +111,7 @@ pub(super) fn plan_sources(
             .collect(),
     };
 
+    let left = Left::of(left);
     let mut dirs: HashMap<EntryKind, Option<Rc<OpenDir>>> = HashMap::new();
     for entry in &series.entries {
         if entry
@@ -124,7 +129,7 @@ pub(super) fn plan_sources(
                     .map(Rc::new)
             })
             .clone();
-        plan_entry(entry, dir, &targets, left, &mut plan);
+        plan_entry(entry, dir, &targets, &left, &mut plan);
     }
     // A number that leads to another chapter than before.
     let moved: HashSet<&str> = leads_before
@@ -132,8 +137,26 @@ pub(super) fn plan_sources(
         .filter(|(number, file)| leads_after.get(*number) != Some(file))
         .map(|(number, _)| number.as_str())
         .collect();
-    unread(root, &series, book.folder, &moved, left, &mut plan);
+    unread(root, &series, book.folder, &moved, &left, &mut plan);
     Ok(plan)
+}
+
+/// The sources a change before kept, found at once.
+struct Left<'a> {
+    sources: HashSet<(&'a str, u32, &'a str)>,
+    paths: HashSet<&'a str>,
+}
+
+impl<'a> Left<'a> {
+    fn of(kept: &'a [KeptSource]) -> Self {
+        Self {
+            sources: kept
+                .iter()
+                .map(|k| (k.path.as_str(), k.index, k.source.as_str()))
+                .collect(),
+            paths: kept.iter().map(|k| k.path.as_str()).collect(),
+        }
+    }
 }
 
 /// What the sources lead to before and after the change.
@@ -164,6 +187,7 @@ impl Targets<'_> {
         }
         self.numbers
             .get(file.as_str())
+            .filter(|number| number.trim().len() <= MAX_NUMBER_BYTES)
             .and_then(|number| with_chapter_number(source, number.trim()))
             .filter(|new| chapter(&self.after, new).as_ref() == Some(&file))
             .map_or(Wanted::Unclear, Wanted::Changed)
@@ -176,14 +200,15 @@ fn plan_entry(
     entry: &Entry,
     dir: Option<Rc<OpenDir>>,
     targets: &Targets<'_>,
-    left: &[KeptSource],
+    left: &Left<'_>,
     plan: &mut SourcePlan,
 ) {
     let path = slashed(&entry.path());
+    let place = |index: usize| u32::try_from(index).unwrap_or(u32::MAX);
     let kept = |index: usize, source: &str| KeptSource {
         path: path.clone(),
         name: entry.name.clone(),
-        index: u32::try_from(index).unwrap_or(u32::MAX),
+        index: place(index),
         source: source.to_owned(),
     };
     let open = dir.and_then(|dir| {
@@ -198,15 +223,11 @@ fn plan_entry(
 
     let mut changes: Vec<(usize, String)> = Vec::new();
     for (index, source) in sources.iter().enumerate() {
-        let wanted = targets.wanted(source);
-        let known = || {
-            let this = kept(index, source);
-            left.iter()
-                .any(|l| (&l.path, l.index, &l.source) == (&this.path, this.index, &this.source))
-        };
-        match wanted {
+        match targets.wanted(source) {
             Wanted::Same => {}
-            _ if known() => {}
+            _ if left
+                .sources
+                .contains(&(path.as_str(), place(index), source.as_str())) => {}
             Wanted::Changed(new) => changes.push((index, new)),
             Wanted::Unclear => plan.kept.push(kept(index, source)),
         }
@@ -216,13 +237,17 @@ fn plan_entry(
     }
     let changed = text
         .as_ref()
-        .and_then(|text| replace_sources(entry.kind, text, &changes));
+        .and_then(|text| replace_sources(entry.kind, text, &changes))
+        // With two bytes at every end of a line and a byte order mark; a file above the
+        // limit would no longer be read as an entry.
+        .filter(|new| (new.len() + lines(new).count() + 3) as u64 <= MAX_MARKDOWN_BYTES);
     match (open, text, changed) {
         (Some((dir, document)), Some(before), Some(after)) => {
             plan.changes.push(FileChange {
                 dir,
                 name: entry.file.clone(),
                 label: path,
+                entry: true,
                 document,
                 before,
                 after,
@@ -245,7 +270,7 @@ fn unread(
     series: &SeriesFolder,
     folder: &str,
     moved: &HashSet<&str>,
-    left: &[KeptSource],
+    left: &Left<'_>,
     plan: &mut SourcePlan,
 ) {
     // Of two books with the same number sources mean the first.
@@ -278,7 +303,7 @@ fn unread(
             continue;
         };
         let path = slashed(&message.path);
-        if EntryKind::from_folder(kind).is_none() || left.iter().any(|l| l.path == path) {
+        if EntryKind::from_folder(kind).is_none() || left.paths.contains(path.as_str()) {
             continue;
         }
         let Ok(bytes) = below(root, &[ALMANAC, kind])
@@ -299,23 +324,46 @@ fn unread(
 }
 
 /// Whether the front matter of `text` has something like `Band <book>, Kapitel <n>` with
-/// `n` in `moved`.
+/// `n` in `moved`, also over two lines. Looks at no more than a front matter can hold and
+/// at a short piece behind every `Band`, so its effort grows with the text only.
 fn speaks_of(text: &str, book: &str, moved: &HashSet<&str>) -> bool {
-    lines(text)
-        .enumerate()
-        .take_while(|(i, line)| *i == 0 || line.trim_end() != "---")
-        .any(|(_, line)| {
-            line.match_indices("Band").any(|(at, word)| {
-                let Some((number, chapter)) = line[at + word.len()..].split_once(',') else {
-                    return false;
-                };
-                let chapter = chapter.trim_start();
-                let chapter = chapter.strip_prefix("Kapitel ").unwrap_or(chapter);
-                let end = chapter.find(['"', '\'', ',', ']', '#']);
-                let chapter = &chapter[..end.unwrap_or(chapter.len())];
-                number.trim() == book && moved.contains(chapter_key(chapter).as_str())
-            })
-        })
+    let mut front = 0;
+    for (i, line) in lines(text.trim_start_matches('\u{feff}')).enumerate() {
+        let rule = line.trim_end() == "---";
+        if i == 0 && !rule {
+            return false;
+        }
+        if (i > 0 && rule) || front > MAX_YAML_BYTES {
+            break;
+        }
+        front += line.len();
+    }
+    let front = start_of(text, front.min(MAX_YAML_BYTES));
+    let piece = book.len() + MAX_NUMBER_BYTES + 64;
+    front.match_indices("Band").any(|(at, word)| {
+        let behind = start_of(&front[at + word.len()..], piece);
+        let Some((number, chapter)) = behind.split_once(',') else {
+            return false;
+        };
+        let chapter = chapter.trim_start();
+        let chapter = chapter
+            .strip_prefix("Kapitel")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .unwrap_or(chapter)
+            .trim_start();
+        let end = chapter.find(['"', '\'', ',', ']', '#', '\n']);
+        let chapter = &chapter[..end.unwrap_or(chapter.len())];
+        number.trim() == book && moved.contains(chapter_key(chapter).as_str())
+    })
+}
+
+/// The start of `text`, at most `bytes` long and cut between two characters.
+fn start_of(text: &str, bytes: usize) -> &str {
+    let mut end = bytes.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 fn slashed(path: &Path) -> String {

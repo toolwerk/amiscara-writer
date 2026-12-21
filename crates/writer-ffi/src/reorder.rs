@@ -48,7 +48,8 @@ impl From<ReorderError> for ReorderFailure {
                 Self::ChangedOnDisk { reason }
             }
             ReorderError::Read(_) => Self::Read { reason },
-            ReorderError::Write(_) => Self::Write { reason },
+            // A chapter changed from outside rules a step out, an entry only this try.
+            ReorderError::Write(_) | ReorderError::EntryChanged(_) => Self::Write { reason },
             ReorderError::Partial { .. } => Self::Partial { reason },
             ReorderError::NoNumber(_)
             | ReorderError::Ambiguous

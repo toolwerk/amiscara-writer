@@ -82,6 +82,9 @@ pub enum ReorderError {
     NoBook,
     /// The file was changed from outside meanwhile.
     ChangedOnDisk(String),
+    /// The entry of the almanac at this path was changed from outside meanwhile; the next
+    /// try reads it anew.
+    EntryChanged(String),
     Read(String),
     Write(String),
     /// A step failed and the steps before it could not all be taken back; `files` names
@@ -130,7 +133,7 @@ impl fmt::Display for ReorderError {
             Self::NoBook => {
                 f.write_str("Der Band oder sein Ordner „manuskript“ ist nicht da.")
             }
-            Self::ChangedOnDisk(file) => write!(
+            Self::ChangedOnDisk(file) | Self::EntryChanged(file) => write!(
                 f,
                 "„{file}“ wurde inzwischen von außen geändert, Writer hat nichts umgeordnet. Bitte noch einmal versuchen."
             ),
@@ -507,6 +510,8 @@ struct FileChange {
     name: String,
     /// What messages call it: the name of a chapter, the path of an entry.
     label: String,
+    /// Whether it is an entry of the almanac.
+    entry: bool,
     document: Document,
     before: String,
     after: String,
@@ -514,7 +519,10 @@ struct FileChange {
 
 impl FileChange {
     fn save(&self, text: &str) -> Result<(), ReorderError> {
-        save_file(&self.dir, &self.name, &self.label, &self.document, text)
+        save_file(&self.dir, &self.name, &self.label, &self.document, text).map_err(|e| match e {
+            ReorderError::ChangedOnDisk(label) if self.entry => ReorderError::EntryChanged(label),
+            other => other,
+        })
     }
 }
 
@@ -633,6 +641,7 @@ pub fn reorder_chapters_with(
             dir: Rc::clone(&manuscript),
             name: name.clone(),
             label: name.clone(),
+            entry: false,
             document,
             before,
             after,
@@ -1149,6 +1158,7 @@ mod tests {
             dir: Rc::clone(&open),
             name: "01-a.md".into(),
             label: "01-a.md".into(),
+            entry: false,
             document,
             before,
             after,
@@ -1187,6 +1197,7 @@ mod tests {
                     dir: Rc::clone(&open),
                     name: (*name).to_owned(),
                     label: (*name).to_owned(),
+                    entry: false,
                     document,
                     before,
                     after,

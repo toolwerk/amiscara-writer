@@ -778,7 +778,15 @@ fn sources_that_cannot_be_changed_are_named_and_taken_back_untouched() {
         ("ereignisse/brand.md", unusual),
         ("ereignisse/bug.md", unrelated),
         ("ereignisse/kiel.md", broken),
+        (
+            "ereignisse/ohne.md",
+            "Notiz ohne Kopf. Siehe Band 1, Kapitel 3, dort.\n",
+        ),
         ("ereignisse/sturm.md", EVENT),
+        (
+            "ereignisse/zwei.md",
+            "---\nname: Zwei: Zeilen\nquelle:\n  - Band 1,\n    Kapitel 3\n---\n",
+        ),
     ]);
     let root = dir.path();
     let done = reorder_chapters(root, BOOK, &third_first()).expect("reorder");
@@ -795,6 +803,12 @@ fn sources_that_cannot_be_changed_are_named_and_taken_back_untouched() {
             KeptSource {
                 path: "almanach/ereignisse/kiel.md".into(),
                 name: "kiel.md".into(),
+                index: 0,
+                source: String::new(),
+            },
+            KeptSource {
+                path: "almanach/ereignisse/zwei.md".into(),
+                name: "zwei.md".into(),
                 index: 0,
                 source: String::new(),
             },
@@ -830,6 +844,39 @@ fn a_number_two_chapters_have_is_named_and_comes_back() {
 }
 
 #[test]
+fn large_and_long_entries_are_named_without_waiting() {
+    let limit = usize::try_from(writer_model::MAX_MARKDOWN_BYTES).expect("limit");
+    let endless = format!("---\n{}", "Band".repeat(limit / 4 - 1));
+    let head = "---\nname: Voll\nquelle: [\"Band 1, 1\"]\n---\n";
+    // One digit more, and the file would be too large to read.
+    let full = format!("{head}{}", "x".repeat(limit - head.len()));
+    let dir = with_almanac(&[("orte/endlos.md", &endless), ("orte/voll.md", &full)]);
+    let root = dir.path();
+    fs::write(
+        manuscript(root).join("02-flut.md"),
+        "---\nkapitel: 10\n---\nFlut.\n",
+    )
+    .expect("write");
+    let started = std::time::Instant::now();
+    let done = reorder_chapters(
+        root,
+        BOOK,
+        &names(&[
+            "00-prolog.md",
+            "02-flut.md",
+            "01-ankunft.md",
+            "03-abschied.md",
+        ]),
+    )
+    .expect("reorder");
+    assert!(started.elapsed().as_secs() < 30);
+    assert_eq!(done.sources_changed, Vec::<String>::new());
+    assert_eq!(done.sources_kept.len(), 1);
+    assert_eq!(done.sources_kept[0].name, "Voll");
+    assert!(entry(root, "orte/voll.md") == full);
+}
+
+#[test]
 fn an_entry_changed_from_outside_takes_everything_back() {
     use writer_model::{Stage, reorder_chapters_with};
     let dir = with_almanac(&[("ereignisse/sturm.md", EVENT), ("figuren/merle.md", FIGURE)]);
@@ -842,7 +889,7 @@ fn an_entry_changed_from_outside_takes_everything_back() {
     });
     assert_eq!(
         result,
-        Err(ReorderError::ChangedOnDisk(
+        Err(ReorderError::EntryChanged(
             "almanach/ereignisse/sturm.md".into()
         ))
     );

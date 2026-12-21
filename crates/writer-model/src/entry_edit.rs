@@ -7,6 +7,7 @@
 //! [`EditError::NotKept`] says so. The text uses `\n` as line ending; nothing here reads
 //! or writes files, [`crate::entry_file`] does.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
@@ -293,40 +294,40 @@ pub(crate) fn replace_sources(
                 .map(move |value| start + value.start..start + value.end)
         })
         .collect();
+    // The same source may stand there twice: the places count in their order.
+    let mut equal: HashMap<&str, (Vec<usize>, Vec<&Range<usize>>)> = HashMap::new();
+    let sources = &before.value.as_ref()?.sources;
+    for (index, source) in sources.iter().enumerate() {
+        equal.entry(source.trim()).or_default().0.push(index);
+    }
+    for value in &written {
+        if let Some((_, places)) = equal.get_mut(text[value.clone()].trim()) {
+            places.push(value);
+        }
+    }
     let mut edits: Vec<(Range<usize>, &str)> = Vec::with_capacity(changes.len());
     for (index, new) in changes {
-        let old = wanted.sources.get(*index)?.trim().to_owned();
-        // The same source may stand there twice: the places count in their order.
-        let equal: Vec<usize> = before
-            .value
-            .as_ref()?
-            .sources
-            .iter()
-            .enumerate()
-            .filter(|(_, source)| source.trim() == old)
-            .map(|(i, _)| i)
-            .collect();
-        let places: Vec<&Range<usize>> = written
-            .iter()
-            .filter(|value| text[(*value).clone()].trim() == old)
-            .collect();
-        if equal.len() != places.len() {
+        let source = sources.get(*index)?;
+        let old = source.trim();
+        let (indices, places) = equal.get(old)?;
+        if indices.len() != places.len() {
             return None;
         }
-        let place = places[equal.iter().position(|i| i == index)?];
-        let blanks = text[place.clone()].len() - text[place.clone()].trim_start().len();
-        let start = place.start + blanks;
+        let place = places[indices.binary_search(index).ok()?];
+        let value = &text[(*place).clone()];
+        let start = place.start + value.len() - value.trim_start().len();
         edits.push((start..start + old.len(), new.trim()));
+        wanted.sources[*index] = source.replacen(old, new.trim(), 1);
     }
-    for (index, new) in changes {
-        let source = &mut wanted.sources[*index];
-        *source = source.replacen(source.trim(), new.trim(), 1);
-    }
-    edits.sort_by_key(|(place, _)| std::cmp::Reverse(place.start));
-    let mut changed = text.to_owned();
+    edits.sort_by_key(|(place, _)| place.start);
+    let mut changed = String::with_capacity(text.len());
+    let mut copied = 0;
     for (place, new) in edits {
-        changed.replace_range(place, new);
+        changed.push_str(text.get(copied..place.start)?);
+        changed.push_str(new);
+        copied = place.end;
     }
+    changed.push_str(&text[copied..]);
     let after = read_entry(kind, "", &changed);
     let messages = |read: &crate::Read<Entry>| -> Vec<_> {
         read.diagnostics

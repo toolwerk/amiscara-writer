@@ -1,17 +1,41 @@
 //! The timeline of the wrapper matches what the core computes.
 
-use writer_ffi::{SeriesError, TimelineItemKind, TimelineTrackKind, load_timeline};
+use std::path::Path;
+
+use writer_ffi::{
+    SeriesError, SeriesTimeline, TimelineItemKind, TimelineTrackKind, load_timeline,
+    load_timeline_in,
+};
+use writer_index::MentionIndex;
+use writer_model::ChapterMention;
 use writer_model::testdaten::reihe_pfad;
 
-fn path_string(path: &std::path::Path) -> String {
+fn path_string(path: &Path) -> String {
     path.to_str().expect("UTF-8 path").to_owned()
+}
+
+/// The timeline with the index in a folder of its own, never in the cache of the user.
+fn load_in(root: &Path, cache: &tempfile::TempDir) -> Result<SeriesTimeline, SeriesError> {
+    load_timeline_in(&path_string(root), Some(cache.path()))
+}
+
+/// The certain mentions the index in `cache` holds for the series in `root`.
+fn mentions(root: &Path, cache: &Path) -> Vec<ChapterMention> {
+    let index = MentionIndex::open(cache, root).expect("index");
+    index.certain_places().expect("places")
 }
 
 #[test]
 fn the_timeline_matches_the_core() {
     let root = reihe_pfad();
-    let core = writer_model::load_series(&root).expect("core").timeline();
-    let timeline = load_timeline(path_string(&root)).expect("wrapper");
+    let cache = tempfile::tempdir().expect("cache");
+    let timeline = load_in(&root, &cache).expect("wrapper");
+    assert_eq!(timeline.mention_problem, "");
+    let mentions = mentions(&root, cache.path());
+    assert!(!mentions.is_empty());
+    let core = writer_model::load_series(&root)
+        .expect("core")
+        .timeline_with(&mentions);
 
     assert_eq!(timeline.slots as usize, core.slots);
     assert_eq!(timeline.tracks.len(), core.tracks.len());
@@ -47,6 +71,13 @@ fn the_timeline_matches_the_core() {
         assert_eq!(
             item.tracks.iter().map(|&t| t as usize).collect::<Vec<_>>(),
             core_item.tracks
+        );
+        assert_eq!(
+            item.mentioned_only
+                .iter()
+                .map(|&t| t as usize)
+                .collect::<Vec<_>>(),
+            core_item.mentioned_only
         );
         assert_eq!(
             item.book_folder,
@@ -101,7 +132,8 @@ fn a_scene_names_its_number_and_its_part_of_the_slot() {
         "Eins.\n\n---\n\n<!-- datum: 2026-06-20 -->\nZwei.\n",
     )
     .expect("chapter");
-    let timeline = load_timeline(path_string(dir.path())).expect("timeline");
+    let cache = tempfile::tempdir().expect("cache");
+    let timeline = load_in(dir.path(), &cache).expect("timeline");
     let scenes: Vec<_> = timeline
         .items
         .iter()
@@ -128,6 +160,49 @@ fn a_missing_folder_is_an_error_with_text() {
 
     let error = load_timeline(path_string(dir.path())).expect_err("no reihe.yml");
     assert_eq!(error, SeriesError::NoSeriesFile);
+}
+
+/// A series with the figure Bo, named in the only chapter without a link.
+fn series_naming_bo(dir: &Path) {
+    let book = dir.join("baende/01-eins");
+    std::fs::create_dir_all(book.join("manuskript")).expect("book folder");
+    std::fs::create_dir_all(dir.join("almanach/figuren")).expect("almanac");
+    std::fs::write(dir.join("reihe.yml"), "titel: R\n").expect("reihe.yml");
+    std::fs::write(book.join("band.yml"), "band: 1\ntitel: Eins\n").expect("band.yml");
+    std::fs::write(book.join("manuskript/01.md"), "Bo kam.\n").expect("chapter");
+    std::fs::write(dir.join("almanach/figuren/bo.md"), "---\nname: Bo\n---\n").expect("bo");
+}
+
+#[test]
+fn a_chapter_that_names_a_figure_lies_on_its_track_as_only_mentioned() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_naming_bo(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let timeline = load_in(dir.path(), &cache).expect("timeline");
+    assert_eq!(timeline.mention_problem, "");
+    let names: Vec<_> = timeline.tracks.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Bo"]);
+    assert_eq!(timeline.items[0].tracks, [0]);
+    assert_eq!(timeline.items[0].mentioned_only, [0]);
+}
+
+#[test]
+fn an_index_that_cannot_be_used_leaves_the_mentions_out_and_says_why() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_naming_bo(dir.path());
+    // The index must not lie in the series.
+    let inside = dir.path().join("cache");
+    let timeline = load_timeline_in(&path_string(dir.path()), Some(&inside)).expect("timeline");
+    assert!(!timeline.mention_problem.is_empty());
+    assert_eq!(timeline.tracks[0].kind, TimelineTrackKind::Rest);
+    assert!(timeline.items[0].mentioned_only.is_empty());
+    assert!(!inside.exists());
+
+    let timeline = load_timeline_in(&path_string(dir.path()), None).expect("timeline");
+    assert_eq!(
+        timeline.mention_problem,
+        "Das System nennt keinen Ordner für den Index."
+    );
 }
 
 /// Measures the timeline of a large generated series: one book with 2,000
@@ -172,8 +247,9 @@ fn a_large_series_loads_its_timeline() {
         .expect("event");
     }
 
+    let cache = tempfile::tempdir().expect("cache");
     let began = std::time::Instant::now();
-    let timeline = load_timeline(path_string(&root)).expect("timeline");
+    let timeline = load_in(&root, &cache).expect("timeline");
     let elapsed = began.elapsed();
     println!(
         "Zeitstrahl: {} Einträge auf {} Spuren in {:.2} s geladen ({})",

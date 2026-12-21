@@ -1665,6 +1665,16 @@ do {
     check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
           "Name, Datum und Fundstelle je in einer Zeile")
     check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
+    check(TimelineText.help(name: "Hafen", date: "", toldIn: "erzählt in Band 1", mentionedOnly: true)
+            == "Hafen\nerzählt in Band 1\nNur erwähnt, ohne Angabe im Kapitel",
+          "nur erwähnt steht in der letzten Zeile")
+
+    // Nur erwähnt gilt je Spur: auf Spur 1 erwähnt, auf Spur 0 ausdrücklich.
+    var named = TimelineEntry(tracks: [0, 1], days: 0...9, slot: 0, chapter: first)
+    named.mentionedOnly = [1]
+    let mentioned = TimelineLayout.make(entries: [named], axis: .publication, trackCount: 2, slots: 1)
+    check(mentioned.bars.map(\.mentionedOnly) == [false, true], "nur erwähnt je Spur: \(mentioned.bars)")
+    check(story.bars.allSatisfy { !$0.mentionedOnly }, "ohne Erwähnungen ist kein Balken nur erwähnt")
 }
 
 // Figurenverlauf: Punkte auf der Linie, Wahl der Figur, Texte

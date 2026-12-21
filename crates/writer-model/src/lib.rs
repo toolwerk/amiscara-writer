@@ -111,8 +111,8 @@ pub use style::{
     word_len, words, words_at,
 };
 pub use timeline::{
-    ItemKind, MAX_SCENE_ITEMS, MAX_SCENE_PLACES, MAX_TICKS, REST_TRACK, Timeline, TimelineBook,
-    TimelineItem, TimelineTick, TimelineTrack, TrackKind,
+    ChapterMention, ItemKind, MAX_SCENE_ITEMS, MAX_SCENE_PLACES, MAX_TICKS, REST_TRACK, Timeline,
+    TimelineBook, TimelineItem, TimelineTick, TimelineTrack, TrackKind,
 };
 pub use wiki::{LinkSource, Resolution, Resolver, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};

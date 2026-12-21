@@ -235,6 +235,12 @@ final class AlmanacStore {
         return findingMark
     }
 
+    /// Whether the form should say that the line of the shown finding is no longer
+    /// certain; not while the file is still being read.
+    var findingLineIsLost: Bool {
+        shownFindingMark?.line != nil && findingLine == nil && draft != nil && !hasUnsavedInput
+    }
+
     /// The section and 0-based line in its text where the shown finding lies;
     /// `nil` if it lies outside every section, or while the form holds input
     /// the file does not, since its lines may no longer be those of the file.

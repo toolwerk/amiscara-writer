@@ -963,9 +963,8 @@ final class SeriesSession {
         }
         review.tell(nil)
         let ref = EntryRef(kind: entry.kind, id: entry.id)
-        let place = anchor.map { LineAnchor(line: $0.line, place: $0.place, alone: $0.alone, file: $0.file) }
         await almanac.open(
-            EntryFindingMark(ref: ref, path: path, line: line, anchor: place, message: message, excerpt: excerpt))
+            EntryFindingMark(ref: ref, path: path, line: line, anchor: anchor?.core, message: message, excerpt: excerpt))
     }
 
     /// Whether the editor holds text the file does not have yet.

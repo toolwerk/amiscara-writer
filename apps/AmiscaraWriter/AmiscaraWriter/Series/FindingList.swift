@@ -52,7 +52,7 @@ struct FindingItem: Identifiable, Equatable, Sendable {
     /// Whether the author marked it as intended; kept in the series folder.
     var intended: Bool
     /// `nil` without a readable line.
-    var anchor: FindingAnchor?
+    let anchor: FindingAnchor?
 }
 
 /// What the author decided about a finding.

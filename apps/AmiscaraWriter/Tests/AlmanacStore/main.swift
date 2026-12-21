@@ -232,8 +232,11 @@ let adaRef = EntryRef(kind: .figure, id: "ada-fund")
 guard let adaFinding = try? reviewSeries(path: copy.path).findings.first(where: { $0.path == ada }),
       let adaLine = adaFinding.line
 else { fail("kein Fund mit Zeile im Eintrag Ada Fund") }
+// Der Anker geht wie in der App durch die Fundliste und zurück
+let adaAnchor = adaFinding.anchor.map { FindingAnchor($0) }
+check(adaAnchor != nil && adaAnchor?.core == adaFinding.anchor, "der Anker kommt verändert aus der Fundliste")
 let adaMark = EntryFindingMark(
-    ref: adaRef, path: ada, line: adaLine, anchor: adaFinding.anchor, message: adaFinding.message,
+    ref: adaRef, path: ada, line: adaLine, anchor: adaAnchor?.core, message: adaFinding.message,
     excerpt: adaFinding.excerpt)
 /// The text of the line the form would mark for the shown finding.
 @MainActor
@@ -244,7 +247,9 @@ func markedLine() -> String? {
 }
 let ageLine = "- am 2026-03-01 | Alter | 11 | Akte"
 await store.open(adaMark)
+check(store.draft == nil && !store.findingLineIsLost, "Hinweis, solange die Datei noch lädt")
 await settle("Eintrag mit Fund offen") { store.draft != nil }
+check(!store.findingLineIsLost, "Hinweis im unveränderten Eintrag")
 check(store.findingLine == adaLine && markedLine() == ageLine, "Fund im unveränderten Eintrag: \(markedLine() ?? "-")")
 // Die erste Änderung ergänzt `aliases`, dazu eine Zeile im Text davor und im Verlauf
 store.setText(.field("art"), "Botin")
@@ -265,11 +270,17 @@ store.setText(.section("Verlauf"), "\(ageLine)\n- ab Band 2 | Beruf | Lotsin | A
 check(await store.flush(), "Verlauf nicht gesichert: \(store.problem ?? "-")")
 await store.open(adaMark)
 check(store.findingLine == nil && markedLine() == nil, "doppelte Zeile markiert: \(markedLine() ?? "-")")
+check(store.findingLineIsLost, "kein Hinweis bei doppelter Zeile")
 store.setText(.section("Verlauf"), "- am 2026-03-01 | Alter | 36 | Akte\n- ab Band 2 | Beruf | Lotsin | Akte")
 check(await store.flush(), "Verlauf nicht gesichert: \(store.problem ?? "-")")
 await store.open(adaMark)
 check(store.findingLine == nil && markedLine() == nil, "geänderte Zeile markiert: \(markedLine() ?? "-")")
+check(store.findingLineIsLost, "kein Hinweis bei geänderter Zeile")
+store.setText(.field("art"), "Lotsin")
+check(!store.findingLineIsLost, "Hinweis trotz ungesicherter Eingabe")
+check(await store.flush(), "Feld nicht gesichert: \(store.problem ?? "-")")
 store.closeFindingMark()
+check(!store.findingLineIsLost, "Hinweis ohne Fund")
 
 // Schreibverlauf: vom Mac in den Reihenordner, über den echten Kern
 let localLog = copy.appendingPathComponent("mac/schreibverlauf.json")

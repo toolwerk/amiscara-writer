@@ -162,7 +162,7 @@ struct EntryFormPane: View {
                     Text("Die Eingabe im Formular ist noch nicht gesichert, darum ist keine Zeile markiert.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } else if mark.line != nil, store.findingLine == nil, store.draft != nil {
+                } else if store.findingLineIsLost {
                     Text("Der Eintrag hat sich seit der Prüfung geändert, die Zeile ist nicht mehr eindeutig. Bitte neu prüfen.")
                         .font(.caption)
                         .foregroundStyle(.secondary)

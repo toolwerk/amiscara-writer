@@ -1722,7 +1722,7 @@ do {
         return FindingItem(
             id: id, key: FindingKey(kind: "lebenszeit", path: path, message: message, place: place),
             origin: origin, path: path, chapter: chapter, line: line, excerpt: nil, message: message,
-            proposal: nil, intended: intended)
+            proposal: nil, intended: intended, anchor: nil)
     }
     let found = [
         item(0, line: 9, message: "Alter"),

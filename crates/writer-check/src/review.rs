@@ -847,6 +847,18 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_line_is_not_found_again_in_a_changed_file() {
+        let anchor = LineAnchor {
+            line: 2,
+            place: line_fingerprint("  "),
+            alone: true,
+            file: file_fingerprint("a\n\nb\n"),
+        };
+        assert_eq!(anchor.line_in("a\n\nb\n"), Some(2));
+        assert_eq!(anchor.line_in("a\nb\n\nc\n"), None);
+    }
+
+    #[test]
     fn quotes_for_yaml() {
         let flag = "\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}";
         for text in [

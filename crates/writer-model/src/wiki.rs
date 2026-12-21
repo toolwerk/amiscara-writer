@@ -90,7 +90,9 @@ pub fn resolve(entries: &[Entry], target: &str) -> Resolution {
 
 /// The entries by id, name and alias, so that many links are resolved without going
 /// through all entries for each; [`Resolver::resolve`] follows the rules of [`resolve`].
-pub(crate) struct Resolver<'a> {
+/// Whoever resolves more than one name of a series builds it once, with
+/// [`crate::SeriesFolder::resolver`]: [`resolve`] builds it anew for every name.
+pub struct Resolver<'a> {
     entries: Vec<&'a Entry>,
     /// Folded id, name and alias, each with the positions of its entries in order.
     ids: HashMap<String, Vec<usize>>,
@@ -99,7 +101,8 @@ pub(crate) struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    pub(crate) fn new(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
+    /// Goes through all `entries` once; their order is the one of an ambiguous link.
+    pub fn new(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
         let mut resolver = Self {
             entries: entries.into_iter().collect(),
             ids: HashMap::new(),
@@ -130,7 +133,8 @@ impl<'a> Resolver<'a> {
     }
 
     /// What a link to `target` leads to; see [`resolve`].
-    pub(crate) fn resolve(&self, target: &str) -> Resolution {
+    #[must_use]
+    pub fn resolve(&self, target: &str) -> Resolution {
         let wanted = fold(target.trim());
         let wanted = strip_markdown(&wanted);
         let none = Vec::new();

@@ -13,7 +13,7 @@ use crate::entry::EntryKind;
 use crate::event::{BookIndex, SourcePlace};
 use crate::folder::{BookFolder, ChapterFile, SeriesFolder};
 use crate::story::StorySpan;
-use crate::wiki::{LinkSource, Resolution, resolve};
+use crate::wiki::{LinkSource, Resolution};
 
 /// Name of the track for what belongs to no figure and no thread.
 pub const REST_TRACK: &str = "Ohne Spur";
@@ -150,6 +150,7 @@ impl SeriesFolder {
         let mut keys: Vec<Vec<TrackKey>> = vec![Vec::new(); chapters.len()];
 
         // `pov` of a chapter; each name is resolved once.
+        let resolver = self.resolver();
         let mut povs: HashMap<&str, Option<String>> = HashMap::new();
         for (at, (_, chapter)) in chapters.iter().enumerate() {
             let Some(pov) = chapter.chapter.pov.as_deref() else {
@@ -157,7 +158,7 @@ impl SeriesFolder {
             };
             let figure = povs
                 .entry(pov)
-                .or_insert_with(|| match resolve(&self.entries, pov) {
+                .or_insert_with(|| match resolver.resolve(pov) {
                     Resolution::Entry {
                         kind: EntryKind::Figure,
                         id,

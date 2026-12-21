@@ -28,7 +28,7 @@ use crate::scene::{Scene, read_scenes};
 use crate::series::{Series, read_series};
 use crate::stats::manuscript_words;
 use crate::story::story_date;
-use crate::wiki::{LinkSource, Resolution, WikiLink, links_in, resolve};
+use crate::wiki::{LinkSource, Resolution, Resolver, WikiLink, links_in, resolve};
 use crate::yaml::{MAX_YAML_BYTES, shown};
 
 /// Larger Markdown files are not read.
@@ -313,6 +313,7 @@ impl SeriesFolder {
         let anchors = self.anchors();
         let books = BookIndex::new(&self.books);
         // Most events name the same few entries; each name is resolved once.
+        let resolver = self.resolver();
         let mut known: HashMap<String, Resolution> = HashMap::new();
         let mut named = |text: &String| {
             let text = text.trim();
@@ -320,7 +321,7 @@ impl SeriesFolder {
                 text: text.to_owned(),
                 resolved: known
                     .entry(text.to_owned())
-                    .or_insert_with(|| resolve(&self.entries, text))
+                    .or_insert_with(|| resolver.resolve(text))
                     .clone(),
             })
         };
@@ -408,8 +409,15 @@ impl SeriesFolder {
             .collect()
     }
 
+    /// The entries of the series by id, name and alias, to resolve many links or names
+    /// with one pass over the entries.
+    #[must_use]
+    pub fn resolver(&self) -> Resolver<'_> {
+        Resolver::new(&self.entries)
+    }
+
     /// What a wiki-link to `target` leads to among the entries of the series; see
-    /// [`resolve`].
+    /// [`resolve`]. For more than one link use [`SeriesFolder::resolver`].
     #[must_use]
     pub fn resolve_link(&self, target: &str) -> Resolution {
         resolve(&self.entries, target)
@@ -872,7 +880,7 @@ impl Loader<'_> {
         let mut links = Vec::new();
         // Most links name the same few entries; each name is resolved once.
         let mut known: HashMap<String, (Resolution, Option<String>)> = HashMap::new();
-        let resolver = crate::wiki::Resolver::new(entries);
+        let resolver = Resolver::new(entries);
         for file in files {
             let FileLinks {
                 path,

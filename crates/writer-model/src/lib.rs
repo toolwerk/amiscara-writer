@@ -104,7 +104,7 @@ pub use timeline::{
     ItemKind, MAX_TICKS, REST_TRACK, Timeline, TimelineBook, TimelineItem, TimelineTick,
     TimelineTrack, TrackKind,
 };
-pub use wiki::{LinkSource, Resolution, WikiLink};
+pub use wiki::{LinkSource, Resolution, Resolver, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};
 pub use yaml::MAX_YAML_BYTES;
 

@@ -5,8 +5,10 @@
 //! rules of the series. A check writes nothing. [`consistency`] compares ages and
 //! lifetimes of figures with their history, the chapters that link them and the events
 //! they take part in. [`time`] compares the story times of the chapters with each other,
-//! with that of their book and with the jumps in time the text tells. [`style`] applies the style rules of the series to the prose of its
-//! chapters: repeated words, filler words, long sentences, the share of dialogue and the
+//! with that of their book and with the jumps in time the text tells. [`names`] finds
+//! spellings close to the names of the almanac. [`style`] applies the style rules of the
+//! series to the prose of its chapters: repeated words, filler words, long sentences, the
+//! share of dialogue and the
 //! rules of the author. [`typography`] finds the quotation marks and dashes in the prose
 //! that are not those of the series. [`review`] is the list of findings for the author: every finding
 //! of every check with its place, whether it is marked as intended, and the two things
@@ -17,6 +19,7 @@
 
 pub mod consistency;
 pub mod finding;
+pub mod names;
 mod prose;
 pub mod review;
 pub mod style;
@@ -25,6 +28,7 @@ pub mod typography;
 
 pub use consistency::{MAX_FINDINGS, check_consistency};
 pub use finding::{Finding, FindingKind, Origin, Suggestion};
+pub use names::{check_names, check_names_in};
 pub use review::{
     INTENDED_FILE, IntendedMark, MAX_INTENDED, REVIEW_FOLDER, Review, ReviewError, ReviewFinding,
     ReviewRun, ReviewScope, all_findings, apply_suggestion, review, review_run, run_findings,

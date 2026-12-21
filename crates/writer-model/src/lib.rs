@@ -99,7 +99,7 @@ pub use story::StorySpan;
 pub use style::{
     DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_FORBIDDEN_CHARS, MAX_FORBIDDEN_WORDS,
     MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules, word_char, word_key,
-    word_len, words,
+    word_len, words, words_at,
 };
 pub use timeline::{
     ItemKind, MAX_TICKS, REST_TRACK, Timeline, TimelineBook, TimelineItem, TimelineTick,

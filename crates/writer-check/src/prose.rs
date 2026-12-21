@@ -59,6 +59,44 @@ pub(crate) fn chapter_prose(markdown: &str) -> (String, Vec<(usize, usize)>) {
     (String::from_utf8_lossy(&text).into_owned(), paragraphs)
 }
 
+/// `text` with what stands between the brackets of a wiki-link without a label
+/// (`[[Ziel]]`, `[[Ziel#Abschnitt]]`) masked, if the link ends within [`MAX_SPAN`]: the
+/// target is written as the entry is named, and another mark there would lead the link
+/// nowhere. [`chapter_prose`] keeps it, it is the text shown. `markdown` is the
+/// chapter as written, with the same offsets as `text`; a link ends in its paragraph.
+pub(crate) fn mask_bare_links(
+    markdown: &str,
+    text: String,
+    paragraphs: &[(usize, usize)],
+) -> String {
+    let mut bytes = text.into_bytes();
+    for &(from, to) in paragraphs {
+        mask_bare_links_in(markdown, &mut bytes, from, to);
+    }
+    // Whole characters were masked, so this is still UTF-8.
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Masks the wiki-links without a label in the paragraph `from..to` of `markdown`.
+fn mask_bare_links_in(markdown: &str, bytes: &mut [u8], from: usize, to: usize) {
+    let mut at = from;
+    while let Some(open) = markdown[at..to].find("[[").map(|i| at + i + 2) {
+        at = open;
+        // A link that does not stand in the prose was masked as a whole.
+        if bytes[open - 2] != b'[' {
+            continue;
+        }
+        let end = span_end(markdown, open).min(to);
+        let Some(close) = markdown[open..end].find("]]").map(|i| open + i) else {
+            continue;
+        };
+        if !markdown[open..close].contains('|') {
+            mask(bytes, open, close);
+        }
+        at = close + 2;
+    }
+}
+
 /// The findings of `check` on each chapter of `folder`, sorted by path, then by line,
 /// keeping the order of `check` at the same line; at most [`MAX_FINDINGS`].
 ///

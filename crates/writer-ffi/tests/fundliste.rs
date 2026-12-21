@@ -163,6 +163,7 @@ fn a_run_takes_a_scope_and_the_names_of_checks() {
         [
             ("konsistenz", "Konsistenz"),
             ("zeit", "Zeit"),
+            ("namen", "Namen"),
             ("stil", "Stil"),
             ("typografie", "Typografie"),
         ]

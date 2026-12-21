@@ -179,7 +179,7 @@ Der Importassistent ist inzwischen gebaut. Er kann den Zusatz nach dem Strich in
 
 - Orte: Beschreibung nach dem Strich nicht in den Namen, sondern in ein eigenes Feld; der reine Ortsname wird Name oder Alias.
 - Figuren: Rufnamen und Rollen als Aliase anbieten, wenn sie im Band nur eine Figur bezeichnen.
-- Der Import erkennt neue Abschnittsüberschriften der Figurendatei (mit Datum) als Figuren. Ein künftiger Import muss Überschriften ohne Figurenprofil melden statt sie anzulegen.
+- Der Import erkennt neue Abschnittsüberschriften der Figurendatei (mit Datum) als Figuren. Der Importassistent tut das ebenso; dafür gibt es das Issue #338.
 
 ### #25 Wiki-Links und #13 Testreihe
 

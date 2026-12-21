@@ -25,7 +25,35 @@ Jeder Messpunkt läuft fünfmal, es zählt der mittlere Wert (Median). Ein Lauf 
 
 Die Zeiten schwanken mit der Last des Rechners. Das Skript nennt sie deshalb am Anfang und am Ende, und neben jedem Wert steht der schnellste Lauf. Ein "über" auf einem beschäftigten Rechner ist erst ein Befund, wenn auch der schnellste Lauf über der Grenze liegt.
 
-WERTE
+## Messwerte
+
+Gemessen am 2026-12-21 auf einem Mac mit Apple M4 Max (16 Kerne, 128 GB, macOS 27.3), Release-Bau. "Vorher" ist `main` im Stand `2c364e3`, "Nachher" derselbe Stand mit den Änderungen aus #40. Beide liefen dreimal im Wechsel. Der Rechner war dabei mit anderen Bauten ausgelastet (Last 21 bis 44 bei 16 Kernen), auf einem ruhigen Rechner sind die Werte kleiner. Je Messpunkt steht der kleinste und der größte Median der drei Durchgänge in Sekunden, dahinter der schnellste einzelne Lauf.
+
+| Messpunkt | Vorher | Nachher | Grenze |
+|---|---|---|---|
+| Reihe öffnen | 0,38 bis 1,00 (0,36) | 0,39 bis 0,50 (0,37) | 0,5 |
+| Almanach | 1,37 bis 1,66 (1,22) | 0,40 bis 0,50 (0,37) | 0,5 |
+| Zeitstrahl | 1,60 bis 2,57 (1,37) | 0,39 bis 0,59 (0,39) | 0,5 |
+| Figurenverlauf | 1,59 bis 3,30 (1,52) | 0,39 bis 0,46 (0,37) | 0,5 |
+| Prüflauf | 1,51 bis 2,10 (1,40) | 0,35 bis 0,47 (0,31) | 3 |
+| Wörter im größten Kapitel | 0,008 bis 0,011 (0,008) | 0,006 bis 0,009 (0,006) | 0,016 |
+| Schnappschuss der Reihe | 16,6 bis 21,2 (11,9) | 0,48 bis 0,64 (0,35) | 3 |
+
+Unter dieser Last lagen einzelne Mediane knapp über 0,5 s (Zeitstrahl zweimal, Öffnen und Almanach je einmal), bei noch höherer Last (über 60) lagen auch schnellste Läufe darüber. Ein ganzer Durchgang von `scripts/leistung.sh` blieb am selben Tag trotz Last bei jedem Messpunkt unter der Grenze:
+
+| Messpunkt | Median s | Schnellster s | Grenze s | Ergebnis |
+|---|---|---|---|---|
+| Reihe öffnen | 0,4904 | 0,4404 | 0,5 | ok |
+| Almanach | 0,4427 | 0,3966 | 0,5 | ok |
+| Zeitstrahl | 0,3468 | 0,3393 | 0,5 | ok |
+| Figurenverlauf | 0,3531 | 0,3393 | 0,5 | ok |
+| Prüflauf | 0,4430 | 0,3994 | 3 | ok |
+| Wörter im größten Kapitel | 0,0075 | 0,0074 | 0,016 | ok |
+| Schnappschuss der Reihe | 0,4375 | 0,3149 | 3 | ok |
+| Größtes Kapitel in den Editor | 0,0043 | 0,0026 | 0,1 | ok |
+| Tastendruck im Editor (95. Perzentil) | 0,0052 | 0,0007 | 0,016 | ok |
+
+"Reihe öffnen" hat #40 nicht beschleunigt: Das Verzeichnis der Namen, das beim Laden rund zwei Drittel der Zeit spart, kam schon mit dem Import (#29) in den Kern. In der Planung von #40 dauerte das Laden noch 0,93 bis 1,12 s.
 
 ## Was geändert wurde
 
@@ -34,7 +62,7 @@ WERTE
 
 ## Offen
 
-- Almanach, Zeitstrahl, Figurenverlauf und Prüflauf laden jeweils die ganze Reihe neu, und beim Laden liest der Markdown-Parser jedes Kapitel viermal (Werkstatt, Manuskripttext, Szenen, Verweise). Das ist fast die ganze verbleibende Zeit. Wird es dort zu eng, hilft zuerst, das Ergebnis eines Durchgangs weiterzugeben.
+- Zur Grenze von 0,5 s bleibt beim Laden nur ein Viertel Luft. Almanach, Zeitstrahl, Figurenverlauf und Prüflauf laden jeweils die ganze Reihe neu, und beim Laden liest der Markdown-Parser jedes Kapitel viermal (Werkstatt, Manuskripttext, Szenen, Verweise). Das ist fast die ganze verbleibende Zeit. Wird es dort zu eng, hilft zuerst, das Ergebnis eines Durchgangs weiterzugeben.
 
 ### Nach #26
 

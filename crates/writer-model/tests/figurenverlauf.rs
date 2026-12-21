@@ -680,3 +680,22 @@ fn a_statement_written_in_another_case_is_no_change() {
         ]
     );
 }
+
+#[test]
+fn a_chapter_counts_once_however_many_scenes_stand_on_the_timeline() {
+    let dir = series_with(&[("01-eins", "band: 1\ntitel: Eins\n")], "");
+    write(
+        dir.path(),
+        "baende/01-eins/manuskript/01.md",
+        "---\ntitel: Hafen\npov: Bo\n---\n\nEins.\n\n---\n\n\
+         <!-- perspektive: Ada; datum: 2026-06-20 -->\nZwei.\n\n---\n\n\
+         <!-- perspektive: Ada -->\nDrei.\n",
+    );
+    write(dir.path(), "almanach/figuren/bo.md", "---\nname: Bo\n---\n");
+    let courses = courses(&dir);
+    for id in ["ada", "bo"] {
+        let book = &course(&courses, id).books[0];
+        assert_eq!(names(book), ["Hafen"], "{id}");
+        assert_eq!(book.appearances[0].kind, ItemKind::Chapter);
+    }
+}

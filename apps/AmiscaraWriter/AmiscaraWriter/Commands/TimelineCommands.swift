@@ -2,7 +2,8 @@ import SwiftUI
 
 /// View menu: "Zeitstrahl" (⇧⌘T) opens the timeline of the series in front
 /// as a sheet of its window, "Figurenverlauf" (⇧⌘L) the course of its
-/// figures through the books.
+/// figures through the books, "Personenregister" (⇧⌘R) the register of its
+/// figures with the chapters that name them.
 struct TimelineCommands: Commands {
     @FocusedValue(SeriesSession.self) private var session
 
@@ -20,6 +21,12 @@ struct TimelineCommands: Commands {
                 session.showsFigureCourse = true
             }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(session?.outline == nil || session?.hasOpenSheet == true)
+            Button("Personenregister") {
+                guard let session, !session.hasOpenSheet else { return }
+                session.showsFigureRegister = true
+            }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(session?.outline == nil || session?.hasOpenSheet == true)
             Divider()
         }

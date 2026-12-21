@@ -36,6 +36,7 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/RenumberedTimes.swift" \
     "$APP/AmiscaraWriter/Series/Timeline.swift" \
     "$APP/AmiscaraWriter/Series/FigureCourse.swift" \
+    "$APP/AmiscaraWriter/Series/FigureRegister.swift" \
     "$APP/AmiscaraWriter/Series/Recovery.swift" \
     "$APP/AmiscaraWriter/Series/OrphanedTexts.swift" \
     "$APP/AmiscaraWriter/Series/FindingList.swift" \

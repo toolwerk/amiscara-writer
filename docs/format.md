@@ -91,6 +91,7 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Tage in der Datei eines Geräts | 400 | Die ältesten fallen weg, wenn neue dazukommen, die neuen selbst nie |
 | Szenen eines Kapitels, die einzeln auf dem Zeitstrahl stehen | 50 | Das Kapitel bleibt ein Eintrag |
 | Name, Fundstelle und Datum einer Szene auf dem Zeitstrahl, je Text | 200 Zeichen | Der Text endet mit `…`, die Nummer der Szene bleibt |
+| Titel eines Bandes oder Kapitels im Personenregister | 200 Zeichen | Der Titel endet mit `…` |
 | Plätze einzelner Szenen auf den Spuren des Zeitstrahls, in der ganzen Reihe zusammen | 100.000 | Ein Kapitel, das darüber ginge, bleibt ein Eintrag |
 | Zeichen in einem Datum | 500 | Das Datum ist nicht lesbar; wo Writer es beim Laden prüft, ein Hinweis |
 | Zeilenumbrüche und ASCII-Satzzeichen in einem Markdown-Text, zusammen | 100.000 | Writer liest den Text als einfachen Text; beim Laden der Reihe ein Hinweis an der Datei |
@@ -756,6 +757,16 @@ Unter "Im Band" stehen die Zeilen `ab` und `am`, deren Datum ganz in der `erzaeh
 
 Ohne lesbaren Kalender und für einen Band ohne lesbare `erzaehlzeit` kennt Writer keinen Stand; die Auftritte bleiben.
 
+### Personenregister
+
+Das Personenregister zeigt alle Figuren des Almanachs mit ihren Lebensdaten und, je Band, den Kapiteln, in denen sie vorkommen. Es liest nur und ändert im Reihenordner nichts; die App sichert vorher nur das offene Kapitel und das Formular des Almanachs, damit zählt, was gerade getippt wurde. In der Mac-App öffnet es "Darstellung > Personenregister" (⇧⌘R); vor dem Anzeigen bringt es den Index der Erwähnungen auf den Stand der Dateien, wie der Zeitstrahl. Ein Klick auf ein Kapitel öffnet es.
+
+**Was zählt.** Ein Kapitel steht bei einer Figur, wenn es sie mindestens einmal sicher erwähnt (siehe "Erwähnungen"): mit Name, Alias, einem Namensteil, den nur sie trägt, oder einem Verweis `[[Name]]`. Die Zahl hinter dem Kapitel nennt diese Stellen. Vorschläge des Index, also mehrdeutige Namen und Namen in Wörtern mit Bindestrich, zählen nicht. Anders als im Figurenverlauf zählen `pov`, `perspektive` und `quelle` allein nicht; das Register beruht nur auf dem Text.
+
+**Aufbau.** Die Figuren stehen nach ihrem Namen, wie er im Almanach steht, nicht nach dem Nachnamen; Groß- und Kleinschreibung und Akzente zählen nicht: `ä`, `ö` und `ü` stehen wie `a`, `o` und `u`, `é` wie `e`, `ß` wie `ss`. Bei gleichem Namen entscheidet der Dateiname. Die App gruppiert sie unter ihrem ersten Buchstaben, ohne Akzente (`ß` unter S); ein Name, der nicht mit einem Buchstaben beginnt, steht unter "#". Auch eine Figur ohne Erwähnung steht im Register, mit "keine Erwähnung". Hinter dem Namen stehen die Lebensdaten aus `geburt` und `tod`, wie sie geschrieben sind (`* 1921, † 2003`); fehlt eines, steht nur das andere, fehlen beide, steht nichts. Je Band mit einer Erwähnung folgt eine Zeile mit `Band <n>` (ohne `band` der Name des Ordners) und dem Titel, dahinter die Kapitel in der Reihenfolge der Gliederung, mit ihrem Titel, ohne Titel mit `Kapitel <n>` oder dem Dateinamen. Titel von Band und Kapitel enden nach 200 Zeichen mit `…`. Ein Suchfeld behält die Figuren, deren Name den Suchtext enthält, ohne Rücksicht auf Groß- und Kleinschreibung und Akzente.
+
+Lässt sich der Index nicht nutzen, etwa weil er sich nicht öffnen oder schreiben lässt, zeigt das Register alle Figuren ohne Kapitel und nennt den Grund darunter ("Erwähnungen fehlen: ...").
+
 ### Konsistenz prüfen
 
 Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihrem Verlauf, mit den Kapiteln und mit den Ereignissen. Sie ändert nichts und liefert Funde mit Datei und, wo es eine gibt, Zeile. Ohne lesbaren Kalender liefert sie keine Funde.
@@ -919,7 +930,7 @@ Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme lösen Wiki-
 
 ### Erwähnungen
 
-Writer findet im Manuskript, wo Einträge des Almanachs vorkommen, auch ohne Verweis, und führt darüber einen Index: je Eintrag die Bände und Kapitel mit der Zahl der Stellen, die erste und die letzte. In der App nutzt ihn bisher der Zeitstrahl: Er bringt den Index beim Öffnen auf den Stand und zeigt die sicheren Erwähnungen auf den Spuren (siehe "Zeitstrahl"). Neu aufbauen lässt sich der Index mit dem Befehl `amiscara-writer index` (siehe "Index neu aufbauen").
+Writer findet im Manuskript, wo Einträge des Almanachs vorkommen, auch ohne Verweis, und führt darüber einen Index: je Eintrag die Bände und Kapitel mit der Zahl der Stellen, die erste und die letzte. In der App nutzen ihn der Zeitstrahl und das Personenregister: Sie bringen den Index beim Öffnen auf den Stand; der Zeitstrahl zeigt die sicheren Erwähnungen auf den Spuren (siehe "Zeitstrahl"), das Register je Figur die Kapitel, die sie sicher erwähnen (siehe "Personenregister"). Neu aufbauen lässt sich der Index mit dem Befehl `amiscara-writer index` (siehe "Index neu aufbauen").
 
 **Im Editor.** Die App markiert die erkannten Namen im offenen Kapitel nach denselben Regeln: eine Erwähnung dezent unterstrichen, ein Vorschlag gepunktet und blasser. Erkannt wird der Text, wie er gerade im Editor steht, nicht die gespeicherte Datei, und zwar nach einer kurzen Tipp-Pause im Hintergrund; beim Tippen wandern die Markierungen mit, ein Name, in oder an dem getippt wird, verliert seine bis zur nächsten Pause. Fährt man mit der Maus über einen Namen, erscheint die Karteikarte des Eintrags, bei einem Vorschlag die aller möglichen Einträge. Rechts neben dem Text zeigt der Reiter "Karteikarte" die Karte des Namens, in oder an dem der Cursor steht; sie bleibt stehen, bis der Cursor an einen anderen Namen kommt oder ein anderes Kapitel öffnet. Die Karte zeigt für jeden Typ Name, Typ, "Entwurf" bei `stand: entwurf`, die ausgefüllten Felder ohne `stand`, `quelle`, `kategorie`, `modul` und `typ_pruefen` (Listen mit Komma) und den ersten Absatz des Textes, Verweise darin als ihr Text; Name, Werte und Text sind ab etwa 240 Zeichen am Wortende mit "…" gekürzt. Den Almanach liest die App dafür beim Öffnen der Reihe und nach jedem Neuladen, etwa nach Änderungen im Almanach-Bildschirm, im Hintergrund neu; bis dahin gelten die Namen von vorher. Die Markierung schreibt nichts, auch nicht in den Index.
 

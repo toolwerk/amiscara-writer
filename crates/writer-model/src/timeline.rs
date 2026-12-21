@@ -683,7 +683,7 @@ impl SeriesFolder {
 }
 
 /// `Band <n>`, without `band` the name of the folder.
-fn book_label(book: &BookFolder) -> String {
+pub(crate) fn book_label(book: &BookFolder) -> String {
     book.book
         .as_ref()
         .and_then(|b| b.number.as_deref())
@@ -713,7 +713,7 @@ fn chapter_label(chapter: &ChapterFile) -> String {
 }
 
 /// The title of the chapter, without one its [`chapter_label`].
-fn chapter_name(chapter: &ChapterFile) -> String {
+pub(crate) fn chapter_name(chapter: &ChapterFile) -> String {
     chapter
         .chapter
         .title

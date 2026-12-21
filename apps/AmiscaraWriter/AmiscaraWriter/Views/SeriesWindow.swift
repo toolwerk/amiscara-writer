@@ -141,6 +141,9 @@ struct SeriesWindow: View {
         .sheet(isPresented: $session.showsFigureCourse) {
             FigureCourseSheet(session: session)
         }
+        .sheet(isPresented: $session.showsFigureRegister) {
+            FigureRegisterSheet(session: session)
+        }
         .sheet(isPresented: $session.showsExport) {
             ExportSheet(session: session)
         }

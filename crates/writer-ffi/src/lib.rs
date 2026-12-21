@@ -8,7 +8,7 @@
 //! passes on snapshots and named versions of `writer_versions`, `reorder` the reordering
 //! of chapters and scenes of `writer_model::reorder`, `timeline` the timeline of
 //! `writer_model::timeline`, `course` the course of a figure through the books of
-//! `writer_model::course`. `almanac` passes on the forms of the entries, the entries
+//! `writer_model::course`, `register` the register of the figures of `writer_model::register`. `almanac` passes on the forms of the entries, the entries
 //! with their relations and appearances, and the file of an entry open for the changes
 //! of its form. `import` passes on the import of Markdown and CSV files into the almanac
 //! of `writer_model::import` and what the import sheet may offer as targets. `export` passes
@@ -28,6 +28,7 @@ mod export;
 mod goals;
 mod import;
 mod names;
+mod register;
 mod reorder;
 mod review;
 mod settings;
@@ -67,6 +68,10 @@ pub use import::{
     import_apply, import_inspect, import_plan, import_targets,
 };
 pub use names::{CardField, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner, RecognizedNames};
+pub use register::{
+    FigureRegister, RegisterBook, RegisterChapter, RegisterFigure, load_figure_register,
+    load_figure_register_in,
+};
 pub use reorder::{
     ChapterMove, ChapterMoveUndone, ChapterRename, ChapterReorder, KeptSource, NumberChange,
     RenumberedChapter, ReorderFailure, ScenePlace, TextStep, move_chapter, move_scene,

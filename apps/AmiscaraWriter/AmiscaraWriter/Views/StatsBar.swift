@@ -173,7 +173,7 @@ private struct StatsPanel: View {
         let scale = max(days.map(\.words).max() ?? 0, Int(clamping: goal ?? 0), 1)
         Text("Verlauf der letzten \(Self.historyDays) Tage")
             .font(.headline)
-        Text("Wörter, die beim Schreiben in Writer auf diesem Mac dazukamen oder wegfielen.")
+        Text("Wörter, die beim Schreiben in Writer dazukamen oder wegfielen, auf allen Geräten. Sie stehen im Reihenordner unter „schreibverlauf“.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

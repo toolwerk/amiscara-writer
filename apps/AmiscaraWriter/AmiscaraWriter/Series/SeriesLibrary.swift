@@ -193,7 +193,8 @@ final class SeriesLibrary {
 
     /// Waits until every window, open or closed in this run, has finished
     /// its work on the copies for recovery (`SeriesSession.finishRecoveryWork`),
-    /// the start window too.
+    /// the start window too, and a few seconds at most for the words written to
+    /// get into the series folders.
     func finishRecoveryWork() async {
         for work in closedRecoveryWork {
             await work.value
@@ -203,6 +204,7 @@ final class SeriesLibrary {
             await session.finishRecoveryWork()
         }
         await orphaned.finish()
+        await WritingLogStore.shared.finish()
     }
 
     /// Compares every open chapter with its file.
@@ -210,6 +212,8 @@ final class SeriesLibrary {
         for session in liveSessions {
             await session.checkDisk()
             await session.almanac.refresh()
+            // Another device may have written since; not while the folder does not load.
+            if session.outline != nil { session.settleWritingLog() }
         }
     }
 

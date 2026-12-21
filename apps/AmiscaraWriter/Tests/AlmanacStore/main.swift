@@ -1,7 +1,8 @@
 // Prüft den Zustand des Almanach-Formulars (AlmanacStore) ohne Fenster gegen
 // eine Kopie der Testreihe, deren Pfad das erste Argument ist: Laden, Feld
 // ändern und sichern, abgelehnter Wert, Änderung von außen, Eintrag anlegen,
-// Datei entfernt und wieder da. Die Kopie liegt in einem temporären Ordner und
+// Datei entfernt und wieder da; dazu den Schreibverlauf (WritingLogStore) auf
+// dem Weg in den Reihenordner. Die Kopie liegt in einem temporären Ordner und
 // wird danach gelöscht. Aufruf über scripts/almanac-store-test.sh.
 import Foundation
 
@@ -167,6 +168,32 @@ check(!store.hasUnsavedInput && store.problem == nil, "nach dem Sichern bleibt E
 try? files.removeItem(at: copy.appendingPathComponent(moleFile))
 await store.refresh()
 check(store.selection == nil && store.draft == nil, "Auswahl bleibt nach dem Entfernen der Datei ohne Eingabe")
+
+// Schreibverlauf: vom Mac in den Reihenordner, über den echten Kern
+let localLog = copy.appendingPathComponent("mac/schreibverlauf.json")
+try? files.createDirectory(at: localLog.deletingLastPathComponent(), withIntermediateDirectories: true)
+write(#"{"version":1,"reihen":{"\#(WritingLogStore.key(copy.path))":{"days":{"2026-12-20":300}}}}"#, to: "mac/schreibverlauf.json")
+let logStore = WritingLogStore(file: localLog, folder: .core)
+logStore.add(12, on: "2026-12-21", forSeriesAt: copy.path)
+await logStore.settle(forSeriesAt: copy.path).value
+let logFolder = copy.appendingPathComponent("schreibverlauf")
+let logFiles = (try? files.contentsOfDirectory(atPath: logFolder.path)) ?? []
+check(logFiles.count == 1 && logFiles[0].count == 36 && logFiles[0].hasSuffix(".yml"), "Dateien des Schreibverlaufs: \(logFiles)")
+let logText = read("schreibverlauf/\(logFiles[0])")
+check(logText.contains("\"2026-12-20\": 300\n") && logText.contains("\"2026-12-21\": 12\n"), "Tage fehlen: \(logText)")
+check(!logText.contains(ProcessInfo.processInfo.hostName) && !logText.contains(NSUserName()), "die Datei nennt Rechner oder Benutzer")
+let otherMac = WritingLogStore(file: copy.appendingPathComponent("anderer-mac/schreibverlauf.json"), folder: .core)
+otherMac.add(8, on: "2026-12-21", forSeriesAt: copy.path)
+await otherMac.settle(forSeriesAt: copy.path).value
+check(otherMac.log(forSeriesAt: copy.path).days == ["2026-12-20": 300, "2026-12-21": 20], "beide Geräte zählen zusammen")
+check(read("schreibverlauf/\(logFiles[0])") == logText, "ein Gerät hat die Datei des anderen geändert")
+await logStore.settle(forSeriesAt: copy.path).value
+check(logStore.log(forSeriesAt: copy.path).days == ["2026-12-20": 300, "2026-12-21": 20], "das erste Gerät zählt das zweite mit")
+write("version: 2\n", to: "schreibverlauf/\(logFiles[0])")
+logStore.add(5, on: "2026-12-21", forSeriesAt: copy.path)
+await logStore.settle(forSeriesAt: copy.path).value
+check(read("schreibverlauf/\(logFiles[0])") == "version: 2\n", "eine unverstandene Datei wurde überschrieben")
+check(logStore.log(forSeriesAt: copy.path).words(on: "2026-12-21") == 13, "die Wörter bleiben auf dem Mac")
 
 try? files.removeItem(at: copy)
 print("almanac-store ok: \(checks) Prüfungen")

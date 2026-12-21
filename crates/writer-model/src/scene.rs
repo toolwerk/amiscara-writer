@@ -112,7 +112,8 @@ pub(crate) fn bare_workshop_start(blocks: &[Block]) -> Option<usize> {
     )
 }
 
-fn ends_scenes(heading: &str) -> bool {
+/// Whether a heading of level 2 with this text ends the scenes.
+pub(crate) fn ends_scenes(heading: &str) -> bool {
     let text = heading.trim().to_lowercase();
     text.starts_with("werkstatt") || text.starts_with("anmerkungen")
 }

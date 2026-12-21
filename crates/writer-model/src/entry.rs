@@ -11,7 +11,8 @@ use crate::diagnostic::{Diagnostic, Read, push};
 use crate::entry_edit::FieldValue;
 use crate::folder::ALMANAC;
 use crate::form::Need;
-use crate::text::lines;
+use crate::text::{breaks, lines};
+use crate::workshop::plain_comments;
 use crate::yaml::{self, Fields};
 
 /// The eight kinds of entries, each with its folder under `almanach/`.
@@ -628,18 +629,11 @@ impl Hidden {
             at = to;
             line
         };
-        let mut from = 0;
-        while let Some(open) = text[from..].find("<!--").map(|o| from + o) {
-            let start = line_at(open);
-            let close = text[open + 4..].find("-->").map(|c| open + 4 + c + 3);
-            let end = line_at(close.unwrap_or(text.len()));
+        for comment in plain_comments(text) {
+            let (start, end) = (line_at(comment.start), line_at(comment.end));
             match hidden.last_mut() {
                 Some(last) if start <= *last.end() => *last = *last.start()..=end,
                 _ => hidden.push(start..=end),
-            }
-            match close {
-                Some(close) => from = close,
-                None => break,
             }
         }
         Self { lines: hidden }
@@ -652,16 +646,6 @@ impl Hidden {
         let behind = self.lines.partition_point(|lines| *lines.start() <= line);
         behind > 0 && self.lines[behind - 1].contains(&line)
     }
-}
-
-/// The line breaks `\n`, `\r\n` (as one) and single `\r` in `text`.
-fn breaks(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    bytes
-        .iter()
-        .enumerate()
-        .filter(|&(i, &b)| b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n')))
-        .count()
 }
 
 #[cfg(test)]

@@ -2255,6 +2255,11 @@ mod tests {
             "reihe.yml",
             "titel: Muschelhafen\nkalender: almanach/zeit/kalender.md\n",
         );
+        let calendar = include_str!("../../../testdaten/reich/almanach/zeit/kalender.md");
+        write(root, "almanach/zeit/kalender.md", calendar);
+        let below = load(&dir).calendar;
+        assert!(below.is_some());
+        let body = format!("{calendar}\n{body}");
         write(root, "almanach/zeit/kalender.md", &body);
         let folder = load(&dir);
         assert!(
@@ -2266,6 +2271,8 @@ mod tests {
             "{:?}",
             folder.messages
         );
+        // Its front matter counts as below the limit.
+        assert_eq!(folder.calendar, below);
     }
 
     #[test]
@@ -2451,9 +2458,10 @@ mod tests {
         assert!(!hint.contains('\u{202e}'), "{hint}");
     }
 
-    /// The Markdown parser would need many minutes for such a line.
+    /// Far above the limit on marks such a line is read as plain text, which must take no
+    /// long either.
     #[test]
-    fn a_long_line_of_links_does_not_slow_down_loading() {
+    fn a_long_line_of_links_above_the_limit_on_marks_loads_fast() {
         let dir = series();
         let line = "[[a]] ".repeat(600_000);
         write(dir.path(), "baende/01/band.yml", "titel: B\n");

@@ -73,11 +73,13 @@ struct StartView: View {
         // The copies of a series with a window are its own to offer.
         .task(id: library.openSeries) { await library.orphaned.load(openSeries: library.openSeries) }
         // Closed by hand: the author has seen the series that are gone and
-        // puts the text off.
-        .onDisappear {
-            library.dismissMissing()
-            library.orphaned.postpone()
-        }
+        // puts the text off. Not onDisappear: that also fires when the window
+        // moves behind another tab.
+        .background(
+            WindowCloseObserver(onClose: { [library] in
+                library.dismissMissing()
+                library.orphaned.postpone()
+            }))
         // Stays while it names something, until the author has seen it.
         .onChange(of: isDone, initial: true) { _, isDone in
             if isDone { dismissWindow() }

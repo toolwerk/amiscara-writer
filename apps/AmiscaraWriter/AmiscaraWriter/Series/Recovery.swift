@@ -137,8 +137,15 @@ final class RecoveryStore: Sendable {
 
     /// Removes an entry found before; gone already is fine.
     func drop(_ find: RecoveryFind) {
+        try? remove(find)
+    }
+
+    /// Like `drop(_:)`, for a step of the author that has to say why it failed.
+    func remove(_ find: RecoveryFind) throws {
         guard let folder, Self.isPlainName(find.name) else { return }
-        try? FileManager.default.removeItem(at: folder.appendingPathComponent(find.name))
+        do {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(find.name))
+        } catch CocoaError.fileNoSuchFile {}
     }
 
     /// The entries of the series in the folder at `path`, oldest first.
@@ -162,8 +169,10 @@ final class RecoveryStore: Sendable {
         let open = Set(openSeries.map(Self.key))
         return allEntries().filter { find in
             let series = Self.key(find.entry.series)
+            var isFolder: ObjCBool = false
+            let hasFile = FileManager.default.fileExists(atPath: series + "/reihe.yml", isDirectory: &isFolder)
             return !open.contains(series) && !open.contains(find.entry.series)
-                && !FileManager.default.fileExists(atPath: series + "/reihe.yml")
+                && (!hasFile || isFolder.boolValue)
         }
     }
 

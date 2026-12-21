@@ -1729,6 +1729,9 @@ do {
     check(store.entries(forSeriesAt: root.path + "/schreibweise").map(\.entry) == [inCased],
           "nur anders geschrieben ist es dieselbe Reihe")
     check(store.entries(forSeriesAt: gone + "-neu").isEmpty, "eine verschobene Reihe wird nicht erraten")
+    try! fm.createDirectory(atPath: gone + "/reihe.yml", withIntermediateDirectories: true)
+    check(store.orphans(openSeries: []).map(\.entry) == [inGone, inEmpty], "ein Ordner reihe.yml ist keine Reihe")
+    try! fm.removeItem(atPath: gone)
     check(files() == before, "Nachsehen löscht nichts")
 
     // Startfenster: sichern, verwerfen, später
@@ -1754,6 +1757,14 @@ do {
     let nextStart = OrphanedTexts(store: store)
     await nextStart.load(openSeries: [])
     check(nextStart.finds == [second], "beim nächsten Start steht sie wieder da")
+    try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    await nextStart.discard(second)
+    check(nextStart.finds == [second] && nextStart.problems[second.id] != nil,
+          "lässt sich die Notkopie nicht löschen, steht der Grund da")
+    await nextStart.save(second, to: target)
+    check(nextStart.finds == [second] && nextStart.problems[second.id]?.hasPrefix("Der Text ist gesichert") == true,
+          "gesichert, aber die Notkopie bleibt: auch das steht da")
+    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
     await nextStart.discard(second)
     await nextStart.finish()
     check(nextStart.finds.isEmpty && !files().contains(second.name), "Verwerfen löscht nur diese Notkopie")

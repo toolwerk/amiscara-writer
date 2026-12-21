@@ -46,14 +46,30 @@ final class OrphanedTexts {
     /// panel asked before), and only then removes the copy on this Mac.
     func save(_ find: RecoveryFind, to url: URL) async {
         await step(find) { store in
-            try Data(find.entry.text.utf8).write(to: url, options: .atomic)
-            store.drop(find)
+            do {
+                try Data(find.entry.text.utf8).write(to: url, options: .atomic)
+            } catch {
+                return String(localized: "Der Text wurde nicht gesichert: \(error.localizedDescription)")
+            }
+            do {
+                try store.remove(find)
+            } catch {
+                return String(localized: "Der Text ist gesichert, die Notkopie auf diesem Mac ließ sich aber nicht löschen: \(error.localizedDescription)")
+            }
+            return nil
         }
     }
 
     /// Removes `find` for good.
     func discard(_ find: RecoveryFind) async {
-        await step(find) { store in store.drop(find) }
+        await step(find) { store in
+            do {
+                try store.remove(find)
+                return nil
+            } catch {
+                return String(localized: "Der Text wurde nicht verworfen: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// Hides the finds shown until the next start; they stay on this Mac.
@@ -69,26 +85,26 @@ final class OrphanedTexts {
         await work?.value
     }
 
+    /// Runs `change`, which returns why it failed; the find goes only without a reason.
     private func step(
-        _ find: RecoveryFind, _ change: @escaping @Sendable (RecoveryStore) throws -> Void
+        _ find: RecoveryFind, _ change: @escaping @Sendable (RecoveryStore) -> String?
     ) async {
         guard busy.insert(find.id).inserted else { return }
         problems[find.id] = nil
         let store = store
         let task = Task.detached { [previous = work] in
             await previous?.value
-            return Result { try change(store) }
+            return change(store)
         }
         work = Task { _ = await task.value }
-        let result = await task.value
+        let problem = await task.value
         busy.remove(find.id)
-        switch result {
-        case .success:
-            finds.removeAll { $0.id == find.id }
-            // A load that read the store before the copy went must not bring it back.
-            postponed.insert(find.id)
-        case .failure(let error):
-            problems[find.id] = String(localized: "Der Text wurde nicht gesichert: \(error.localizedDescription)")
+        if let problem {
+            problems[find.id] = problem
+            return
         }
+        finds.removeAll { $0.id == find.id }
+        // A load that read the store before the copy went must not bring it back.
+        postponed.insert(find.id)
     }
 }

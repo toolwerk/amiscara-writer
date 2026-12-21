@@ -8,8 +8,10 @@ use writer_core::{OpenDir, OpenRefusal, WriteRefusal};
 use writer_export::{
     EpubOptions, Layout, ManuscriptOptions, export_book, export_chapter, export_epub,
 };
-use writer_model::load_series;
+use writer_model::folder::Message;
+use writer_model::{Severity, load_series};
 
+use crate::open::message_line;
 use crate::{FAILED, OK, USAGE, line};
 
 /// Schreibt einen Band als Manuskript oder E-Book
@@ -35,8 +37,7 @@ enum Format {
 
 /// Schreibt das Manuskript eines Bandes oder Kapitels als RTF
 ///
-/// Eine vorhandene Datei am Ziel wird ersetzt. Scheitert der Export, bleibt sie, wie sie
-/// ist.
+/// Eine vorhandene Datei am Ziel wird ersetzt, aber erst, wenn der Export gelungen ist.
 #[derive(Debug, clap::Args)]
 #[command(
     override_usage = "amiscara-writer export manuskript <REIHE> <BAND> <ZIEL.rtf> [OPTIONEN]",
@@ -68,8 +69,7 @@ struct Manuscript {
 
 /// Schreibt einen Band als E-Book (EPUB 3)
 ///
-/// Eine vorhandene Datei am Ziel wird ersetzt. Scheitert der Export, bleibt sie, wie sie
-/// ist.
+/// Eine vorhandene Datei am Ziel wird ersetzt, aber erst, wenn der Export gelungen ist.
 #[derive(Debug, clap::Args)]
 #[command(
     override_usage = "amiscara-writer export ebook <REIHE> <BAND> <ZIEL.epub> [OPTIONEN]",
@@ -165,6 +165,15 @@ pub(crate) fn run(args: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return FAILED;
         }
     };
+    let chapter = match &args.format {
+        Format::Manuskript(m) => m.chapter.as_deref(),
+        Format::Ebook(_) => None,
+    };
+    for message in &series.messages {
+        if changes_export(message, &book.folder, chapter) {
+            line(err, message_line(message));
+        }
+    }
     if let Err(reason) = save(target, &bytes) {
         line(err, format_args!("{}: {reason}", target.display()));
         return FAILED;
@@ -176,7 +185,26 @@ pub(crate) fn run(args: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     OK
 }
 
-/// Writes the file in one step: if that fails, an older one stays whole.
+/// Whether the message says that something is missing in the export of the book: an error
+/// in `reihe.yml` or in the book, or a file passed over as a whole, for example a link in
+/// place of a chapter. With `chapter` only this one counts among the chapters.
+fn changes_export(message: &Message, book: &str, chapter: Option<&str>) -> bool {
+    if message.severity != Severity::Error && message.line.is_some() {
+        return false;
+    }
+    let parts: Vec<_> = message.path.iter().filter_map(|p| p.to_str()).collect();
+    match parts.as_slice() {
+        ["reihe.yml" | "baende"] => true,
+        ["baende", folder, rest @ ..] if *folder == book => match (rest, chapter) {
+            (["manuskript", file], Some(chapter)) => *file == chapter,
+            _ => true,
+        },
+        _ => false,
+    }
+}
+
+/// Writes the file in one step: if that fails, an older one stays whole. Only in a folder
+/// where no file can be created an older one is written in place (see [`OpenDir::write`]).
 fn save(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let folder = match target.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,

@@ -411,3 +411,30 @@ fn a_failed_export_leaves_the_target_as_it_is() {
     assert_eq!(code, FAILED);
     assert!(err.contains("keine gewöhnliche Datei"), "{err}");
 }
+
+#[cfg(unix)]
+#[test]
+fn export_names_what_is_missing_in_it() {
+    let dir = series("titel: A: B\n");
+    let root = path(dir.path());
+    let book = dir.path().join("baende/eins");
+    fs::create_dir_all(dir.path().join("baende/zwei")).expect("folder");
+    std::os::unix::fs::symlink("01-a.md", book.join("manuskript/02-b.md")).expect("link");
+    let target = dir.path().join("b.rtf");
+    let args = ["export", "manuskript", root, "eins", path(&target)];
+    let (code, _, err) = call(&args);
+    assert_eq!(code, OK, "{err}");
+    assert!(target.is_file());
+    let lines: Vec<_> = err.lines().collect();
+    assert_eq!(lines.len(), 2, "{err}");
+    assert!(lines[0].starts_with("baende/eins/band.yml:1"), "{err}");
+    assert!(
+        lines[1].starts_with("baende/eins/manuskript/02-b.md: Hinweis: "),
+        "{err}"
+    );
+
+    let mut args = args.to_vec();
+    args.extend(["--kapitel", "01-a.md"]);
+    let (code, _, err) = call(&args);
+    assert_eq!((code, err.lines().count()), (OK, 1), "{err}");
+}

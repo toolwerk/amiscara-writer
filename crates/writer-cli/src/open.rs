@@ -68,7 +68,7 @@ fn book_line(book: &BookFolder) -> String {
 
 /// `path:line:column: Fehler: text (field)`, the form in which editors and scripts find a
 /// place; what the message does not know is left out.
-fn message_line(message: &Message) -> String {
+pub(crate) fn message_line(message: &Message) -> String {
     let parts: Vec<_> = message
         .path
         .components()

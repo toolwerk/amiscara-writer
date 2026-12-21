@@ -738,6 +738,24 @@ Die Stilprüfung wendet die Stilregeln aus `reihe.yml` (siehe "Stilregeln") auf 
 
 Die Funde stehen nach Datei und Zeile, der Fund zum ganzen Kapitel zuerst. Namen und Texte stehen im Fund wie in den Meldungen beim Laden. Nach 1000 Funden hört die Prüfung auf und liest nicht weiter; im Kapitel, in dem das geschieht, können deshalb Funde zu Zeichen wie Strichen aus früheren Zeilen und der Fund zur Dialogquote fehlen. Ein Kapitel, das Writer beim Laden nicht lesen konnte, prüft sie nicht; das Laden hat es gemeldet.
 
+### Namen prüfen
+
+Die Prüfung der Namen findet Schreibweisen, die einem Namen aus dem Almanach fast gleichen: Wörter im Text und Verweise, die zu keinem Eintrag führen. Sie kennt nur `name` und `aliase` der Einträge, bei Verweisen auch die Kennung. Sie läuft ohne KI, ändert nichts und liefert Funde ohne Vorschlag, in derselben Form wie die anderen Prüfungen. Einen Namen, der im Almanach ganz fehlt, findet sie nicht.
+
+- **Welche Wörter zählen.** Derselbe Fließtext wie in der Stilprüfung (siehe "Stil prüfen", "Was geprüft wird"), nur Wörter mit großem Anfangsbuchstaben. Verglichen wird mit jedem einzelnen Wort eines Namens oder Alias, das groß beginnt und 5 bis 60 Zeichen hat; "von" in "Bernadette von Aktenberg" zählt nicht. Ein Verweis ohne Anzeigetext bleibt hier außen vor, für ihn gilt der Punkt "Verweise".
+- **Fast gleich** heißt: Genau ein Buchstabe fehlt, ist zu viel oder anders, oder zwei benachbarte sind vertauscht; der erste Buchstabe stimmt. Groß- und Kleinschreibung ist egal.
+- **Was als Name gilt.** Ein Wort, das selbst in einem Namen oder Alias steht, ist kein Fund, auch wenn es einem anderen Namen gleicht. Dasselbe gilt mit den Endungen `s`, `es`, `n`, `en` und `ns` ("Bernadettes").
+- **Nur seltenere Wörter.** Ein Fund entsteht nur, wenn das Wort in der ganzen Reihe seltener vorkommt als der Name; die Formen mit Endung zählen für den Namen mit. Steht der Name nirgends im Text, gibt es keinen Fund. Gezählt wird immer die ganze Reihe, auch wenn der Lauf nur ein Kapitel oder einen Band prüft.
+- **Ein Fund je Kapitel und Schreibweise**, an der ersten Stelle. Passen mehrere Namen, nennt der Fund den häufigsten.
+- **Verweise.** Geprüft werden die Verweise in Kapiteln und Einträgen, zu denen es keinen Eintrag gibt, ohne die mit einem Pfad (`[[figuren/konrad]]`) und ohne die auf eine Kapiteldatei der Reihe. Der ganze Name im Verweis darf von einem Namen, einem Alias oder einer Kennung in einem Zeichen abweichen, ab 8 Zeichen in zwei; unter 3 und über 60 Zeichen vergleicht Writer nicht. Der nächste Name gewinnt, bei Gleichstand der erste im Almanach. Jede Stelle ist ein eigener Fund.
+
+| Fund | Art | Ursache |
+|---|---|---|
+| "„Bernadete“ ist fast ein Name aus dem Almanach: Bernadette von Aktenberg (figuren/bernadette)." | `schreibweise` | Das Wort weicht in einem Buchstaben von einem Wort des Namens oder eines Alias ab und kommt seltener vor. |
+| "Der Verweis „Bernadete“ führt zu keinem Eintrag. Ähnlich heißt Bernadette von Aktenberg (figuren/bernadette)." | `verweis` | Zum Verweis gibt es keinen Eintrag, aber einen mit fast gleichem Namen, Alias oder fast gleicher Kennung. |
+
+Heißt etwas wirklich so, hilft "Gewollt" oder ein eigener Eintrag oder Alias im Almanach. Die Funde stehen nach Datei und Zeile; mehr als 1000 liefert die Prüfung nicht.
+
 ### Typografie prüfen
 
 Die Prüfung der Typografie meldet Anführungszeichen und Striche, die nicht zu `typografie` in `reihe.yml` passen, etwa in Text, der vor der Einstellung entstand oder von woanders kommt. Sie läuft ohne KI, ändert nichts und liefert Funde mit Datei, Zeile und Spalte. Ein Feld, das auf `aus` steht oder fehlt, prüft sie nicht; ohne lesbare `reihe.yml` liefert sie keine Funde.
@@ -764,7 +782,7 @@ Die Funde stehen nach Datei, Zeile und Spalte. Nach 1000 Funden hört die Prüfu
 
 ### Fundliste und gewollte Funde
 
-Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung: "Konsistenz", "Zeit", "Stil" oder "Typografie"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
+Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung: "Konsistenz", "Zeit", "Namen", "Stil" oder "Typografie"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
 
 - **Annehmen** übernimmt den Vorschlag in die Datei. Einen Vorschlag haben zwei Arten von Funden. Die Altersangabe, die nicht zur Geburt passt, hat einen, wenn Writer genau ein Alter errechnet: Annehmen ersetzt dann die Zahl in der Zeile `am <Datum> | Alter | <Zahl>` des Verlaufs. Ein Fund der Typografie hat einen, wenn die Stellung des Zeichens klar ist: Annehmen ersetzt dann genau dieses eine Zeichen (bei `--` die beiden Bindestriche) durch das Zeichen der Reihe; andere Funde derselben Zeile bleiben offen, es gibt kein Annehmen für mehrere Stellen auf einmal. Alles andere in der Datei bleibt Zeichen für Zeichen gleich; nur eine Datei, die verschiedene Zeilenenden mischt, schreibt Writer dabei wie bei jedem Sichern einheitlich mit dem häufigsten. Steht in der Zeile inzwischen etwas anderes, schreibt Writer nichts und bittet, neu zu prüfen. Bei der Typografie prüft Writer das Kapitel dafür unmittelbar vor dem Schreiben neu und ersetzt nur, wenn die Prüfung denselben Vorschlag an derselben Zeile und Spalte noch einmal ergibt; das gilt auch, wenn sich inzwischen `typografie` in `reihe.yml` geändert hat. Ein offenes Kapitel sichert die App vorher; gelingt das nicht, schreibt sie nichts.
 - **Verwerfen** blendet den Fund aus, solange das Fenster der Reihe offen ist. Writer merkt sich dabei nichts.
@@ -807,7 +825,7 @@ Writer sucht den Eintrag in dieser Reihenfolge und nimmt die erste Stufe, die et
 
 Groß- und Kleinschreibung spielen keine Rolle, ein `.md` am Ende auch nicht. Umlaute gelten als gleich, egal wie sie gespeichert sind.
 
-Führt ein Verweis zu genau einem Eintrag, zählt er dort als Rückverweis: Zu jedem Eintrag kennt Writer die Kapitel und Einträge, die auf ihn verweisen, mit Zeile. Ein Eintrag, der auf sich selbst verweist, ist nicht sein eigener Rückverweis. Passen in der ersten Stufe mit Treffern mehrere Einträge, zum Beispiel zwei Einträge mit demselben Namen in `figuren/` und `lexikon/`, meldet Writer einen Hinweis mit Zeile und zählt den Verweis bei keinem; ein Pfad wie `[[figuren/konrad]]` macht ihn eindeutig. Ein Verweis, zu dem es keinen Eintrag gibt, etwa auf ein Kapitel oder eine Notiz, bleibt ohne Meldung offen.
+Führt ein Verweis zu genau einem Eintrag, zählt er dort als Rückverweis: Zu jedem Eintrag kennt Writer die Kapitel und Einträge, die auf ihn verweisen, mit Zeile. Ein Eintrag, der auf sich selbst verweist, ist nicht sein eigener Rückverweis. Passen in der ersten Stufe mit Treffern mehrere Einträge, zum Beispiel zwei Einträge mit demselben Namen in `figuren/` und `lexikon/`, meldet Writer einen Hinweis mit Zeile und zählt den Verweis bei keinem; ein Pfad wie `[[figuren/konrad]]` macht ihn eindeutig. Ein Verweis, zu dem es keinen Eintrag gibt, etwa auf ein Kapitel oder eine Notiz, bleibt ohne Meldung offen; nur wenn er einem Namen aus dem Almanach fast gleicht, nennt ihn die Prüfung der Namen (siehe "Namen prüfen").
 
 Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme, die Wiki-Links über den Dateinamen auflösen, finden nur Verweise per Pfad oder Kennung, nicht per Name oder Alias. Wer die Dateien auch dort lesen will, schreibt die Kennung und setzt den Namen als Anzeigetext: `[[figuren/bernadette|Bernadette]]` oder `[[bernadette|Bernadette von Aktenberg]]`. Vorgemerkt (#290) ist das Feld `aliases`, über das solche Programme auch Verweise per Name finden (siehe "Felder aller Typen").
 

@@ -20,6 +20,10 @@ pub enum FindingKind {
     /// A jump in time told at the start of a chapter does not fit the days since the
     /// chapter before.
     TimeJump,
+    /// A word of the text is almost a name of the almanac.
+    NameVariant,
+    /// A wiki-link leads to no entry but almost names one.
+    LinkVariant,
     /// A word stands again within the distance the style rules allow.
     Repetition,
     /// A filler word of the style rules.
@@ -46,6 +50,8 @@ impl FindingKind {
             FindingKind::Chronology => "chronologie",
             FindingKind::StoryFrame => "erzaehlzeit",
             FindingKind::TimeJump => "zeitsprung",
+            FindingKind::NameVariant => "schreibweise",
+            FindingKind::LinkVariant => "verweis",
             FindingKind::Repetition => "wortwiederholung",
             FindingKind::Filler => "fuellwort",
             FindingKind::SentenceLength => "satzlaenge",
@@ -64,6 +70,7 @@ impl FindingKind {
             FindingKind::Chronology | FindingKind::StoryFrame | FindingKind::TimeJump => {
                 Origin::Time
             }
+            FindingKind::NameVariant | FindingKind::LinkVariant => Origin::Names,
             FindingKind::Repetition
             | FindingKind::Filler
             | FindingKind::SentenceLength
@@ -81,6 +88,8 @@ pub enum Origin {
     Consistency,
     /// The order of the story times and the time between them, see [`crate::time`].
     Time,
+    /// Spellings close to the names of the almanac, see [`crate::names`].
+    Names,
     /// The style rules of the series, see [`crate::style`].
     Style,
     /// The quotation marks and the dash of the series, see [`crate::typography`].
@@ -89,9 +98,10 @@ pub enum Origin {
 
 impl Origin {
     /// Every check, in the order in which they run and share the room in the list.
-    pub const ALL: [Origin; 4] = [
+    pub const ALL: [Origin; 5] = [
         Origin::Consistency,
         Origin::Time,
+        Origin::Names,
         Origin::Style,
         Origin::Typography,
     ];
@@ -108,6 +118,7 @@ impl Origin {
         match self {
             Origin::Consistency => "konsistenz",
             Origin::Time => "zeit",
+            Origin::Names => "namen",
             Origin::Style => "stil",
             Origin::Typography => "typografie",
         }
@@ -119,6 +130,7 @@ impl Origin {
         match self {
             Origin::Consistency => "Konsistenz",
             Origin::Time => "Zeit",
+            Origin::Names => "Namen",
             Origin::Style => "Stil",
             Origin::Typography => "Typografie",
         }
@@ -229,6 +241,11 @@ mod tests {
         assert_eq!(FindingKind::TimeJump.origin(), Origin::Time);
         assert_eq!(Origin::from_id("zeit"), Some(Origin::Time));
         assert_eq!(Origin::Time.label(), "Zeit");
+        assert_eq!(FindingKind::NameVariant.id(), "schreibweise");
+        assert_eq!(FindingKind::LinkVariant.id(), "verweis");
+        assert_eq!(FindingKind::LinkVariant.origin(), Origin::Names);
+        assert_eq!(Origin::from_id("namen"), Some(Origin::Names));
+        assert_eq!(Origin::Names.label(), "Namen");
         assert_eq!(FindingKind::Filler.origin(), Origin::Style);
         assert_eq!(Origin::Style.id(), "stil");
         assert_eq!(Origin::Style.label(), "Stil");

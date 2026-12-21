@@ -102,11 +102,12 @@ fn same(a: &FieldValue, b: &FieldValue) -> bool {
 
 /// `raw` as a value of `field`, if one line of a source can fill it.
 fn value_for(field: &FormField, raw: &str) -> Option<FieldValue> {
-    let raw = crate::one_line(raw);
-    let raw = raw.trim();
-    if raw.is_empty() || raw.chars().count() > MAX_FIELD_CHARS || !takes_text(field.value) {
+    // Measured before it is copied: the heading of a section comes here for every entry.
+    let raw = raw.trim_matches(|c: char| c.is_whitespace() || crate::yaml::invisible(c));
+    if raw.is_empty() || raw.chars().nth(MAX_FIELD_CHARS).is_some() || !takes_text(field.value) {
         return None;
     }
+    let raw = crate::one_line(raw);
     Some(match field.value {
         ValueKind::List | ValueKind::References => {
             let items: Vec<String> = raw

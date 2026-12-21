@@ -1847,6 +1847,47 @@ fn a_label_with_a_target_stays_with_its_entry() {
 }
 
 #[test]
+fn a_label_begins_its_own_paragraph_and_needs_a_text() {
+    let root = series();
+    let text = "## Figuren\n\n### Kai\n\n**Herkunft** (alt): Mole\n**Beruf:** Fischer\nseit dem Sturm\n**Notiz:** kurz\nund lang\n\n**Freunde:**\n- Merle\n- Ada\n\n**Mole:**\n\nEin Damm.\n";
+    let path = write(root.path(), "quellen/figuren.md", text);
+    let mut mapping = inspect(&path, Some(3)).expect("inspect").suggestion;
+    mapping.labels.push(writer_model::import::LabelMapping {
+        part: LabelPart::Line,
+        label: "Beruf".into(),
+        target: Target::Field("beruf".into()),
+    });
+    mapping.labelled = vec![true];
+    let found = plan(root.path(), &[MappedSource { path, mapping }]).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [("Kai", false), ("Herkunft", true), ("Notiz", true)]
+    );
+    let kai = entry_text(&found, "Kai");
+    assert!(kai.contains("**Beruf:** Fischer\nseit dem Sturm"), "{kai}");
+    assert!(kai.contains("**Freunde:**\n- Merle\n- Ada"), "{kai}");
+    assert!(kai.contains("**Mole:**\n\nEin Damm."), "{kai}");
+    let origin = entry_text(&found, "Herkunft");
+    assert!(origin.contains("**Herkunft** (alt): Mole"), "{origin}");
+    assert!(!origin.contains("Fischer"), "{origin}");
+}
+
+#[test]
+fn a_long_heading_of_a_section_costs_little_for_every_entry() {
+    let root = series();
+    let mut text = format!("## {}\n\n### Nachträge\n\n", "x".repeat(3_000_000));
+    for i in 0..4000 {
+        text.push_str(&format!("**N{i}:** x\n\n"));
+    }
+    let mut source = paragraphs_of(root.path(), "quellen/lang.md", &text, &[false]);
+    source.mapping.labelled = vec![true];
+    let started = std::time::Instant::now();
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(found.entries.len(), 4000);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
+#[test]
 fn a_choice_of_labelled_paragraphs_must_fit_the_sections_and_the_limit() {
     let root = series();
     let mut source = additions(true);

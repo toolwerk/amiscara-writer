@@ -321,7 +321,18 @@ impl<'a> Document<'a> {
             .filter(|(_, line)| line.field.is_none())
             .map(|(i, _)| first_row + i)
             .collect();
-        let mut units = self.units(&rows);
+        let mut units = Vec::new();
+        for unit in self.units(&rows) {
+            if label_start(self.rows[unit[0]]) {
+                // Each label begins its own paragraph, also without a blank line before.
+                units.extend(
+                    unit.chunk_by(|_, next| !label_start(self.rows[*next]))
+                        .map(<[usize]>::to_vec),
+                );
+            } else {
+                units.push(unit);
+            }
+        }
         // A field line ends with its value, so it is a paragraph of its own.
         units.extend(
             entry
@@ -395,15 +406,16 @@ impl<'a> Document<'a> {
     }
 
     /// The name of the label `unit` begins with and all of its text, as one part: what
-    /// follows a label is running text, not a list of names.
+    /// follows a label is running text, not a list of names. A label without text of its
+    /// own, as before a list, is none: it stays with what follows it.
     fn labelled_unit(&self, unit: &[usize]) -> Vec<(usize, String, String)> {
         let Some(text) = self.unit_text(unit) else {
             return Vec::new();
         };
         let body = list_item(&text).unwrap_or(text.trim_start()).trim_end();
-        let name = body
-            .strip_prefix("**")
-            .and_then(|inner| inner.find("**").map(|end| label_name(&inner[..end])))
+        let name = label(self.rows[unit[0]])
+            .filter(|(_, rest)| unit.len() > 1 || !rest.trim().is_empty())
+            .map(|(bold, _)| label_name(bold))
             .filter(|name| !name.is_empty() && !name.contains('*'));
         name.map(|name| (0, name, body.to_owned()))
             .into_iter()
@@ -481,22 +493,24 @@ pub(crate) fn label_name(bold: &str) -> String {
 /// Whether `line` begins with a label `**Name:**`, `**Name**:` or `**Name** (…):`, also
 /// as a list item and with the value on the next line.
 fn label_start(line: &str) -> bool {
+    label(line).is_some()
+}
+
+/// The bold text of the label `line` begins with and what follows the label.
+fn label(line: &str) -> Option<(&str, &str)> {
     let text = list_item(line).unwrap_or(line.trim_start());
-    let Some(inner) = text.strip_prefix("**") else {
-        return false;
-    };
-    let Some(end) = inner.find("**") else {
-        return false;
-    };
-    if inner[..end].trim_end().ends_with(':') {
-        return true;
+    let inner = text.strip_prefix("**")?;
+    let end = inner.find("**")?;
+    let (bold, rest) = (&inner[..end], inner[end + 2..].trim_start());
+    if bold.trim_end().ends_with(':') {
+        return Some((bold, rest));
     }
-    let rest = inner[end + 2..].trim_start();
     let rest = match rest.strip_prefix('(') {
         Some(bracket) => bracket.find(')').map_or("", |close| &bracket[close + 1..]),
         None => rest,
     };
-    rest.trim_start().starts_with(':')
+    let rest = rest.trim_start().strip_prefix(':')?;
+    Some((bold, rest))
 }
 
 /// The text of a list item without its marker.

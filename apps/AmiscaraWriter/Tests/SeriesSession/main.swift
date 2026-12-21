@@ -1,6 +1,7 @@
 // Prüft die geöffnete Reihe (SeriesSession) ohne Fenster gegen eine Kopie der
 // Testreihe, deren Pfad das erste Argument ist: Umordnen zählt in der
-// Reihenübersicht nicht als Bearbeitung. Die Ablagen des Macs liegen wie die
+// Reihenübersicht nicht als Bearbeitung, und die Karteikarte des offenen
+// Kapitels bleibt dabei stehen. Die Ablagen des Macs liegen wie die
 // Kopie in einem temporären Ordner, nie im echten Application Support.
 // Aufruf über scripts/series-session-test.sh.
 import Foundation
@@ -128,6 +129,36 @@ await session.reload()
 let written = recent(session)[ref(one, "01-kapitel.md")]
 check(written.map { $0 > day(1000) } == true, "eine Änderung von außen zählt nicht: \(String(describing: written))")
 check(recent(session)[ref(one, "02-kapitel.md")] == day(5), "das andere Kapitel verliert seine Zeit")
+
+/// Wartet bis zu zehn Sekunden, bis `done` gilt.
+@MainActor
+func wait(_ what: String, _ done: () -> Bool) async {
+    for _ in 0..<1000 {
+        if done() { return }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    fail("\(what) kam nicht")
+}
+
+// Die Karteikarte des offenen Kapitels bleibt, wenn Umordnen es freigibt und neu öffnet.
+let open = ref(one, "01-kapitel.md")
+session.selection = OutlineSelection(chapter: open)
+await wait("das Kapitel") { session.shownChapter == open }
+await wait("die Erkennung der Namen") { session.nameScanner != nil }
+let revision = session.namesRevision
+session.scanNames(text: "Bernadette kommt.", version: 1)
+await wait("das Ergebnis der Erkennung") { session.namesRevision > revision }
+guard let card = session.names.latest?.names.cards.first else { fail("kein Name erkannt") }
+session.cursorNames(keys: [card.key], certain: true)
+check(session.names.shown == [card], "die Karte steht nicht rechts: \(session.names.shown)")
+await session.moveChapters(in: one, from: [1], to: 3)
+let moved = ref(one, "02-kapitel.md")
+await wait("das umbenannte Kapitel") { session.shownChapter == moved }
+check(session.names.shown == [card], "die Karte ist nach dem Umordnen weg: \(session.names.shown)")
+session.selection = OutlineSelection(chapter: ref(one, "00-prolog.md"))
+await wait("das andere Kapitel") { session.shownChapter == ref(one, "00-prolog.md") }
+check(session.names.shown.isEmpty, "die Karte bleibt im anderen Kapitel: \(session.names.shown)")
+await session.undoReorder()
 
 try? files.removeItem(at: place)
 print("series-session ok: \(checks) Prüfungen")

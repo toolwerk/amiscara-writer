@@ -34,7 +34,7 @@ describe("start", () => {
       },
     };
     start(win);
-    expect(sent).toEqual([{ type: "ready", protocol: 6 }]);
+    expect(sent).toEqual([{ type: "ready", protocol: 7 }]);
     expect(seen).toEqual([true]);
   });
 
@@ -124,7 +124,7 @@ describe("start", () => {
     page();
     const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
     start(win);
-    expect(debug).toHaveBeenCalledWith("amiscara-writer", { type: "ready", protocol: 6 });
+    expect(debug).toHaveBeenCalledWith("amiscara-writer", { type: "ready", protocol: 7 });
   });
 
   test("bricht ohne #editor mit klarer Meldung ab", () => {

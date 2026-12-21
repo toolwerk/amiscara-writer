@@ -1,6 +1,8 @@
 import {
   type EditorMessage,
   type Fund,
+  type NamenKarte,
+  type NamenMarke,
   parseHostMessage,
   type Schreibmodus,
   SCHREIBMODUS_AUS,
@@ -37,6 +39,15 @@ export interface BridgeEditor {
   setSchreibmodus(modus: Schreibmodus): void;
   /** Ruft `listener` nach jeder Änderung des Textes auf, außer durch `setText`. */
   onChange(listener: () => void): void;
+  /** Merkt sich den Text als gemeldet unter `version`, für die Antwort `names`; `setText` vergisst alle. */
+  merkeStand(version: number): void;
+  /**
+   * Setzt die erkannten Namen im Text der Version `version`, verschoben über die Änderungen seither.
+   * Zu einer Version, die die Fläche nicht gemerkt hat, ändert sich nichts. Ändert keinen Text.
+   */
+  setNamen(version: number, marken: readonly NamenMarke[], karten: readonly NamenKarte[]): void;
+  /** Ruft `listener`, wenn der Cursor an eine Marke mit anderen Einträgen als zuletzt kommt. */
+  onCursorNames(listener: (eintraege: readonly string[], sicher: boolean) => void): void;
 }
 
 export interface BridgeOptions {
@@ -71,6 +82,8 @@ export function createBridge(
   const sendText = () => {
     cancelTimer();
     const { cursor, anchor } = editor.getSelection();
+    // Die Hülle erkennt in diesem Text die Namen und antwortet mit dessen Version.
+    editor.merkeStand(version);
     post({ type: "text", version, text: editor.getText(), cursor, anchor });
   };
 
@@ -80,6 +93,7 @@ export function createBridge(
     timer = setTimeout(sendText, debounceMs);
     post({ type: "changed", version });
   });
+  editor.onCursorNames((eintraege, sicher) => post({ type: "cursorNames", eintraege: [...eintraege], sicher }));
 
   return {
     receive(raw) {
@@ -95,6 +109,7 @@ export function createBridge(
           cancelTimer();
           editor.setText(message.text);
           version = 0;
+          editor.merkeStand(0);
           const position = begrenzt(message.cursor ?? 0);
           // Eine Stelle mitten im Text (z. B. eine Szene) steht oben im Fenster.
           if (position > 0) editor.springeZu(position);
@@ -117,6 +132,9 @@ export function createBridge(
           break;
         case "findings":
           editor.setFunde(message.funde, message.behalten === true);
+          break;
+        case "names":
+          editor.setNamen(message.version, message.marken, message.karten);
           break;
         case "selectLine":
           editor.springeZuZeile(message.zeile);

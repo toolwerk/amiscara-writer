@@ -1,0 +1,169 @@
+//! The names of the wrapper: marks in UTF-16 of the text the editor shows, mentions and
+//! suggestions, and the cards of the entries.
+
+use std::fs;
+use std::path::Path;
+
+use writer_ffi::{
+    CardField, EntryCard, EntryRef, EntryType, NameMark, NameScanner, RecognizedNames,
+};
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().expect("folder")).expect("make folder");
+    fs::write(path, text).expect("write file");
+}
+
+/// A small series: three figures, two of them Tann, a place, a term that is an exception.
+fn series(root: &Path) {
+    write(
+        &root.join("reihe.yml"),
+        "titel: Namen\nerwaehnungen:\n  ausnahmen: [Stempel]\n",
+    );
+    write(
+        &root.join("almanach/figuren/merle.md"),
+        "---\nname: Merle Fanholt\naliase: [Mertchen, \" \"]\nstand: entwurf\nberuf: Schreiberin\n\
+         wohnort: Flutmarke\nquelle: [\"Band 1\"]\n---\n\n\
+         Merle schreibt  Anträge\nfür alle.\n\nZweiter Absatz.\n\n## Aussehen\n\nKlein.\n",
+    );
+    write(
+        &root.join("almanach/figuren/greta.md"),
+        "---\nname: Greta Tann\n---\n",
+    );
+    write(
+        &root.join("almanach/figuren/jost.md"),
+        &format!(
+            "---\nname: Jost Tann\nstand: fertig\n---\n\n{}\n",
+            "Jost ".repeat(80)
+        ),
+    );
+    write(
+        &root.join("almanach/orte/aktenberg.md"),
+        "---\nname: Aktenberg\nart: Stadt\n---\n",
+    );
+    write(
+        &root.join("almanach/begriffe/stempel.md"),
+        "---\nname: Stempel\n---\n",
+    );
+}
+
+fn scanner(root: &Path) -> std::sync::Arc<NameScanner> {
+    NameScanner::open(root.to_str().expect("UTF-8 path").to_owned()).expect("scanner")
+}
+
+fn entry(kind: EntryType, id: &str) -> EntryRef {
+    EntryRef {
+        kind,
+        id: id.to_owned(),
+    }
+}
+
+/// The text of `mark` in `text`, counted in UTF-16 as the editor does.
+fn marked(text: &str, mark: &NameMark) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    String::from_utf16(&units[mark.from as usize..mark.to as usize]).expect("UTF-16")
+}
+
+fn card<'a>(names: &'a RecognizedNames, id: &str) -> &'a EntryCard {
+    names
+        .cards
+        .iter()
+        .find(|c| c.entry.id == id)
+        .unwrap_or_else(|| panic!("card {id}"))
+}
+
+#[test]
+fn names_parts_links_and_suggestions_are_marked() {
+    let temp = tempfile::tempdir().expect("temp folder");
+    series(temp.path());
+    let text = "---\ntitel: Eins\n---\n\nÄrger 😀 in Aktenberg: Merle Fanholt sah Mertchen und [[Greta Tann]].\n\
+                Dann kam Tann, und Fanholt ging. Die Aktenberg-Akte lag unter dem Stempel.\n\n\
+                ## Werkstatt\n\nMerle Fanholt fehlt hier.\n";
+    let names = scanner(temp.path()).scan(text.to_owned());
+    let shown: Vec<(String, bool, Vec<&str>)> = names
+        .marks
+        .iter()
+        .map(|m| {
+            (
+                marked(text, m),
+                m.certain,
+                m.entries.iter().map(|e| e.id.as_str()).collect(),
+            )
+        })
+        .collect();
+    let row = |t: &str, certain: bool, ids: &[&'static str]| (t.to_owned(), certain, ids.to_vec());
+    assert_eq!(
+        shown,
+        [
+            row("Aktenberg", true, &["aktenberg"]),
+            row("Merle Fanholt", true, &["merle"]),
+            row("Mertchen", true, &["merle"]),
+            row("[[Greta Tann]]", true, &["greta"]),
+            row("Tann", false, &["greta", "jost"]),
+            row("Fanholt", true, &["merle"]),
+            row("Aktenberg", false, &["aktenberg"]),
+        ]
+    );
+    assert_eq!(
+        names.marks[0].entries[0],
+        entry(EntryType::Place, "aktenberg")
+    );
+    // One card per entry, in the order of the first mark; the exception has none.
+    let ids: Vec<&str> = names.cards.iter().map(|c| c.entry.id.as_str()).collect();
+    assert_eq!(ids, ["aktenberg", "merle", "greta", "jost"]);
+}
+
+#[test]
+fn cards_show_the_filled_fields_and_the_start_of_the_text() {
+    let temp = tempfile::tempdir().expect("temp folder");
+    series(temp.path());
+    let names = scanner(temp.path()).scan("Merle Fanholt, Jost Tann und Aktenberg.".to_owned());
+    let merle = card(&names, "merle");
+    assert_eq!(merle.name, "Merle Fanholt");
+    assert_eq!(merle.entry, entry(EntryType::Figure, "merle"));
+    assert_eq!(merle.stage.as_deref(), Some("entwurf"));
+    let field = |label: &str, value: &str| CardField {
+        label: label.to_owned(),
+        value: value.to_owned(),
+    };
+    assert_eq!(
+        merle.fields,
+        [
+            field("Aliase", "Mertchen"),
+            field("Beruf", "Schreiberin"),
+            field("Wohnort", "Flutmarke"),
+        ]
+    );
+    assert_eq!(
+        merle.summary.as_deref(),
+        Some("Merle schreibt Anträge für alle.")
+    );
+    let jost = card(&names, "jost");
+    assert_eq!(jost.stage.as_deref(), Some("fertig"));
+    assert!(jost.fields.is_empty());
+    let summary = jost.summary.as_deref().expect("summary");
+    assert!(summary.ends_with("Jost…"), "{summary}");
+    assert!(summary.chars().count() <= 241);
+    let place = card(&names, "aktenberg");
+    assert_eq!(place.stage, None);
+    assert_eq!(place.summary, None);
+    assert_eq!(place.fields, [field("Art", "Stadt")]);
+}
+
+#[test]
+fn an_empty_text_or_almanac_has_no_names() {
+    let temp = tempfile::tempdir().expect("temp folder");
+    series(temp.path());
+    let names = scanner(temp.path()).scan(String::new());
+    assert!(names.marks.is_empty() && names.cards.is_empty());
+
+    let bare = tempfile::tempdir().expect("temp folder");
+    write(&bare.path().join("reihe.yml"), "titel: Leer\n");
+    let names = scanner(bare.path()).scan("Merle Fanholt".to_owned());
+    assert!(names.marks.is_empty() && names.cards.is_empty());
+}
+
+#[test]
+fn a_folder_without_series_is_refused() {
+    let temp = tempfile::tempdir().expect("temp folder");
+    assert!(NameScanner::open(temp.path().to_str().expect("UTF-8").to_owned()).is_err());
+}

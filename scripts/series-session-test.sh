@@ -2,7 +2,7 @@
 # Prüft die geöffnete Reihe der Mac-App (SeriesSession) ohne Fenster gegen eine
 # Kopie der Testreihe testdaten/reich: Umordnen, Verschieben in einen anderen
 # Band und beides zurück, mit den Zeiten in "Zuletzt bearbeitet" und auf der
-# Karte des Bandes.
+# Karte des Bandes, und dass die Karteikarte des offenen Kapitels dabei bleibt.
 # Voraussetzung: scripts/build-ffi.sh wurde ausgeführt.
 set -euo pipefail
 

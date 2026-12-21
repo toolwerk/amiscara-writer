@@ -1665,9 +1665,9 @@ do {
     check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
           "Name, Datum und Fundstelle je in einer Zeile")
     check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
-    check(TimelineText.help(name: "Hafen", date: "", toldIn: "erzählt in Band 1", note: "Nur erwähnt")
-            == "Hafen\nerzählt in Band 1\nNur erwähnt",
-          "der Hinweis steht in der letzten Zeile")
+    check(TimelineText.help(name: "Hafen", date: "", toldIn: "erzählt in Band 1", mentionedOnly: true)
+            == "Hafen\nerzählt in Band 1\nNur erwähnt, ohne Angabe im Kapitel",
+          "nur erwähnt steht in der letzten Zeile")
 
     // Nur erwähnt gilt je Spur: auf Spur 1 erwähnt, auf Spur 0 ausdrücklich.
     var named = TimelineEntry(tracks: [0, 1], days: 0...9, slot: 0, chapter: first)

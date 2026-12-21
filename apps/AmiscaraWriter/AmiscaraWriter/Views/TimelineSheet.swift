@@ -331,8 +331,8 @@ private struct TimelineChart: View {
         case .event: String(localized: "Ereignis")
         }
         let told = item.toldIn.isEmpty ? "" : String(localized: "erzählt in \(item.toldIn)")
-        let note = mentionedOnly ? String(localized: "Nur erwähnt, ohne Angabe im Kapitel") : ""
-        let text = TimelineText.help(name: "\(item.name) (\(kind))", date: item.dateText, toldIn: told, note: note)
+        let text = TimelineText.help(name: "\(item.name) (\(kind))", date: item.dateText, toldIn: told,
+                                     mentionedOnly: mentionedOnly)
         // Only an item whose sources name no chapter says so; one that cannot be opened right now does not.
         guard TimelineLayout.target(of: TimelineEntry(item)) == nil else { return text }
         return text + "\n" + String(localized: "Keine Quelle nennt ein Kapitel, kein Sprung möglich.")

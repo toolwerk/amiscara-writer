@@ -344,10 +344,11 @@ struct TimelinePlacements<Value> {
 
 /// Texts of the timeline that need no app.
 enum TimelineText {
-    /// What the pointer over an item shows: name, date, where it is told and
-    /// a note such as that it is only mentioned, one per line; empty parts are
-    /// left out.
-    static func help(name: String, date: String, toldIn: String, note: String = "") -> String {
-        [name, date, toldIn, note].filter { !$0.isEmpty }.joined(separator: "\n")
+    /// What the pointer over an item shows: name, date, where it is told and,
+    /// on a track it lies on only because it mentions the entry, that it is
+    /// only mentioned; one per line, empty parts are left out.
+    static func help(name: String, date: String, toldIn: String, mentionedOnly: Bool = false) -> String {
+        let note = mentionedOnly ? String(localized: "Nur erwähnt, ohne Angabe im Kapitel") : ""
+        return [name, date, toldIn, note].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

@@ -1143,8 +1143,7 @@ final class SeriesSession {
     /// A chapter went into another book: the choice follows. `step` takes it
     /// back; `names` are the new names in both books.
     ///
-    /// The steps before keep their names. They are only taken back after this
-    /// one, and then the files have those names again.
+    /// The steps before keep their names, see `ReorderHistory.renamed`.
     func chapterMoved(_ names: ChapterNames, step: ChapterMoveStep) {
         reorderHistory.push(.chapterMove(step))
         follow(names)

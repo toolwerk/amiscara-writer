@@ -1014,6 +1014,25 @@ do {
     history.dropLast()
     check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-kapitel.md", "01-kapitel.md", "03-kapitel.md"]),
           "ältere Schritte behalten ihre Namen, bis der Zug zurückgenommen ist")
+
+    // Umordnen im Band 2 nach dem Zug, dann alles zurück: Die Schritte vor dem
+    // Zug meinen mit denselben Dateinamen andere Kapitel und bleiben, wie sie sind.
+    var mixed = ReorderHistory()
+    let before: [ReorderStep] = [
+        .chapters(bookFolder: "02", previousOrder: ["02-sturm.md", "01-ebbe.md"]),
+        .scene(chapter: ref("02", "02-sturm.md"), from: 1, to: 2, textAfter: "t"),
+    ]
+    before.forEach { mixed.push($0) }
+    mixed.push(.chapterMove(step))
+    let down = ["02-abschied.md": "03-abschied.md", "03-sturm.md": "02-sturm.md"]
+    mixed.push(.scene(chapter: ref("02", "03-sturm.md"), from: 1, to: 2, textAfter: "u"))
+    mixed.renamed(inBook: "02", down)
+    check(mixed.steps == before + [.chapterMove(step), .scene(chapter: ref("02", "02-sturm.md"), from: 1, to: 2, textAfter: "u")],
+          "ein Umordnen nach dem Zug ändert nur die Schritte danach")
+    mixed.renamed(inBook: "02", ["03-abschied.md": "02-abschied.md", "02-sturm.md": "03-sturm.md"])
+    mixed.dropLast()
+    mixed.dropLast()
+    check(mixed.steps == before, "nach dem Zurücknehmen nennen die Schritte vor dem Zug ihre alten Namen")
 }
 
 // Zeitstrahl: Lage in beiden Sichten, Zeilen ohne Überdeckung, Sprungziel

@@ -360,9 +360,15 @@ struct ReorderHistory: Equatable, Sendable {
 
     /// Files of the book `bookFolder` got the new names `names`: the steps
     /// kept speak of the files by these names from now on.
+    ///
+    /// Only the steps since the last move into another book: it and the steps
+    /// before speak of the files as they were then, and by the time they are
+    /// taken back the files have those names again.
     mutating func renamed(inBook bookFolder: String, _ names: [String: String]) {
         guard !names.isEmpty else { return }
-        steps = steps.map { step in
+        let lastMove = steps.lastIndex { if case .chapterMove = $0 { true } else { false } }
+        let first = lastMove.map { $0 + 1 } ?? 0
+        steps[first...] = ArraySlice(steps[first...].map { step in
             switch step {
             case .chapters(let folder, let order, let left) where folder == bookFolder:
                 return .chapters(bookFolder: folder, previousOrder: order.map { names[$0] ?? $0 }, left: left)
@@ -376,6 +382,6 @@ struct ReorderHistory: Equatable, Sendable {
             default:
                 return step
             }
-        }
+        })
     }
 }

@@ -17,6 +17,8 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+writer-core = { path = "../writer-core" }
+writer-export = { path = "../writer-export" }
 writer-model = { path = "../writer-model" }
 
 [dev-dependencies]

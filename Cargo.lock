@@ -3110,6 +3110,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "tempfile",
+ "writer-core",
+ "writer-export",
  "writer-model",
 ]
 

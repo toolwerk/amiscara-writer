@@ -6,6 +6,8 @@
 //! "Befehl".
 
 mod convert;
+mod export;
+mod open;
 mod usage;
 
 use std::ffi::OsString;
@@ -20,6 +22,7 @@ pub const FAILED: u8 = 1;
 /// The command was called with wrong arguments.
 pub const USAGE: u8 = 2;
 
+const HELP: &str = "Hilfe: amiscara-writer --help";
 const TEMPLATE: &str = "{about-with-newline}\nAufruf: {usage}\n\n{all-args}{after-help}";
 
 /// Werkzeug für Buchreihen von Amiscara Writer
@@ -50,6 +53,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    Oeffnen(open::Args),
+    Export(export::Args),
     Umwandeln(convert::Args),
 }
 
@@ -65,6 +70,8 @@ where
         .and_then(|matches| Cli::from_arg_matches(&matches));
     match parsed {
         Ok(cli) => match cli.command {
+            Command::Oeffnen(args) => open::run(&args, out, err),
+            Command::Export(args) => export::run(&args, out, err),
             Command::Umwandeln(args) => convert::run(&args, out, err),
         },
         Err(e) => usage::report(&e, out, err),

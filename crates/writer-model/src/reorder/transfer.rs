@@ -22,7 +22,9 @@ use super::{
     one_sentence, open_chapter, save_chapter,
 };
 use crate::chapter::read_chapter;
-use crate::scene::{bare_workshop_start, read_scenes, scene_bodies, workshop_start};
+use crate::scene::{
+    bare_workshop_start, indented_line_start, read_scenes, scene_bodies, workshop_start,
+};
 use crate::stats::count_words;
 use crate::text::{breaks, lines};
 use crate::workshop::is_blank;
@@ -123,7 +125,7 @@ pub fn move_scene_out(
         }
         moved.push_str(&piece);
     }
-    moved = moved.trim().to_owned();
+    moved = trimmed(&moved).to_owned();
     for def in &notes.carried {
         moved.push_str("\n\n");
         moved.push_str(&relabeled(source, def, &notes.renames));
@@ -148,7 +150,7 @@ pub fn move_scene_out(
         let text = without_definitions(text);
         scene_bodies(&text)
             .into_iter()
-            .map(|body| text[body].trim().to_owned())
+            .map(|body| trimmed(&text[body]).to_owned())
             .collect()
     };
     let mut kept = texts(source);
@@ -161,7 +163,7 @@ pub fn move_scene_out(
     if wanted.len() != target_bodies.len() {
         return Err(ReorderError::Scenes);
     }
-    wanted.insert(place, without_definitions(&moved).trim().to_owned());
+    wanted.insert(place, trimmed(&without_definitions(&moved)).to_owned());
     // All words of the files, also of the workshop: a chapter without text gets its first
     // paragraph before a workshop heading, which only then counts as workshop.
     let words = |a: &str, b: &str| count_words(a) + count_words(b);
@@ -184,6 +186,15 @@ pub fn move_scene_out(
     } else {
         Err(ReorderError::Scenes)
     }
+}
+
+/// `text` without blank lines before and blanks behind it; the indentation of its first
+/// line stays.
+fn trimmed(text: &str) -> &str {
+    let text = text.trim_end();
+    let lead = text.len() - text.trim_start().len();
+    let line = text[..lead].rfind(['\n', '\r']).map_or(0, |i| i + 1);
+    &text[line..]
 }
 
 /// The [`scene_bodies`] of `text` without the blank lines behind them, see [`end_of`].
@@ -342,7 +353,8 @@ fn scene_cut(source: &str, bodies: &[Range<usize>], index: usize) -> Option<Rang
     } else {
         let brk = (0..all.len()).find(|&i| is_break(i) && all[i].pos.bytes.start >= body.end)?;
         let next = all.get(brk + 1)?;
-        Some(body.start..next.pos.bytes.start)
+        // The indentation of the next block stays with it.
+        Some(body.start..indented_line_start(source, next.pos.bytes.start))
     }
 }
 
@@ -1055,6 +1067,62 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_indented_block_keeps_its_indentation_between_chapters() {
+        // A scene before an indented one of the target: both keep what they had.
+        let target = "Eins.\n\n---\n\n    eingerückt\n\nText.\n";
+        let (rest, moved) = move_scene_out("Hier.\n\n---\n\nWeg.\n", 2, target, 2).expect("move");
+        assert_eq!(rest, "Hier.\n");
+        assert_eq!(
+            moved,
+            "Eins.\n\n---\n\nWeg.\n\n---\n\n    eingerückt\n\nText.\n"
+        );
+
+        // An indented scene goes into another chapter with its indentation.
+        let source = "Hier.\n\n---\n\n    eingerückt\n\nText.\n\n---\n\nDanach.\n";
+        let (rest, moved) = move_scene_out(source, 2, "Eins.\n", 2).expect("move");
+        assert_eq!(rest, "Hier.\n\n---\n\nDanach.\n");
+        assert_eq!(moved, "Eins.\n\n---\n\n    eingerückt\n\nText.\n");
+        // As the first scene its block would join the head of the chapter.
+        assert_eq!(
+            move_scene_out(source, 2, "Eins.\n", 1),
+            Err(ReorderError::Scenes)
+        );
+
+        // The first scene goes, the next one keeps a small indentation, also with CRLF.
+        let (rest, _) = move_scene_out("Eins.\n\n---\n\n  Zwei.\n\n---\n\nDrei.\n", 1, "A.\n", 2)
+            .expect("move");
+        assert_eq!(rest, "  Zwei.\n\n---\n\nDrei.\n");
+        let (rest, _) = move_scene_out(
+            "Eins.\r\n\r\n---\r\n\r\n  <!-- ort: W -->\r\nZwei.\r\n",
+            1,
+            "A.\n",
+            2,
+        )
+        .expect("move");
+        assert_eq!(rest, "  <!-- ort: W -->\r\nZwei.\r\n");
+
+        // A first scene indented by a few blanks takes them along.
+        let (rest, moved) =
+            move_scene_out("  Eins.\n\n---\n\nZwei.\n", 1, "A.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.\n");
+        assert_eq!(moved, "A.\n\n---\n\n  Eins.\n");
+
+        // Indented with a tab.
+        let source = "Hier.\n\n---\n\n\teingerückt\n\nText.\n";
+        let (rest, moved) = move_scene_out(source, 2, "Eins.\n", 2).expect("move");
+        assert_eq!(rest, "Hier.\n");
+        assert_eq!(moved, "Eins.\n\n---\n\n\teingerückt\n\nText.\n");
+
+        // Before the first paragraph an indented block belongs to the head of the chapter
+        // and stays there.
+        let (rest, moved) =
+            move_scene_out("\teingerückt\n\nText.\n\n---\n\nZwei.\n", 1, "Eins.\n", 2)
+                .expect("move");
+        assert_eq!(rest, "\teingerückt\n\nZwei.\n");
+        assert_eq!(moved, "Eins.\n\n---\n\nText.\n");
+    }
+
     /// Chapters built from pieces that stand close to each other in every way; the same
     /// ones on every run.
     struct Pieces(u64);
@@ -1138,12 +1206,7 @@ mod tests {
             for from in 1..=scenes(&source) {
                 for to in 1..=scenes(&target) + 1 {
                     let moved = move_scene_out(&source, from, &target, to);
-                    // Known gap: a block of indented code right behind a break loses its
-                    // indentation and becomes a paragraph (#345).
-                    if let Ok((new_source, new_target)) = &moved
-                        && !source.contains("    eingerückt")
-                        && !target.contains("    eingerückt")
-                    {
+                    if let Ok((new_source, new_target)) = &moved {
                         assert_eq!(
                             sum(new_source, new_target),
                             sum(&source, &target),
@@ -1153,7 +1216,11 @@ mod tests {
                     count(moved.map(drop));
                 }
                 for to in 1..=scenes(&source) {
-                    count(move_scene_in(&source, from, to).map(drop));
+                    let moved = move_scene_in(&source, from, to);
+                    if let Ok(new_source) = &moved {
+                        assert_eq!(texts(new_source), texts(&source), "{source:?} {from} {to}");
+                    }
+                    count(moved.map(drop));
                 }
             }
         }

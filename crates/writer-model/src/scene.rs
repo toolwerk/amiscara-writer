@@ -206,7 +206,9 @@ fn scene_info(markdown: &str, pos: Pos, line: impl Fn(usize) -> usize) -> Option
 /// [`read_scenes`] in the same order: the scene from its first block to its last. The first
 /// scene starts at its first paragraph or the [`SceneInfo`] before it, so the head of the
 /// chapter (title, subtitle, motto) stays where it is. The breaks and everything else
-/// between the ranges belong to no scene.
+/// between the ranges belong to no scene. A range starts at the beginning of the line of
+/// its first block if only blanks and tabs stand before it there, so that a scene takes the
+/// indentation of its first block along when it moves.
 #[must_use]
 pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
     read_scenes(markdown)
@@ -219,9 +221,21 @@ pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
             } else {
                 scene.pos.bytes.start
             };
-            start..scene.pos.bytes.end
+            indented_line_start(markdown, start)..scene.pos.bytes.end
         })
         .collect()
+}
+
+/// The start of the line of `at` in `markdown` if only blanks and tabs stand between them,
+/// else `at`.
+pub(crate) fn indented_line_start(markdown: &str, at: usize) -> usize {
+    let before = &markdown[..at];
+    let line = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
+    if before[line..].bytes().all(|b| b == b' ' || b == b'\t') {
+        line
+    } else {
+        at
+    }
 }
 
 /// Index of the block that starts the workshop of a chapter: the first heading of level

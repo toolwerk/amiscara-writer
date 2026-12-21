@@ -373,7 +373,7 @@ fn export_writes_manuscript_and_e_book() {
     let mut texts = String::new();
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).expect("file");
-        if file.name().ends_with(".opf") {
+        if file.name().expect("name").ends_with(".opf") {
             file.read_to_string(&mut texts).expect("UTF-8");
         }
     }

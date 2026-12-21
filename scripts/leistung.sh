@@ -54,7 +54,8 @@ if [ -f "$KAPITEL" ]; then
     index_beenden() {
         if [ -n "$INDEX_PID" ]; then
             : >"$INDEX_ABLAGE/stopp"
-            pkill -P "$INDEX_PID" 2>/dev/null || true
+            # SIGINT statt SIGTERM: Die Schleife meldet sonst "Terminated" wie einen Fehler.
+            pkill -INT -P "$INDEX_PID" 2>/dev/null || true
             wait "$INDEX_PID" 2>/dev/null || true
             INDEX_PID=""
         fi

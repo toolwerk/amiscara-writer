@@ -164,14 +164,14 @@ fn an_update_follows_the_files_like_a_new_index() {
             write(
                 &root,
                 "almanach/figuren/jost.md",
-                "---\nname: Jost Krug\n---\n",
+                "---\nname: Hanna Krug\n---\n",
             )
         },
         &|| {
             write(
                 &root,
                 "reihe.yml",
-                "titel: Hafen\nerwaehnungen:\n  ausnahmen: [Jost]\n",
+                "titel: Hafen\nerwaehnungen:\n  ausnahmen: [Greta]\n",
             )
         },
     ];

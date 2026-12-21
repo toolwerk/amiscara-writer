@@ -193,7 +193,8 @@ fn scene_info(markdown: &str, pos: Pos, starts: &OnceCell<Vec<usize>>) -> Option
 /// What moves when a scene moves, as byte ranges of `markdown`, one per scene of
 /// [`read_scenes`] in the same order: the scene from its first block to its last. The first
 /// scene starts at its first paragraph or the [`SceneInfo`] before it, so the head of the
-/// chapter (title, subtitle, motto) stays where it is. The breaks and everything else between the ranges belong to no scene.
+/// chapter (title, subtitle, motto) stays where it is. The breaks and everything else
+/// between the ranges belong to no scene.
 #[must_use]
 pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
     read_scenes(markdown)
@@ -428,7 +429,7 @@ mod tests {
         );
         assert_eq!(
             place("# Titel\n\n<!-- Notiz -->\n<!-- ort: Hafen -->\n<!-- ort: Kai -->\n\nEins.\n"),
-            [hafen.clone()]
+            std::slice::from_ref(&hafen)
         );
         let text = "Eins.\n\n<!-- ort: Kai -->\n\nMehr.\n\n---\n\n<!-- Notiz -->\n\n\
                     <!-- ort: Hafen -->\nZwei.\n\n---\n\n### Drei\n\n<!-- ort: Kai -->\nDrei.\n";

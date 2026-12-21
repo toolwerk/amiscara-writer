@@ -22,7 +22,7 @@ use super::{
     one_sentence, open_chapter, save_chapter,
 };
 use crate::chapter::read_chapter;
-use crate::scene::{bare_workshop_start, scene_bodies, workshop_start};
+use crate::scene::{bare_workshop_start, read_scenes, scene_bodies, workshop_start};
 use crate::stats::count_words;
 
 /// The break written where a chapter has none to copy.
@@ -60,7 +60,8 @@ pub struct TextStep {
 /// [`ReorderError::Changed`] if a chapter has no such scene or place,
 /// [`ReorderError::LastScene`] if `source` has only this scene,
 /// [`ReorderError::Footnote`] if a footnote of the scene is also used elsewhere in
-/// `source`, [`ReorderError::Scenes`] if the chapters would not read as the old ones with
+/// `source`, [`ReorderError::PlannedScene`] if `target` has no scene but the information of
+/// one, [`ReorderError::Scenes`] if the chapters would not read as the old ones with
 /// the scene moved.
 pub fn move_scene_out(
     source: &str,
@@ -109,6 +110,15 @@ pub fn move_scene_out(
         moved.push_str(&relabeled(source, def, &notes.renames));
     }
     let new_target = inserted(target, &target_bodies, place, &moved);
+    // A line prepared for a scene still to be written must not tell about the moved one.
+    if target_bodies.is_empty()
+        && let Some(info) = read_scenes(&new_target).into_iter().find_map(|s| s.info)
+    {
+        let line = &new_target[info.pos.bytes.start..info.pos.bytes.end];
+        if target.contains(line) && !moved.contains(line) {
+            return Err(ReorderError::PlannedScene);
+        }
+    }
 
     // Read again: the other scenes stay as they were, the moved one stands at its place,
     // the chapters read as before, and no word and no footnote reference is lost. Where

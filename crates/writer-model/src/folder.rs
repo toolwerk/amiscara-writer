@@ -772,6 +772,13 @@ impl Loader<'_> {
             return;
         };
         let anchors = folder.anchors();
+        // Counted once: every chapter may have dates that cannot be read.
+        let mut known: HashMap<PathBuf, (usize, bool)> = HashMap::new();
+        for message in &self.messages {
+            let (count, omitted) = known.entry(message.path.clone()).or_default();
+            *count += 1;
+            *omitted |= is_omitted(&message.message);
+        }
         for book in &folder.books {
             let base = Path::new(BOOKS).join(&book.folder);
             if let Some(b) = &book.book {
@@ -779,21 +786,28 @@ impl Loader<'_> {
             }
             for chapter in &book.chapters {
                 let path = base.join(MANUSCRIPT).join(&chapter.file);
+                let before = self.messages.len();
                 self.story_time(calendar, &anchors, &path, &chapter.chapter.story_time);
-                self.scene_dates(calendar, &anchors, &path, &chapter.scenes);
+                let (count, omitted) = known.get(&path).copied().unwrap_or_default();
+                let known = (count + self.messages.len() - before, omitted);
+                self.scene_dates(calendar, &anchors, &path, &chapter.scenes, known);
             }
         }
     }
 
     /// A hint with its line for every `datum` and `ende` of `scenes` that the calendar
-    /// cannot read, no more than [`MAX_MESSAGES`] about the file at `path` in all.
+    /// cannot read, no more than [`MAX_MESSAGES`] about the file at `path` in all. `known`
+    /// says how many there are already and whether one of them says that others are left out.
     fn scene_dates(
         &mut self,
         calendar: &Calendar,
         anchors: &Anchors,
         path: &Path,
         scenes: &[Scene],
+        known: (usize, bool),
     ) {
+        let (count, omitted) = known;
+        let room = MAX_MESSAGES.saturating_sub(count);
         let mut unreadable = Vec::new();
         for info in scenes.iter().filter_map(|scene| scene.info.as_ref()) {
             let time = &info.story_time;
@@ -801,27 +815,19 @@ impl Loader<'_> {
                 if let Some(value) = value
                     && let Err(e) = story_date(calendar, value, anchors, false)
                 {
+                    if unreadable.len() == room {
+                        self.diagnostics(path, unreadable);
+                        if !omitted {
+                            self.hint(path, OMITTED);
+                        }
+                        return;
+                    }
                     let reason = e.to_string();
                     unreadable.push(Diagnostic::hint(info.line, None, Some(field), reason));
                 }
             }
         }
-        if unreadable.is_empty() {
-            return;
-        }
-        let about = |m: &&Message| m.path == path;
-        let known = self.messages.iter().filter(about).count();
-        let omitted = self
-            .messages
-            .iter()
-            .filter(about)
-            .any(|m| is_omitted(&m.message));
-        let left_out = unreadable.len() > MAX_MESSAGES.saturating_sub(known) && !omitted;
-        unreadable.truncate(MAX_MESSAGES.saturating_sub(known));
         self.diagnostics(path, unreadable);
-        if left_out {
-            self.hint(path, OMITTED);
-        }
     }
 
     fn story_time(

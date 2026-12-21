@@ -80,6 +80,9 @@ pub enum ReorderError {
     Scenes,
     /// The scene is the only one of its chapter and cannot leave it.
     LastScene,
+    /// The other chapter has no scene yet, but a line with the information of one, which
+    /// would then count for the moved scene.
+    PlannedScene,
     /// The footnote with this name belongs to the scene and to other text of the chapter.
     Footnote(String),
     /// A link lies on the way to the file; the name says where.
@@ -123,7 +126,10 @@ impl fmt::Display for ReorderError {
                 "Das Feld `kapitel` in „{file}“ ist so geschrieben, dass Writer es nicht ändert. Nichts wurde geändert."
             ),
             Self::Scenes => f.write_str(
-                "Die Szenen lassen sich so nicht umstellen, ohne dass sich der Text ändert. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste eines Kapitels werden, und eine Fußnote muss danach auf denselben Text zeigen wie vorher. Nichts wurde geändert.",
+                "Die Szenen lassen sich so nicht umstellen, ohne dass sich der Text ändert. Eine Szene, die mit einer Überschrift, einem Zitat, einer Liste oder einem gewöhnlichen Kommentar beginnt, kann nicht die erste eines Kapitels werden, und eine Fußnote muss danach auf denselben Text zeigen wie vorher. Nichts wurde geändert.",
+            ),
+            Self::PlannedScene => f.write_str(
+                "Im anderen Kapitel steht noch keine Szene, aber schon eine Zeile mit Angaben (`<!-- ... -->`), die dann für die verschobene Szene gälte. Bitte die Zeile dort zuerst löschen. Nichts wurde geändert.",
             ),
             Self::LastScene => f.write_str(
                 "Die einzige Szene eines Kapitels lässt sich nicht in ein anderes verschieben, sonst bliebe ein Kapitel ohne Szene. Nichts wurde geändert.",

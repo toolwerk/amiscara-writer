@@ -85,6 +85,7 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Alle Dateien einer Reihe zusammen | 256 MB | Fehler an jeder Datei, die nicht mehr in den Rest passt; alles andere bleibt geladen |
 | Zeilen mit `- ` oder `* ` im Verlauf eines Eintrags | 1000 | Hinweis, Writer liest die übrigen nicht |
 | Tabellenzellen in einem Markdown-Text | 100.000 | Writer liest die Tabellen dieses Texts als gewöhnlichen Text; beim Laden der Reihe ein Hinweis an der Datei |
+| Zeichen in einem Datum | 500 | Das Datum ist nicht lesbar; wo Writer es beim Laden prüft, ein Hinweis |
 | Zeilenumbrüche und ASCII-Satzzeichen in einem Markdown-Text, zusammen | 100.000 | Writer liest den Text als einfachen Text; beim Laden der Reihe ein Hinweis an der Datei |
 
 Ein KB sind 1024 Byte.
@@ -397,6 +398,7 @@ vorher                      "Abschied" vor "Sturm" gezogen
 
 - Im alten Kapitel fällt mit der Szene eine Trennlinie weg, die davor, bei der ersten Szene die danach. Im neuen Kapitel kommt eine dazu, geschrieben wie die erste Trennlinie, die das Kapitel schon hat, sonst `---`. Kopf, Werkstatt und die übrigen Trennlinien beider Kapitel bleiben, wie sie sind.
 - Die einzige Szene eines Kapitels lässt sich nicht hinausziehen; ein Kapitel ohne Szene entsteht so nie.
+- Hat das neue Kapitel noch keine Szene, aber direkt vor der Stelle schon eine Zeile mit Angaben, verschiebt Writer nichts und nennt den Grund: Die Zeile gälte sonst für die verschobene Szene.
 - Fußnoten, die in der Szene stehen, wandern mit. Eine Fußnote, die außerhalb der Szene steht (etwa gesammelt am Ende des Kapitels) und nur von dieser Szene benutzt wird, wandert ebenfalls mit und steht danach am Ende der Szene. Benutzt noch anderer Text des alten Kapitels eine Fußnote der Szene, verschiebt Writer nichts und nennt die Fußnote. Steht in der Szene die Fußnote eines anderen Teils des Kapitels, die sie selbst nicht benutzt (etwa am Kapitelende gesammelt, also in der letzten Szene), bleibt sie im alten Kapitel. Am Ende des neuen Kapitels kommt die Szene vor die dort gesammelten Fußnoten. Eine Fußnote, auf die nichts verweist, bleibt im alten Kapitel. Zeigte ein Verweis danach auf eine andere Fußnote oder auf keine, verschiebt Writer nichts.
 - Trägt eine Fußnote der Szene einen Namen, den das neue Kapitel schon verwendet (`[^1]` in beiden), bekommt sie in der verschobenen Szene einen freien Namen: eine Zahl die nächste nach der größten verwendeten, ein anderer Name den Zusatz `-2`, `-3` und so weiter.
 - Was zu einer Szene gehört, wandert nur mit, wenn es innerhalb ihres Textes steht, wie die Kommentarzeile mit ihren Angaben.

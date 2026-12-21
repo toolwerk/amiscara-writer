@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use tempfile::TempDir;
-use writer_model::reorder::move_scene_in;
+use writer_model::reorder::{ReorderError, move_scene_in};
 use writer_model::{
     Calendar, Scene, SeriesFolder, Severity, StorySpan, load_series, manuscript_text,
     manuscript_words, move_scene_out, read_scenes,
@@ -154,6 +154,27 @@ fn the_line_moves_with_its_scene_into_another_chapter() {
     // Into a chapter with only a head.
     let (_, target) = move_scene_out(CHAPTER, 1, "# Leer\n", 1).expect("move");
     assert_eq!(target, "# Leer\n\n<!-- ort: Kai -->\nEins.\n");
+    let (_, target) = move_scene_out(CHAPTER, 1, "# Leer\n\n<!-- Notiz -->\n", 1).expect("move");
+    assert_eq!(places(&target), [some("Kai")]);
+    // A line prepared for a scene still to be written does not count for the moved one.
+    for from in [1, 3] {
+        assert_eq!(
+            move_scene_out(CHAPTER, from, "# Leer\n\n<!-- ort: Turm -->\n", 1),
+            Err(ReorderError::PlannedScene)
+        );
+    }
+}
+
+#[test]
+fn a_date_of_many_blanks_is_not_read() {
+    let calendar = Calendar::gregorian();
+    let anchors = writer_model::Anchors::default();
+    let date = |blanks: usize| format!("7.{}Mai 1488", " ".repeat(blanks));
+    assert!(calendar.parse_date(&date(400), &anchors).is_ok());
+    let error = calendar
+        .parse_date(&date(500), &anchors)
+        .expect_err("too long");
+    assert_eq!(error.to_string(), "Das Datum ist länger als 500 Zeichen.");
 }
 
 #[test]

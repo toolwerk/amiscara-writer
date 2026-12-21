@@ -58,6 +58,19 @@ struct ImportGroupRow: Equatable, Sendable {
     var labelled = 0
     /// Whether those become entries of their own, but for labels with a target.
     var labelledAsEntries = false
+    /// The headings of its entries, in the order of the file.
+    var headings: [ImportHeadingRow] = []
+}
+
+/// A heading of the entry level and whether it gives an entry.
+struct ImportHeadingRow: Equatable, Sendable {
+    /// 1-based line in the file; the mapping names it by it.
+    let line: Int
+    let title: String
+    /// Whether it only gathers other things, such as a list of additions.
+    let collection: Bool
+    /// Whether it gives an entry; a heading that gathers does not until the author takes it.
+    var taken: Bool
 }
 
 struct ImportLabelRow: Equatable, Sendable {
@@ -269,6 +282,18 @@ enum ImportRules {
             file.content = .csv(table)
         }
         return file
+    }
+
+    /// The lines of the headings that give no entry, in the order of the file.
+    static func leftOut(of markdown: ImportFile.Markdown) -> [Int] {
+        markdown.groups.flatMap { group in group.headings.filter { !$0.taken }.map(\.line) }
+    }
+
+    /// Whether the heading at `line` of the section `group` gives an entry.
+    static func setTaken(_ taken: Bool, line: Int, group: Int, in markdown: inout ImportFile.Markdown) {
+        guard markdown.groups.indices.contains(group),
+              let index = markdown.groups[group].headings.firstIndex(where: { $0.line == line }) else { return }
+        markdown.groups[group].headings[index].taken = taken
     }
 
     /// Sets the choice of the column `index`. Only one column is the name:

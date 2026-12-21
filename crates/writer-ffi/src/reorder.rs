@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use writer_model::{ExpectedChapter, ReorderError, SceneAt};
+use writer_model::{ExpectedChapter, ReorderError, Reordered, SceneAt};
 
 /// Why nothing was reordered, mirrors `writer_model::ReorderError`.
 ///
@@ -72,10 +72,71 @@ pub struct ChapterRename {
     pub to: String,
 }
 
+/// A source in the almanac that no longer names its chapter, as Writer could not change
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KeptSource {
+    /// The file of the entry relative to the series folder.
+    pub path: String,
+    /// `name` of the entry; the file name if the entry cannot be read.
+    pub name: String,
+    /// The place in the list `quelle`, from 0; 0 if the entry cannot be read.
+    pub index: u32,
+    /// The source as read; empty if the entry cannot be read.
+    pub source: String,
+}
+
+impl From<writer_model::KeptSource> for KeptSource {
+    fn from(kept: writer_model::KeptSource) -> Self {
+        Self {
+            path: kept.path,
+            name: kept.name,
+            index: kept.index,
+            source: kept.source,
+        }
+    }
+}
+
+impl From<KeptSource> for writer_model::KeptSource {
+    fn from(kept: KeptSource) -> Self {
+        Self {
+            path: kept.path,
+            name: kept.name,
+            index: kept.index,
+            source: kept.source,
+        }
+    }
+}
+
+/// What a reordering of chapters changed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChapterReorder {
+    /// The files renamed; empty if nothing had to change.
+    pub renames: Vec<ChapterRename>,
+    /// The names of the entries of the almanac whose sources got new numbers.
+    pub sources_changed: Vec<String>,
+    /// The sources that no longer name their chapter.
+    pub sources_kept: Vec<KeptSource>,
+}
+
+impl From<Reordered> for ChapterReorder {
+    fn from(done: Reordered) -> Self {
+        Self {
+            renames: done
+                .renames
+                .into_iter()
+                .map(|(from, to)| ChapterRename { from, to })
+                .collect(),
+            sources_changed: done.sources_changed,
+            sources_kept: done.sources_kept.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// Puts the chapters of the book in `baende/<book_folder>` of the series folder at
 /// `series_path` into `order`, the file names of all its chapters. The numbers at the
-/// start of the file names and the whole numbers in `kapitel` follow the new order.
-/// Returns the files renamed; empty if nothing had to change.
+/// start of the file names and the whole numbers in `kapitel` follow the new order, the
+/// sources in the almanac follow their chapters.
 ///
 /// # Errors
 ///
@@ -85,12 +146,29 @@ pub fn reorder_chapters(
     series_path: String,
     book_folder: String,
     order: Vec<String>,
-) -> Result<Vec<ChapterRename>, ReorderFailure> {
-    let renamed = writer_model::reorder_chapters(Path::new(&series_path), &book_folder, &order)?;
-    Ok(renamed
-        .into_iter()
-        .map(|(from, to)| ChapterRename { from, to })
-        .collect())
+) -> Result<ChapterReorder, ReorderFailure> {
+    Ok(writer_model::reorder_chapters(Path::new(&series_path), &book_folder, &order)?.into())
+}
+
+/// Takes a [`reorder_chapters`] back: `order` is the order from before in the names the
+/// chapters have now, `kept` the `sources_kept` of the change; those sources stay as they
+/// are.
+///
+/// # Errors
+///
+/// See [`ReorderFailure`].
+#[uniffi::export]
+pub fn reorder_chapters_back(
+    series_path: String,
+    book_folder: String,
+    order: Vec<String>,
+    kept: Vec<KeptSource>,
+) -> Result<ChapterReorder, ReorderFailure> {
+    let kept: Vec<_> = kept.into_iter().map(Into::into).collect();
+    Ok(
+        writer_model::reorder_chapters_back(Path::new(&series_path), &book_folder, &order, &kept)?
+            .into(),
+    )
 }
 
 /// Moves scene `from` of the chapter `file` to place `to` (both from 1, `to` counted in

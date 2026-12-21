@@ -263,6 +263,128 @@ pub fn set_section(
     }
 }
 
+/// Writes other sources into the field `quelle` of an entry: for each pair of `changes`
+/// the source at that place of [`Entry::sources`] becomes the given text. Only the
+/// characters of these sources change; quotes, blanks, comments and the form of the list
+/// stay. `None` if a source is written in a way that leaves its place unclear (escapes,
+/// several lines, a block of text) or anything else of the entry would read differently.
+pub(crate) fn replace_sources(
+    kind: EntryKind,
+    text: &str,
+    changes: &[(usize, String)],
+) -> Option<String> {
+    const KEY: &str = "quelle";
+    let before = read_entry(kind, "", text);
+    let mut wanted = before.value.clone()?;
+    let field = kind.form().fields.iter().find(|f| f.key == KEY)?;
+    let region = yaml::fields_span(text)?;
+    let lines = Lines::of(text, region);
+    let first = lines.key_line(KEY)?;
+    // Unlike [`Lines::field`], a comment in column 1 between two items does not end it.
+    let end = (first + 1..lines.spans.len())
+        .find(|&i| !continues(lines.line(i)) && !lines.line(i).starts_with('#'))
+        .unwrap_or(lines.spans.len());
+    // The values that stand whole in one line, as byte ranges in `text`.
+    let written: Vec<Range<usize>> = (first..end)
+        .flat_map(|i| {
+            let start = lines.spans[i].start;
+            values_in(lines.line(i), i == first, KEY)
+                .into_iter()
+                .map(move |value| start + value.start..start + value.end)
+        })
+        .collect();
+    let mut edits: Vec<(Range<usize>, &str)> = Vec::with_capacity(changes.len());
+    for (index, new) in changes {
+        let old = wanted.sources.get(*index)?.trim().to_owned();
+        // The same source may stand there twice: the places count in their order.
+        let equal: Vec<usize> = before
+            .value
+            .as_ref()?
+            .sources
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| source.trim() == old)
+            .map(|(i, _)| i)
+            .collect();
+        let places: Vec<&Range<usize>> = written
+            .iter()
+            .filter(|value| text[(*value).clone()].trim() == old)
+            .collect();
+        if equal.len() != places.len() {
+            return None;
+        }
+        let place = places[equal.iter().position(|i| i == index)?];
+        let blanks = text[place.clone()].len() - text[place.clone()].trim_start().len();
+        let start = place.start + blanks;
+        edits.push((start..start + old.len(), new.trim()));
+    }
+    for (index, new) in changes {
+        let source = &mut wanted.sources[*index];
+        *source = source.replacen(source.trim(), new.trim(), 1);
+    }
+    edits.sort_by_key(|(place, _)| std::cmp::Reverse(place.start));
+    let mut changed = text.to_owned();
+    for (place, new) in edits {
+        changed.replace_range(place, new);
+    }
+    let after = read_entry(kind, "", &changed);
+    let messages = |read: &crate::Read<Entry>| -> Vec<_> {
+        read.diagnostics
+            .iter()
+            .map(|d| (d.severity, d.line, d.field.clone(), d.message.clone()))
+            .collect()
+    };
+    let list = FieldValue::List(wanted.sources.clone());
+    (after.value.as_ref() == Some(&wanted)
+        && messages(&before) == messages(&after)
+        && check_field(kind, text, &changed, field, &list).is_ok())
+    .then_some(changed)
+}
+
+/// The values in `line` of a list or a single text that begin and end in it, without
+/// their quotes, as byte ranges in it. Values in quotes are found anywhere, a plain one
+/// only as all the line holds; `key_line` says that `key:` stands in front of it.
+fn values_in(line: &str, key_line: bool, key: &str) -> Vec<Range<usize>> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    let code = &line[..line.len() - behind(line, 0).len()];
+    let mut values = Vec::new();
+    let mut quoted = false;
+    let mut at = 0;
+    while let Some(found) = code[at..].find(['"', '\'']) {
+        let open = at + found;
+        at = open + 1;
+        if !starts_value(&code[..open]) {
+            continue;
+        }
+        quoted = true;
+        let quote = &code[open..=open];
+        let Some(length) = code[at..].find(quote) else {
+            break;
+        };
+        let content = at..at + length;
+        at = content.end + 1;
+        // With an escape in it the value is not what is written here.
+        let doubled = quote == "'" && code[at..].starts_with('\'');
+        if doubled || (quote == "\"" && code[content.clone()].contains('\\')) {
+            break;
+        }
+        values.push(content);
+    }
+    if !quoted {
+        let mut start = if key_line { key.len() + 1 } else { 0 };
+        let blanks = |from: usize| code[from..].len() - code[from..].trim_start().len();
+        start += blanks(start.min(code.len()));
+        if !key_line && code[start..].starts_with('-') {
+            start += 1;
+            start += blanks(start);
+        }
+        if start < code.len() {
+            values.push(start..code.len());
+        }
+    }
+    values
+}
+
 fn entry_of(kind: EntryKind, text: &str) -> Result<Entry, EditError> {
     read_entry(kind, "", text)
         .value
@@ -883,7 +1005,7 @@ fn check_text(kind: EntryKind, old: &Entry, changed: &str, target: Target<'_>) -
 
 #[cfg(test)]
 mod tests {
-    use super::{EditError, FieldValue, set_field, set_prose, set_section};
+    use super::{EditError, FieldValue, replace_sources, set_field, set_prose, set_section};
     use crate::entry::{EntryKind, read_entry};
 
     const FIGURE: &str = "---\n# Notiz oben\nname: Merle Fanholt\naliase:\n  - Merle\n  - die Fanholt\n\n# zur Art\nart: Robbenvolk # vorläufig\neigenes: [x, y]\nberuf: Lotsin\n---\nMerle hütet das Feuer.\n";
@@ -1452,5 +1574,72 @@ mod tests {
             set_field(EntryKind::Figure, text_, "aliase", FieldValue::Empty).expect("change"),
             "---\nname: N\nart: X\n---\n"
         );
+    }
+
+    fn sources(text: &str, changes: &[(usize, &str)]) -> Option<String> {
+        let changes: Vec<_> = changes
+            .iter()
+            .map(|&(i, new)| (i, new.to_owned()))
+            .collect();
+        replace_sources(EntryKind::Figure, text, &changes)
+    }
+
+    #[test]
+    fn a_source_changes_where_it_stands() {
+        for (field, changes, expected) in [
+            (
+                "quelle: \"Band 1, 3\" # drei",
+                vec![(0, "Band 1, 12")],
+                "quelle: \"Band 1, 12\" # drei",
+            ),
+            (
+                "quelle: >-\n  Band 1, 3",
+                vec![(0, "Band 1, 4")],
+                "quelle: >-\n  Band 1, 4",
+            ),
+            (
+                "quelle:   Band 1, 3   # Band 1, 3",
+                vec![(0, "Band 1, 4")],
+                "quelle:   Band 1, 4   # Band 1, 3",
+            ),
+            // Two sources change places.
+            (
+                "quelle: [\"Band 1, 3\", Brief, ' Band 1, 4 ']",
+                vec![(0, "Band 1, 4"), (2, " Band 1, 3 ")],
+                "quelle: [\"Band 1, 4\", Brief, ' Band 1, 3 ']",
+            ),
+            // The same source twice: only the one meant changes.
+            (
+                "quelle:\n- Band 1, 3\n# dazwischen\n-  \"Band 1, 3\"",
+                vec![(1, "Band 1, 5")],
+                "quelle:\n- Band 1, 3\n# dazwischen\n-  \"Band 1, 5\"",
+            ),
+            (
+                "quelle: [\n  \"Band 1, 3\", # a\n  \"Band 1, 4\"\n  ]",
+                vec![(1, "Band 1, 9")],
+                "quelle: [\n  \"Band 1, 3\", # a\n  \"Band 1, 9\"\n  ]",
+            ),
+        ] {
+            let text = |field: &str| format!("---\nname: N\n{field}\nart: X\n---\nBand 1, 3\n");
+            assert_eq!(
+                sources(&text(field), &changes),
+                Some(text(expected)),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_source_in_an_unclear_form_does_not_change() {
+        for field in [
+            "quelle: [\"Band 1,\\x203\"]",
+            "quelle: \"Band 1,\n  3\"",
+            "quelle: &a Band 1, 3",
+            "? quelle\n: Band 1, 3",
+        ] {
+            let text = format!("---\nname: N\n{field}\n---\n");
+            assert_eq!(sources(&text, &[(0, "Band 1, 4")]), None, "{field}");
+        }
+        assert_eq!(sources("---\nname: N\n---\n", &[(0, "Band 1, 4")]), None);
     }
 }

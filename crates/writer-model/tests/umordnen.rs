@@ -5,7 +5,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use writer_model::testdaten::reihe_pfad;
-use writer_model::{ExpectedChapter, ReorderError, load_series, move_scene, reorder_chapters};
+use writer_model::{
+    ExpectedChapter, KeptSource, ReorderError, Reordered, load_series, move_scene,
+    reorder_chapters, reorder_chapters_back,
+};
 
 const BOOK: &str = "01-band";
 
@@ -97,7 +100,7 @@ fn names_and_numbers_follow_the_new_order() {
     )
     .expect("reorder");
     assert_eq!(
-        renamed,
+        renamed.renames,
         [
             ("03-abschied.md".to_owned(), "01-abschied.md".to_owned()),
             ("01-ankunft.md".to_owned(), "02-ankunft.md".to_owned()),
@@ -226,7 +229,10 @@ fn the_same_order_writes_nothing() {
         "02-flut.md",
         "03-abschied.md",
     ]);
-    assert_eq!(reorder_chapters(root, BOOK, &order), Ok(Vec::new()));
+    assert_eq!(
+        reorder_chapters(root, BOOK, &order),
+        Ok(Reordered::default())
+    );
     assert_eq!(files(&manuscript(root)), before);
 }
 
@@ -640,7 +646,10 @@ fn the_chapters_of_the_test_series_are_listed_like_the_loader_does() {
     for book in &folder.books {
         let order: Vec<String> = book.chapters.iter().map(|c| c.file.clone()).collect();
         // Another list than the one of the loader would be refused as changed.
-        assert_eq!(reorder_chapters(root, &book.folder, &order), Ok(Vec::new()));
+        assert_eq!(
+            reorder_chapters(root, &book.folder, &order),
+            Ok(Reordered::default())
+        );
     }
     // And a real change in a copy of the real chapters has its way back.
     let book = &folder.books[0];
@@ -649,7 +658,7 @@ fn the_chapters_of_the_test_series_are_listed_like_the_loader_does() {
     let mut order: Vec<String> = book.chapters.iter().map(|c| c.file.clone()).collect();
     order.rotate_left(1);
     let renamed = reorder_chapters(root, &book.folder, &order).expect("reorder");
-    assert!(!renamed.is_empty());
+    assert!(!renamed.renames.is_empty());
     let now: Vec<String> = load_series(root).expect("load").books[0]
         .chapters
         .iter()
@@ -659,6 +668,206 @@ fn the_chapters_of_the_test_series_are_listed_like_the_loader_does() {
     back.rotate_right(1);
     reorder_chapters(root, &book.folder, &back).expect("back");
     assert_eq!(files(&folder_path), before);
+}
+
+/// Two books with numbers and an almanac with the entries `entries` (path below
+/// `almanach/` and text). The chapters of the first book are the prologue, 1, 2 and 3.
+fn with_almanac(entries: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = series(&[
+        ("00-prolog.md", "---\nkapitel: Prolog\n---\nVorher.\n"),
+        ("01-ankunft.md", "---\nkapitel: 1\n---\nAnkunft.\n"),
+        ("02-flut.md", "---\nkapitel: 2\n---\nFlut.\n"),
+        ("03-abschied.md", "---\nkapitel: 3\n---\nAbschied.\n"),
+    ]);
+    let books = dir.path().join("baende");
+    fs::write(books.join(BOOK).join("band.yml"), "band: 1\ntitel: Eins\n").expect("band.yml");
+    fs::create_dir_all(books.join("02-band/manuskript")).expect("folders");
+    fs::write(books.join("02-band/band.yml"), "band: 2\ntitel: Zwei\n").expect("band.yml");
+    fs::write(
+        books.join("02-band/manuskript/01-ebbe.md"),
+        "---\nkapitel: 3\n---\nEbbe.\n",
+    )
+    .expect("chapter");
+    for (path, text) in entries {
+        let path = dir.path().join("almanach").join(path);
+        fs::create_dir_all(path.parent().expect("folder")).expect("folders");
+        fs::write(path, text).expect("entry");
+    }
+    dir
+}
+
+fn entry(root: &Path, path: &str) -> String {
+    fs::read_to_string(root.join("almanach").join(path)).expect("entry")
+}
+
+/// The third chapter comes first, right behind the prologue.
+fn third_first() -> Vec<String> {
+    names(&[
+        "00-prolog.md",
+        "03-abschied.md",
+        "01-ankunft.md",
+        "02-flut.md",
+    ])
+}
+
+/// What takes [`third_first`] back, in the names since.
+fn third_back() -> Vec<String> {
+    names(&[
+        "00-prolog.md",
+        "02-ankunft.md",
+        "03-flut.md",
+        "01-abschied.md",
+    ])
+}
+
+const EVENT: &str = "---\nname: Sturm\nquelle: [\"Band 1, Kapitel 3\", 'Band 1, 1'] # zwei\n---\nSiehe Band 1, Kapitel 3.\n";
+const FIGURE: &str = "---\r\nname: Merle\r\nquelle:\r\n  - Band 1, Kapitel 2 # Flut\r\n  - Hafenbuch, Blatt 3\r\n  - Band 1, Prolog\r\n  - Band 2, Kapitel 3\r\n  - Band 1\r\n---\r\n## Verlauf\r\n\r\n- ab 1488 | Beruf | Lotsin | Band 1, Kapitel 2\r\n";
+
+#[test]
+fn sources_follow_their_chapter_and_nothing_else_changes() {
+    let free = "---\nname: Mole\nquelle: [\"Hafenbuch, Blatt 3\", \"Band 2, Kapitel 3\", \"Band 1, Kapitel 9\"]\n---\n";
+    let dir = with_almanac(&[
+        ("ereignisse/sturm.md", EVENT),
+        ("figuren/merle.md", FIGURE),
+        ("orte/mole.md", free),
+    ]);
+    let root = dir.path();
+    let done = reorder_chapters(root, BOOK, &third_first()).expect("reorder");
+    assert_eq!(done.sources_changed, ["Merle", "Sturm"]);
+    assert_eq!(done.sources_kept, []);
+    assert_eq!(
+        entry(root, "ereignisse/sturm.md"),
+        "---\nname: Sturm\nquelle: [\"Band 1, Kapitel 1\", 'Band 1, 2'] # zwei\n---\nSiehe Band 1, Kapitel 3.\n"
+    );
+    assert_eq!(
+        entry(root, "figuren/merle.md"),
+        FIGURE.replacen("Kapitel 2 #", "Kapitel 3 #", 1)
+    );
+    assert_eq!(entry(root, "orte/mole.md"), free);
+    let folder = load_series(root).expect("load");
+    let place = folder.source("Band 1, Kapitel 1").expect("place");
+    assert_eq!(place.chapter.as_deref(), Some("01-abschied.md"));
+
+    let back = reorder_chapters_back(root, BOOK, &third_back(), &done.sources_kept).expect("back");
+    assert_eq!(back.sources_changed, ["Merle", "Sturm"]);
+    assert_eq!(entry(root, "ereignisse/sturm.md"), EVENT);
+    assert_eq!(entry(root, "figuren/merle.md"), FIGURE);
+}
+
+#[test]
+fn a_book_without_a_number_leaves_the_almanac_alone() {
+    let dir = with_almanac(&[("ereignisse/sturm.md", EVENT)]);
+    let root = dir.path();
+    fs::write(
+        root.join("baende").join(BOOK).join("band.yml"),
+        "titel: Eins\n",
+    )
+    .expect("band.yml");
+    let done = reorder_chapters(root, BOOK, &third_first()).expect("reorder");
+    assert_eq!((done.sources_changed, done.sources_kept), (vec![], vec![]));
+    assert_eq!(entry(root, "ereignisse/sturm.md"), EVENT);
+}
+
+#[test]
+fn sources_that_cannot_be_changed_are_named_and_taken_back_untouched() {
+    // An escape, and front matter with an error.
+    let unusual = "---\nname: Brand\nquelle: [\"Band 1, Kapitel\\x203\"]\n---\n";
+    let broken = "---\nname: Kiel: Wasser\nquelle: [\"Band 1, Kapitel 3\"]\n---\n";
+    let unrelated = "---\nname: Bug: Wasser\nquelle: [\"Band 2, Kapitel 3\"]\n---\n";
+    let dir = with_almanac(&[
+        ("ereignisse/brand.md", unusual),
+        ("ereignisse/bug.md", unrelated),
+        ("ereignisse/kiel.md", broken),
+        ("ereignisse/sturm.md", EVENT),
+    ]);
+    let root = dir.path();
+    let done = reorder_chapters(root, BOOK, &third_first()).expect("reorder");
+    assert_eq!(done.sources_changed, ["Sturm"]);
+    assert_eq!(
+        done.sources_kept,
+        [
+            KeptSource {
+                path: "almanach/ereignisse/brand.md".into(),
+                name: "Brand".into(),
+                index: 0,
+                source: "Band 1, Kapitel 3".into(),
+            },
+            KeptSource {
+                path: "almanach/ereignisse/kiel.md".into(),
+                name: "kiel.md".into(),
+                index: 0,
+                source: String::new(),
+            },
+        ]
+    );
+    assert_eq!(entry(root, "ereignisse/brand.md"), unusual);
+    assert_eq!(entry(root, "ereignisse/kiel.md"), broken);
+    let back = reorder_chapters_back(root, BOOK, &third_back(), &done.sources_kept).expect("back");
+    assert_eq!(back.sources_kept, []);
+    assert_eq!(entry(root, "ereignisse/brand.md"), unusual);
+    assert_eq!(entry(root, "ereignisse/sturm.md"), EVENT);
+}
+
+#[test]
+fn a_number_two_chapters_have_is_named_and_comes_back() {
+    let text = "---\nname: Sturm\nquelle: [\"Band 1, 3\", \"Band 1, 4\"]\n---\n";
+    let dir = with_almanac(&[("ereignisse/sturm.md", text)]);
+    let root = dir.path();
+    let folder = manuscript(root);
+    fs::write(folder.join("01-ankunft.md"), "---\nkapitel: 3\n---\nA.\n").expect("write");
+    fs::write(folder.join("02-flut.md"), "---\nkapitel: 3\n---\nB.\n").expect("write");
+    fs::write(folder.join("03-abschied.md"), "---\nkapitel: 4\n---\nC.\n").expect("write");
+    // Now the last chapter is the first with a 3, and no source leads to the first one.
+    let done = reorder_chapters(root, BOOK, &third_first()).expect("reorder");
+    assert_eq!(done.sources_kept.len(), 1);
+    assert_eq!(done.sources_kept[0].index, 0);
+    assert_eq!(
+        entry(root, "ereignisse/sturm.md"),
+        text.replace("Band 1, 4", "Band 1, 3")
+    );
+    reorder_chapters_back(root, BOOK, &third_back(), &done.sources_kept).expect("back");
+    assert_eq!(entry(root, "ereignisse/sturm.md"), text);
+}
+
+#[test]
+fn an_entry_changed_from_outside_takes_everything_back() {
+    use writer_model::{Stage, reorder_chapters_with};
+    let dir = with_almanac(&[("ereignisse/sturm.md", EVENT), ("figuren/merle.md", FIGURE)]);
+    let root = dir.path();
+    let before = files(&manuscript(root));
+    let result = reorder_chapters_with(root, BOOK, &third_first(), &[], &mut |stage| {
+        if stage == Stage::Planned {
+            fs::write(root.join("almanach/ereignisse/sturm.md"), "Von außen.\n").expect("write");
+        }
+    });
+    assert_eq!(
+        result,
+        Err(ReorderError::ChangedOnDisk(
+            "almanach/ereignisse/sturm.md".into()
+        ))
+    );
+    assert_eq!(entry(root, "figuren/merle.md"), FIGURE);
+    assert_eq!(entry(root, "ereignisse/sturm.md"), "Von außen.\n");
+    assert_eq!(files(&manuscript(root)), before);
+}
+
+#[test]
+fn a_failure_in_the_manuscript_takes_the_entries_back() {
+    use writer_model::{Stage, reorder_chapters_with};
+    let dir = with_almanac(&[("ereignisse/sturm.md", EVENT)]);
+    let root = dir.path();
+    let result = reorder_chapters_with(root, BOOK, &third_first(), &[], &mut |stage| {
+        if stage == Stage::Saved {
+            assert_ne!(entry(root, "ereignisse/sturm.md"), EVENT);
+            fs::write(manuscript(root).join("01-abschied.md"), "Fremd.\n").expect("write");
+        }
+    });
+    assert_eq!(result, Err(ReorderError::Taken("01-abschied.md".into())));
+    assert_eq!(entry(root, "ereignisse/sturm.md"), EVENT);
+    assert_eq!(
+        text(root, "03-abschied.md"),
+        "---\nkapitel: 3\n---\nAbschied.\n"
+    );
 }
 
 /// Swapping folders and files between the check and the access, only in temporary folders.
@@ -672,7 +881,7 @@ mod swapped {
     use std::time::Duration;
 
     use writer_model::{
-        ExpectedChapter, ReorderError, Stage, move_scene_with, reorder_chapters_with,
+        ExpectedChapter, ReorderError, Reordered, Stage, move_scene_with, reorder_chapters_with,
     };
 
     use super::{BOOK, SCENES, files, four_chapters, manuscript, names, seen, series};
@@ -714,10 +923,10 @@ mod swapped {
         root: PathBuf,
         stage: Stage,
         swap: impl Fn(&Path) + Send + 'static,
-    ) -> Result<Vec<(String, String)>, ReorderError> {
+    ) -> Result<Reordered, ReorderError> {
         without_waiting(move || {
             let folder = manuscript(&root);
-            reorder_chapters_with(&root, BOOK, &new_order(), &mut |now| {
+            reorder_chapters_with(&root, BOOK, &new_order(), &[], &mut |now| {
                 if now == stage {
                     swap(&folder);
                 }
@@ -743,7 +952,7 @@ mod swapped {
             symlink(&link_to, folder).expect("link");
         })
         .expect("reorder in the folder that was opened");
-        assert_eq!(renamed.len(), 4);
+        assert_eq!(renamed.renames.len(), 4);
         // The other folder stays as it was, the chapters changed where they were opened.
         assert_eq!(files(&foreign), before);
         assert_eq!(

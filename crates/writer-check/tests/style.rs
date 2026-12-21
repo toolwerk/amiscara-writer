@@ -1,10 +1,11 @@
 //! The style rules of a series in small series and in the test series.
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use writer_check::{Finding, FindingKind, MAX_FINDINGS, check_chapter_style, check_style};
+use writer_check::{
+    Finding, FindingKind, MAX_FINDINGS, NameForms, check_chapter_style, check_names, check_style,
+};
 use writer_model::{DialogueShare, Severity, StyleRule, StyleRules, load_series, testdaten};
 
 const CHAPTER: &str = "baende/01-erster/manuskript/01-eins.md";
@@ -333,7 +334,7 @@ fn lines_count_with_every_kind_of_line_break() {
         ..StyleRules::default()
     };
     let text = "\u{feff}Eins.\r\n\r\nZwei\rquasi ...\r\nNa ja, quasi.\r\n";
-    let found = check_chapter_style(text, &rules, &HashSet::new(), Path::new("k.md"));
+    let found = check_chapter_style(text, &rules, &NameForms::default(), Path::new("k.md"));
     assert_eq!(
         found.iter().map(|f| (f.kind, f.line)).collect::<Vec<_>>(),
         [
@@ -347,7 +348,7 @@ fn lines_count_with_every_kind_of_line_break() {
         check_chapter_style(
             text,
             &StyleRules::default(),
-            &HashSet::new(),
+            &NameForms::default(),
             Path::new("k.md")
         ),
         Vec::new()
@@ -408,7 +409,7 @@ fn the_check_stops_at_the_limit_of_findings() {
         },
         ..StyleRules::default()
     };
-    let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
+    let found = check_chapter_style(&text, &rules, &NameForms::default(), Path::new("k.md"));
     assert_eq!(found.len(), MAX_FINDINGS);
 }
 
@@ -422,7 +423,12 @@ fn a_long_hint_is_cut_and_stays_on_one_line() {
         }],
         ..StyleRules::default()
     };
-    let found = check_chapter_style("Ein x hier.\n", &rules, &HashSet::new(), Path::new("k.md"));
+    let found = check_chapter_style(
+        "Ein x hier.\n",
+        &rules,
+        &NameForms::default(),
+        Path::new("k.md"),
+    );
     assert_eq!(found.len(), 1);
     let message = &found[0].message;
     assert!(
@@ -561,6 +567,100 @@ fn the_test_series_is_checked_with_rules_set_in_memory() {
     );
 }
 
+/// The repetitions of `text` in a series with the entry `name` at `almanach/<path>.md`.
+fn repetitions(path: &str, name: &str, text: &str) -> Vec<String> {
+    let root = series(
+        "  wortwiederholung: 50\n",
+        &[
+            (CHAPTER, text),
+            (
+                &format!("almanach/{path}.md"),
+                &format!("---\nname: {name}\n---\n"),
+            ),
+        ],
+    );
+    findings(root.path())
+        .into_iter()
+        .map(|f| f.message)
+        .collect()
+}
+
+#[test]
+fn a_name_in_another_case_is_no_repetition() {
+    for (path, name, text) in [
+        (
+            "orte/hirsch",
+            "Goldener Hirsch",
+            "Der Goldene Hirsch, im Goldenen Hirsch, vom Goldenen Hirsch, zum Hirsche, dem Hirsche.",
+        ),
+        (
+            "orte/post",
+            "Gasthaus zur alten Post",
+            "Gasthauses, Gasthauses.",
+        ),
+        (
+            "lexikon/a38",
+            "Formular",
+            "Formulare, Formularen, Formulare, Formularen.",
+        ),
+        ("figuren/merle", "Merle", "Merles, Merles."),
+        (
+            "figuren/fafnir",
+            "Fafnir der Unversicherte",
+            "Unversicherter, Unversicherter.",
+        ),
+        // Every part of a word with a hyphen.
+        (
+            "orte/hirsch",
+            "Goldener Hirsch",
+            "Hirsch-Goldenen, Hirsch-Goldenen.",
+        ),
+    ] {
+        assert_eq!(
+            repetitions(path, name, text),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+    // A word that is no form of the name repeats.
+    assert_eq!(
+        repetitions("orte/hirsch", "Goldener Hirsch", "Hirschkuh, Hirschkuh.").len(),
+        1
+    );
+}
+
+/// The checks of the names and of the style agree on what is a name.
+#[test]
+fn a_word_is_a_name_in_both_checks_or_in_none() {
+    for (path, name, word, is_name) in [
+        ("orte/hirsch", "Goldener Hirsch", "Goldenen", true),
+        ("orte/hirsch", "Goldener Hirsch", "Goldenar", false),
+        // The adjective of a figure counts as its first name (#313).
+        ("figuren/seher", "Blinder Seher", "Blinden", false),
+        ("figuren/seher", "Blinder Seher", "Blinders", true),
+        ("figuren/seher", "der Blinde Seher", "Blinden", true),
+    ] {
+        let entry = format!("---\nname: {name}\n---\n");
+        let text = format!("{name}, {name}, {name}, {name}. {word}, {word}.\n");
+        let root = series(
+            "  wortwiederholung: 50\n",
+            &[(CHAPTER, &text), (&format!("almanach/{path}.md"), &entry)],
+        );
+        let folder = load_series(root.path()).expect("series");
+        let expected = usize::from(!is_name);
+        assert_eq!(
+            check_names(&folder).len(),
+            expected,
+            "names: {name}, {word}"
+        );
+        assert_eq!(
+            check_style(&folder).len(),
+            expected,
+            "style: {name}, {word}"
+        );
+    }
+}
+
 #[test]
 fn a_long_paragraph_of_brackets_and_comments_is_read_in_linear_time() {
     let rules = StyleRules {
@@ -580,7 +680,7 @@ fn a_long_paragraph_of_brackets_and_comments_is_read_in_linear_time() {
     text.push_str(&"Wort <!-- x --> mehr.\n\n".repeat(1_500));
     assert_eq!(writer_markdown::too_many_marks(&text), None);
     let started = std::time::Instant::now();
-    let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
+    let found = check_chapter_style(&text, &rules, &NameForms::default(), Path::new("k.md"));
     assert_eq!(found.len(), 1);
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
@@ -719,7 +819,7 @@ fn many_rules_do_not_slow_down_a_chapter() {
     };
     let text = "abcdefghij-abcdefghij abcdefghij ".repeat(20_000);
     let started = std::time::Instant::now();
-    let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
+    let found = check_chapter_style(&text, &rules, &NameForms::default(), Path::new("k.md"));
     assert_eq!(found.len(), MAX_FINDINGS);
     assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
 
@@ -739,7 +839,7 @@ fn many_rules_do_not_slow_down_a_chapter() {
     };
     let text = "a ".repeat(200_000);
     let started = std::time::Instant::now();
-    let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
+    let found = check_chapter_style(&text, &rules, &NameForms::default(), Path::new("k.md"));
     assert_eq!(found, Vec::new());
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 
@@ -759,14 +859,14 @@ fn many_rules_do_not_slow_down_a_chapter() {
     };
     let text = "a a\n\n".repeat(20_000);
     let started = std::time::Instant::now();
-    let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
+    let found = check_chapter_style(&text, &rules, &NameForms::default(), Path::new("k.md"));
     assert_eq!(found, Vec::new());
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
 
 /// Kind and line of each finding of `text` against `rules`.
 fn kinds(text: &str, rules: &StyleRules) -> Vec<(FindingKind, Option<usize>)> {
-    check_chapter_style(text, rules, &HashSet::new(), Path::new("k.md"))
+    check_chapter_style(text, rules, &NameForms::default(), Path::new("k.md"))
         .iter()
         .map(|f| (f.kind, f.line))
         .collect()

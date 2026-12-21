@@ -66,6 +66,8 @@ Fassungen (anlegen, auflisten, vergleichen, wiederherstellen, löschen, siehe "F
 
 Das Kapitel im Editor hält Writer genauso: Beim Öffnen öffnet er den Ordner des Kapitels einmal und liest, sichert und legt die Kapiteldatei danach nur noch in diesem Ordner an, auch beim Neuladen, bei "Meine Fassung behalten" und beim Wiederanlegen einer verschwundenen Datei. Den Ordner des Bandes hält er dabei mit offen und legt Konfliktkopien des offenen Kapitels nur dort an, solange der Band noch an seinem Platz liegt; ist er verschoben, etwa in den Papierkorb, oder gegen eine Verknüpfung getauscht, legt Writer keine Kopie an und sagt das. Ist der Ordner des Kapitels oder ein Ordner darüber inzwischen verschoben, umbenannt oder gegen eine Verknüpfung getauscht, auch gegen eine, die zurück zu ihm führt, gilt das Kapitel als verschwunden, und Writer schreibt das Kapitel nicht an den neuen Ort. "Fassung von außen übernehmen" legt erst dann eine Kopie des Editortexts an, wenn sich die Datei lesen lässt. Liegt an der Stelle der Kapiteldatei eine Verknüpfung, eine Pipe, eine Datei mit einem zweiten Namen oder etwas anderes als eine gewöhnliche Datei, gilt das als Änderung von außen; Writer liest und schreibt nicht hindurch und bleibt nicht hängen. "Meine Fassung behalten" und "Fassung von außen übernehmen" legen dann keine Konfliktkopie an und nennen den Grund, so landet der Inhalt einer fremden Datei nie in `werkstatt/konflikte`. Eine Kapiteldatei über 4 MB öffnet der Editor nicht und liest sie auch später nicht ein.
 
+Vorgemerkt (#209): Der Kern lehnt das Sichern über einen Pfad ab, an dem inzwischen eine Verknüpfung liegt, schreibt dann nichts und meldet es. Bisher prüfen das die Stellen, die das Sichern aufrufen.
+
 Ersetzt Writer eine vorhandene Datei, beim Sichern im Editor, beim Schreiben aus der Fundliste, beim Umordnen und beim Wiederherstellen einer Fassung, geht er immer gleich vor (das Umordnen prüft vorher zusätzlich, ob es im Ordner Dateien anlegen darf, siehe "Umordnen"): Der neue Inhalt kommt in eine Hilfsdatei `.<dateiname>.<zufall>.amiscara-tmp` daneben, die dann an die Stelle der Datei tritt. Rechte ohne Setuid-, Setgid- und Sticky-Bit, Gruppe und erweiterte Attribute bleiben, eine neue Datei bekommt die Rechte `rw-r--r--`, eine schreibgeschützte Datei bleibt unverändert, und darf Writer im Ordner keine Datei anlegen, schreibt er direkt in die Datei, außer sie hat noch einen zweiten Namen (eine harte Verknüpfung), der außerhalb liegen kann; dann schreibt er nichts.
 
 ### Reihenfolge
@@ -293,7 +295,7 @@ erzaehlzeit:
 | `pov` | Erzählperspektive, Text |
 | `erzaehlzeit` | `beginn` und `ende` als Datum im Kalender der Reihe |
 
-Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und werden ohne Meldung übergangen. Der Stand heißt `stand` und nicht `status`, damit ein vorhandenes `status` nicht anders gelesen wird. Angaben je Szene folgen mit den Szenen.
+Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und werden ohne Meldung übergangen. Der Stand heißt `stand` und nicht `status`, damit ein vorhandenes `status` nicht anders gelesen wird. Angaben je Szene sind vorgemerkt, siehe "Szenen".
 
 ### Szenen
 
@@ -318,6 +320,17 @@ Die zweite Szene beginnt hier.
 - Ein Teil ohne eigenen Absatz Fließtext ist keine Szene und zählt nicht mit. So wird der Kopf eines Kapitels aus Titel, Untertitel und Motto vor der ersten Trennlinie keine eigene Szene; doppelte Trennlinien und eine Trennlinie am Ende ergeben keine leere Szene.
 - Die Werkstatt (siehe "Werkstatt und Kommentare") beendet die Szenen des Kapitels. Was danach folgt, ist keine Szene.
 - Szenen werden ab 1 gezählt. Die Gliederung zeigt eine Szene mit Nummer und ihren ersten Worten (höchstens etwa 60 Zeichen) unter dem Kapitel, aber nur bei Kapiteln mit mehr als einer Szene. Ein Klick setzt den Cursor an den Anfang ihres ersten Absatzes.
+
+**Angaben je Szene (vorgemerkt, #287).** Angaben wie Perspektive und Ort einer Szene stehen als eine Kommentarzeile direkt am Anfang der Szene:
+
+```markdown
+---
+
+<!-- perspektive: Bernadette; ort: Hafen -->
+Am Kai war es still.
+```
+
+Die Zeile wandert beim Umordnen mit ihrer Szene mit und geht wie jeder Kommentar nie in den Export. Eine Liste im Front Matter des Kapitels wurde verworfen, weil Writer sie bei jedem Umordnen umschreiben müsste. Bis zur Umsetzung ist die Zeile für Writer ein gewöhnlicher Kommentar.
 
 ### Umordnen
 
@@ -353,6 +366,8 @@ vorher             "Abschied" vor "Ankunft" gezogen
 **Sicherheit.** Writer plant das Umordnen ganz, bevor er etwas schreibt, und folgt dabei keiner Verknüpfung. Den Ordner `manuskript` jedes beteiligten Bandes öffnet er dafür einmal und liest, schreibt und benennt danach nur noch in dem geöffneten Ordner; tauscht ein anderes Programm währenddessen einen Ordner oder eine Datei gegen eine Verknüpfung, eine Pipe oder eine sehr große Datei, schreibt Writer auf dem Mac und unter Linux nicht an einen anderen Ort und bleibt nicht hängen. Eine Datei, die sich inzwischen von außen geändert hat, überschreibt er nicht; eine Lücke bleibt: Schreibt ein anderes Programm genau zwischen Writers Vergleich und dem Ersetzen in eine Kapiteldatei, geht diese fremde Änderung verloren. Beim Umbenennen ersetzt er keine vorhandene Datei. Auf Laufwerken, die das nicht in einem Schritt können (etwa Netzlaufwerke über SMB oder exFAT), prüft er den Namen unmittelbar davor; legt genau dazwischen ein anderes Programm dort eine Datei an, wird sie ersetzt. Lassen sich im Ordner `manuskript` oder im Ordner eines Eintrags, dessen Quelle sich ändert, keine Dateien anlegen, ordnet Writer nichts um. Vor dem Umordnen von Kapiteln sichert er auch ein offenes Formular des Almanachs; geht das nicht, ordnet er nicht um. Scheitert ein Schritt, nimmt er die Schritte davor zurück. Bricht der Rechner mittendrin ab, liegt jede Datei mit ihrem ganzen Text unter ihrem alten oder ihrem neuen Namen; Writer schreibt erst die Einträge im Almanach, dann die Kapitel, deshalb können Quellen dann schon die neue Zahl nennen und die Kapitel noch die alte tragen. Tauschen zwei Kapitel ihre Namen (`01-kapitel.md` und `02-kapitel.md`), trägt eines dazwischen kurz einen Namen mit `.umordnen.md` am Ende; eine solche Datei bleibt ein Kapitel in der Gliederung und lässt sich von Hand zurückbenennen. Wie bei jedem Sichern bekommt eine Datei mit gemischten Zeilenenden dabei einheitliche; das betrifft nur Kapitel, deren `kapitel` sich ändert, Einträge, deren Quelle sich ändert, und das Kapitel einer verschobenen Szene. Das Tagesziel in `reihe.yml` und den Ziel-Umfang in `band.yml` sichert Writer auf demselben Weg.
 
 **Rückgängig.** "Umordnen rückgängig" im Menü Bearbeiten (⌥⌘Z) nimmt die Schritte einzeln zurück, den neuesten zuerst, höchstens die letzten 50 und nur, bis das Fenster geschlossen wird. Dieselbe Reihenfolge wie vorher ergibt dieselben Dateinamen, dieselben Werte von `kapitel`, dieselben Quellen im Almanach und denselben Text, Zeichen für Zeichen; Quellen, die Writer beim Umordnen nicht anpassen konnte, lässt er auch dabei stehen; nur einheitlich gewordene Zeilenenden bleiben. Eine Szene, die in ein anderes Kapitel gewandert ist, nimmt Writer zurück, indem er beide Dateien wieder genau so schreibt wie vorher, zuerst das alte Kapitel, dann das neue. Hat sich das Kapitel einer verschobenen Szene seitdem geändert (bei einer Szene in einem anderen Kapitel: eines der beiden) oder ist seine Datei nicht mehr da, lässt sich dieser Schritt nicht mehr zurücknehmen und Writer schreibt nichts; Writer sagt das, und der nächste Aufruf nimmt den Schritt davor.
+
+**Änderungsdatum (vorgemerkt, #289).** Umordnen soll nicht als Bearbeitung zählen: Kapiteldateien, die Writer dabei nur umnummeriert, behalten dann ihr Änderungsdatum, damit die Reihenübersicht unter den zuletzt bearbeiteten Kapiteln die zeigt, an denen geschrieben wurde. Der Nachteil: Programme, die nur nach dem Datum abgleichen, könnten eine solche Änderung übersehen. Bis zur Umsetzung bekommt jede neu geschriebene Datei ein neues Datum.
 
 ### Werkstatt und Kommentare
 
@@ -458,6 +473,8 @@ Der Ziel-Umfang eines Bandes steht als `ziel_woerter` in seiner `band.yml`, das 
 
 Wie viele Wörter in einer Sitzung und an einem Tag dazugekommen sind, merkt sich Writer auf dem Rechner und nicht im Reihenordner.
 
+Vorgemerkt (#288): Der Verlauf kommt in den Reihenordner, je Gerät in eine eigene Datei, und Writer zählt die Dateien beim Anzeigen zusammen. So wandert er mit der Reihe, ohne dass sich zwei Geräte beim Abgleich überschreiben. Der bisherige Verlauf auf dem Rechner wird übernommen.
+
 ## Almanach-Einträge
 
 Ein Eintrag ist eine Markdown-Datei im Ordner seines Typs. Der Dateiname ohne `.md` ist die Kennung des Eintrags und innerhalb des Typs eindeutig. Unter dem Front Matter steht der Freitext zum Eintrag, siehe "Prosa und Abschnitte".
@@ -488,6 +505,8 @@ Merle hütet das Leuchtfeuer.
 | `typ` | nein | Typ des Eintrags; muss zum Ordner passen, sonst Fehler |
 
 Andere Felder bleiben erhalten und werden ohne Meldung übergangen.
+
+Vorgemerkt (#290): Writer schreibt zusätzlich das Feld `aliases` mit dem Namen und den anderen Namen des Eintrags, damit auch andere Markdown-Programme Verweise per Name auflösen (siehe "Verweise"). Dateinamen und vorhandene Links bleiben, wie sie sind.
 
 ### Typen und ihre Felder
 
@@ -661,6 +680,7 @@ Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihre
 - **Altersangaben.** Geprüft werden die Zeilen `am <Datum> | Alter | <Zahl>` im Verlauf, Groß- und Kleinschreibung von `Alter` egal. Ein Wert, der keine ganze Zahl ist, bleibt ohne Fund. Mit `geburt` muss das Alter zur Geburt passen. Ohne `geburt` vergleicht Writer die Altersangaben untereinander: Lassen sie keine gemeinsame Geburt zu, gibt es einen Fund je Figur an der ersten Altersangabe, der alle beteiligten Zeilen nennt. Welche Angabe falsch ist, entscheidet der Autor.
 - **Vorkommen in Kapiteln.** Als Vorkommen einer Figur zählt ein Verweis `[[Name]]` im Kapitel (siehe "Verweise"), auch in einem Werkstatt-Abschnitt. Namen ohne Verweis prüft Writer noch nicht. Je Kapitel und Figur gibt es höchstens einen Fund, an der Zeile des ersten Verweises.
 - **Datum eines Kapitels.** Es ist die `erzaehlzeit` des Kapitels von `beginn` bis `ende`; fehlt eins, gilt das andere allein. Hat das Kapitel keine `erzaehlzeit`, gilt die des Bandes. Ist sie nicht lesbar oder fehlt sie ganz, prüft Writer das Kapitel nicht; das Laden meldet unlesbare Daten. Nicht lesbar ist eine `erzaehlzeit` auch dann, wenn nur eine der beiden Angaben nicht lesbar ist, wenn `erzaehlzeit` ein einzelner Wert oder eine Liste ist, wenn ein YAML-Fehler in ihrer Zeile das Front Matter unlesbar macht, wenn das Ende vor dem Beginn liegt oder wenn ein Band auf `Band <n>` verweist.
+- **Merkmale im Text.** Merkmale wie Beruf oder Haarfarbe vergleicht Writer nicht mit dem Text der Kapitel. Eine Schreibweise, um sie im Text zu markieren, gibt es bewusst nicht (#163).
 - **Ereignisse.** Eine Figur in `beteiligte` muss während ihres Lebens am Ereignis teilnehmen, von `datum` bis `ende`. Ein Ereignis ohne lesbares `datum` prüft Writer nicht.
 
 | Fund | Art | Ursache |
@@ -768,7 +788,7 @@ Groß- und Kleinschreibung spielen keine Rolle, ein `.md` am Ende auch nicht. Um
 
 Führt ein Verweis zu genau einem Eintrag, zählt er dort als Rückverweis: Zu jedem Eintrag kennt Writer die Kapitel und Einträge, die auf ihn verweisen, mit Zeile. Ein Eintrag, der auf sich selbst verweist, ist nicht sein eigener Rückverweis. Passen in der ersten Stufe mit Treffern mehrere Einträge, zum Beispiel zwei Einträge mit demselben Namen in `figuren/` und `lexikon/`, meldet Writer einen Hinweis mit Zeile und zählt den Verweis bei keinem; ein Pfad wie `[[figuren/konrad]]` macht ihn eindeutig. Ein Verweis, zu dem es keinen Eintrag gibt, etwa auf ein Kapitel oder eine Notiz, bleibt ohne Meldung offen.
 
-Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme, die Wiki-Links über den Dateinamen auflösen, finden nur Verweise per Pfad oder Kennung, nicht per Name oder Alias. Wer die Dateien auch dort lesen will, schreibt die Kennung und setzt den Namen als Anzeigetext: `[[figuren/bernadette|Bernadette]]` oder `[[bernadette|Bernadette von Aktenberg]]`.
+Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme, die Wiki-Links über den Dateinamen auflösen, finden nur Verweise per Pfad oder Kennung, nicht per Name oder Alias. Wer die Dateien auch dort lesen will, schreibt die Kennung und setzt den Namen als Anzeigetext: `[[figuren/bernadette|Bernadette]]` oder `[[bernadette|Bernadette von Aktenberg]]`. Vorgemerkt (#290) ist das Feld `aliases`, über das solche Programme auch Verweise per Name finden (siehe "Felder aller Typen").
 
 ### Einträge anlegen und ändern
 
@@ -989,6 +1009,7 @@ Löschen entfernt nach Rückfrage den Ordner der Fassung endgültig, nicht in de
 
 - Ein Abschnitt ist die nächste Überschrift einer höheren Ebene über einem Eintrag. Je Abschnitt wählt man den Typ seiner Einträge oder "nicht übernehmen".
 - Absätze und Listenpunkte, die mit einem fett gesetzten Namen beginnen (`**Ada** (Katze)`, `- **Jule Marten** verkauft Krabben`), kann man je Abschnitt als eigene Einträge wählen ("Absätze mit fettem Anfang als Einträge"). Der Schalter steht nur bei Abschnitten, die solche Absätze haben, ist anfangs aus und braucht einen Typ. Ein Abschnitt, der nur solche Absätze und keine Überschrift der Eintragsebene hat, steht deshalb auch in der Zuordnung. Gezählt werden Absätze, die frei im Abschnitt stehen, und Absätze im Text seiner Einträge; dort bleibt ein Absatz, der mit einer Beschriftung `**Name:**`, `**Name**:` oder `**Name** (…):` beginnt, Teil des Eintrags, auch wenn Text folgt oder der Wert erst in der nächsten Zeile steht. Ein Absatz endet an einer Leerzeile, an einem neuen Listenpunkt und an einer Überschrift; die Überschrift gehört nicht zum Absatz.
+- Vorgemerkt (#265): Ein zweiter Schalter je Abschnitt nimmt auch beschriftete Absätze im Text eines Eintrags (`**Name:** Wert`) als eigene Einträge, anfangs aus. An der Schreibweise allein lassen sich ein Feld einer Figur und ein Nachtrag nicht unterscheiden; deshalb entscheidet der Autor es je Abschnitt, und Felder von Figuren bleiben unberührt.
 - Ein solcher Absatz kann mehrere Einträge nennen: Ein fetter Name am Anfang, nach `·` oder nach einem Komma, das auf einen fetten Namen mit höchstens einer Klammer folgt (`**Ada** (Katze) · **Bo**, **Cy** (Hund)`), beginnt einen neuen Eintrag. Jeder bekommt seinen Teil des Absatzes wortgleich als Freitext, ohne das Trennzeichen dahinter und ohne das Zeichen des Listenpunkts. Der Name ist der fette Text ohne Doppelpunkt am Ende.
 - Besteht der Text einer Überschrift der Eintragsebene nur aus solchen Absätzen und sind sie gewählt, wird die Überschrift selbst kein Eintrag.
 - Eine Feldzeile zählt nur, wenn ihr Wert mit der Zeile endet. Folgt direkt darunter weiterer Text, bleibt sie Freitext.

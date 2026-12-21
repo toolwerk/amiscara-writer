@@ -127,7 +127,7 @@ Writer erkennt Namen und Aliase im Manuskript (Wortliste aus dem Almanach) und f
 
 Deterministische Prüfungen, die ohne KI laufen:
 
-- Widersprüche in Zuständen (Alter, Beruf, Haarfarbe zwischen Almanach und Text, wenn der Autor Merkmale markiert).
+- Widersprüche in Zuständen (Alter und Lebenszeit zwischen Almanach und Text). Merkmale wie Beruf oder Haarfarbe werden im Text nicht markiert und nicht geprüft.
 - Figur taucht auf, bevor sie geboren ist, oder nach ihrem Tod; Ort besucht, bevor er gegründet wurde.
 - Namensvarianten und Schreibweisen, Aliase, die nicht im Almanach stehen.
 - Zeit: Szenen, deren Reihenfolge der Chronologie widerspricht, unmögliche Abstände ("zehn Monate später" gegen das Datum).
@@ -330,6 +330,19 @@ Die Duden-Prüfung kommt mit Phase 4 (Prüfen). Der Anschluss der API ist unabh�
 10. **Struktur**: Markdown mit Front Matter, dazu kleine `reihe.yml` und `band.yml`.
 11. **Obsidian**: Wiki-Links und Front Matter bleiben lesbar, der Reihenordner lässt sich in einem Vault öffnen. Obsidian-Plugins, Einbettungen und Callouts sind kein Ziel.
 12. **Austausch mit Amiscara Annotate**: Probelese-Rückweg, Recherche-Quellen im Almanach, Rücksprung-Links in beide Richtungen und Lektorat mit Handnotizen. Import aus W3C-JSON und ersatzweise Markdown-Export. Anzeige als Fundart "Leseranmerkung" im Bildschirm "Prüfen".
+
+## Entschieden (2026-12-21)
+
+Einzelheiten stehen in [`format.md`](format.md), was noch nicht umgesetzt ist, dort als vorgemerkt.
+
+1. **Angaben je Szene** als eine Kommentarzeile direkt am Szenenanfang, zum Beispiel `<!-- perspektive: Bernadette; ort: Hafen -->` (#143, Umsetzung #287).
+2. **Schreibverlauf** im Reihenordner, je Gerät eine eigene Datei, beim Anzeigen zusammengezählt (#177, Umsetzung #288).
+3. **Umordnen zählt nicht als Bearbeitung**: Nur umnummerierte Dateien behalten ihr Änderungsdatum (#204, Umsetzung #289).
+4. **Sichern über eine Verknüpfung** lehnt der Kern selbst ab (#209).
+5. **Zusätzliches Feld `aliases`** mit Name und anderen Namen für andere Markdown-Programme; Dateinamen und Links bleiben (#151, Umsetzung #290).
+6. **Keine Markierung von Merkmalen** im Text (#163).
+7. **Import**: ein zweiter Schalter je Abschnitt für beschriftete Absätze im Text eines Eintrags, anfangs aus (#265).
+8. **Notkopien**, deren Reihenordner fehlt oder verschoben wurde, bietet Writer zum Sichern oder Verwerfen an (Umsetzung #291).
 
 ## Offene Entscheidungen
 

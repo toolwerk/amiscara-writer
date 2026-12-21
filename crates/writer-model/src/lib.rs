@@ -110,7 +110,9 @@ pub use timeline::{
 };
 pub use wiki::{LinkSource, Resolution, Resolver, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};
-pub use writing_log::{LogDays, LogError, WritingLog, book_writing, is_log_id, read_writing_log};
+pub use writing_log::{
+    LogDays, LogError, WritingLog, book_writing, has_writing_log, is_log_id, read_writing_log,
+};
 pub use yaml::MAX_YAML_BYTES;
 
 /// A value of a file as Writer shows it in a message: control characters, line breaks and

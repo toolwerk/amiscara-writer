@@ -234,26 +234,33 @@ fn tree_with<'a>(arena: &'a Arena<'a>, body: &str, options: &Options) -> &'a Ast
     parse_document(arena, &trimmed, &options)
 }
 
-/// The byte behind the closing line `---` of the front matter of `markdown` (after
-/// [`trim_behind`]) whose fields start at byte `open`, with its line break; 0 without
-/// front matter or if it is not closed. As for comrak, the closing line is the first
-/// `---` behind the line that follows the opening one.
+/// The byte behind the closing line `---` of the front matter of `markdown` whose fields
+/// start at byte `open`, with its line break; 0 without front matter or if it is not
+/// closed.
 fn front_matter_end(markdown: &str, open: Option<usize>) -> usize {
-    let Some(open) = open else {
-        return 0;
-    };
+    open.and_then(|open| closing_line(markdown, open))
+        .map_or(0, |(at, line)| at + line.len())
+}
+
+/// The closing line of the front matter whose fields start at byte `open`: where it
+/// starts, and the line with its line break. As for comrak it is the first `---` behind
+/// the line that follows the opening one, but blanks and tabs may follow it.
+fn closing_line(markdown: &str, open: usize) -> Option<(usize, &str)> {
     let mut at = open;
     for (number, line) in markdown[open..].split_inclusive('\n').enumerate() {
-        let content = line
-            .strip_suffix("\r\n")
-            .or_else(|| line.strip_suffix('\n'))
-            .unwrap_or(line);
-        if number > 0 && content == "---" {
-            return at + line.len();
+        if number > 0 && without_break(line).trim_end_matches([' ', '\t']) == "---" {
+            return Some((at, line));
         }
         at += line.len();
     }
-    0
+    None
+}
+
+/// `line` without the line break `\n` or `\r\n` at its end.
+fn without_break(line: &str) -> &str {
+    line.strip_suffix("\r\n")
+        .or_else(|| line.strip_suffix('\n'))
+        .unwrap_or(line)
 }
 
 /// `markdown` without the blanks and tabs behind the closing line `---` of its front
@@ -266,25 +273,14 @@ pub fn trim_closing_line(markdown: &str) -> Cow<'_, str> {
 
 /// [`trim_closing_line`] for front matter whose fields start at byte `open`.
 fn trim_behind(markdown: &str, open: Option<usize>) -> Cow<'_, str> {
-    let Some(open) = open else {
+    let Some((at, line)) = open.and_then(|open| closing_line(markdown, open)) else {
         return Cow::Borrowed(markdown);
     };
-    let mut at = open;
-    for (number, line) in markdown[open..].split_inclusive('\n').enumerate() {
-        let content = line
-            .strip_suffix("\r\n")
-            .or_else(|| line.strip_suffix('\n'))
-            .unwrap_or(line);
-        if number > 0 && content.trim_end_matches([' ', '\t']) == "---" {
-            if content == "---" {
-                break;
-            }
-            let (kept, behind) = (&markdown[..at + 3], &markdown[at + content.len()..]);
-            return Cow::Owned([kept, behind].concat());
-        }
-        at += line.len();
+    let content = without_break(line);
+    if content == "---" {
+        return Cow::Borrowed(markdown);
     }
-    Cow::Borrowed(markdown)
+    Cow::Owned([&markdown[..at + 3], &markdown[at + content.len()..]].concat())
 }
 
 /// Where the line behind the opening line `---` of a file starts, in bytes. The opening
@@ -550,6 +546,9 @@ mod tests {
         assert!(model.front_matter.is_some());
         assert!(model.headings.is_empty());
         assert!(model.links.is_empty());
+        // Blanks behind the closing line, a byte order mark and `\r\n` change nothing.
+        let text = format!("\u{feff}---\ntitel: T\n--- \t\n{body}").replace('\n', "\r\n");
+        assert!(parse(&text).front_matter.is_some());
         let model = parse(&body);
         assert!(model.front_matter.is_none());
         assert!(model.headings.is_empty());
@@ -605,10 +604,12 @@ mod tests {
     #[test]
     fn wide_tables_with_short_rows_are_read_as_text() {
         let mut text = String::from("# Kapitel\n\n");
-        while text.len() < 192 * 1024 {
+        for _ in 0..25 {
             text.push_str(&table(1000, 500, "\n"));
             text.push('\n');
         }
+        // Below the limit on marks: it is the limit on cells that counts.
+        assert_eq!(too_many_marks(&text), None);
         assert_eq!(too_many_table_cells(&text), Some(4));
         assert!(parse(&text).tables.is_empty());
     }

@@ -2533,6 +2533,8 @@ fn paragraphs_that_stay_count_towards_the_limit_of_an_import() {
     for file in ["a.md", "b.md"] {
         let mut source = all_paragraphs_of(root.path(), &text);
         source.path = write(root.path(), &format!("quellen/{file}"), &text);
+        // Merle only gathers names; taken, its paragraphs stay in it.
+        source.mapping.left_out.clear();
         sources.push(source);
     }
     assert!(plan(root.path(), &sources[..1]).is_ok());
@@ -2549,7 +2551,9 @@ fn many_paragraphs_of_few_names_cost_little() {
     for n in 0..1500 {
         text.push_str(&format!("### K{n}\n\n**K{}** x\n\n**Ada** y\n\n", n + 1));
     }
-    let source = all_paragraphs_of(root.path(), &text);
+    let mut source = all_paragraphs_of(root.path(), &text);
+    // Each heading only gathers names; taken, each takes the name of a paragraph.
+    source.mapping.left_out.clear();
     let started = std::time::Instant::now();
     let found = plan(root.path(), &[source]).expect("plan");
     // Every heading keeps a paragraph but the first, whose "Ada" is the first one.
@@ -2600,6 +2604,37 @@ Erste Nennung im Manuskript.
 **Liegeplatz:** Wo ein Schiff festmacht, steht im Hafenbuch.
 
 **Lotsgeld:** Wird bei der Einfahrt fällig.
+
+### Hanne Wiek (12.03.1921-04.05.2003)
+
+Wirtin am Kai.
+
+**Beruf:** Wirtin
+**Wohnort:** Kai
+
+### Sturmnacht vom 2026-03-01
+
+Ein Abend im Hafen.
+
+- **Ole Sand** rudert hinaus.
+
+### Lotsenhaus 2026-04-01
+
+- **Merle** wohnt dort.
+- **Jakob** kommt oft.
+
+#### Räume
+
+Zwei Stuben.
+
+### Fährplan 2026-05-01
+
+- **Ole** fährt früh.
+- **Hanne** fährt spät.
+
+```
+Abfahrt 6 Uhr
+```
 ";
 
 fn gathered(root: &Path) -> (MappedSource, Vec<(String, usize, bool)>) {
@@ -2648,7 +2683,11 @@ fn headings_that_only_gather_are_left_out_and_named() {
         names_and_stages(&found),
         [
             ("Merle Fanholt (1921-2003)", false),
-            ("Jakob Brandt", false)
+            ("Jakob Brandt", false),
+            ("Hanne Wiek (12.03.1921-04.05.2003)", false),
+            ("Sturmnacht vom 2026-03-01", false),
+            ("Lotsenhaus 2026-04-01", false),
+            ("Fährplan 2026-05-01", false),
         ]
     );
     for title in &collections {
@@ -2683,12 +2722,11 @@ fn a_heading_left_out_or_taken_back_follows_the_author() {
         .1;
     source.mapping.left_out.retain(|l| *l != kai);
     let found = plan(root.path(), &[source.clone()]).expect("plan");
-    assert_eq!(
-        names_and_stages(&found),
-        [
-            ("Merle Fanholt (1921-2003)", false),
-            ("Weitere am Kai", false)
-        ]
+    let names = names_and_stages(&found);
+    assert!(names.contains(&("Weitere am Kai", false)), "{names:?}");
+    assert!(
+        !names.iter().any(|(n, _)| *n == "Jakob Brandt"),
+        "{names:?}"
     );
     assert!(
         found
@@ -2733,4 +2771,38 @@ fn a_figure_with_a_list_after_its_text_is_no_collection() {
     let path = write(root.path(), "quellen/merle.md", text);
     let outline = inspect(&path, Some(3)).expect("inspect");
     assert_eq!(outline.suggestion.left_out, Vec::<usize>::new());
+}
+
+#[test]
+fn a_paragraph_below_a_heading_left_out_whose_name_is_taken_is_named() {
+    let root = series();
+    let text = "## Figuren\n\n### Merle\n\nText.\n\n### Weitere (2026-01-01)\n\nAus dem Winter.\n\n- **Merle** zum zweiten Mal\n- **Bo** (Hund)\n";
+    let source = paragraphs_of(root.path(), "quellen/zweimal.md", text, &[true]);
+    assert_eq!(source.mapping.left_out, [7]);
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(names_and_stages(&found), [("Merle", false), ("Bo", true)]);
+    assert!(
+        found
+            .skipped
+            .iter()
+            .any(|s| s.what == "Merle"
+                && s.reason.contains("Überschrift, die nicht übernommen wird")),
+        "{:?}",
+        found.skipped
+    );
+}
+
+#[test]
+fn a_heading_left_out_takes_no_name_from_a_paragraph() {
+    let root = series();
+    let text = "## Figuren\n\n### Ada\n\nText über Ada.\n\n## Nebenbei\n\n**Ada** (Katze)\n";
+    let mut source = paragraphs_of(root.path(), "quellen/ada.md", text, &[false, true]);
+    // Without the heading, the paragraph gives the entry.
+    source.mapping.left_out = vec![3];
+    let found = plan(root.path(), &[source.clone()]).expect("plan");
+    assert_eq!(names_and_stages(&found), [("Ada", true)]);
+    // With it, the heading goes first and the paragraph is not taken.
+    source.mapping.left_out.clear();
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(names_and_stages(&found), [("Ada", false)]);
 }

@@ -859,7 +859,9 @@ fn clean_up(versions: &OpenDir, clock: SystemTime) {
 }
 
 /// Copies `files` of `root` into the open folder `into` and writes its `fassung.yml`
-/// last.
+/// last. Only that file forces everything written before it out of the cache of the disk:
+/// once for all files, as a series has thousands. The caller renames `into` after that, so
+/// a snapshot appears only when all of it is on disk.
 fn fill(
     root: &OpenDir,
     files: &BTreeSet<PathBuf>,
@@ -885,7 +887,7 @@ fn fill(
             .ok_or_else(|| write_error(&target, &io::Error::other("kein Dateiname")))?;
         let folder = make_dirs(into, way).map_err(|r| write_error(&target, &refusal_error(r)))?;
         folder
-            .create_file(name, &bytes)
+            .create_file_in_group(name, &bytes)
             .map_err(|e| write_error(&target, &e))?;
     }
     into.create_file(VERSION_FILE, version_file(snapshot).as_bytes())

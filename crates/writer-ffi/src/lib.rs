@@ -78,7 +78,9 @@ pub use timeline::{
     SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,
     TimelineTrackKind, load_timeline,
 };
-pub use writing_log::{SeriesWritingLog, WritingLogFailure, book_writing, read_writing_log};
+pub use writing_log::{
+    SeriesWritingLog, WritingLogFailure, book_writing, has_writing_log, read_writing_log,
+};
 
 uniffi::setup_scaffolding!();
 

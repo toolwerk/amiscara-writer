@@ -514,6 +514,22 @@ final class FakeLogFolder: @unchecked Sendable {
     private var isAway = false
     private var isUnreadable = false
     private var delay: TimeInterval = 0
+    private let gate = NSCondition()
+    private var isHeld = false
+
+    /// Hält jedes Eintragen an, das ab jetzt beginnt, bis zum Freigeben.
+    func hold(_ value: Bool) {
+        gate.withLock {
+            isHeld = value
+            gate.broadcast()
+        }
+    }
+    private func passGate() {
+        gate.withLock { while isHeld { gate.wait() } }
+    }
+    /// Der Ordner ist geleert, oder eine andere Reihe liegt jetzt dort.
+    func empty(_ path: String) { lock.withLock { logs[path] = nil } }
+    func log(_ device: String, _ path: String) -> WritingLogFolder.Log? { lock.withLock { logs[path]?[device] } }
 
     /// Wie oft wirklich etwas dazukam.
     var bookings: Int { lock.withLock { booked } }
@@ -546,7 +562,14 @@ final class FakeLogFolder: @unchecked Sendable {
                     return sum
                 }
             },
+            exists: { path, device in
+                try self.lock.withLock {
+                    if self.isAway || self.isUnreadable { throw Failure() }
+                    return self.logs[path]?[device] != nil
+                }
+            },
             book: { path, device, booking, days in
+                self.passGate()
                 Thread.sleep(forTimeInterval: self.lock.withLock { self.delay })
                 try self.lock.withLock {
                     if self.refused || self.isAway { throw Failure() }
@@ -615,7 +638,8 @@ do {
     check(third.add(-45, on: today, forSeriesAt: a).words(on: today) == 1000, "gestrichene Wörter gehen vom eigenen Teil ab")
     check(third.log(forSeriesAt: b).days == [day: 7], "die andere Reihe wartet auf ihr Öffnen")
     await third.settle(forSeriesAt: b).value
-    check(third.log(forSeriesAt: b).days == [day: 7] && fake.devices(b) == [id], "auch sie wird dann übernommen")
+    check(third.log(forSeriesAt: b).days == [day: 7] && fake.devices(b).count == 1, "auch sie wird dann übernommen")
+    check(fake.devices(b) != [id], "jede Reihe hat ihre eigene Kennung")
     await third.settle(forSeriesAt: a).value
     check(third.log(forSeriesAt: a).words(on: today) == 1000, "nach dem Eintragen steht derselbe Wert da")
 
@@ -634,6 +658,8 @@ do {
     // Schreiben, während eingetragen wird
     fake.slow(0.02)
     for n in 1...20 {
+        // Was mit dem letzten Wort beginnt, wartet: vorher Begonnenes kennt es nicht.
+        if n == 20 { fake.hold(true) }
         after.add(1, on: today, forSeriesAt: a)
         after.settle(forSeriesAt: a)
         await Task.yield()
@@ -642,7 +668,12 @@ do {
     fake.slow(0.2)
     after.settle(forSeriesAt: a)
     check((try? fake.folder.read(a, id))?.days[today] != 1081, "vor dem Beenden ist noch etwas einzutragen")
-    await after.finish(within: .seconds(60))
+    await after.finish(within: .milliseconds(50))
+    check((try? fake.folder.read(a, id))?.days[today] != 1081, "solange es hängt, ist es nicht eingetragen")
+    let quitting = Task { await after.finish(within: .seconds(60)) }
+    await Task.yield()
+    fake.hold(false)
+    await quitting.value
     fake.slow(0)
     check((try? fake.folder.read(a, id))?.days[today] == 1081, "das Beenden wartet auf das Eintragen")
     check(after.log(forSeriesAt: a).words(on: today) == 1081, "jedes Sichern zählt einmal")
@@ -690,7 +721,7 @@ do {
     let fresh = fake.devices("/reihe/d")
     check(fresh.count == 1 && fresh[0].count == 32 && fresh[0] != id, "ohne Kennung entsteht vor dem Eintragen eine neue")
     let kept = (try? JSONDecoder().decode(WritingLogFile.self, from: Data(contentsOf: cloned)))
-    check(kept?.device == fresh.first && kept?.bookings.isEmpty == true, "und der Mac behält sie")
+    check(kept?.devices == ["/reihe/d": fresh.first ?? ""] && kept?.bookings.isEmpty == true, "und der Mac behält sie")
 
     // Tage in der Zukunft aus fremder Hand verdrängen nichts, riesige Zahlen kippen nicht um
     let future = Dictionary(uniqueKeysWithValues: (0..<400).map { (String(format: "9999-%02d-%02d", 1 + $0 / 31 % 12, 1 + $0 % 31) + "x\($0)", 1) })
@@ -714,6 +745,51 @@ do {
     try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: place.path)
     await last.settle(forSeriesAt: a).value
     check(last.log(forSeriesAt: a).words(on: today) == (try? fake.folder.read(a, id))?.days[today], "danach steht alles in der Reihe")
+
+    // Umstieg von einer gemeinsamen Kennung für alle Reihen auf eine je Reihe
+    let shared = String(repeating: "5", count: 32), done = String(repeating: "d", count: 32)
+    let sharedFile = place.appendingPathComponent("gemeinsam.json")
+    let e = "/reihe/e", f = "/reihe/f", g = "/reihe/g"
+    let version2 = Data(#"{"version":2,"geraet":"\#(shared)","reihen":{"/reihe/e":{"days":{"2026-12-21":5}},"/reihe/f":{"days":{"2026-12-21":1}}},"buchungen":{"/reihe/f":{"kennung":"\#(done)","tage":{"days":{"2026-12-21":30}}},"/reihe/g":{"kennung":"\#(entry)","tage":{"days":{"2026-12-21":8}}}}}"#.utf8)
+    try! version2.write(to: sharedFile)
+    fake.put([day: 100], device: shared, path: e)
+    // Schon eingetragen, der Mac weiß es nur noch nicht
+    try! fake.folder.book(f, shared, done, [today: 30])
+    let moved = WritingLogStore(file: sharedFile, folder: fake.folder)
+    for path in [e, f, g] { await moved.settle(forSeriesAt: path).value }
+    check(moved.log(forSeriesAt: e).days == [day: 100, today: 5], "der Verlauf unter der gemeinsamen Kennung zählt weiter, einmal")
+    check(moved.log(forSeriesAt: f).days == [today: 31], "schon Eingetragenes zählt beim Umstieg nicht noch einmal")
+    check(moved.log(forSeriesAt: g).days == [today: 8], "ein Eintragen unterwegs geht beim Umstieg nicht verloren")
+    check(fake.log(shared, e)?.days == [day: 100] && fake.log(shared, f)?.days == [today: 30],
+          "unter der gemeinsamen Kennung kommt nichts Neues dazu")
+    moved.add(2, on: today, forSeriesAt: g)
+    await moved.settle(forSeriesAt: g).value
+    check(moved.log(forSeriesAt: g).days == [today: 10] && fake.log(shared, g)?.days == [today: 8],
+          "nach dem Eintragen unterwegs gilt die eigene Kennung")
+    let own = [e, f, g].flatMap { path in fake.devices(path).filter { $0 != shared } }
+    check(own.count == 3 && Set(own).count == 3, "jede Reihe hat danach ihre eigene Kennung")
+    let movedAgain = WritingLogStore(file: sharedFile, folder: fake.folder)
+    movedAgain.add(1, on: today, forSeriesAt: e)
+    await movedAgain.settle(forSeriesAt: e).value
+    check(movedAgain.log(forSeriesAt: e).days == [day: 100, today: 6] && fake.devices(e).count == 2,
+          "ein neuer Start behält die Kennung der Reihe")
+    let text = (try? String(contentsOf: sharedFile, encoding: .utf8)) ?? shared
+    check(!text.contains(shared), "der Mac vergisst die gemeinsame Kennung")
+
+    // Lässt sich nicht fragen, ob die Datei da ist, bleibt die Kennung
+    fake.unreadable(true)
+    movedAgain.add(1, on: today, forSeriesAt: e)
+    await movedAgain.settle(forSeriesAt: e).value
+    fake.unreadable(false)
+    check(fake.devices(e).count == 2, "ohne Antwort des Ordners bleibt die Kennung")
+
+    // Eine andere Reihe am selben Ort bekommt nicht die Kennung der ersten
+    let earlier = fake.devices(e)
+    fake.empty(e)
+    movedAgain.add(4, on: today, forSeriesAt: e)
+    await movedAgain.settle(forSeriesAt: e).value
+    check(movedAgain.log(forSeriesAt: e).days == [today: 4], "in der anderen Reihe zählt nur das Neue")
+    check(fake.devices(e).count == 1 && !earlier.contains(fake.devices(e)[0]), "eine andere Reihe am selben Ort bekommt eine neue Kennung")
 
     // Nur Nullen: keine Datei wegen nichts
     last.add(4, on: today, forSeriesAt: "/reihe/c")

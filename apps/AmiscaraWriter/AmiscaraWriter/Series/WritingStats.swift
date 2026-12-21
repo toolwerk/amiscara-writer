@@ -93,32 +93,41 @@ extension WritingLog {
 
 /// The file of `WritingLogStore`: what is not in the series folders yet, by
 /// the path of the series. Version 1 kept the whole log in `reihen`; it reads
-/// as days not yet in the folder, which is what they are.
+/// as days not yet in the folder, which is what they are. Version 2 had one
+/// id for this Mac in all series (`geraet`), see `giveEachSeriesItsID`.
 struct WritingLogFile: Codable, Equatable, Sendable {
-    static let currentVersion = 2
+    static let currentVersion = 3
 
     /// Days on their way into the series folder.
     struct Booking: Codable, Equatable, Sendable {
         /// Tells whether the folder knows it already.
         let id: String
+        /// The id this Mac books it under. It never changes on the way:
+        /// under another one a booking already done would count twice.
+        var device: String?
         let days: WritingLog
 
         enum CodingKeys: String, CodingKey {
             case id = "kennung"
+            case device = "geraet"
             case days = "tage"
         }
     }
 
     var version = Self.currentVersion
-    /// The random id of this Mac, the name of its file in every series
-    /// folder; `nil` before the first booking.
-    var device: String?
+    /// The random id of this Mac in each series, the name of its file in the
+    /// folder there; none before the first booking. Never the same in two
+    /// series: they would show that they come from one Mac.
+    var devices: [String: String] = [:]
+    /// The id of version 2, the same in all series.
+    private var sharedDevice: String?
     var series: [String: WritingLog] = [:]
     var bookings: [String: Booking] = [:]
 
     enum CodingKeys: String, CodingKey {
         case version
-        case device = "geraet"
+        case devices = "geraete"
+        case sharedDevice = "geraet"
         case series = "reihen"
         case bookings = "buchungen"
     }
@@ -128,9 +137,22 @@ struct WritingLogFile: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decode(Int.self, forKey: .version)
-        device = try values.decodeIfPresent(String.self, forKey: .device)
+        devices = try values.decodeIfPresent([String: String].self, forKey: .devices) ?? [:]
+        sharedDevice = try values.decodeIfPresent(String.self, forKey: .sharedDevice)
         series = try values.decode([String: WritingLog].self, forKey: .series)
         bookings = try values.decodeIfPresent([String: Booking].self, forKey: .bookings) ?? [:]
+    }
+
+    /// Brings the file to the current version. A booking on its way goes on
+    /// under the shared id, it may be in the folder already; after that
+    /// nothing is written under it. The files that have it stay in the series
+    /// folders and count as those of another device.
+    mutating func giveEachSeriesItsID() {
+        for (key, booking) in bookings where booking.device == nil {
+            bookings[key]?.device = sharedDevice
+        }
+        sharedDevice = nil
+        version = Self.currentVersion
     }
 }
 

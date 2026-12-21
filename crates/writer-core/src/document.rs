@@ -20,7 +20,7 @@ use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
-use crate::dir::{DirEntryKind, FolderAnchor, OpenDir, ReplaceError};
+use crate::dir::{DirEntryKind, FolderAnchor, OpenDir, ReplaceError, is_link};
 use crate::open::{OpenRefusal, WriteRefusal};
 
 /// Error while opening, saving or watching a document.
@@ -936,11 +936,6 @@ fn encode(text: &str, format: TextFormat) -> Result<Vec<u8>, DocumentError> {
     }
     bytes.extend_from_slice(&encoded);
     Ok(bytes)
-}
-
-/// Whether a symbolic link lies at `path`.
-fn is_link(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// The error of a save for what [`OpenDir::write`] refused.

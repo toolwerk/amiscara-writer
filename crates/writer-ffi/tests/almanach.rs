@@ -443,6 +443,30 @@ fn an_entry_swapped_for_a_link_is_not_saved_through_it() {
     assert_eq!(fs::read(&target).expect("target"), before);
 }
 
+#[cfg(unix)]
+#[test]
+fn an_entry_that_cannot_be_created_gives_its_reason_once() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = small_series();
+    let folder = dir.path().join("almanach/orte");
+    let rights = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+    rights(0o555).expect("chmod");
+    let made = EntryDocument::create(path_string(dir.path()), EntryType::Place, "Kai".into());
+    rights(0o755).expect("chmod");
+    let Err(refused) = made else {
+        // The system lets this user write anywhere; nothing to test.
+        return;
+    };
+    assert!(matches!(refused, EntryFailure::Write { .. }), "{refused:?}");
+    let text = refused.to_string();
+    assert_eq!(
+        text.matches("konnte nicht gesichert werden").count(),
+        1,
+        "{text}"
+    );
+}
+
 #[test]
 fn only_a_plain_file_name_is_opened() {
     let dir = small_series();

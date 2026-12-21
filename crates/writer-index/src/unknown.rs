@@ -87,6 +87,20 @@ impl Vocabulary {
         }
     }
 
+    /// Takes the ordinary words of `other`, as far as there is room.
+    pub fn merge(&mut self, other: Self) {
+        if self.ordinary.is_empty() && other.ordinary.len() <= MAX_VOCABULARY {
+            self.ordinary = other.ordinary;
+            return;
+        }
+        for key in other.ordinary {
+            if self.ordinary.len() >= MAX_VOCABULARY {
+                break;
+            }
+            self.ordinary.insert(key);
+        }
+    }
+
     /// Whether the word with the key `key` is an ordinary word.
     #[must_use]
     pub fn is_ordinary(&self, key: &str) -> bool {
@@ -543,5 +557,12 @@ mod tests {
         }
         assert!(!vocabulary.is_ordinary("kunz") && !vocabulary.is_ordinary("der"));
         assert_eq!(vocabulary.len(), 7);
+        let mut more = Vocabulary::new();
+        more.add("Es war kalt.");
+        let mut all = Vocabulary::new();
+        all.merge(vocabulary);
+        all.merge(more);
+        assert_eq!(all.len(), 9);
+        assert!(all.is_ordinary("kalt") && all.is_ordinary("hafen"));
     }
 }

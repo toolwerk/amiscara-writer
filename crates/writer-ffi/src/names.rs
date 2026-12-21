@@ -6,8 +6,9 @@
 //! the editor as it stands now, not from the file, and nothing is written: the mention
 //! index keeps the places of the saved files, which no longer fit while the author types.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread;
 
 use writer_index::{Mention, Recognizer, UnknownName, Vocabulary, unknown_names};
 use writer_model::{BOOKS, Entry, FieldValue, MANUSCRIPT, MAX_MARKDOWN_BYTES, MentionRules};
@@ -125,19 +126,19 @@ impl NameScanner {
             .series
             .map(|series| series.mentions)
             .unwrap_or_default();
-        let root = Path::new(&path);
-        let mut vocabulary = Vocabulary::new();
-        for book in &folder.books {
-            for chapter in &book.chapters {
-                let file = Path::new(BOOKS)
-                    .join(&book.folder)
-                    .join(MANUSCRIPT)
-                    .join(&chapter.file);
-                if let Ok(text) = writer_model::read_text(root, &file, MAX_MARKDOWN_BYTES) {
-                    vocabulary.add(&text);
-                }
-            }
-        }
+        let files: Vec<PathBuf> = folder
+            .books
+            .iter()
+            .flat_map(|book| {
+                book.chapters.iter().map(|chapter| {
+                    Path::new(BOOKS)
+                        .join(&book.folder)
+                        .join(MANUSCRIPT)
+                        .join(&chapter.file)
+                })
+            })
+            .collect();
+        let vocabulary = vocabulary(Path::new(&path), &files);
         Ok(Arc::new(Self {
             entries: folder.entries,
             rules,
@@ -167,6 +168,43 @@ impl NameScanner {
         names.unknown = unknown_marks(&text, &unknown);
         names
     }
+}
+
+/// The ordinary words of the chapter `files` below `root`, read in parallel; a file that
+/// cannot be read, or whose thread failed, is left out.
+fn vocabulary(root: &Path, files: &[PathBuf]) -> Vocabulary {
+    let mut vocabulary = Vocabulary::new();
+    if files.is_empty() {
+        return vocabulary;
+    }
+    let threads = thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .min(files.len());
+    let parts: Vec<Vocabulary> = thread::scope(|scope| {
+        let handles: Vec<_> = files
+            .chunks(files.len().div_ceil(threads))
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let mut part = Vocabulary::new();
+                    for file in chunk {
+                        if let Ok(text) = writer_model::read_text(root, file, MAX_MARKDOWN_BYTES) {
+                            part.add(&text);
+                        }
+                    }
+                    part
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .collect()
+    });
+    for part in parts {
+        vocabulary.merge(part);
+    }
+    vocabulary
 }
 
 /// The new names as marks in UTF-16 units of `text`.

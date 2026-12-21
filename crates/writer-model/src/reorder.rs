@@ -555,11 +555,20 @@ impl FileChange {
     /// Saves the text after. Returns when the file last changed before and since, `None`
     /// if the system does not say or another program wrote into it right after.
     fn save_after(&self) -> Result<Option<(SystemTime, SystemTime)>, ReorderError> {
+        self.save_after_with(|| {})
+    }
+
+    /// [`FileChange::save_after`], calling `saved` right after the save; for tests.
+    fn save_after_with(
+        &self,
+        saved: impl FnOnce(),
+    ) -> Result<Option<(SystemTime, SystemTime)>, ReorderError> {
         let modified = || self.dir.info(&self.name).ok()??.modified;
         // The save refuses a file changed since it was read, so this is the time of the
         // text before.
         let before = modified();
         self.save(&self.after)?;
+        saved();
         let after = modified();
         // Read after the time was taken: with the text of this save the time is its own.
         let own = open_file(&self.dir, &self.name, &self.label)
@@ -580,8 +589,8 @@ pub struct Renumbered {
     pub after: SystemTime,
 }
 
-/// The chapters of the book `folder` in `saved` with their times; `new_name` gives the
-/// folder and the file name a chapter has since.
+/// The chapters in `saved`, of one or both books, with their times; `new_name` gives the
+/// folder of the book and the file name a chapter has since.
 fn renumbered_times(
     saved: &[(&FileChange, Option<(SystemTime, SystemTime)>)],
     new_name: impl Fn(&FileChange) -> (String, String),
@@ -1374,6 +1383,36 @@ mod tests {
         let read = |name: &str| fs::read_to_string(folder.join(name)).expect("read");
         assert_eq!(read("01-a.md"), texts[0]);
         assert_eq!(read("02-b.md"), "Von außen.\n");
+    }
+
+    #[test]
+    fn a_chapter_written_from_outside_right_after_the_save_tells_no_times() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("01-a.md");
+        let open = Rc::new(OpenDir::below(dir.path(), Path::new("")).expect("open"));
+        let change = || {
+            fs::write(&path, "---\nkapitel: 1\n---\nA.\n").expect("write");
+            let document = Document::open(&path).expect("open");
+            let before = document.text();
+            let after = set_chapter_number(&before, "2").expect("number");
+            FileChange {
+                dir: Rc::clone(&open),
+                name: "01-a.md".into(),
+                label: "01-a.md".into(),
+                entry: false,
+                document,
+                before,
+                after,
+            }
+        };
+        assert!(change().save_after().expect("save").is_some());
+        // The time would be that of the other program, whose change is work on the chapter.
+        let outside = || fs::write(&path, "Von außen.\n").expect("write");
+        assert_eq!(change().save_after_with(outside), Ok(None));
+        assert_eq!(fs::read_to_string(&path).expect("read"), "Von außen.\n");
+        // Gone right after: no time either, and no failure.
+        let gone = || fs::remove_file(&path).expect("remove");
+        assert_eq!(change().save_after_with(gone), Ok(None));
     }
 
     #[test]

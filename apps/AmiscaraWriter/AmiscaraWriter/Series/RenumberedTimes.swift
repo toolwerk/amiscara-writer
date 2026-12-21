@@ -113,7 +113,8 @@ final class RenumberedStore {
     }
 
     func times(forSeriesAt path: String) -> RenumberedTimes {
-        series[WritingLogStore.key(path)] ?? RenumberedTimes()
+        // Asked for every book drawn: without times, spare the look at the disk.
+        series.isEmpty ? RenumberedTimes() : series[WritingLogStore.key(path)] ?? RenumberedTimes()
     }
 
     /// Changes the times of the series and writes them if they are others then.

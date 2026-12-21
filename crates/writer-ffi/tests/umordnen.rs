@@ -4,9 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    ChapterRename, ReorderFailure, ScenePlace, load_series, move_chapter, move_scene,
-    move_scene_back, move_scene_to, reorder_chapters, reorder_chapters_back, undo_move_chapter,
-    undo_text_steps,
+    ChapterRename, RenumberedChapter, ReorderFailure, ScenePlace, load_series, move_chapter,
+    move_scene, move_scene_back, move_scene_to, reorder_chapters, reorder_chapters_back,
+    undo_move_chapter, undo_text_steps,
 };
 
 const BOOK: &str = "01-band";
@@ -161,11 +161,29 @@ fn a_chapter_goes_into_another_book_and_back() {
             Some("Weiter".into())
         )]
     );
+    let told = |list: &[RenumberedChapter]| -> Vec<(String, String)> {
+        let mut names: Vec<_> = list
+            .iter()
+            .map(|c| (c.book_folder.clone(), c.file.clone()))
+            .collect();
+        names.sort();
+        names
+    };
+    let mut expected = [
+        (BOOK.to_owned(), "01-weiter.md".to_owned()),
+        ("02-band".to_owned(), "02-ebbe.md".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(told(&done.renumbered), expected);
     // Also after a way through the app, which only keeps the record.
-    assert_eq!(
-        undo_move_chapter(path_string(root), done.clone()).map(|undone| undone.sources_kept),
-        Ok(vec![])
-    );
+    let undone = undo_move_chapter(path_string(root), done.clone()).expect("undo");
+    assert_eq!(undone.sources_kept, []);
+    let mut expected = [
+        (BOOK.to_owned(), "02-weiter.md".to_owned()),
+        ("02-band".to_owned(), "01-ebbe.md".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(told(&undone.renumbered), expected);
     assert_eq!(chapters(root), before);
     assert!(other.join("manuskript/01-ebbe.md").exists());
     assert!(matches!(

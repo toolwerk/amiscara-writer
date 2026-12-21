@@ -6,11 +6,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use writer_model::EntryKind;
 
 use crate::erkennung::{Art, Eintrag, Erkennung, Modus, Stufe, Treffer};
-use crate::text::Band;
+use crate::text::{Band, words};
 
 pub const KANDIDATEN: &str = "kandidaten.tsv";
 pub const GROSS: &str = "grossschreibung.tsv";
@@ -669,6 +670,99 @@ fn top(map: &BTreeMap<String, usize>, n: usize) -> Vec<(String, usize)> {
     v
 }
 
+/// Token positions where the words of `form` stand in a line, without regard to case.
+fn stellen(band: &Band, file: usize, line: usize, form: &str) -> Vec<Range<usize>> {
+    let form: Vec<String> = words(form)
+        .into_iter()
+        .map(|(_, w)| w.to_lowercase())
+        .collect();
+    if form.is_empty() {
+        return Vec::new();
+    }
+    (0..band.tokens.len())
+        .filter(|&pos| {
+            band.tokens.get(pos..pos + form.len()).is_some_and(|span| {
+                span.iter()
+                    .zip(&form)
+                    .all(|(t, w)| t.file == file && t.line == line && t.text.to_lowercase() == *w)
+            })
+        })
+        .map(|pos| pos..pos + form.len())
+        .collect()
+}
+
+/// Compares the mentions the reader found with the comparison list: the number of
+/// mentions the list has in the chapter, and the rows of the reader it misses.
+///
+/// Every row stands for one place in the text. It is missing from the list when the word
+/// form stands at a place of its line that no mention of the same entry covers; an entry
+/// in free words compares with every entry. Longer words never count as the word form.
+pub fn gleiche_ab<'a>(x: &Eingaben<'a>) -> Result<(usize, Vec<&'a Uebersehen>), String> {
+    let kapitel = &x.stichprobe.kapitel;
+    let file = x
+        .band
+        .files
+        .iter()
+        .position(|f| f == kapitel)
+        .ok_or_else(|| format!("{STICHPROBE}: Kapitel `{kapitel}` gibt es im Band nicht"))?;
+    let mut gold: Vec<(Range<usize>, usize)> = x
+        .list
+        .iter()
+        .zip(x.urteile)
+        .filter(|(t, u)| x.band.tokens[t.pos].file == file && u.art != "innen")
+        .filter_map(|(t, u)| u.eintrag.map(|e| (t.pos..t.pos + t.len, e)))
+        .collect();
+    for z in x.zusatz.iter().filter(|z| z.datei == *kapitel) {
+        let place = stellen(x.band, file, z.zeile, &z.wortform)
+            .into_iter()
+            .find(|s| !gold.iter().any(|(g, _)| g == s))
+            .ok_or_else(|| {
+                format!(
+                    "{ZUSATZ}: `{}` steht nicht (so oft) in {kapitel}, Zeile {}",
+                    z.wortform, z.zeile
+                )
+            })?;
+        gold.push((place, z.eintrag));
+    }
+
+    let keys = entry_index(x.entries);
+    let mut taken: Vec<Range<usize>> = Vec::new();
+    let mut missed = Vec::new();
+    for u in x.uebersehen {
+        let eintrag = keys.get(u.eintrag.as_str()).copied();
+        if eintrag.is_none() && u.eintrag.contains('/') {
+            return Err(format!(
+                "{UEBERSEHEN}: unbekannter Eintrag `{}` in {kapitel}, Zeile {}",
+                u.eintrag, u.zeile
+            ));
+        }
+        let covered = |s: &Range<usize>| {
+            gold.iter().any(|(g, e)| {
+                g.start <= s.start && s.end <= g.end && eintrag.is_none_or(|x| x == *e)
+            })
+        };
+        let free: Vec<Range<usize>> = stellen(x.band, file, u.zeile, &u.wortform)
+            .into_iter()
+            .filter(|s| !taken.contains(s))
+            .collect();
+        let place = free
+            .iter()
+            .find(|s| !covered(s))
+            .or(free.first())
+            .ok_or_else(|| {
+                format!(
+                    "{UEBERSEHEN}: `{}` steht nicht (so oft) in {kapitel}, Zeile {}",
+                    u.wortform, u.zeile
+                )
+            })?;
+        if !covered(place) {
+            missed.push(u);
+        }
+        taken.push(place.clone());
+    }
+    Ok((gold.len(), missed))
+}
+
 /// Writes `auswertung.md`.
 pub fn auswertung(x: &Eingaben) -> Result<String, String> {
     let erkennung = Erkennung::new(x.entries);
@@ -839,47 +933,15 @@ pub fn auswertung(x: &Eingaben) -> Result<String, String> {
     );
 
     md.push_str("\n## Gelesenes Kapitel\n\n");
-    let gold_in_chapter: Vec<(usize, String)> = x
-        .list
-        .iter()
-        .enumerate()
-        .filter(|(i, t)| {
-            x.band.files[x.band.tokens[t.pos].file] == x.stichprobe.kapitel
-                && x.urteile[*i].eintrag.is_some()
-                && x.urteile[*i].art != "innen"
-        })
-        .map(|(_, t)| {
-            (
-                x.band.tokens[t.pos].line,
-                wortform(x.band, t).to_lowercase(),
-            )
-        })
-        .chain(
-            x.zusatz
-                .iter()
-                .filter(|z| z.datei == x.stichprobe.kapitel)
-                .map(|z| (z.zeile, z.wortform.to_lowercase())),
-        )
-        .collect();
-    let missed: Vec<&Uebersehen> = x
-        .uebersehen
-        .iter()
-        .filter(|u| {
-            let w = u.wortform.to_lowercase();
-            !(u.datei == x.stichprobe.kapitel
-                && gold_in_chapter
-                    .iter()
-                    .any(|(line, form)| *line == u.zeile && (form == &w || form.contains(&w))))
-        })
-        .collect();
+    let (gold_in_chapter, missed) = gleiche_ab(x)?;
     let _ = writeln!(
         md,
         "- Kapitel: `{}`\n- Erwähnungen in der Vergleichsliste: {}\n- Vom Leser nachgetragen: {}, davon nicht in der Vergleichsliste: {}\n- Anteil, den die Vergleichsliste übersah: {}",
         x.stichprobe.kapitel,
-        gold_in_chapter.len(),
+        gold_in_chapter,
         x.uebersehen.len(),
         missed.len(),
-        pct(missed.len(), gold_in_chapter.len() + missed.len())
+        pct(missed.len(), gold_in_chapter + missed.len())
     );
     for u in &missed {
         let _ = writeln!(
@@ -1019,5 +1081,124 @@ mod tests {
         assert!(lies_uebersehen(&other, "01.md").is_err());
         let empty = format!("{kopf}01.md\t3\t\tfigur/otto-mahl\n");
         assert!(lies_uebersehen(&empty, "01.md").is_err());
+    }
+
+    fn urteil(eintrag: Option<usize>, art: &str) -> Urteil {
+        Urteil {
+            eintrag,
+            art: art.into(),
+        }
+    }
+
+    /// Rows of the reader that the comparison list misses, as (word form, entry), and
+    /// the number of mentions in the list.
+    fn abgleich(
+        text: &str,
+        urteile: &[Urteil],
+        zusatz: &str,
+        leser: &str,
+    ) -> Result<(usize, Vec<(String, String)>), String> {
+        let (band, entries) = setup(text);
+        let list = kandidaten(&band, &Erkennung::new(&entries));
+        assert_eq!(list.len(), urteile.len());
+        let zusatz = lies_zusatz(&format!("{KOPF_ZUSATZ}\n{zusatz}"), &entries)?;
+        let uebersehen = lies_uebersehen(&format!("{KOPF_UEBERSEHEN}\n{leser}"), "01.md")?;
+        let stichprobe = Probe {
+            kapitel: "01.md".into(),
+            ..Probe::default()
+        };
+        let x = Eingaben {
+            band: &band,
+            entries: &entries,
+            list: &list,
+            urteile,
+            zusatz: &zusatz,
+            stichprobe: &stichprobe,
+            uebersehen: &uebersehen,
+            gross: &[],
+        };
+        let (gold, missed) = gleiche_ab(&x)?;
+        let md = auswertung(&x)?;
+        assert!(md.contains(&format!(
+            "davon nicht in der Vergleichsliste: {}",
+            missed.len()
+        )));
+        let rows = missed
+            .iter()
+            .map(|u| (u.wortform.clone(), u.eintrag.clone()))
+            .collect();
+        Ok((gold, rows))
+    }
+
+    #[test]
+    fn second_mention_in_a_line_counts_as_missed() {
+        let text = "Die Kelle lag neben der Kelle.";
+        let row = "01.md\t1\tKelle\tbegriff/kelle\n";
+        let one = [urteil(Some(2), "name"), urteil(None, "alltagswort")];
+        let (gold, missed) = abgleich(text, &one, "", row).expect("abgleich");
+        assert_eq!((gold, missed.len()), (1, 1));
+        // Both in the list: the row of the reader is no new mention.
+        let both = [urteil(Some(2), "name"), urteil(Some(2), "name")];
+        let (gold, missed) = abgleich(text, &both, "", row).expect("abgleich");
+        assert_eq!((gold, missed.len()), (2, 0));
+        // More rows than places in the line.
+        assert!(abgleich(text, &one, "", &row.repeat(3)).is_err());
+    }
+
+    #[test]
+    fn word_inside_a_longer_word_is_not_the_mention() {
+        let text = "Die Kellenhalle und eine Kelle.";
+        let urteile = [urteil(Some(2), "zusammensetzung"), urteil(None, "name")];
+        let row = "01.md\t1\tkelle\tbegriff/kelle\n";
+        let (gold, missed) = abgleich(text, &urteile, "", row).expect("abgleich");
+        assert_eq!((gold, missed.len()), (1, 1));
+        assert!(abgleich("Halle.", &[], "", row).is_err());
+    }
+
+    #[test]
+    fn missed_mention_compares_the_entry() {
+        let text = "Dann kam Mahl.";
+        let urteile = [urteil(Some(0), "name")];
+        let place = abgleich(text, &urteile, "", "01.md\t1\tMahl\tort/mahl\n");
+        assert_eq!(place.expect("abgleich").1.len(), 1);
+        for same in ["figur/otto-mahl", "der Mann"] {
+            let row = format!("01.md\t1\tMahl\t{same}\n");
+            assert!(abgleich(text, &urteile, "", &row).expect("ok").1.is_empty());
+        }
+        assert!(abgleich(text, &urteile, "", "01.md\t1\tMahl\tort/mal\n").is_err());
+    }
+
+    #[test]
+    fn part_of_a_longer_mention_and_extra_rows_are_known() {
+        // The full name covers its last word; `Leute` stands in the extra list.
+        let text = "Otto Mahl traf die Leute von dort.";
+        let urteile = [urteil(Some(0), "name"), urteil(Some(0), "innen")];
+        let zusatz = "01.md\t1\tLeute\tort/mahl\tname\n";
+        let rows = "01.md\t1\tMahl\tfigur/otto-mahl\n01.md\t1\tLeute\tort/mahl\n";
+        let (gold, missed) = abgleich(text, &urteile, zusatz, rows).expect("abgleich");
+        assert_eq!((gold, missed.len()), (2, 0));
+        let wrong = "01.md\t1\tFremde\tort/mahl\tname\n";
+        assert!(abgleich(text, &urteile, wrong, "").is_err());
+    }
+
+    #[test]
+    fn extra_list_needs_line_entry_and_known_kind() {
+        let (_, entries) = setup("");
+        let read = |row: &str| lies_zusatz(&format!("{KOPF_ZUSATZ}\n{row}\n"), &entries);
+        let ok = read("01.md\t4\tMahler\tort/mahl\tableitung").expect("lesen");
+        assert_eq!((ok[0].zeile, ok[0].eintrag), (4, 1));
+        assert!(read("01.md\tvier\tMahler\tort/mahl\tableitung").is_err());
+        assert!(read("01.md\t4\tMahler\tkeine\tableitung").is_err());
+        assert!(read("01.md\t4\tMahler\tort/mahl\tsonst").is_err());
+    }
+
+    #[test]
+    fn sample_leaves_out_words_inside_a_longer_mention() {
+        let (band, entries) = setup("Otto Mahl kam.");
+        let list = kandidaten(&band, &Erkennung::new(&entries));
+        let urteile = [urteil(Some(0), "name"), urteil(Some(0), "innen")];
+        let s = stichprobe(&band, &entries, &list, &urteile, 10, 7);
+        assert!(s.markdown.contains("K00001"));
+        assert!(!s.markdown.contains("K00002"));
     }
 }

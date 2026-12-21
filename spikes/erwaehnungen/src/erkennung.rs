@@ -492,4 +492,18 @@ mod tests {
         assert_eq!(positions, [0, 2]);
         assert_eq!(all[0].len, 3);
     }
+
+    #[test]
+    fn s3_finds_the_name_after_a_hyphen() {
+        let hits = found("Die Silber-Kelle und die Silber-Kellerei.", Stufe::S3);
+        let words: Vec<&str> = hits.iter().map(|h| h.0.as_str()).collect();
+        assert_eq!(words, ["Silber-Kelle"]);
+    }
+
+    #[test]
+    fn words_in_wiki_links_are_left_out() {
+        let hits = found("Siehe [[Kelle]], dann die Kelle.", Stufe::S3);
+        assert_eq!(hits.len(), 1);
+        assert!(found("Otto von [[Mahl]]", Stufe::S0).is_empty());
+    }
 }

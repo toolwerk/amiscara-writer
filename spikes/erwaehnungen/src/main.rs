@@ -463,6 +463,19 @@ mod tests {
     }
 
     #[test]
+    fn allowed_place_itself_and_target_around_a_source() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let own = tmp.path().join("eigen");
+        let w = vec![Wurzel {
+            pfad: own.clone(),
+            selbst: true,
+        }];
+        assert!(pruefe_ziel(&own, &w, &[]).is_ok());
+        // The target holds the source.
+        assert!(pruefe_ziel(&own, &w, &[own.join("quelle")]).is_err());
+    }
+
+    #[test]
     fn foreign_folder_and_existing_files_are_kept() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let foreign = tmp.path().join("fremd");

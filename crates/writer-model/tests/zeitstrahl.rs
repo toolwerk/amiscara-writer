@@ -5,7 +5,9 @@ use std::path::Path;
 
 use tempfile::TempDir;
 use writer_model::testdaten::reihe_pfad;
-use writer_model::{ItemKind, REST_TRACK, Timeline, TimelineItem, TrackKind, load_series};
+use writer_model::{
+    ItemKind, MAX_SCENE_PLACES, REST_TRACK, Timeline, TimelineItem, TrackKind, load_series,
+};
 
 fn write(root: &Path, path: &str, content: &str) {
     let path = root.join(path);
@@ -296,4 +298,165 @@ fn many_years_get_few_marks() {
     assert!(timeline.ticks.len() >= 6);
     assert_eq!(timeline.ticks[0].label, "1000");
     assert!(timeline.ticks.windows(2).all(|w| w[0].day < w[1].day));
+}
+
+/// A series with one book, the figures Ada, Bo and Cy, the thread Faden and the chapter
+/// `text` with the front matter `head`.
+fn series_with_scenes(head: &str, text: &str) -> TempDir {
+    let dir = series("titel: R\n");
+    let root = dir.path();
+    write(root, "baende/01-eins/band.yml", BOOK_1);
+    write(
+        root,
+        "baende/01-eins/manuskript/01.md",
+        &format!("---\nkapitel: 1\ntitel: Hafen\n{head}---\n\n{text}"),
+    );
+    write(
+        root,
+        "baende/01-eins/manuskript/02.md",
+        "---\nkapitel: 2\n---\nEins.\n\n---\n\n<!-- ort: Turm -->\nZwei.\n",
+    );
+    write(root, "almanach/figuren/ada.md", "---\nname: Ada\n---\n");
+    write(root, "almanach/figuren/bo.md", "---\nname: Bo\n---\n");
+    write(
+        root,
+        "almanach/figuren/cy.md",
+        "---\nname: Cy\nquelle: [\"Band 1, Kapitel 1\"]\n---\n",
+    );
+    write(
+        root,
+        "almanach/straenge/faden.md",
+        "---\nname: Faden\n---\n",
+    );
+    dir
+}
+
+const THREE_SCENES: &str = "# Hafen\n\nEins.\n\n---\n\n\
+    <!-- perspektive: Bo; ort: Kai; datum: 2026-06-20 -->\nZwei.\n\n---\n\n\
+    Drei mit [[Faden]].\n";
+
+#[test]
+fn scenes_that_say_something_stand_on_their_own() {
+    let dir = series_with_scenes(
+        "pov: Ada\nerzaehlzeit:\n  beginn: 2026-06-03\n",
+        THREE_SCENES,
+    );
+    let timeline = timeline(&dir);
+    let scenes: Vec<_> = timeline
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Scene)
+        .map(|i| {
+            (
+                i.name.as_str(),
+                i.scene,
+                i.date_text.as_str(),
+                tracks_of(&timeline, i),
+                (i.slot, i.slot_part, i.slot_parts),
+            )
+        })
+        .collect();
+    assert_eq!(
+        scenes,
+        [
+            (
+                "Hafen, Szene 1",
+                Some(1),
+                "3. Juni 2026",
+                vec!["Ada", "Cy"],
+                (Some(0), 0, 3)
+            ),
+            (
+                "Hafen, Szene 2",
+                Some(2),
+                "20. Juni 2026",
+                vec!["Bo", "Cy"],
+                (Some(0), 1, 3)
+            ),
+            (
+                "Hafen, Szene 3",
+                Some(3),
+                "3. Juni 2026",
+                vec!["Ada", "Cy", "Faden"],
+                (Some(0), 2, 3)
+            ),
+        ]
+    );
+    let second = item(&timeline, "Hafen, Szene 2");
+    assert_eq!(second.told_in, "Band 1, Kapitel 1, Szene 2");
+    let place = second.place.as_ref().expect("place");
+    assert_eq!(place.chapter.as_deref(), Some("01.md"));
+
+    // The places of the books and chapters stay; a place alone does not split a chapter.
+    assert_eq!(timeline.slots, 2);
+    let chapter = item(&timeline, "Kapitel 2");
+    assert_eq!((chapter.kind, chapter.scene), (ItemKind::Chapter, None));
+    assert_eq!(
+        (chapter.slot, chapter.slot_part, chapter.slot_parts),
+        (Some(1), 0, 1)
+    );
+}
+
+#[test]
+fn a_date_alone_splits_a_chapter_and_the_workshop_counts_for_every_scene() {
+    let dir = series_with_scenes(
+        "",
+        "Eins mit [[Bo]].\n\n---\n\n<!-- ende: 2026-06-20 -->\nZwei.\n\n---\n\n\
+         <!-- datum: 2026-13-01 -->\nDrei.\n\n## Werkstatt\n\nMit [[Faden]].\n",
+    );
+    let timeline = timeline(&dir);
+    let scene = |number: u32| item(&timeline, &format!("Hafen, Szene {number}"));
+    // Without a story time the chapter has that of its book.
+    assert_eq!(scene(1).date_text, "1. Mai 2026 bis 30. Juni 2026");
+    assert_eq!(tracks_of(&timeline, scene(1)), ["Bo", "Cy", "Faden"]);
+    assert_eq!(scene(2).date_text, "20. Juni 2026");
+    assert_eq!(tracks_of(&timeline, scene(2)), ["Cy", "Faden"]);
+    // A date that cannot be read is no date, as with a chapter.
+    assert_eq!(scene(3).date, None);
+    assert_eq!(tracks_of(&timeline, scene(3)), ["Cy", "Faden"]);
+}
+
+#[test]
+fn a_perspective_that_is_no_figure_gives_no_track() {
+    let text = "<!-- perspektive: niemand -->\nEins.\n\n---\n\nZwei.\n";
+    let dir = series_with_scenes("pov: Ada\n", text);
+    let timeline = timeline(&dir);
+    let tracks = |name| tracks_of(&timeline, item(&timeline, name));
+    assert_eq!(tracks("Hafen, Szene 1"), ["Cy"]);
+    assert_eq!(tracks("Hafen, Szene 2"), ["Ada", "Cy"]);
+}
+
+#[test]
+fn a_chapter_with_one_scene_stays_one_item_with_what_the_scene_says() {
+    let text = "<!-- perspektive: Bo; datum: 2026-06-20 -->\nEins.\n";
+    let dir = series_with_scenes("pov: Ada\nerzaehlzeit:\n  beginn: 2026-06-03\n", text);
+    let timeline = timeline(&dir);
+    let chapter = item(&timeline, "Hafen");
+    assert_eq!((chapter.kind, chapter.scene), (ItemKind::Chapter, None));
+    assert_eq!(chapter.date_text, "20. Juni 2026");
+    assert_eq!(tracks_of(&timeline, chapter), ["Bo", "Cy"]);
+    assert_eq!(chapter.told_in, "Band 1, Kapitel 1");
+}
+
+#[test]
+fn a_chapter_with_too_many_scenes_stays_one_item() {
+    // Every scene lies on two tracks: its own and that of the source.
+    let most = MAX_SCENE_PLACES / 2;
+    for (count, split) in [(most, true), (most + 1, false)] {
+        // One file holds fewer scenes, all chapters of a series together may have more.
+        let text = "<!-- perspektive: Bo -->\nEins.\n";
+        let dir = series_with_scenes("pov: Ada\n", text);
+        let mut folder = load_series(dir.path()).expect("series");
+        let chapter = &mut folder.books[0].chapters[0];
+        let scene = chapter.scenes[0].clone();
+        chapter.scenes.resize(count, scene);
+        let timeline = folder.timeline();
+        let of_first = timeline.items.iter().filter(|i| i.slot == Some(0));
+        assert_eq!(of_first.count(), if split { count } else { 1 });
+        if !split {
+            let chapter = item(&timeline, "Hafen");
+            assert_eq!(chapter.kind, ItemKind::Chapter);
+            assert_eq!(tracks_of(&timeline, chapter), ["Ada", "Bo", "Cy"]);
+        }
+    }
 }

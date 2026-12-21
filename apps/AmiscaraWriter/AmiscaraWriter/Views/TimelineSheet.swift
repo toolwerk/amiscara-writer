@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// "Zeitstrahl": the chapters and events of the series on tracks per figure
+/// "Zeitstrahl": the chapters, scenes and events of the series on tracks per figure
 /// and thread, by story time or in the order of publication. A click on an
-/// item opens the chapter that tells it. Where an item lies is decided in
+/// item opens the chapter that tells it, at the scene if it is one. Where an item lies is decided in
 /// `Timeline.swift`, what it lies on in the core.
 struct TimelineSheet: View {
     let session: SeriesSession
@@ -316,7 +316,11 @@ private struct TimelineChart: View {
     }
 
     private func help(_ item: TimelineItem) -> String {
-        let kind = item.kind == .event ? String(localized: "Ereignis") : String(localized: "Kapitel")
+        let kind = switch item.kind {
+        case .chapter: String(localized: "Kapitel")
+        case .scene: String(localized: "Szene")
+        case .event: String(localized: "Ereignis")
+        }
         let told = item.toldIn.isEmpty ? "" : String(localized: "erzählt in \(item.toldIn)")
         let text = TimelineText.help(name: "\(item.name) (\(kind))", date: item.dateText, toldIn: told)
         // Only an item whose sources name no chapter says so; one that cannot be opened right now does not.

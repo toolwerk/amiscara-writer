@@ -85,6 +85,7 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Alle Dateien einer Reihe zusammen | 256 MB | Fehler an jeder Datei, die nicht mehr in den Rest passt; alles andere bleibt geladen |
 | Zeilen mit `- ` oder `* ` im Verlauf eines Eintrags | 1000 | Hinweis, Writer liest die übrigen nicht |
 | Tabellenzellen in einem Markdown-Text | 100.000 | Writer liest die Tabellen dieses Texts als gewöhnlichen Text; beim Laden der Reihe ein Hinweis an der Datei |
+| Plätze einzelner Szenen auf den Spuren des Zeitstrahls, in der ganzen Reihe zusammen | 100.000 | Ein Kapitel, das darüber ginge, bleibt ein Eintrag |
 | Zeichen in einem Datum | 500 | Das Datum ist nicht lesbar; wo Writer es beim Laden prüft, ein Hinweis |
 | Zeilenumbrüche und ASCII-Satzzeichen in einem Markdown-Text, zusammen | 100.000 | Writer liest den Text als einfachen Text; beim Laden der Reihe ein Hinweis an der Datei |
 
@@ -680,28 +681,29 @@ Hinweise zu Ereignissen meldet Writer beim Laden mit Datei und Feld, ohne Zeile.
 
 ### Zeitstrahl
 
-Der Zeitstrahl zeigt die Kapitel aller Bände und die Ereignisse des Almanachs auf Spuren, eine je Figur und eine je Strang. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Zeitstrahl" (⇧⌘T), ein Klick auf einen Eintrag öffnet das Kapitel, in dem er erzählt wird.
+Der Zeitstrahl zeigt die Kapitel aller Bände, wo Szenen eigene Angaben haben die Szenen, und die Ereignisse des Almanachs auf Spuren, eine je Figur und eine je Strang. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Zeitstrahl" (⇧⌘T), ein Klick auf einen Eintrag öffnet das Kapitel, in dem er erzählt wird.
 
-Writer zeigt Kapitel, keine einzelnen Szenen: Die Angaben je Szene (siehe "Szenen") zählen hier noch nicht (#199).
+**Szenen.** Sagt mindestens eine Szene eines Kapitels, aus wessen Sicht oder wann sie spielt (`perspektive`, `datum` oder `ende` in ihrer Kommentarzeile, siehe "Szenen"), stehen alle Szenen dieses Kapitels einzeln auf dem Zeitstrahl, mit der Nummer hinter dem Namen des Kapitels. Eine Szene ohne eigene Perspektive oder ohne eigenes Datum übernimmt die Angabe des Kapitels. Ein Klick auf eine Szene springt an ihren Anfang. Ein `ort` allein teilt ein Kapitel nicht. Ein Kapitel mit nur einer Szene bleibt ein Eintrag; nennt sie Perspektive oder Datum, gelten sie für den Eintrag. Alle anderen Kapitel stehen als ein Eintrag da.
 
 **Spuren.** Es zählt nur, was ausdrücklich geschrieben steht. Namen, die ohne Verweis im Text stehen, zählen noch nicht.
 
 | Eintrag | liegt auf der Spur einer Figur | liegt auf der Spur eines Strangs |
 |---|---|---|
 | Kapitel | `pov` nennt die Figur (wie ein Verweis gelesen), ein Verweis `[[Name]]` im Kapitel führt zu ihr, oder ihre `quelle` nennt das Kapitel (`Band 1, Kapitel 2`) | ein Verweis im Kapitel führt zum Strang, oder seine `quelle` nennt das Kapitel |
+| Szene | ihre `perspektive` nennt die Figur, ohne eigene das `pov` des Kapitels, oder ein Verweis in der Szene führt zu ihr | ein Verweis in der Szene führt zum Strang |
 | Ereignis | die Figur steht in `beteiligte` | der Text des Ereignisses verweist auf den Strang, oder der Text des Strangs auf das Ereignis |
 
-Eine `quelle`, die nur einen Band nennt, legt kein Kapitel auf eine Spur. Ein mehrdeutiger Name zählt für keine Spur. Was zu keiner Figur und keinem Strang gehört, liegt auf der letzten Spur "Ohne Spur". Die Spuren stehen in der Reihenfolge der Dateinamen, erst Figuren, dann Stränge; eine Spur ohne Eintrag fehlt.
+Was das ganze Kapitel meint, zählt für jede seiner Szenen: eine `quelle`, die das Kapitel nennt, und ein Verweis außerhalb der Szenen, etwa in der Werkstatt. Führt eine `perspektive` zu keiner Figur, gibt sie der Szene keine Spur, wie `pov`. Eine `quelle`, die nur einen Band nennt, legt kein Kapitel auf eine Spur. Ein mehrdeutiger Name zählt für keine Spur. Was zu keiner Figur und keinem Strang gehört, liegt auf der letzten Spur "Ohne Spur". Die Spuren stehen in der Reihenfolge der Dateinamen, erst Figuren, dann Stränge; eine Spur ohne Eintrag fehlt.
 
-**Erzählte Zeit.** Ein Kapitel steht auf seiner `erzaehlzeit`, ohne eigene auf der seines Bandes. Ein Ereignis steht von `datum` bis `ende`. Über der Achse stehen die Jahre, bei vielen Jahren nur jedes n-te. Ein Eintrag ohne lesbares Datum steht nicht auf dieser Achse, ebenso jeder Eintrag einer Reihe ohne lesbaren Kalender; die App nennt ihre Zahl unter dem Zeitstrahl.
+**Erzählte Zeit.** Ein Kapitel steht auf seiner `erzaehlzeit`, ohne eigene auf der seines Bandes. Eine Szene steht auf ihrem eigenen Datum, ohne eigenes dort, wo das Kapitel stünde; kann der Kalender ihr Datum nicht lesen, hat sie keins. Ein Ereignis steht von `datum` bis `ende`. Über der Achse stehen die Jahre, bei vielen Jahren nur jedes n-te. Ein Eintrag ohne lesbares Datum steht nicht auf dieser Achse, ebenso jeder Eintrag einer Reihe ohne lesbaren Kalender; die App nennt ihre Zahl unter dem Zeitstrahl.
 
-**Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band mit Kapiteln führt. Ein Band ohne Kapitel hat keinen Platz. Ein Ereignis ohne Quelle mit Platz steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel.
+**Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Stehen seine Szenen einzeln da, teilen sie sich diesen Platz zu gleichen Teilen. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band mit Kapiteln führt. Ein Band ohne Kapitel hat keinen Platz. Ein Ereignis ohne Quelle mit Platz steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel.
 
 ### Figurenverlauf
 
 Der Figurenverlauf zeigt für eine Figur eine Linie durch alle Bände der Reihe: in welchen Kapiteln sie auftritt und was in jedem Band für sie gilt. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Figurenverlauf" (⇧⌘L); links stehen alle Figuren des Almanachs, auch solche ohne Auftritt. Gezeigt wird zuerst die erste Figur mit einem Auftritt; Writer liest immer nur den Verlauf der gewählten Figur. Ein Klick auf einen Auftritt öffnet das Kapitel.
 
-**Auftritte.** Ein Auftritt ist, was im Zeitstrahl auf der Spur der Figur liegt (siehe "Zeitstrahl"): ein Kapitel über `pov`, einen Verweis `[[Name]]` oder die `quelle` der Figur, ein Ereignis über `beteiligte`. Namen, die ohne Verweis im Text stehen, zählen noch nicht. Die Bände stehen in der Reihenfolge der Gliederung, die Auftritte eines Bandes in der Reihenfolge seiner Kapitel. Ein Ereignis steht in dem Band, den seine Quelle nennt, hinter dem Kapitel, das es erzählt; nennt die Quelle nur den Band, hinter dem ersten Kapitel. Ein Ereignis, dessen Quellen keinen Band der Reihe nennen, steht unter "Ohne Band".
+**Auftritte.** Ein Auftritt ist, was im Zeitstrahl auf der Spur der Figur liegt (siehe "Zeitstrahl"): ein Kapitel über `pov`, die `perspektive` einer seiner Szenen, einen Verweis `[[Name]]` oder die `quelle` der Figur, ein Ereignis über `beteiligte`. Der Figurenverlauf zählt Kapitel, keine Szenen: Ein Kapitel ist ein Auftritt, auch wenn seine Szenen einzeln auf dem Zeitstrahl stehen. Hat ein Kapitel nur eine Szene mit eigener `perspektive`, gilt sie statt `pov`. Namen, die ohne Verweis im Text stehen, zählen noch nicht. Die Bände stehen in der Reihenfolge der Gliederung, die Auftritte eines Bandes in der Reihenfolge seiner Kapitel. Ein Ereignis steht in dem Band, den seine Quelle nennt, hinter dem Kapitel, das es erzählt; nennt die Quelle nur den Band, hinter dem ersten Kapitel. Ein Ereignis, dessen Quellen keinen Band der Reihe nennen, steht unter "Ohne Band".
 
 **Stand je Band.** Unter jedem Band steht, was zu seinem Beginn für die Figur gilt: der Stand zum Datum `Band <n>` nach den Zeilen `ab` im Verlauf der Figur (siehe "Verlauf"). Ein Band ohne `band` rechnet mit seiner ganzen `erzaehlzeit`. Haben zwei Bände dieselbe Nummer, meint `Band <n>` wie überall den ersten; der zweite rechnet wie ein Band ohne `band`. Ein Stand, der nicht sicher gilt, ist gekennzeichnet, etwa wenn eine Zeile im selben Monat beginnt wie der Band. "Wechsel" steht an einem Stand, den der Band davor so nicht hatte, weil die Aussage dort fehlte oder einen anderen Wert trug; verglichen wird mit dem letzten Band davor, für den Writer einen Stand kennt.
 

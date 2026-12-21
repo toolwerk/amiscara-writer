@@ -1220,6 +1220,18 @@ do {
 
     // Sprungziel: das Kapitel ohne Szene, sonst keins
     check(TimelineLayout.target(of: entries[0]) == OutlineSelection(chapter: first, scene: nil), "ein Eintrag mit Kapitel führt dorthin")
+    let scene = TimelineEntry(tracks: [0], days: nil, slot: 0, chapter: first, scene: 2, slotPart: 1, slotParts: 4)
+    check(TimelineLayout.target(of: scene) == OutlineSelection(chapter: first, scene: 2), "eine Szene führt an ihren Anfang")
+
+    // Szenen teilen sich den Platz ihres Kapitels
+    let shared = TimelineLayout.make(
+        entries: (0..<4).map { TimelineEntry(tracks: [0], days: nil, slot: 1, chapter: first, scene: UInt32($0 + 1), slotPart: $0, slotParts: 4) },
+        axis: .publication, trackCount: 1, slots: 2)
+    check(shared.rows == [1], "Szenen eines Kapitels stehen in einer Zeile: \(shared.rows)")
+    check(shared.bars.map(\.start) == [0.5, 0.625, 0.75, 0.875], "vier Szenen teilen den zweiten Platz: \(shared.bars)")
+    check(shared.bars.allSatisfy { near($0.width, 0.125) }, "jede Szene ist gleich breit")
+    let odd = TimelineLayout.span(slot: 1, part: 4, parts: 4, slots: 2)
+    check(near(odd.start, 0.5) && near(odd.width, 0.5), "ein Teil, den es nicht gibt, ist der ganze Platz")
     check(TimelineLayout.target(of: entries[2]) == nil, "ein Eintrag ohne Kapitel führt nirgends hin")
 
     check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",

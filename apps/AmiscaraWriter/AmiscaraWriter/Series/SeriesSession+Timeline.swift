@@ -26,7 +26,7 @@ extension SeriesSession {
         canJump(toChapter: entry.chapter)
     }
 
-    /// Chooses the chapter of `entry` in the outline and closes the timeline.
+    /// Chooses the chapter of `entry`, with its scene if it is one, in the outline and closes the timeline.
     /// Does nothing if the chapter is gone or a reordering runs.
     func jump(to entry: TimelineEntry) {
         if jump(to: TimelineLayout.target(of: entry)) { showsTimeline = false }
@@ -43,8 +43,11 @@ extension SeriesSession {
     /// screen; the caller closes its sheet. Returns false and does nothing if
     /// there is no target, its chapter is gone or a reordering runs.
     func jump(to target: OutlineSelection?) -> Bool {
-        guard let target, canJump(toChapter: target.chapter) else { return false }
-        if selection?.chapter != target.chapter {
+        guard var target, canJump(toChapter: target.chapter) else { return false }
+        // A scene that is gone meanwhile leads to its chapter.
+        let numbers = chapter(target.chapter)?.scenes.map(\.number) ?? []
+        target.scene = OutlineSelection.keptScene(target.scene, among: numbers)
+        if selection?.chapter != target.chapter || (target.scene != nil && selection != target) {
             selection = target
         }
         // From the almanac the chapter is shown in the writing screen.
@@ -63,6 +66,7 @@ extension TimelineEntry {
         if let book = item.bookFolder, let file = item.chapterFile {
             chapter = ChapterRef(bookFolder: book, file: file)
         }
-        self.init(tracks: item.tracks.map(Int.init), days: days, slot: item.slot.map(Int.init), chapter: chapter)
+        self.init(tracks: item.tracks.map(Int.init), days: days, slot: item.slot.map(Int.init), chapter: chapter,
+                  scene: item.scene, slotPart: Int(item.slotPart), slotParts: Int(item.slotParts))
     }
 }

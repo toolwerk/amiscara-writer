@@ -518,6 +518,24 @@ do {
     fail("Figurenverlauf: unerwarteter Fehler \(error)")
 }
 
+// Personenregister: alle Figuren mit Lebensdaten und den Kapiteln, die sie sicher nennen.
+do {
+    let register = try loadFigureRegister(path: seriesPath)
+    guard register.figures.count == 8, register.mentionProblem.isEmpty else {
+        fail("Personenregister: Figuren weichen ab: \(register.figures.map(\.id)), \(register.mentionProblem)")
+    }
+    guard let bernadette = register.figures.first(where: { $0.id == "bernadette" }),
+        bernadette.life == "* 1991-05-07"
+    else { fail("Personenregister: Lebensdaten weichen ab") }
+    guard register.figures.contains(where: { !$0.books.isEmpty }),
+        register.figures.allSatisfy({ figure in
+            figure.mentions == figure.books.flatMap(\.chapters).reduce(0) { $0 + $1.mentions }
+        })
+    else { fail("Personenregister: Kapitel weichen ab") }
+} catch {
+    fail("Personenregister nicht geladen: \(error)")
+}
+
 // Import: was das Blatt anbieten darf, kommt aus dem Kern.
 let targets = importTargets()
 guard targets.maxSources == 20, targets.kinds.map(\.kind) == forms.map(\.kind),

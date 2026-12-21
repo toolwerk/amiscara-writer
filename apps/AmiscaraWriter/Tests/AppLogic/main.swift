@@ -8,7 +8,7 @@
 // Export-Blatt (ExportRules), die
 // Reihenübersicht (SeriesOverview), das Umordnen in der Gliederung
 // (OutlineReorder), die Lage der Einträge auf dem Zeitstrahl (Timeline),
-// den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
+// den Figurenverlauf (FigureCourse), das Personenregister (FigureRegister), Liste und Formular des Almanachs
 // (AlmanacRules), den Import von Dateien (ImportRules), die Fundliste
 // (FindingList), die Einstellungen (SettingsRules), Notkopien für die
 // Wiederherstellung, auch die ohne Reihe (OrphanedTexts), und die Reihen der
@@ -2722,6 +2722,35 @@ do {
     handover.keep(.init(series: "alt", started: start, finished: end), for: "/a")
     handover.keep(.init(series: "neu", started: start, finished: end), for: "/a")
     check(handover.take("/a", now: end)?.series == "neu", "die zuletzt geladene Reihe gilt")
+}
+
+// Personenregister: Suche, Buchstaben, Texte
+do {
+    check(FigureRegisterFilter.matches(name: "Ada", query: ""), "eine leere Suche behält jede Figur")
+    check(FigureRegisterFilter.matches(name: "Ada", query: "  "), "nur Leerzeichen gelten als leere Suche")
+    check(FigureRegisterFilter.matches(name: "Greta Tann", query: "tann"), "die Suche achtet nicht auf Groß und klein")
+    check(FigureRegisterFilter.matches(name: "Öde", query: "ode"), "die Suche achtet nicht auf Umlaute")
+    check(!FigureRegisterFilter.matches(name: "Ada", query: "bo"), "ein fremder Name fällt weg")
+
+    check(FigureRegisterFilter.letter(of: "ada") == "A", "der Buchstabe steht groß")
+    check(FigureRegisterFilter.letter(of: "Ärmel") == "A", "Ä steht unter A")
+    check(FigureRegisterFilter.letter(of: "Émile") == "E", "É steht unter E")
+    check(FigureRegisterFilter.letter(of: "42er") == "#", "ein Name ohne Buchstaben am Anfang steht unter #")
+    check(FigureRegisterFilter.letter(of: "") == "#", "ein leerer Name steht unter #")
+
+    let sections = FigureRegisterFilter.sections(["Ada", "Ärmel", "Bo", "Zora", "Émile"], name: { $0 })
+    check(sections.map(\.letter) == ["A", "B", "Z", "E"], "jeder Buchstabe steht einmal: \(sections.map(\.letter))")
+    check(sections.first?.items == ["Ada", "Ärmel"], "die Figuren eines Buchstabens bleiben in ihrer Reihenfolge")
+    check(FigureRegisterFilter.sections([String](), name: { $0 }).isEmpty, "ohne Figuren gibt es keinen Buchstaben")
+
+    check(FigureRegisterText.summary(figures: 42, withMentions: 31) == "42 Figuren, 31 mit Erwähnung", "Zeile oben")
+    check(FigureRegisterText.summary(figures: 1, withMentions: 0) == "1 Figur, 0 mit Erwähnung", "eine Figur")
+    check(FigureRegisterText.count(0) == "keine Erwähnung", "ohne Stelle")
+    check(FigureRegisterText.count(1) == "1 Stelle", "eine Stelle")
+    check(FigureRegisterText.count(12) == "12 Stellen", "viele Stellen")
+    check(FigureRegisterText.chapter(name: "Der Antrag", mentions: 12) == "Der Antrag (12)", "Kapitel mit Zahl")
+    check(FigureRegisterText.book(label: "Band 1", title: "Das Amt") == "Band 1 - Das Amt", "Band mit Titel")
+    check(FigureRegisterText.book(label: "band-x", title: "") == "band-x", "Band ohne Titel")
 }
 
 if failures > 0 {

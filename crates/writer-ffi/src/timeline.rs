@@ -229,7 +229,7 @@ pub fn load_timeline_in(
 }
 
 /// The certain mentions of the series after updating its index, or why there are none.
-fn certain_mentions(
+pub(crate) fn certain_mentions(
     folder: &SeriesFolder,
     cache_dir: Option<&Path>,
 ) -> Result<Vec<ChapterMention>, String> {

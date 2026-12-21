@@ -756,6 +756,16 @@ Unter "Im Band" stehen die Zeilen `ab` und `am`, deren Datum ganz in der `erzaeh
 
 Ohne lesbaren Kalender und für einen Band ohne lesbare `erzaehlzeit` kennt Writer keinen Stand; die Auftritte bleiben.
 
+### Personenregister
+
+Das Personenregister zeigt alle Figuren des Almanachs mit ihren Lebensdaten und, je Band, den Kapiteln, in denen sie vorkommen. Es liest nur und ändert im Reihenordner nichts. In der Mac-App öffnet es "Darstellung > Personenregister" (⇧⌘R); vor dem Anzeigen bringt es den Index der Erwähnungen auf den Stand der Dateien, wie der Zeitstrahl. Ein Klick auf ein Kapitel öffnet es.
+
+**Was zählt.** Ein Kapitel steht bei einer Figur, wenn es sie mindestens einmal sicher erwähnt (siehe "Erwähnungen"): mit Name, Alias, einem Namensteil, den nur sie trägt, oder einem Verweis `[[Name]]`. Die Zahl hinter dem Kapitel nennt diese Stellen. Vorschläge des Index, also mehrdeutige Namen und Namen in Wörtern mit Bindestrich, zählen nicht. Anders als im Figurenverlauf zählen `pov`, `perspektive` und `quelle` allein nicht; das Register beruht nur auf dem Text.
+
+**Aufbau.** Die Figuren stehen nach ihrem Namen, wie er im Almanach steht, nicht nach dem Nachnamen; Groß- und Kleinschreibung zählen nicht, `ä`, `ö` und `ü` stehen wie `a`, `o` und `u`, `ß` wie `ss`. Bei gleichem Namen entscheidet der Dateiname. Die App gruppiert sie unter ihrem ersten Buchstaben, ohne Akzente; ein Name, der nicht mit einem Buchstaben beginnt, steht unter "#". Auch eine Figur ohne Erwähnung steht im Register, mit "keine Erwähnung". Hinter dem Namen stehen die Lebensdaten aus `geburt` und `tod`, wie sie geschrieben sind (`* 1921, † 2003`); fehlt eines, steht nur das andere, fehlen beide, steht nichts. Je Band mit einer Erwähnung folgt eine Zeile mit `Band <n>` (ohne `band` der Name des Ordners) und dem Titel, dahinter die Kapitel in der Reihenfolge der Gliederung, mit ihrem Titel, ohne Titel mit `Kapitel <n>` oder dem Dateinamen. Ein Suchfeld behält die Figuren, deren Name den Suchtext enthält, ohne Rücksicht auf Groß- und Kleinschreibung und Akzente.
+
+Lässt sich der Index nicht öffnen oder schreiben, zeigt das Register alle Figuren ohne Kapitel und nennt den Grund darunter ("Erwähnungen fehlen: ...").
+
 ### Konsistenz prüfen
 
 Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihrem Verlauf, mit den Kapiteln und mit den Ereignissen. Sie ändert nichts und liefert Funde mit Datei und, wo es eine gibt, Zeile. Ohne lesbaren Kalender liefert sie keine Funde.
@@ -919,7 +929,7 @@ Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme lösen Wiki-
 
 ### Erwähnungen
 
-Writer findet im Manuskript, wo Einträge des Almanachs vorkommen, auch ohne Verweis, und führt darüber einen Index: je Eintrag die Bände und Kapitel mit der Zahl der Stellen, die erste und die letzte. In der App nutzt ihn bisher der Zeitstrahl: Er bringt den Index beim Öffnen auf den Stand und zeigt die sicheren Erwähnungen auf den Spuren (siehe "Zeitstrahl"). Neu aufbauen lässt sich der Index mit dem Befehl `amiscara-writer index` (siehe "Index neu aufbauen").
+Writer findet im Manuskript, wo Einträge des Almanachs vorkommen, auch ohne Verweis, und führt darüber einen Index: je Eintrag die Bände und Kapitel mit der Zahl der Stellen, die erste und die letzte. In der App nutzen ihn der Zeitstrahl und das Personenregister: Sie bringen den Index beim Öffnen auf den Stand; der Zeitstrahl zeigt die sicheren Erwähnungen auf den Spuren (siehe "Zeitstrahl"), das Register je Figur die Kapitel, die sie sicher erwähnen (siehe "Personenregister"). Neu aufbauen lässt sich der Index mit dem Befehl `amiscara-writer index` (siehe "Index neu aufbauen").
 
 **Was gelesen wird.** Der Manuskripttext eines Kapitels: Absätze, Überschriften, Zitate, Listen, Tabellen und die Fußnoten, die er benutzt. Kopfdaten, Werkstatt, Kommentare, Code, Linkziele und eingebettete Dateien zählen nicht.
 

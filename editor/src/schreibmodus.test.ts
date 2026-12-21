@@ -107,8 +107,10 @@ describe("satzUm", () => {
   });
 
   test("bleibt bei einer langen Folge von Satzzeichen ohne Leerraum danach schnell", () => {
-    const text = `${".".repeat(200_000)}x Ende.`;
-    expect(satz(text, 5)).toBe(text);
+    erwarteLineareZeit(64_000, (anzahl) => {
+      const text = `${".".repeat(anzahl)}x Ende.`;
+      expect(satz(text, 5)).toBe(text);
+    });
   });
 
   test("bleibt bei vielen angefangenen Fußnotenverweisen nach Satzzeichen schnell", () => {

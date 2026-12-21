@@ -1845,7 +1845,7 @@ mod tests {
             assert!(made.success());
             // Removed may come first; the pipe is reported as a change in time.
             let mut seen = Vec::new();
-            while let Ok(change) = rx.recv_timeout(Duration::from_secs(5)) {
+            while let Ok(change) = rx.recv_timeout(super::TOLD_WITHIN) {
                 seen.push(change);
                 if change == DiskChange::Modified {
                     break;

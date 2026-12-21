@@ -90,7 +90,7 @@ impl NameForms {
     /// or in another case.
     #[must_use]
     pub fn holds(&self, key: &str) -> bool {
-        self.all.contains(key) || self.base(key).is_some() || self.cases.contains_key(key)
+        self.places(key, |_| None).is_some()
     }
 
     /// The places of the words of names `key` counts for, with `place_of` for the place of

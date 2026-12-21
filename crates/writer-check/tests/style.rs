@@ -622,11 +622,11 @@ fn a_name_in_another_case_is_no_repetition() {
             "{name}"
         );
     }
-    // A word that is no form of the name repeats.
-    assert_eq!(
-        repetitions("orte/hirsch", "Goldener Hirsch", "Hirschkuh, Hirschkuh.").len(),
-        1
-    );
+    // A word that is no form of the name repeats, also with a name as one of its parts.
+    for text in ["Hirschkuh, Hirschkuh.", "Hirsch-Stuhl, Hirsch-Stuhl."] {
+        let found = repetitions("orte/hirsch", "Goldener Hirsch", text);
+        assert_eq!(found.len(), 1, "{text}");
+    }
 }
 
 /// The checks of the names and of the style agree on what is a name.
@@ -639,6 +639,8 @@ fn a_word_is_a_name_in_both_checks_or_in_none() {
         ("figuren/seher", "Blinder Seher", "Blinden", false),
         ("figuren/seher", "Blinder Seher", "Blinders", true),
         ("figuren/seher", "der Blinde Seher", "Blinden", true),
+        // Only other entries have a form with "e".
+        ("figuren/hagen", "Peter Hagen", "Hagene", false),
     ] {
         let entry = format!("---\nname: {name}\n---\n");
         let text = format!("{name}, {name}, {name}, {name}. {word}, {word}.\n");

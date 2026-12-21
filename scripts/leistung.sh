@@ -83,7 +83,7 @@ if [ -f "$KAPITEL" ]; then
         [ "$rc" -ne 0 ] || rc=1
     fi
     index_beenden
-    echo "Index im Hintergrund: $(wc -l <"$INDEX_ABLAGE/laeufe" 2>/dev/null || echo 0) Aufbauten fertig."
+    echo "Index im Hintergrund: $(wc -l <"$INDEX_ABLAGE/begonnen" 2>/dev/null || echo 0) Aufbauten begonnen, $(wc -l <"$INDEX_ABLAGE/laeufe" 2>/dev/null || echo 0) fertig."
 else
     echo "leistung.sh: Kapitel für die Editor-Fläche fehlt, sie ist nicht gemessen: $KAPITEL" >&2
     [ "$rc" -ne 0 ] || rc=1

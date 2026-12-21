@@ -15,6 +15,7 @@ use writer_model::{Dash, Quotes, SeriesFolder, Typography};
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind, Suggestion};
 use crate::prose::{MASK, MAX_SPAN, chapter_prose, chapters_findings, mask, span_end};
+use crate::review::ReviewScope;
 
 /// The typographic apostrophe.
 const APOSTROPHE: char = '’';
@@ -28,13 +29,19 @@ const APOSTROPHE: char = '’';
 /// [`MAX_FINDINGS`].
 #[must_use]
 pub fn check_typography(folder: &SeriesFolder) -> Vec<Finding> {
+    check_typography_in(folder, &ReviewScope::Series)
+}
+
+/// Like [`check_typography`], but only in the chapters of `scope`; no other is read.
+#[must_use]
+pub fn check_typography_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
     let Some(series) = &folder.series else {
         return Vec::new();
     };
     let Some(marks) = Marks::of(series.typography) else {
         return Vec::new();
     };
-    chapters_findings(folder, |text, path, limit| {
+    chapters_findings(folder, scope, |text, path, limit| {
         chapter_findings(text, &marks, path, limit)
     })
 }

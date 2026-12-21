@@ -115,7 +115,7 @@ pub(crate) fn chapter_key(number: &str) -> String {
 
 /// What `source` says behind the comma without the word `Kapitel`: the number it names a
 /// chapter with. `None` if it names no chapter of a book.
-fn chapter_part(source: &str) -> Option<&str> {
+pub(crate) fn chapter_part(source: &str) -> Option<&str> {
     let (_, chapter) = behind_book(source)?.split_once(',')?;
     let chapter = chapter.trim();
     Some(chapter.strip_prefix("Kapitel ").unwrap_or(chapter).trim())
@@ -131,6 +131,17 @@ pub(crate) fn with_chapter_number(source: &str, number: &str) -> Option<String> 
     // `digits` ends the source but for blanks.
     let end = source.trim_end().len();
     let start = end - digits.len();
+    Some(format!("{}{number}{}", &source[..start], &source[end..]))
+}
+
+/// `source` with the number of its book replaced by `number`, every other character as
+/// before. `None` if it names no chapter of a book.
+pub(crate) fn with_book_number(source: &str, number: &str) -> Option<String> {
+    let rest = behind_book(source)?;
+    let (written, _) = rest.split_once(',')?;
+    let old = written.trim();
+    let start = source.len() - rest.len() + (written.len() - written.trim_start().len());
+    let end = start + old.len();
     Some(format!("{}{number}{}", &source[..start], &source[end..]))
 }
 
@@ -216,7 +227,9 @@ pub(crate) fn event_dates(
 
 #[cfg(test)]
 mod tests {
-    use super::{BookIndex, SourcePlace, event_dates, names_book, with_chapter_number};
+    use super::{
+        BookIndex, SourcePlace, event_dates, names_book, with_book_number, with_chapter_number,
+    };
     use crate::book::{StoryTime, read_book};
     use crate::calendar::{Anchors, Calendar};
     use crate::chapter::read_chapter;
@@ -321,6 +334,23 @@ mod tests {
         ] {
             assert_eq!(
                 with_chapter_number(source, "12").as_deref(),
+                expected,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_number_of_the_book_alone_is_replaced() {
+        for (source, expected) in [
+            ("Band 1, Kapitel 3", Some("Band 12, Kapitel 3")),
+            (" Band  1 ,3 ", Some(" Band  12 ,3 ")),
+            ("Band Eins, Prolog", Some("Band 12, Prolog")),
+            ("Band 1", None),
+            ("Hafenbuch, Blatt 3", None),
+        ] {
+            assert_eq!(
+                with_book_number(source, "12").as_deref(),
                 expected,
                 "{source}"
             );

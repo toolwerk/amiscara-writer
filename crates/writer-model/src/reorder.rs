@@ -5,7 +5,8 @@
 //! name alone (`03-abschied.md` becomes `02-abschied.md`). The whole numbers in the field
 //! `kapitel` of the front matter are handed on the same way; other values (`Prolog`,
 //! `9.5`) and chapters without the field stay. Sources in the almanac that name a chapter
-//! by such a number get its new one (module `sources`). Moving a scene makes the texts of the
+//! by such a number get its new one (module `sources`). A chapter can also go into another
+//! book (module `across`). Moving a scene makes the texts of the
 //! scenes change places in the chapter file; its head, the breaks and the workshop stay.
 //! Both ways are their own reverse: the old order gives back the old names, numbers and
 //! text byte by byte (but for mixed line endings, see below).
@@ -38,9 +39,14 @@ use crate::scene::{read_scenes, scene_bodies};
 use crate::stats::manuscript_words;
 use crate::yaml;
 
+mod across;
 mod sources;
 mod transfer;
 
+pub use across::{
+    ChapterMove, NumberChange, move_chapter, move_chapter_with, undo_move_chapter,
+    undo_move_chapter_with,
+};
 pub use sources::KeptSource;
 use sources::{BookNumbers, plan_sources};
 pub use transfer::{
@@ -178,8 +184,21 @@ pub fn plan_names(
     if a != b || a.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(ReorderError::Changed);
     }
+    let names = names_at_places(current, order)?;
+    check_order(&names)?;
+    Ok(order
+        .iter()
+        .zip(names)
+        .filter(|(old, new)| *old != new)
+        .map(|(old, new)| (old.clone(), new))
+        .collect())
+}
+
+/// The names of the chapters `order` when they stand at the places of the names `places`:
+/// the number of the place with the rest of the name.
+fn names_at_places(places: &[String], order: &[String]) -> Result<Vec<String>, ReorderError> {
     let mut names = Vec::with_capacity(order.len());
-    for (place, moved) in current.iter().zip(order) {
+    for (place, moved) in places.iter().zip(order) {
         if place == moved {
             names.push(moved.clone());
             continue;
@@ -188,6 +207,11 @@ pub fn plan_names(
         let (_, rest) = numbered(moved).ok_or_else(|| ReorderError::NoNumber(moved.clone()))?;
         names.push(format!("{number}{rest}"));
     }
+    Ok(names)
+}
+
+/// Checks that chapters named `names` stand in this order.
+fn check_order(names: &[String]) -> Result<(), ReorderError> {
     // Also where the file system ignores case, no two chapters may share a name.
     let mut folded: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
     folded.sort();
@@ -195,15 +219,21 @@ pub fn plan_names(
     let in_order = names
         .windows(2)
         .all(|pair| natural(&pair[0], &pair[1]).is_lt());
-    if !distinct || !in_order {
-        return Err(ReorderError::Ambiguous);
+    if distinct && in_order {
+        Ok(())
+    } else {
+        Err(ReorderError::Ambiguous)
     }
-    Ok(order
-        .iter()
-        .zip(names)
-        .filter(|(old, new)| *old != new)
-        .map(|(old, new)| (old.clone(), new))
-        .collect())
+}
+
+/// The number after `digits`, at least as wide.
+fn next_number(digits: &str) -> String {
+    let kept = digits.trim_end_matches('9');
+    let zeros = "0".repeat(digits.len() - kept.len());
+    match kept.as_bytes().last() {
+        Some(last) => format!("{}{}{zeros}", &kept[..kept.len() - 1], char::from(last + 1)),
+        None => format!("1{zeros}"),
+    }
 }
 
 fn is_whole_number(value: &str) -> bool {
@@ -589,42 +619,15 @@ pub fn reorder_chapters_with(
     if current == order {
         return Ok(Reordered::default());
     }
-    // A name that gets free is one a chapter moves away from.
-    let leaves = |name: &str| {
-        renames
-            .iter()
-            .any(|(old, _)| old.to_lowercase() == name.to_lowercase())
-    };
-    for (old, new) in &renames {
-        match kind(&manuscript, old) {
-            Some(DirEntryKind::Link) => return Err(ReorderError::Link(old.clone())),
-            Some(DirEntryKind::File) => {}
-            _ => return Err(ReorderError::Changed),
-        }
-        if !leaves(new) && kind(&manuscript, new).is_some() {
-            return Err(ReorderError::Taken(new.clone()));
-        }
-    }
+    check_new_names(&manuscript, &renames, None, None)?;
 
-    // The numbers of all chapters; a file that cannot be read has none, as in the outline.
-    let documents: Vec<Option<Document>> = current
-        .iter()
-        .map(|name| open_chapter(&manuscript, name).ok())
-        .collect();
-    let numbers: Vec<Option<String>> = documents
-        .iter()
-        .map(|document| {
-            let text = document.as_ref()?.text();
-            read_chapter(&text).value?.number
-        })
-        .collect();
+    let (mut documents, numbers) = read_numbers(&manuscript, &current);
     let places: Vec<usize> = order
         .iter()
         .filter_map(|name| current.iter().position(|c| c == name))
         .collect();
     let wanted = renumber(&numbers, &places);
-    let mut documents: Vec<Option<Document>> = documents;
-    let mut renumbered = Vec::new();
+    let mut chapters = Vec::new();
     for (&old, value) in places.iter().zip(&wanted) {
         let Some(value) = value else { continue };
         if numbers[old].as_deref() == Some(value.as_str()) {
@@ -634,18 +637,13 @@ pub fn reorder_chapters_with(
         let Some(document) = documents[old].take() else {
             continue;
         };
-        let before = document.text();
-        let after =
-            set_chapter_number(&before, value).ok_or_else(|| ReorderError::Number(name.clone()))?;
-        renumbered.push(FileChange {
-            dir: Rc::clone(&manuscript),
-            name: name.clone(),
-            label: name.clone(),
-            entry: false,
+        chapters.push(renumbered(
+            &manuscript,
+            name,
+            name.clone(),
             document,
-            before,
-            after,
-        });
+            value,
+        )?);
     }
 
     let numbers = BookNumbers {
@@ -661,20 +659,13 @@ pub fn reorder_chapters_with(
             .zip(places.iter().map(|&old| current[old].as_str()))
             .collect(),
     };
-    let sources = plan_sources(root, &numbers, kept)?;
+    let sources = plan_sources(root, &[numbers], kept)?;
 
     between(Stage::Planned);
-    check_folder_writable(&manuscript)?;
-    let mut checked: Vec<&Rc<OpenDir>> = Vec::new();
-    for entry in &sources.changes {
-        if !checked.iter().any(|dir| Rc::ptr_eq(dir, &entry.dir)) {
-            check_folder_writable(&entry.dir)?;
-            checked.push(&entry.dir);
-        }
-    }
+    check_change_folders(&[&manuscript], &sources.changes)?;
     // The entries first: each has its new text whole or its old one at any moment.
     let mut saved: Vec<&FileChange> = Vec::new();
-    for change in sources.changes.iter().chain(&renumbered) {
+    for change in sources.changes.iter().chain(&chapters) {
         if let Err(e) = change.save(&change.after) {
             return Err(take_back(&manuscript, e, &saved, &[]));
         }
@@ -690,6 +681,96 @@ pub fn reorder_chapters_with(
         sources_changed: sources.changed,
         sources_kept: sources.kept,
     })
+}
+
+/// Checks that every file of `renames` lies in `manuscript` and that nothing lies at a new
+/// name but a file that moves away: one of `renames` or `leaving`. `coming` is the name of
+/// a file from elsewhere.
+fn check_new_names(
+    manuscript: &OpenDir,
+    renames: &[(String, String)],
+    leaving: Option<&str>,
+    coming: Option<&str>,
+) -> Result<(), ReorderError> {
+    let leaves = |name: &str| {
+        renames
+            .iter()
+            .map(|(old, _)| old.as_str())
+            .chain(leaving)
+            .any(|old| old.to_lowercase() == name.to_lowercase())
+    };
+    for old in renames.iter().map(|(old, _)| old.as_str()).chain(leaving) {
+        match kind(manuscript, old) {
+            Some(DirEntryKind::Link) => return Err(ReorderError::Link(old.to_owned())),
+            Some(DirEntryKind::File) => {}
+            _ => return Err(ReorderError::Changed),
+        }
+    }
+    for new in renames.iter().map(|(_, new)| new.as_str()).chain(coming) {
+        if !leaves(new) && kind(manuscript, new).is_some() {
+            return Err(ReorderError::Taken(new.to_owned()));
+        }
+    }
+    Ok(())
+}
+
+/// The chapters `names` in `manuscript` with the values of `kapitel`; a file that cannot
+/// be read has none, as in the outline.
+fn read_numbers(
+    manuscript: &OpenDir,
+    names: &[String],
+) -> (Vec<Option<Document>>, Vec<Option<String>>) {
+    names
+        .iter()
+        .map(|name| {
+            let document = open_chapter(manuscript, name).ok();
+            let number = document
+                .as_ref()
+                .and_then(|document| read_chapter(&document.text()).value?.number);
+            (document, number)
+        })
+        .unzip()
+}
+
+/// The change that gives the chapter `name` the number `value`.
+fn renumbered(
+    manuscript: &Rc<OpenDir>,
+    name: &str,
+    label: String,
+    document: Document,
+    value: &str,
+) -> Result<FileChange, ReorderError> {
+    let before = document.text();
+    let after =
+        set_chapter_number(&before, value).ok_or_else(|| ReorderError::Number(label.clone()))?;
+    Ok(FileChange {
+        dir: Rc::clone(manuscript),
+        name: name.to_owned(),
+        label,
+        entry: false,
+        document,
+        before,
+        after,
+    })
+}
+
+/// Checks that files can be created in the folders `manuscripts` and those of `entries`.
+fn check_change_folders(
+    manuscripts: &[&Rc<OpenDir>],
+    entries: &[FileChange],
+) -> Result<(), ReorderError> {
+    let mut checked: Vec<&Rc<OpenDir>> = Vec::new();
+    for dir in manuscripts
+        .iter()
+        .copied()
+        .chain(entries.iter().map(|entry| &entry.dir))
+    {
+        if !checked.iter().any(|done| Rc::ptr_eq(done, dir)) {
+            check_folder_writable(dir)?;
+            checked.push(dir);
+        }
+    }
+    Ok(())
 }
 
 /// Renames every pair of `renames` in `manuscript` and notes each step in `done`. A name
@@ -750,18 +831,40 @@ fn step_aside(manuscript: &OpenDir, from: &str, target: &str) -> Result<String, 
     Err(ReorderError::Taken(format!("{stem}.{WAITING}.{extension}")))
 }
 
-/// Takes back the renames `done` and the texts `saved`, last step first. Returns
-/// `cause` if everything is as before, else [`ReorderError::Partial`].
+/// A file that was renamed: its folder and name before and since.
+struct Step {
+    from: (Rc<OpenDir>, String),
+    to: (Rc<OpenDir>, String),
+    /// What messages call it since.
+    label: String,
+}
+
+/// [`take_back_steps`] for the renames `done` within `manuscript`.
 fn take_back(
-    manuscript: &OpenDir,
+    manuscript: &Rc<OpenDir>,
     cause: ReorderError,
     saved: &[&FileChange],
     done: &[(String, String)],
 ) -> ReorderError {
+    let steps: Vec<Step> = done
+        .iter()
+        .map(|(from, to)| Step {
+            from: (Rc::clone(manuscript), from.clone()),
+            to: (Rc::clone(manuscript), to.clone()),
+            label: to.clone(),
+        })
+        .collect();
+    take_back_steps(cause, saved, &steps)
+}
+
+/// Takes back the renames `done` and the texts `saved`, last step first. Returns
+/// `cause` if everything is as before, else [`ReorderError::Partial`].
+fn take_back_steps(cause: ReorderError, saved: &[&FileChange], done: &[Step]) -> ReorderError {
     let mut left = Vec::new();
-    for (from, to) in done.iter().rev() {
-        if manuscript.rename_exclusive(to, from).is_err() {
-            left.push(to.clone());
+    for step in done.iter().rev() {
+        let ((from_dir, from), (to_dir, to)) = (&step.from, &step.to);
+        if to_dir.rename_exclusive_into(to, from_dir, from).is_err() {
+            left.push(step.label.clone());
         }
     }
     // A file left under another name is not written to: its old name may hold another one.
@@ -1225,7 +1328,7 @@ mod tests {
         // The old name is taken meanwhile, so the file stays under its new one.
         fs::write(folder.join("01-a.md"), "Fremd.\n").expect("write");
         let done = pairs(&[("01-a.md", "02-a.md")]);
-        let open = OpenDir::below(folder, Path::new("")).expect("open");
+        let open = Rc::new(OpenDir::below(folder, Path::new("")).expect("open"));
         let error = take_back(&open, ReorderError::Write("voll".into()), &[], &done);
         assert_eq!(
             error,

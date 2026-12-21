@@ -4,8 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    ChapterRename, ReorderFailure, ScenePlace, load_series, move_scene, move_scene_back,
-    move_scene_to, reorder_chapters, reorder_chapters_back, undo_text_steps,
+    ChapterRename, ReorderFailure, ScenePlace, load_series, move_chapter, move_scene,
+    move_scene_back, move_scene_to, reorder_chapters, reorder_chapters_back, undo_move_chapter,
+    undo_text_steps,
 };
 
 const BOOK: &str = "01-band";
@@ -120,6 +121,57 @@ fn the_sources_in_the_almanac_follow_and_come_back() {
     assert_eq!(back.sources_kept, []);
     assert_eq!(read("sturm.md"), storm);
     assert_eq!(read("brand.md"), fire);
+}
+
+#[test]
+fn a_chapter_goes_into_another_book_and_back() {
+    let dir = series();
+    let root = dir.path();
+    let other = root.join("baende/02-band");
+    fs::create_dir_all(other.join("manuskript")).expect("folders");
+    fs::write(other.join("band.yml"), "titel: Zwei\nband: 2\n").expect("band.yml");
+    fs::write(
+        other.join("manuskript/01-ebbe.md"),
+        "---\nkapitel: 1\n---\nEbbe.\n",
+    )
+    .expect("chapter");
+    let before = chapters(root);
+    let done = move_chapter(
+        path_string(root),
+        BOOK.into(),
+        "01-anfang.md".into(),
+        "02-band".into(),
+        vec!["01-ebbe.md".into()],
+        0,
+    )
+    .expect("move");
+    assert_eq!(done.to_file, "01-anfang.md");
+    assert_eq!(
+        done.to_renames,
+        [ChapterRename {
+            from: "01-ebbe.md".into(),
+            to: "02-ebbe.md".into()
+        }]
+    );
+    assert_eq!(
+        chapters(root),
+        [(
+            "01-weiter.md".into(),
+            Some("1".into()),
+            Some("Weiter".into())
+        )]
+    );
+    // Also after a way through the app, which only keeps the record.
+    assert_eq!(
+        undo_move_chapter(path_string(root), done.clone()),
+        Ok(vec![])
+    );
+    assert_eq!(chapters(root), before);
+    assert!(other.join("manuskript/01-ebbe.md").exists());
+    assert!(matches!(
+        undo_move_chapter(path_string(root), done),
+        Err(ReorderFailure::ChangedOnDisk { .. })
+    ));
 }
 
 #[test]

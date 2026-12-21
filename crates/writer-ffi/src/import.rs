@@ -110,6 +110,19 @@ pub struct ImportGroup {
     /// Paragraphs with a label `**Name:**` in the text of the entries of the section:
     /// entries of their own, as drafts, if `ImportMapping::labelled` says so.
     pub labelled: u64,
+    /// The headings of its entries, in the order of the file.
+    pub headings: Vec<ImportHeading>,
+}
+
+/// A heading of the entry level, mirrors `writer_model::import::HeadingOutline`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportHeading {
+    /// 1-based line of the heading; `ImportMapping::left_out` names it by it.
+    pub line: u64,
+    pub title: String,
+    /// Whether it only gathers other things, such as a list of additions: the
+    /// suggestion leaves it out.
+    pub collection: bool,
 }
 
 /// Where a named value of an entry stands, mirrors `writer_model::import::LabelPart`.
@@ -177,6 +190,9 @@ pub struct ImportMapping {
     pub labelled: Vec<bool>,
     /// Markdown: where named values go; one that is not listed stays where it is.
     pub labels: Vec<ImportLabelMapping>,
+    /// Markdown: the lines of headings of the entry level that give no entry; empty
+    /// for none.
+    pub left_out: Vec<u64>,
     /// CSV: the kind of every row.
     pub csv_kind: Option<EntryType>,
     /// CSV: where every column goes, in the order of the columns.
@@ -244,6 +260,7 @@ impl From<Mapping> for ImportMapping {
                     },
                 })
                 .collect(),
+            left_out: mapping.left_out.iter().map(|l| *l as u64).collect(),
             csv_kind: mapping.csv_kind.map(Into::into),
             columns: mapping
                 .columns
@@ -284,6 +301,11 @@ impl From<ImportMapping> for Mapping {
                         ImportTarget::Section { title } => Target::Section(title),
                     },
                 })
+                .collect(),
+            left_out: mapping
+                .left_out
+                .into_iter()
+                .map(|l| usize::try_from(l).unwrap_or(usize::MAX))
                 .collect(),
             csv_kind: mapping.csv_kind.map(Into::into),
             columns: mapping
@@ -454,6 +476,15 @@ pub fn import_inspect(
                     entries: group.entries as u64,
                     paragraphs: group.paragraphs as u64,
                     labelled: group.labelled as u64,
+                    headings: group
+                        .headings
+                        .into_iter()
+                        .map(|heading| ImportHeading {
+                            line: heading.line as u64,
+                            title: heading.title,
+                            collection: heading.collection,
+                        })
+                        .collect(),
                 })
                 .collect(),
             labels: markdown
@@ -864,6 +895,50 @@ mod tests {
         let names: Vec<_> = preview.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Merle", "Ada", "Bo"]);
         assert!(preview.entries[1].text.contains("stand: entwurf"));
+    }
+
+    #[test]
+    fn a_heading_that_only_gathers_is_left_out_until_taken() {
+        let root = tempfile::tempdir().expect("dir");
+        fs::write(root.path().join("reihe.yml"), "titel: Probe\n").expect("reihe.yml");
+        let series = root.path().to_string_lossy().into_owned();
+        let file = root.path().join("figuren.md");
+        fs::write(
+            &file,
+            "## Figuren\n\n### Merle\n\nText.\n\n### Weitere\n\n**Ada** (Katze) \u{b7} **Bo**\n",
+        )
+        .expect("md");
+        let path = file.to_string_lossy().into_owned();
+        let outline = import_inspect(path.clone(), Some(3)).expect("inspect");
+        let ImportContent::Markdown { groups, .. } = &outline.content else {
+            panic!("Markdown erwartet");
+        };
+        let headings: Vec<_> = groups[0]
+            .headings
+            .iter()
+            .map(|h| (h.line, h.title.as_str(), h.collection))
+            .collect();
+        assert_eq!(headings, [(3, "Merle", false), (7, "Weitere", true)]);
+        let mut mapping = outline.suggestion;
+        assert_eq!(mapping.left_out, [7]);
+        let names = |mapping: super::ImportMapping| {
+            let preview = import_plan(
+                series.clone(),
+                vec![ImportSource {
+                    path: path.clone(),
+                    mapping,
+                }],
+            )
+            .expect("plan");
+            preview
+                .entries
+                .iter()
+                .map(|e| e.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(mapping.clone()), ["Merle"]);
+        mapping.left_out.clear();
+        assert_eq!(names(mapping), ["Merle", "Weitere"]);
     }
 
     #[test]

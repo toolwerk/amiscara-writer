@@ -196,6 +196,7 @@ struct ImportSheet: View {
                     .disabled(group.kind == nil || store.isBusy)
                     .padding(.leading, 16)
                 }
+                headingChoices(group, index: index, path: file.path)
             }
         }
         if !markdown.labels.isEmpty {
@@ -221,6 +222,45 @@ struct ImportSheet: View {
             Text("\(markdown.textBlocks) Textblöcke stehen unter keiner Überschrift dieser Ebene und werden nicht übernommen.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The headings of a section that give no entry: those that only gather other
+    /// things, left out until taken, and the others, to leave one out.
+    @ViewBuilder
+    private func headingChoices(_ group: ImportGroupRow, index: Int, path: String) -> some View {
+        let taken = { (heading: ImportHeadingRow) in
+            Binding(
+                get: { heading.taken },
+                set: { store.setTaken($0, line: heading.line, group: index, path: path) })
+        }
+        let collections = group.headings.filter(\.collection)
+        if !collections.isEmpty {
+            Text("Sammelüberschriften werden nur mit Haken Einträge:")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 16)
+            ForEach(collections, id: \.line) { heading in
+                Toggle(isOn: taken(heading)) {
+                    Text("„\(heading.title)“ übernehmen")
+                }
+                .help("Unter dieser Überschrift stehen nur eine Liste oder Absätze mit fettem Anfang. Sie wird kein Eintrag, außer sie wird hier übernommen; ihre Absätze mit fettem Anfang können trotzdem Einträge werden.")
+                .disabled(group.kind == nil || store.isBusy)
+                .padding(.leading, 16)
+            }
+        }
+        let others = group.headings.filter { !$0.collection }
+        if !others.isEmpty {
+            DisclosureGroup("Weitere Überschriften ausnehmen (\(others.count))") {
+                ForEach(others, id: \.line) { heading in
+                    Toggle(isOn: taken(heading)) {
+                        Text(verbatim: heading.title)
+                    }
+                    .help("Ohne Haken wird die Überschrift kein Eintrag und steht in der Vorschau unter „Nicht übernommen“.")
+                }
+            }
+            .disabled(group.kind == nil || store.isBusy)
+            .padding(.leading, 16)
         }
     }
 

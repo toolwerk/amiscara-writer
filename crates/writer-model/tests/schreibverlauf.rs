@@ -25,6 +25,23 @@ fn days(list: &[(&str, i64)]) -> LogDays {
     list.iter().map(|(d, w)| ((*d).to_owned(), *w)).collect()
 }
 
+#[test]
+fn tells_whether_a_file_of_an_id_is_there() {
+    let dir = series();
+    let root = dir.path();
+    let has = |device| writer_model::has_writing_log(root, device);
+    assert_eq!(has(A), Ok(false), "no folder yet");
+    assert!(!root.join(LOG_FOLDER).exists(), "asking creates nothing");
+    book_writing(root, A, ONE, &days(&[("2026-12-21", 1)])).expect("booked");
+    assert_eq!(has(A), Ok(true));
+    assert_eq!(has(B), Ok(false));
+    fs::write(file(root, B), "version: 2\n").expect("not understood");
+    assert_eq!(has(B), Ok(true), "there, even if not understood");
+    assert_eq!(has("../reihe"), Err(LogError::Input));
+    fs::remove_file(root.join("reihe.yml")).expect("no series");
+    assert_eq!(has(A), Err(LogError::NoSeries));
+}
+
 fn file(root: &Path, device: &str) -> PathBuf {
     root.join(LOG_FOLDER).join(format!("{device}.yml"))
 }
@@ -331,6 +348,11 @@ fn follows_no_link_and_keeps_the_file_without_the_right_to_write() {
     if fs::read_dir(&folder).is_err() {
         assert!(matches!(
             writer_model::read_writing_log(dir.path(), A),
+            Err(LogError::Read(_))
+        ));
+        // Not `false`: the id would be dropped and a booking done count twice.
+        assert!(matches!(
+            writer_model::has_writing_log(dir.path(), A),
             Err(LogError::Read(_))
         ));
     }

@@ -230,6 +230,19 @@ check(otherMac.log(forSeriesAt: copy.path).days == ["2026-12-20": 300, "2026-12-
 check(read("schreibverlauf/\(logFiles[0])") == logText, "ein Gerät hat die Datei des anderen geändert")
 await logStore.settle(forSeriesAt: copy.path).value
 check(logStore.log(forSeriesAt: copy.path).days == ["2026-12-20": 300, "2026-12-21": 20], "das erste Gerät zählt das zweite mit")
+// Eine zweite Reihe am selben Mac verrät ihn nicht
+let secondSeries = copy.appendingPathComponent("zweite-reihe")
+try? files.createDirectory(at: secondSeries, withIntermediateDirectories: true)
+write("titel: Zweite\n", to: "zweite-reihe/reihe.yml")
+logStore.add(3, on: "2026-12-21", forSeriesAt: secondSeries.path)
+await logStore.settle(forSeriesAt: secondSeries.path).value
+logStore.add(4, on: "2026-12-21", forSeriesAt: secondSeries.path)
+await logStore.settle(forSeriesAt: secondSeries.path).value
+let secondFiles = (try? files.contentsOfDirectory(atPath: secondSeries.appendingPathComponent("schreibverlauf").path)) ?? []
+check(secondFiles.count == 1 && secondFiles != logFiles, "Dateien der zweiten Reihe: \(secondFiles)")
+check(logStore.log(forSeriesAt: secondSeries.path).days == ["2026-12-21": 7], "die zweite Reihe zählt für sich")
+let firstID = logFiles[0].dropLast(4)
+check(!secondFiles.contains { read("zweite-reihe/schreibverlauf/\($0)").contains(firstID) }, "die zweite Reihe nennt die Kennung der ersten")
 write("version: 2\n", to: "schreibverlauf/\(logFiles[0])")
 logStore.add(5, on: "2026-12-21", forSeriesAt: copy.path)
 await logStore.settle(forSeriesAt: copy.path).value

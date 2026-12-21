@@ -81,6 +81,17 @@ pub fn read_writing_log(
     })
 }
 
+/// Whether the series folder at `path` holds a file of `device`, understood or not.
+///
+/// # Errors
+///
+/// [`WritingLogFailure::Input`], [`WritingLogFailure::NoSeries`] and
+/// [`WritingLogFailure::Read`]: nothing is known then.
+#[uniffi::export]
+pub fn has_writing_log(path: String, device: String) -> Result<bool, WritingLogFailure> {
+    Ok(writer_model::has_writing_log(Path::new(&path), &device)?)
+}
+
 /// Adds `days` to the file of `device` in the series folder at `path`. The same `booking`
 /// twice in a row counts once.
 ///
@@ -120,6 +131,8 @@ mod tests {
         std::fs::write(dir.path().join("reihe.yml"), "titel: Test\n").expect("reihe.yml");
         book().expect("booked");
         book().expect("booked before");
+        assert_eq!(has_writing_log(path.clone(), device.clone()), Ok(true));
+        assert_eq!(has_writing_log(path.clone(), booking.clone()), Ok(false));
         assert_eq!(
             read_writing_log(path.clone(), device.clone()),
             Ok(SeriesWritingLog {

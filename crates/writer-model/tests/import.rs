@@ -1803,8 +1803,10 @@ fn chosen_paragraphs_with_a_label_become_drafts_with_their_words() {
         text.contains("**Hafenbuch**:\nDas Verzeichnis aller Schiffe,\ngeführt seit 1450."),
         "{text}"
     );
+    let text = entry_text(&found, "Molenrecht");
     assert!(
-        entry_text(&found, "Molenrecht").contains("**Molenrecht** (alt): gilt nur an Markttagen.")
+        text.contains("\n**Molenrecht** (alt): gilt nur an Markttagen."),
+        "{text}"
     );
     let ebbegeld = entry_text(&found, "Ebbegeld");
     assert!(ebbegeld.contains("Zahlt, wer bei Ebbe anlegt."));
@@ -1889,8 +1891,62 @@ fn a_long_heading_of_a_section_costs_little_for_every_entry() {
         let started = std::time::Instant::now();
         let found = plan(root.path(), &[source]).expect("plan");
         assert_eq!(found.entries.len(), 4000);
-        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        // Seconds here, minutes when every entry copies the heading: far apart, so a busy
+        // machine does not fail it.
+        assert!(started.elapsed() < std::time::Duration::from_secs(100));
     }
+}
+
+#[test]
+fn a_choice_of_labelled_paragraphs_counts_for_its_section_and_kind_only() {
+    let root = series();
+    let text = "## Figuren\n\n### Merle\n\n**Rolle:** Heldin\n\n**Ada** (Katze)\n\n## Orte\n\n### Mole\n\n**Zoll:** Ein Heller.\n\n**Kran** am Kai\n";
+    let names = |labelled: &[bool], paragraphs: &[bool]| {
+        let mut source = paragraphs_of(root.path(), "quellen/zwei.md", text, paragraphs);
+        source.mapping.labels.clear();
+        source.mapping.labelled = labelled.to_vec();
+        let found = plan(root.path(), &[source]).expect("plan");
+        found
+            .entries
+            .iter()
+            .map(|e| e.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&[false, true], &[false, false]),
+        ["Merle", "Mole", "Zoll"]
+    );
+    assert_eq!(
+        names(&[true, false], &[false, false]),
+        ["Merle", "Rolle", "Mole"]
+    );
+    assert_eq!(
+        names(&[true, false], &[false, true]),
+        ["Merle", "Rolle", "Mole", "Kran"]
+    );
+}
+
+#[test]
+fn a_label_for_a_section_of_the_form_stays_and_one_for_the_prose_does_not() {
+    let root = series();
+    let text = "## Figuren\n\n### Merle\n\n**Eigenarten:** Zählt\ndie Wellen.\n\nText.\n";
+    let names = |target: Target| {
+        let mut source = paragraphs_of(root.path(), "quellen/ziel.md", text, &[false]);
+        source.mapping.labels = vec![writer_model::import::LabelMapping {
+            part: LabelPart::Line,
+            label: "Eigenarten".into(),
+            target,
+        }];
+        source.mapping.labelled = vec![true];
+        let found = plan(root.path(), &[source]).expect("plan");
+        found
+            .entries
+            .iter()
+            .map(|e| e.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(Target::Section("Eigenarten".into())), ["Merle"]);
+    assert_eq!(names(Target::Prose), ["Merle", "Eigenarten"]);
 }
 
 #[test]

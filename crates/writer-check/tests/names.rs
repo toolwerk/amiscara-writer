@@ -147,6 +147,24 @@ fn every_entry_with_a_word_tells_its_cases() {
 }
 
 #[test]
+fn a_case_counts_for_every_name_it_may_be() {
+    // "Goldener" itself occurs no more often than the misspelling.
+    let root = series(&["Goldener Hirsch, im Goldenen Hirsch. Goldenar."]);
+    entry(root.path(), "orte/aue", "Goldene Aue");
+    entry(root.path(), "orte/hirsch", "Goldener Hirsch");
+    assert_eq!(spellings(root.path()), ["Goldenar"]);
+}
+
+#[test]
+fn an_adjective_in_lower_case_has_its_cases_too() {
+    let root = series(&["Altar, Altar, Altar. Alter Post fehlt das Dach."]);
+    entry(root.path(), "orte/altar", "Altar");
+    assert_eq!(spellings(root.path()), ["Alter"]);
+    entry(root.path(), "orte/post", "Gasthaus zur alten Post");
+    assert_eq!(spellings(root.path()), Vec::<String>::new());
+}
+
+#[test]
 fn a_word_two_letters_away_is_no_misspelling() {
     // Without one letter each, both are "Hage".
     let root = series(&["Hagen, Hagen, Hagen. Hange."]);
@@ -258,6 +276,9 @@ fn a_word_as_frequent_as_the_name_is_no_misspelling() {
     assert_eq!(findings(root.path()), Vec::new());
     let root = series(&["Bernadette, Bernadette. Bernadotte, Bernadotte, Bernadotte."]);
     assert_eq!(findings(root.path()), Vec::new());
+    // The other word counts in lower case too.
+    let root = series(&["Bernadette, Bernadette. Bernadotte, bernadotte."]);
+    assert_eq!(findings(root.path()), Vec::new());
     // The name in the ending of another case counts for the name.
     let root = series(&["Bernadette kam. Bernadettes Hut. Bernadotte ging."]);
     assert_eq!(findings(root.path()).len(), 1);
@@ -350,6 +371,7 @@ fn links_are_compared_with_names_aliases_and_ids() {
         ("[[Kapitel 2]]", 0),
         ("[[01-kapitel]]", 0),
         ("[[figuren/bernadete]]", 0),
+        ("[[a/bernadette]]", 0),
         ("![[Jos]]", 0),
         ("[[Jost]]", 0),
         ("[[J]]", 0),
@@ -415,6 +437,11 @@ fn a_check_returns_no_more_than_the_limit() {
     let links = "[[Bernadete]] ".repeat(MAX_FINDINGS + 10);
     let root = series(&[&links]);
     assert_eq!(findings(root.path()).len(), MAX_FINDINGS);
+    // Words and links together.
+    let root = series(&[&format!("Bernadette, Bernadette, Bernadotte.\n\n{links}")]);
+    let found = findings(root.path());
+    assert_eq!(found.len(), MAX_FINDINGS);
+    assert_eq!(found[0].kind, FindingKind::NameVariant);
 }
 
 #[test]

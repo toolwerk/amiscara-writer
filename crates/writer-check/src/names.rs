@@ -49,6 +49,10 @@ const ARTICLES: [&str; 6] = ["der", "die", "das", "den", "dem", "des"];
 const MAX_NAMES: usize = 20_000;
 const MAX_SPELLINGS: usize = 100_000;
 
+/// Words of names that are never a misspelling, and names a link is compared with, that a
+/// run keeps.
+const MAX_KNOWN: usize = 200_000;
+
 /// Other cases of words of names a run keeps, about as many as [`MAX_NAMES`] words have.
 const MAX_CASES: usize = 5 * MAX_NAMES;
 
@@ -94,8 +98,9 @@ struct NameWords<'a> {
     /// Every word of a name or alias in the form of [`word_key`]; none of them is a
     /// misspelling.
     all: HashSet<String>,
-    /// Other cases of a word of `all`, each with that word ([`cases`]).
-    cases: HashMap<String, String>,
+    /// Other cases of the words of `all` ([`cases`]), each with where those words stand in
+    /// `compared`: "Goldenen" may be "Goldener Hirsch" and "Goldene Aue".
+    cases: HashMap<String, Vec<usize>>,
     /// The words others are compared with, each with the first entry that has it.
     compared: Vec<(Vec<char>, &'a Entry)>,
     /// Where each stands in `compared`.
@@ -115,6 +120,10 @@ impl<'a> NameWords<'a> {
         };
         for entry in entries {
             for (word, adjective) in names_of(entry).flat_map(|name| parts(name, entry.kind)) {
+                // Longer words of the text are passed over too.
+                if word.len() > 4 * MAX_LETTERS {
+                    continue;
+                }
                 let key = word_key(word);
                 let letters: Vec<char> = key.chars().collect();
                 // "der" and "vom" in "Orden vom heiligen Stuhl" are no names.
@@ -132,30 +141,43 @@ impl<'a> NameWords<'a> {
                 }
                 // For every entry with the word, and for shorter words too: "Goldener" may
                 // be the first name of a figure and an adjective in a later place.
-                if word.starts_with(char::is_uppercase)
-                    && word.len() <= 4 * MAX_LETTERS
+                // An adjective may be written in lower case: "Gasthaus zur alten Post".
+                if (adjective || word.starts_with(char::is_uppercase))
                     && names.cases.len() < MAX_CASES
                 {
+                    let at = names.positions.get(&key).copied();
                     for case in cases(&key, entry.kind, adjective) {
-                        names.cases.entry(case).or_insert_with(|| key.clone());
+                        let of = names.cases.entry(case).or_default();
+                        of.extend(at.filter(|at| !of.contains(at)));
                     }
                 }
-                names.all.insert(key);
+                if names.all.len() < MAX_KNOWN {
+                    names.all.insert(key);
+                }
             }
         }
         names
     }
 
-    /// The word of `all` that `key` is, as it stands or in another case.
-    fn name<'k>(&'k self, key: &'k str) -> Option<&'k str> {
+    /// Whether `key` is a word of a name, as it stands or in another case: where the words
+    /// it counts for stand in `compared`, none if they are too short; `None` if it is not.
+    fn name(&self, key: &str) -> Option<Vec<usize>> {
+        let position = |name: &str| self.positions.get(name).copied();
         if self.all.contains(key) {
-            return Some(key);
+            return Some(position(key).into_iter().collect());
         }
-        ENDINGS
+        // "Goldenen" is "Goldene" with an ending and "Goldener" in another case.
+        let base = ENDINGS
             .iter()
             .filter_map(|ending| key.strip_suffix(ending))
-            .find(|base| self.all.contains(*base))
-            .or_else(|| self.cases.get(key).map(String::as_str))
+            .find(|base| self.all.contains(*base));
+        let case = self.cases.get(key);
+        if base.is_none() && case.is_none() {
+            return None;
+        }
+        let mut of = case.cloned().unwrap_or_default();
+        of.extend(base.and_then(position).filter(|at| !of.contains(at)));
+        Some(of)
     }
 
     /// Whether `letters` may be close to a word of `compared`.
@@ -316,12 +338,12 @@ fn word_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
                 continue;
             }
             let key = word_key(word);
-            if let Some(name) = names.name(&key) {
+            if let Some(positions) = names.name(&key) {
                 // "große" says nothing about how often "Große Halle" occurs.
-                if word.starts_with(char::is_uppercase)
-                    && let Some(&at) = names.positions.get(name)
-                {
-                    counts[at] += 1;
+                if word.starts_with(char::is_uppercase) {
+                    for at in positions {
+                        counts[at] += 1;
+                    }
                 }
                 continue;
             }
@@ -487,6 +509,7 @@ fn known_names(entries: &[Entry]) -> Vec<Named<'_>> {
             }
         })
         .filter(|name| name.letters.len() <= MAX_LETTERS + 2)
+        .take(MAX_KNOWN)
         .collect()
 }
 

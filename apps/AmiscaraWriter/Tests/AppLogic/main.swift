@@ -1314,6 +1314,39 @@ do {
         check(other.items == found, "ein anderer Band oder keine Umbenennung ändert die Funde")
     }
 
+    // Umfang und Prüfungen eines Laufs
+    let books = [(folder: "01-erster", name: "Band 1: Erster"), (folder: "02-zweiter", name: "Zweiter")]
+    check(FindingRun.choices(books: books, openChapter: (markt, "2 Markt")).map(\.name)
+          == ["Offenes Kapitel: 2 Markt", "Band 1: Erster", "Zweiter", "Ganze Reihe"], "Auswahl des Umfangs mit offenem Kapitel falsch")
+    check(FindingRun.choices(books: books, openChapter: nil).map(\.scope)
+          == [.book(folder: "01-erster"), .book(folder: "02-zweiter"), .series], "Auswahl des Umfangs ohne offenes Kapitel falsch")
+    let folders = books.map(\.folder)
+    check(FindingRun.valid(.chapter(markt), bookFolders: folders, openChapter: markt) == .chapter(markt), "offenes Kapitel gilt nicht")
+    check(FindingRun.valid(.chapter(markt), bookFolders: folders, openChapter: abschied) == .chapter(abschied),
+          "„Offenes Kapitel“ folgt nicht dem offenen Kapitel")
+    check(FindingRun.valid(.chapter(markt), bookFolders: folders, openChapter: nil) == .series, "ohne offenes Kapitel gilt nicht die Reihe")
+    check(FindingRun.valid(.book(folder: "02-zweiter"), bookFolders: folders, openChapter: nil) == .book(folder: "02-zweiter"), "Band gilt nicht")
+    check(FindingRun.valid(.book(folder: "03-weg"), bookFolders: folders, openChapter: markt) == .series, "fehlender Band gilt weiter")
+    check(FindingRun.valid(.series, bookFolders: [], openChapter: markt) == .series, "ganze Reihe gilt nicht")
+    check(RunScope.chapter(markt).renamed(inBook: "01-erster", ["02-markt.md": "05-markt.md"])
+          == .chapter(ChapterRef(bookFolder: "01-erster", file: "05-markt.md")), "Kapitel des Laufs folgt dem neuen Namen nicht")
+    check(RunScope.chapter(markt).renamed(inBook: "02-zweiter", ["02-markt.md": "05-markt.md"]) == .chapter(markt),
+          "Kapitel des Laufs folgt einem fremden Band")
+    check(RunScope.book(folder: "01-erster").renamed(inBook: "01-erster", ["02-markt.md": "05-markt.md"]) == .book(folder: "01-erster"),
+          "Band des Laufs ändert sich beim Umbenennen")
+    check(FindingRun.bookName(number: "4", title: "Almanach", folder: "04-a") == "Band 4: Almanach", "Name des Bands falsch")
+    check(FindingRun.bookName(number: nil, title: "Almanach", folder: "04-a") == "Almanach", "Name des Bands ohne Nummer falsch")
+    check(FindingRun.bookName(number: "4", title: nil, folder: "04-a") == "04-a", "Name des Bands ohne Titel falsch")
+    let checks = [
+        RunCheck(id: "konsistenz", label: "Konsistenz"), RunCheck(id: "stil", label: "Stil"),
+        RunCheck(id: "typografie", label: "Typografie"),
+    ]
+    let lauf = FindingRun(scope: .book(folder: "01-erster"), checks: ["typografie", "konsistenz"])
+    let zeile = lauf.text(
+        scopeName: "Band 1: Erster", all: checks, finished: Date(timeIntervalSince1970: 9 * 3600 + 30 * 60),
+        timeZone: TimeZone(secondsFromGMT: 0)!)
+    check(zeile == "Letzter Lauf: Band 1: Erster · Konsistenz, Typografie · 09:30", "Zeile zum letzten Lauf falsch: \(zeile)")
+
     // Die Fläche nimmt höchstens 1000 Markierungen.
     var many = FindingList()
     many.replace(with: (0..<1200).map { item($0, chapter: markt, line: UInt64($0 + 1), message: "Fund \($0)") })

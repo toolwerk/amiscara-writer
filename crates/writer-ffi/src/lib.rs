@@ -67,8 +67,9 @@ pub use reorder::{
     move_scene_back, move_scene_to, reorder_chapters, reorder_chapters_back, undo_text_steps,
 };
 pub use review::{
-    FindingChapter, FindingMark, FindingSuggestion, ReviewFailure, ReviewFinding, SeriesReview,
-    apply_finding_suggestion, review_series, set_finding_intended,
+    FindingChapter, FindingCheck, FindingMark, FindingScope, FindingSuggestion, ReviewFailure,
+    ReviewFinding, SeriesReview, apply_finding_suggestion, finding_checks, review_series,
+    review_series_run, set_finding_intended,
 };
 pub use settings::{SettingFailure, set_series_calendar, set_series_typography};
 pub use timeline::{
@@ -78,7 +79,8 @@ pub use timeline::{
 
 uniffi::setup_scaffolding!();
 
-/// Why a folder cannot be loaded as a series, mirrors `writer_model::LoadError`.
+/// Why a folder cannot be loaded as a series, mirrors `writer_model::LoadError`, or why a
+/// part of it cannot be checked.
 ///
 /// Flat: in Swift every case carries `message`, the German text of the core
 /// (`Display`), ready to show to the author.
@@ -91,21 +93,20 @@ pub enum SeriesError {
     NoSeriesFile,
     /// The folder cannot be read.
     Read { reason: String },
-}
-
-impl SeriesError {
-    fn to_core(&self) -> writer_model::LoadError {
-        match self {
-            Self::NotAFolder => writer_model::LoadError::NotAFolder,
-            Self::NoSeriesFile => writer_model::LoadError::NoSeriesFile,
-            Self::Read { reason } => writer_model::LoadError::Read(reason.clone()),
-        }
-    }
+    /// The book or chapter to check is not in the folder (any more).
+    ScopeGone,
 }
 
 impl std::fmt::Display for SeriesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.to_core().fmt(f)
+        match self {
+            Self::NotAFolder => writer_model::LoadError::NotAFolder.fmt(f),
+            Self::NoSeriesFile => writer_model::LoadError::NoSeriesFile.fmt(f),
+            Self::Read { reason } => writer_model::LoadError::Read(reason.clone()).fmt(f),
+            Self::ScopeGone => f.write_str(
+                "Den gewählten Band oder das gewählte Kapitel gibt es im Reihenordner nicht mehr. Bitte die Reihe neu laden und erneut prüfen.",
+            ),
+        }
     }
 }
 

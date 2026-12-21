@@ -201,14 +201,19 @@ final class WritingLogStore {
         }
     }
 
-    /// Forgets the id of the series before new days go into its folder if no
-    /// file there has it: the folder was emptied, or another series lies at
-    /// the path by now, which must not get the id of the first.
+    /// Forgets the id of the series before days go into its folder if no file
+    /// there has it: the folder was emptied, or another series lies at the
+    /// path by now, which must not get the id of the first. A booking on its
+    /// way loses it too: without the file it is not in the folder, so it
+    /// cannot count twice under a new one.
     private func dropForeignID(path: String, key: String, folder: WritingLogFolder) async {
-        guard content.bookings[key] == nil, content.series[key] != nil,
-              let device = content.devices[key] else { return }
+        let booking = content.bookings[key]
+        guard booking != nil || content.series[key] != nil,
+              let device = booking?.device ?? content.devices[key] else { return }
         let exists = await Task.detached { try? folder.exists(path, device) }.value
-        if exists == false { content.devices[key] = nil }
+        guard exists == false else { return }
+        content.bookings[key]?.device = nil
+        if content.devices[key] == device { content.devices[key] = nil }
     }
 
     /// The booking to bring into the folder: the one under way, or the open
@@ -219,7 +224,7 @@ final class WritingLogStore {
         let before = content
         if var booking = content.bookings[key] {
             if booking.device != nil { return booking }
-            // The id was taken out by hand: the new one is kept first too.
+            // Without an id (`dropForeignID`, or taken out by hand) it gets one, kept first too.
             booking.device = deviceID(key: key)
             content.bookings[key] = booking
             guard write() else {

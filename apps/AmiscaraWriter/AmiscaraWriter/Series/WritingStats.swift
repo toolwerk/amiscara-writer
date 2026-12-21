@@ -102,8 +102,8 @@ struct WritingLogFile: Codable, Equatable, Sendable {
     struct Booking: Codable, Equatable, Sendable {
         /// Tells whether the folder knows it already.
         let id: String
-        /// The id this Mac books it under. It never changes on the way:
-        /// under another one a booking already done would count twice.
+        /// The id this Mac books it under. It stays as long as the folder has
+        /// a file of it: under another one a booking already done would count twice.
         var device: String?
         let days: WritingLog
 
@@ -143,9 +143,9 @@ struct WritingLogFile: Codable, Equatable, Sendable {
         bookings = try values.decodeIfPresent([String: Booking].self, forKey: .bookings) ?? [:]
     }
 
-    /// Brings the file to the current version. A booking on its way goes on
-    /// under the shared id, it may be in the folder already; after that
-    /// nothing is written under it. The files that have it stay in the series
+    /// Brings the file to the current version. A booking on its way keeps the
+    /// shared id, it may be in the folder already; after that nothing is
+    /// written under it. The files that have it stay in the series
     /// folders and count as those of another device.
     mutating func giveEachSeriesItsID() {
         for (key, booking) in bookings where booking.device == nil {

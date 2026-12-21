@@ -186,7 +186,7 @@ fn plain_workshop_start(text: &str, window: usize) -> Option<usize> {
         let last_at = *last_at;
         let last_line = line_start(text, at + last.pos.bytes.end.saturating_sub(1));
         // Where code or HTML ends, wherever the piece does.
-        let known = matches!(last.kind, BlockKind::Other)
+        let known = matches!(last.kind, BlockKind::Comment | BlockKind::Other)
             .then(|| behind_fence(text, last_at).or_else(|| behind_html(text, last_at)))
             .flatten();
         let complete = piece.end == text.len()
@@ -195,7 +195,7 @@ fn plain_workshop_start(text: &str, window: usize) -> Option<usize> {
                 BlockKind::Heading { .. } | BlockKind::ThematicBreak => true,
                 BlockKind::Paragraph { .. } => last_line < piece.last_line,
                 // A list may go on behind blank lines.
-                BlockKind::Other => false,
+                BlockKind::Comment | BlockKind::Other => false,
             };
         let whole = if complete { &found[..] } else { before };
         for (start, block) in whole {
@@ -805,7 +805,7 @@ mod tests {
                 BlockKind::Paragraph { .. } => "p",
                 BlockKind::Heading { .. } => "h",
                 BlockKind::ThematicBreak => "hr",
-                BlockKind::Other => "other",
+                BlockKind::Comment | BlockKind::Other => "other",
             })
             .collect()
     }

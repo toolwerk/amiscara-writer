@@ -107,6 +107,7 @@ fn front_matter_workshop_and_comments_stay_out_footnotes_get_in() {
         dir.path(),
         "baende/b/manuskript/01.md",
         "---\ntitel: Geheim\n---\n\nEins <!-- Randnotiz --> zwei.\n\n<!--\nBlocknotiz\n-->\n\n\
+         ---\n\n<!-- perspektive: Szenenfigur; ort: Szenenort; datum: 1488-04-02 -->\n\
          Drei.\n\n## Anmerkungen zum Kapitel\n\nLektorat.\n",
     );
     let series = load_series(dir.path()).expect("series");
@@ -119,6 +120,9 @@ fn front_matter_workshop_and_comments_stay_out_footnotes_get_in() {
     for left_out in [
         "Randnotiz",
         "Blocknotiz",
+        "Szenenfigur",
+        "Szenenort",
+        "1488",
         "Anmerkungen",
         "Lektorat",
         "titel:",

@@ -4,7 +4,7 @@
 //! chapter before, and a jump in time at the start of its text, such as "Zehn Monate
 //! später", with the days between the two chapters. Like [`crate::consistency`] it
 //! reports only certain contradictions. Books are not compared with each other, because a
-//! series may tell a prequel later; scenes have no date of their own yet.
+//! series may tell a prequel later; the dates of scenes are not checked yet.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

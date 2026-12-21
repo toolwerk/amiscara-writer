@@ -4,11 +4,27 @@
 //! document. A part without a paragraph of its own (for example the head of a chapter
 //! with title, subtitle and motto) is no scene. The workshop of the chapter
 //! (`workshop_start`, see [`crate::workshop`]) ends its scenes.
+//!
+//! A scene may say in a comment line at its start who tells it, where and when it plays:
+//! `<!-- perspektive: Bernadette; ort: Hafen; datum: 1488-04-02 -->` ([`SceneInfo`]). Any
+//! other comment there is a comment and nothing else.
+//!
 //! Reading scenes writes nothing; [`crate::reorder`] moves a scene with [`scene_bodies`].
 
+use std::cell::OnceCell;
 use std::ops::Range;
 
 use writer_markdown::{Block, BlockKind, Pos, blocks};
+
+use crate::book::StoryTime;
+use crate::text::line_starts;
+
+/// The keys of a [`SceneInfo`]; only in this spelling, so that a note such as
+/// `<!-- Ort: noch prüfen -->` stays one.
+const PERSPECTIVE: &str = "perspektive";
+const PLACE: &str = "ort";
+pub(crate) const SCENE_DATE: &str = "datum";
+pub(crate) const SCENE_END: &str = "ende";
 
 /// Characters of the opening text before it is shortened.
 const OPENING_CHARS: usize = 60;
@@ -25,51 +41,159 @@ pub struct Scene {
     /// The text of the first paragraph, after more than 60 characters shortened at the
     /// last blank before and ended with `…`.
     pub opening_text: String,
+    /// What the comment line at the start of the scene says; `None` without one.
+    pub info: Option<SceneInfo>,
+}
+
+/// What a scene says about itself in a comment line at its start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneInfo {
+    /// The comment `<!-- … -->`.
+    pub pos: Pos,
+    /// Its line, 1-based in the whole file.
+    pub line: usize,
+    /// `perspektive`, as written.
+    pub perspective: Option<String>,
+    /// `ort`, as written.
+    pub place: Option<String>,
+    /// `datum` as its start and `ende` as its end, as written in the calendar of the
+    /// series; a value without a digit is no date and left out.
+    pub story_time: StoryTime,
 }
 
 /// Reads the scenes of a chapter file. Never fails; an empty text has no scenes.
 #[must_use]
 pub fn read_scenes(markdown: &str) -> Vec<Scene> {
     let mut scenes = Vec::new();
-    // First block, last block and first paragraph of the running part.
-    let mut part: Option<(Pos, Pos)> = None;
-    let mut opening: Option<(Pos, String)> = None;
-    let mut close = |part: &mut Option<(Pos, Pos)>, opening: &mut Option<(Pos, String)>| {
-        if let (Some((first, last)), Some((at, text))) = (part.take(), opening.take()) {
-            scenes.push(Scene {
-                number: u32::try_from(scenes.len() + 1).unwrap_or(u32::MAX),
-                pos: span(first, last),
-                opening: at,
-                opening_text: shorten(&text),
-            });
-        }
-    };
+    let mut part = Part::default();
+    let starts = OnceCell::new();
     let all = blocks(markdown);
     let end = workshop_start(&all).unwrap_or(all.len());
     for block in &all[..end] {
         match &block.kind {
             BlockKind::ThematicBreak => {
-                close(&mut part, &mut opening);
+                scenes.extend(std::mem::take(&mut part).scene(scenes.len()));
                 continue;
             }
-            BlockKind::Paragraph { text } if opening.is_none() => {
-                opening = Some((block.pos, text.clone()));
+            BlockKind::Comment => {
+                if part.comments.is_none() && part.opening.is_none() {
+                    part.comments = scene_info(markdown, block.pos, &starts);
+                }
             }
-            _ => {}
+            kind => {
+                let info = part.comments.take();
+                if let BlockKind::Paragraph { text } = kind
+                    && part.opening.is_none()
+                {
+                    part.opening = Some((block.pos, text.clone()));
+                    part.before_opening.clone_from(&info);
+                }
+                if !part.begun {
+                    part.begun = true;
+                    part.at_start = info;
+                }
+            }
         }
-        part = Some(match part {
+        part.blocks = Some(match part.blocks {
             Some((first, _)) => (first, block.pos),
             None => (block.pos, block.pos),
         });
     }
-    close(&mut part, &mut opening);
+    scenes.extend(part.scene(scenes.len()));
     scenes
+}
+
+/// What is read of a chapter since the last break.
+#[derive(Default)]
+struct Part {
+    /// The first block and the last.
+    blocks: Option<(Pos, Pos)>,
+    /// The first paragraph.
+    opening: Option<(Pos, String)>,
+    /// The first information in the comments right before the next block.
+    comments: Option<SceneInfo>,
+    /// Whether a block that is no comment was read.
+    begun: bool,
+    /// The information in the comments before every other block.
+    at_start: Option<SceneInfo>,
+    /// The information in the comments right before the first paragraph.
+    before_opening: Option<SceneInfo>,
+}
+
+impl Part {
+    /// The part as the scene behind `before` others; `None` without a paragraph.
+    fn scene(self, before: usize) -> Option<Scene> {
+        let (first, last) = self.blocks?;
+        let (opening, text) = self.opening?;
+        Some(Scene {
+            number: u32::try_from(before + 1).unwrap_or(u32::MAX),
+            pos: span(first, last),
+            opening,
+            opening_text: shorten(&text),
+            // What stands above the first paragraph of the first scene is the head of the
+            // chapter, which stays when the scene moves.
+            info: if before == 0 {
+                self.before_opening
+            } else {
+                self.at_start
+            },
+        })
+    }
+}
+
+/// Reads the comment block at `pos` as the information of a scene: one line of parts
+/// `schlüssel: wert` with `;` between them, at least one of them with a key Writer knows.
+/// `None` for every other comment. `starts` keeps the starts of the lines of `markdown`.
+fn scene_info(markdown: &str, pos: Pos, starts: &OnceCell<Vec<usize>>) -> Option<SceneInfo> {
+    let inner = markdown
+        .get(pos.bytes.start..pos.bytes.end)?
+        .trim()
+        .strip_prefix("<!--")?
+        .strip_suffix("-->")?;
+    if inner.contains(['\n', '\r']) || inner.contains("-->") {
+        return None;
+    }
+    let mut values: [Option<&str>; 4] = [None; 4];
+    for part in inner.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (key, value) = part.split_once(':')?;
+        let key = key.trim_end();
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            return None;
+        }
+        // Keys of the author are passed over, as in the front matter of a chapter.
+        let known = [PERSPECTIVE, PLACE, SCENE_DATE, SCENE_END];
+        if let Some(i) = known.iter().position(|k| *k == key) {
+            values[i].get_or_insert(value.trim());
+        }
+    }
+    if values.iter().all(Option::is_none) {
+        return None;
+    }
+    let [perspective, place, start, end] = values.map(|value| value.filter(|v| !v.is_empty()));
+    // Every form of a date has a digit; "datum: noch offen" is a note.
+    let date = |value: Option<&str>| {
+        value
+            .filter(|v| v.contains(|c: char| c.is_ascii_digit()))
+            .map(str::to_owned)
+    };
+    let starts = starts.get_or_init(|| line_starts(markdown));
+    Some(SceneInfo {
+        pos,
+        line: starts.partition_point(|&start| start <= pos.bytes.start),
+        perspective: perspective.map(str::to_owned),
+        place: place.map(str::to_owned),
+        story_time: StoryTime {
+            start: date(start),
+            end: date(end),
+            malformed: false,
+        },
+    })
 }
 
 /// What moves when a scene moves, as byte ranges of `markdown`, one per scene of
 /// [`read_scenes`] in the same order: the scene from its first block to its last. The first
-/// scene starts at its first paragraph, so the head of the chapter (title, subtitle, motto)
-/// stays where it is. The breaks and everything else between the ranges belong to no scene.
+/// scene starts at its first paragraph or the [`SceneInfo`] before it, so the head of the
+/// chapter (title, subtitle, motto) stays where it is. The breaks and everything else between the ranges belong to no scene.
 #[must_use]
 pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
     read_scenes(markdown)
@@ -77,7 +201,8 @@ pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
         .enumerate()
         .map(|(i, scene)| {
             let start = if i == 0 {
-                scene.opening.bytes.start
+                let info = scene.info.as_ref().map(|info| info.pos);
+                info.unwrap_or(scene.opening).bytes.start
             } else {
                 scene.pos.bytes.start
             };
@@ -144,7 +269,7 @@ fn shorten(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_scenes, scene_bodies};
+    use super::{SceneInfo, read_scenes, scene_bodies};
 
     fn openings(text: &str) -> Vec<String> {
         read_scenes(text)
@@ -218,6 +343,103 @@ mod tests {
         let scenes = read_scenes(text);
         assert_eq!(scenes.len(), 2);
         assert_eq!(scenes[1].number, 2);
+    }
+
+    /// The information of every scene of `text`.
+    fn infos(text: &str) -> Vec<Option<SceneInfo>> {
+        read_scenes(text).into_iter().map(|s| s.info).collect()
+    }
+
+    #[test]
+    fn a_comment_line_at_the_start_tells_about_the_scene() {
+        let text = "\u{feff}---\ntitel: A\n---\n\n# Titel\n\n<!--perspektive:Merle Fanholt-->\n\
+                    Eins.\n\n---\n\n\
+                    <!-- perspektive: Bernadette; ort: Hafen: Kai 3 ; datum: 1488-04-02; ende: 3. April 1488; -->\n\
+                    ### Später\n\nZwei.\n\n---\n\nDrei.\n";
+        let infos = infos(text);
+        assert_eq!(infos.len(), 3);
+        let first = infos[0].as_ref().expect("info");
+        assert_eq!(first.perspective.as_deref(), Some("Merle Fanholt"));
+        assert_eq!((first.line, &first.place), (7, &None));
+        assert_eq!(first.story_time, crate::StoryTime::default());
+        assert!(text[first.pos.bytes.start..].starts_with("<!--perspektive"));
+        let second = infos[1].as_ref().expect("info");
+        assert_eq!(second.perspective.as_deref(), Some("Bernadette"));
+        assert_eq!(second.place.as_deref(), Some("Hafen: Kai 3"));
+        assert_eq!(second.story_time.start.as_deref(), Some("1488-04-02"));
+        assert_eq!(second.story_time.end.as_deref(), Some("3. April 1488"));
+        assert_eq!(second.line, 12);
+        assert_eq!(infos[2], None);
+    }
+
+    #[test]
+    fn other_comments_stay_comments() {
+        for comment in [
+            "<!-- Name prüfen -->",
+            "<!-- Ort: noch prüfen -->",
+            "<!-- Perspektive: passt das? -->",
+            "<!-- TODO: kürzen; ort -->",
+            "<!-- ort: Hafen; das muss noch geprüft werden -->",
+            "<!-- ort: Hafen; noch prüfen: Kran -->",
+            "<!-- stimmung: düster -->",
+            "<!-- : Hafen; ort: Kai -->",
+            "<!-- ort: Hafen --> Text dahinter",
+            "<!-- ort: Hafen --> <!-- datum: 1488 -->",
+            "<!--\nort: Hafen\n-->",
+            "<!-- ort: Hafen\n-->",
+            "<!-- -->",
+            "<!---->",
+            "<!-->",
+            "    <!-- ort: Hafen -->",
+        ] {
+            let text = format!("Eins.\n\n---\n\n{comment}\n\nZwei.\n");
+            assert_eq!(infos(&text), [None, None], "{comment}");
+        }
+    }
+
+    #[test]
+    fn unknown_keys_empty_values_and_doubles_change_nothing() {
+        let info = |comment: &str| {
+            let text = format!("<!-- {comment} -->\nText.\n");
+            infos(&text).remove(0).expect("info")
+        };
+        let read =
+            info("stimmung: düster; ort: ; perspektive: A; perspektive: B; datum: noch offen");
+        assert_eq!(read.perspective.as_deref(), Some("A"));
+        assert_eq!(read.place, None);
+        assert_eq!(read.story_time, crate::StoryTime::default());
+        assert_eq!(info("ende: 1488").story_time.end.as_deref(), Some("1488"));
+    }
+
+    #[test]
+    fn the_line_stands_at_the_start_of_the_scene_other_comments_may_be_beside_it() {
+        let place = |text: &str| -> Vec<Option<String>> {
+            infos(text)
+                .into_iter()
+                .map(|info| info.and_then(|i| i.place))
+                .collect()
+        };
+        let hafen = Some("Hafen".to_owned());
+        // The head of the chapter is not the first scene.
+        assert_eq!(place("<!-- ort: Hafen -->\n\n# Titel\n\nEins.\n"), [None]);
+        assert_eq!(
+            place("# Titel\n\n<!-- ort: Hafen -->\n\n---\n\nEins.\n"),
+            [None]
+        );
+        assert_eq!(
+            place("# Titel\n\n<!-- Notiz -->\n<!-- ort: Hafen -->\n<!-- ort: Kai -->\n\nEins.\n"),
+            [hafen.clone()]
+        );
+        let text = "Eins.\n\n<!-- ort: Kai -->\n\nMehr.\n\n---\n\n<!-- Notiz -->\n\n\
+                    <!-- ort: Hafen -->\nZwei.\n\n---\n\n### Drei\n\n<!-- ort: Kai -->\nDrei.\n";
+        assert_eq!(place(text), [None, hafen, None]);
+    }
+
+    #[test]
+    fn the_first_scene_takes_its_line_along() {
+        let text = "# Titel\n\n<!-- Notiz -->\n<!-- ort: Hafen -->\nEins.\n\n---\n\nZwei.\n";
+        let bodies: Vec<&str> = scene_bodies(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(bodies, ["<!-- ort: Hafen -->\nEins.", "Zwei."]);
     }
 
     #[test]

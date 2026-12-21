@@ -24,7 +24,7 @@ use crate::diagnostic::{
 use crate::entry::{Entry, EntryDetails, EntryKind, read_entry};
 use crate::event::{BookIndex, Named, SeriesEvent, SourcePlace, event_dates, names_book};
 use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, state_at};
-use crate::scene::{Scene, read_scenes};
+use crate::scene::{SCENE_DATE, SCENE_END, Scene, read_scenes};
 use crate::series::{Series, read_series};
 use crate::stats::manuscript_words;
 use crate::story::story_date;
@@ -765,7 +765,8 @@ impl Loader<'_> {
         read.value
     }
 
-    /// A hint for every `erzaehlzeit` of a book or chapter that the calendar cannot read.
+    /// A hint for every `erzaehlzeit` of a book or chapter and every date of a scene that
+    /// the calendar cannot read.
     fn story_times(&mut self, folder: &SeriesFolder) {
         let Some(calendar) = &folder.calendar else {
             return;
@@ -779,7 +780,47 @@ impl Loader<'_> {
             for chapter in &book.chapters {
                 let path = base.join(MANUSCRIPT).join(&chapter.file);
                 self.story_time(calendar, &anchors, &path, &chapter.chapter.story_time);
+                self.scene_dates(calendar, &anchors, &path, &chapter.scenes);
             }
+        }
+    }
+
+    /// A hint with its line for every `datum` and `ende` of `scenes` that the calendar
+    /// cannot read, no more than [`MAX_MESSAGES`] about the file at `path` in all.
+    fn scene_dates(
+        &mut self,
+        calendar: &Calendar,
+        anchors: &Anchors,
+        path: &Path,
+        scenes: &[Scene],
+    ) {
+        let mut unreadable = Vec::new();
+        for info in scenes.iter().filter_map(|scene| scene.info.as_ref()) {
+            let time = &info.story_time;
+            for (field, value) in [(SCENE_DATE, &time.start), (SCENE_END, &time.end)] {
+                if let Some(value) = value
+                    && let Err(e) = story_date(calendar, value, anchors, false)
+                {
+                    let reason = e.to_string();
+                    unreadable.push(Diagnostic::hint(info.line, None, Some(field), reason));
+                }
+            }
+        }
+        if unreadable.is_empty() {
+            return;
+        }
+        let about = |m: &&Message| m.path == path;
+        let known = self.messages.iter().filter(about).count();
+        let omitted = self
+            .messages
+            .iter()
+            .filter(about)
+            .any(|m| is_omitted(&m.message));
+        let left_out = unreadable.len() > MAX_MESSAGES.saturating_sub(known) && !omitted;
+        unreadable.truncate(MAX_MESSAGES.saturating_sub(known));
+        self.diagnostics(path, unreadable);
+        if left_out {
+            self.hint(path, OMITTED);
         }
     }
 

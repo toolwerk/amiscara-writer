@@ -289,6 +289,30 @@ final class AlmanacStore {
         }
     }
 
+    /// Creates the entry `name` of `kind` as a draft from the writing screen,
+    /// without choosing it and without saving the form, which it does not
+    /// touch. Runs in the queue after the saves and loads asked for before;
+    /// the almanac is loaded again if its screen was shown. Returns the new
+    /// entry or the text of the core.
+    func createDraft(kind: EntryType, name: String) async -> Result<EntryRef, EntryRefusal> {
+        await fileWork.run { await self.createDraftNow(kind: kind, name: name) }
+    }
+
+    private func createDraftNow(kind: EntryType, name: String) async -> Result<EntryRef, EntryRefusal> {
+        let path = path
+        let result = await Task.detached {
+            Result { try EntryDocument.create(seriesPath: path, kind: kind, name: name).id() }
+        }.value
+        switch result {
+        case .success(let id):
+            writes += 1
+            if wanted { await reloadNow(reopen: false) }
+            return .success(EntryRef(kind: kind, id: id))
+        case .failure(let error):
+            return .failure(EntryRefusal(text: entryFailureText(error)))
+        }
+    }
+
     /// Makes `new` the chosen entry and reads its file. The form must be saved before.
     private func select(_ new: EntryRef?) {
         openRequest += 1
@@ -529,6 +553,11 @@ final class AlmanacStore {
         guard let refusal, request == openRequest, hasUnsavedInput else { return }
         problem = String(localized: "\(refusal) Die Eingabe im Formular lässt sich nicht sichern.")
     }
+}
+
+/// Why the core refused an entry, as the German text for the author.
+struct EntryRefusal: Error, Equatable {
+    let text: String
 }
 
 /// The German text of the core for an `EntryFailure`; never the

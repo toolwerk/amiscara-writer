@@ -10,7 +10,7 @@ import WebKit
 @Observable
 final class EditorController {
     /// Protocol version of the surface this app speaks.
-    static let expectedProtocol = 7
+    static let expectedProtocol = 8
 
     enum Status: Equatable {
         case loading
@@ -29,6 +29,10 @@ final class EditorController {
     /// `cursorNames`: the cursor came to a name with these entries (keys
     /// `<kind>:<id>`), certain or a suggestion.
     @ObservationIgnored var onCursorNames: (([String], Bool) -> Void)?
+    /// `cursorNew`: the cursor came to a new name, the almanac does not know it.
+    @ObservationIgnored var onCursorNew: ((String, NewNameKind) -> Void)?
+    /// `nameAtCursor`: the answer to `askName(request:)`, the name to add or `nil`.
+    @ObservationIgnored var onNameAtCursor: ((Int, String?) -> Void)?
     /// `load` calls not yet finished: what arrives meanwhile belongs to the
     /// text before (`editor/README.md`, Ablauf 2) and is dropped.
     @ObservationIgnored private var pendingLoads = 0
@@ -143,7 +147,16 @@ final class EditorController {
                 if let summary = card.summary { value["text"] = summary }
                 return value
             },
+            "neue": names.unknown.map {
+                ["von": $0.from, "bis": $0.to, "name": $0.name, "art": $0.kind.rawValue] as [String: Any]
+            },
         ])
+    }
+
+    /// Asks for the name at the cursor: the selection, or the new name the
+    /// cursor stands in. The answer comes as `onNameAtCursor` with `request`.
+    func askName(request: Int) {
+        send(["type": "askName", "anfrage": request])
     }
 
     /// `done` runs once the surface handled the message (also if it failed).
@@ -198,6 +211,14 @@ final class EditorController {
                 let certain = message["sicher"] as? Bool
             else { return }
             onCursorNames?(keys, certain)
+        case "cursorNew":
+            guard pendingLoads == 0, let name = message["name"] as? String,
+                let kind = (message["art"] as? String).flatMap(NewNameKind.init(rawValue:))
+            else { return }
+            onCursorNew?(name, kind)
+        case "nameAtCursor":
+            guard let request = (message["anfrage"] as? NSNumber)?.intValue else { return }
+            onNameAtCursor?(request, message["name"] as? String)
         default:
             break
         }

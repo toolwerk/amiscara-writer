@@ -29,10 +29,34 @@ struct NameMarkValue: Equatable, Sendable {
     let certain: Bool
 }
 
+/// The kind a new name is offered as first; the surface names it so.
+enum NewNameKind: String, Equatable, Sendable {
+    case figure
+    case place
+}
+
+/// A name in the text the almanac does not know yet, in UTF-16 units of the
+/// text it was found in.
+struct NewNameMark: Equatable, Sendable {
+    let from: UInt64
+    let to: UInt64
+    /// The name as an entry would have it.
+    let name: String
+    let kind: NewNameKind
+}
+
+/// A new name the side offers to add to the almanac.
+struct NewName: Equatable, Sendable {
+    let name: String
+    let kind: NewNameKind
+}
+
 /// The names found in one text of the editor.
 struct ScannedNames: Equatable, Sendable {
     var marks: [NameMarkValue] = []
     var cards: [NameCard] = []
+    /// The names the almanac does not know, by their start.
+    var unknown: [NewNameMark] = []
 }
 
 /// Which recognition of names counts and which cards the side shows.
@@ -41,7 +65,9 @@ struct ScannedNames: Equatable, Sendable {
 /// with its version; the surface moves the marks over what was typed since.
 /// Only the latest request counts, and only in the chapter it was made for.
 /// The side keeps the last cards under the cursor until the cursor comes to
-/// another name or the chapter changes.
+/// another name or the chapter changes. At a new name it offers to add it as
+/// a draft; one at a time, and once it is added, its card follows as soon as
+/// a result has it.
 struct NameMarks {
     /// Counts every request; a result of an older one is dropped.
     private(set) var generation = 0
@@ -53,6 +79,14 @@ struct NameMarks {
     private(set) var shown: [NameCard] = []
     /// Whether the shown cards are those of a certain mark; if not, a suggestion.
     private(set) var shownCertain = true
+    /// The new name the side offers instead of cards, if the cursor came to one last.
+    private(set) var shownNew: NewName?
+    /// The name being added to the almanac; no second one starts meanwhile.
+    private(set) var creating: String?
+    /// What the side says about the last step with a new name: why it failed.
+    private(set) var notice: String?
+    /// The key of the entry just added: its card shows once a result has it.
+    private var cardToShow: String?
     /// The open chapter was let go to be opened again (reordering): the
     /// next request keeps the shown cards although its key is new.
     private var keepShown = false
@@ -67,6 +101,8 @@ struct NameMarks {
             if !keepShown {
                 shown = []
                 shownCertain = true
+                shownNew = nil
+                notice = nil
             }
         }
         keepShown = false
@@ -82,6 +118,12 @@ struct NameMarks {
         latest = (version, names)
         let byKey = Dictionary(names.cards.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         shown = shown.map { byKey[$0.key] ?? $0 }
+        if let key = cardToShow, let card = byKey[key] {
+            shown = [card]
+            shownCertain = true
+            shownNew = nil
+            cardToShow = nil
+        }
         return true
     }
 
@@ -94,15 +136,59 @@ struct NameMarks {
         guard !cards.isEmpty else { return }
         shown = cards
         shownCertain = certain
+        shownNew = nil
+        notice = nil
+    }
+
+    /// The cursor came to the new name `name`: the side offers to add it
+    /// instead of showing cards.
+    mutating func cursorNew(name: String, kind: NewNameKind) {
+        shownNew = NewName(name: name, kind: kind)
+        shown = []
+        shownCertain = true
+        notice = nil
+    }
+
+    /// Starts adding `name` to the almanac; `false` while another one is
+    /// being added, then nothing starts.
+    mutating func startCreating(_ name: String) -> Bool {
+        guard creating == nil else { return false }
+        creating = name
+        notice = nil
+        return true
+    }
+
+    /// Adding the name ended: with `error` the side says why it failed,
+    /// else the card of the entry with `key` shows once a result has it.
+    mutating func finishCreating(error: String?, key: String?) {
+        creating = nil
+        notice = error
+        cardToShow = error == nil ? key : nil
+    }
+
+    /// The new name offered is no longer new (it was ignored).
+    mutating func forgetNew() {
+        shownNew = nil
+        notice = nil
+    }
+
+    /// The side says `text`, e.g. that there is no name to add.
+    mutating func say(_ text: String?) {
+        notice = text
     }
 
     /// No chapter is shown any more: nothing counts that was asked before.
+    /// A name being added stays `creating` until it is added; the series
+    /// gets it whatever chapter is open.
     mutating func close() {
         generation += 1
         chapter = nil
         latest = nil
         shown = []
         shownCertain = true
+        shownNew = nil
+        notice = nil
+        cardToShow = nil
         keepShown = false
     }
 

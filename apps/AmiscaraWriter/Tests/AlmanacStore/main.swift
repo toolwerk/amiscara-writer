@@ -155,6 +155,23 @@ check(store.selection == mole, "angelegter Eintrag nicht gewählt: \(String(desc
 check(files.fileExists(atPath: copy.appendingPathComponent(moleFile).path), "Datei des angelegten Eintrags fehlt")
 await settle("Formular des angelegten Eintrags") { store.draft != nil }
 
+// Entwurf aus dem Schreiben: angelegt, ohne ihn zu wählen und ohne das Formular anzufassen
+store.setText(.field("art"), "Hafenbecken")
+let writesBeforeDraft = store.writes
+let drafted = await store.createDraft(kind: .figure, name: "Quastenfels")
+guard case .success(let quastenfels) = drafted else { fail("Entwurf nicht angelegt: \(drafted)") }
+check(quastenfels == EntryRef(kind: .figure, id: "quastenfels"), "Entwurf mit falscher Kennung: \(quastenfels)")
+check(read("almanach/figuren/quastenfels.md").contains("stand: entwurf\n"), "der Entwurf ist nicht als Entwurf gekennzeichnet")
+check(store.writes == writesBeforeDraft + 1, "Entwurf nicht gezählt: \(store.writes)")
+check(store.selection == mole && store.text(.field("art")) == "Hafenbecken" && store.hasUnsavedInput,
+      "der Entwurf hat Wahl oder Formular geändert")
+check(store.entry(quastenfels) != nil, "der Almanach kennt den Entwurf nicht")
+let again = await store.createDraft(kind: .figure, name: "Quastenfels")
+guard case .failure(let draftRefusal) = again else { fail("derselbe Entwurf wurde zweimal angelegt") }
+check(!draftRefusal.text.isEmpty && draftRefusal.text != String(localized: "Unerwarteter Fehler im Kern."),
+      "zweiter Entwurf ohne den Grund aus dem Kern: \(draftRefusal.text)")
+store.discardInput()
+
 // Datei entfernt und wieder da
 let moleText = read(moleFile)
 store.setText(.field("art"), "Hafen")

@@ -13,3 +13,16 @@ func seriesErrorText(_ error: Error) -> String {
         return String(localized: "Unerwarteter Fehler im Kern.")
     }
 }
+
+/// The German text of the core for a `SettingFailure`.
+func settingFailureText(_ error: Error) -> String {
+    switch error {
+    case SettingFailure.Read(let message),
+         SettingFailure.Refused(let message),
+         SettingFailure.ChangedOnDisk(let message),
+         SettingFailure.Write(let message):
+        return message
+    default:
+        return String(localized: "Unerwarteter Fehler im Kern.")
+    }
+}

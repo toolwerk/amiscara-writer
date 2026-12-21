@@ -152,6 +152,10 @@ final class SeriesSession {
     /// The open chapter is let go to be opened again while reordering: its
     /// card stays beside the text.
     @ObservationIgnored var keepNameCard = false
+    /// Counts every question for the name at the cursor; only the answer to
+    /// the latest counts, with the kind it is to be added as.
+    @ObservationIgnored var nameQuestions = 0
+    @ObservationIgnored var nameQuestion: (request: Int, kind: EntryType)?
     /// A line to put the cursor in once its chapter is shown (a finding).
     @ObservationIgnored private var pendingLine: (chapter: ChapterRef, line: UInt64)?
     /// Counts every wish for a line of the chapter already shown.
@@ -309,6 +313,13 @@ final class SeriesSession {
         editor.onChanged = { [weak self] version in self?.editorChanged(version: version) }
         editor.onText = { [weak self] text in self?.editorText(text) }
         editor.onCursorNames = { [weak self] keys, certain in self?.cursorNames(keys: keys, certain: certain) }
+        editor.onCursorNew = { [weak self] name, kind in self?.cursorNew(name: name, kind: kind) }
+        editor.onNameAtCursor = { [weak self] request, name in self?.nameAtCursor(request: request, name: name) }
+    }
+
+    /// Asks the surface for the name at the cursor (`SeriesSession+Names.swift`).
+    func askEditorForName(request: Int) {
+        editor?.askName(request: request)
     }
 
     /// The surface is ready (again): the text it should show. After it lost

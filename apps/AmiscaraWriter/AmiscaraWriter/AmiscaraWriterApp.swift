@@ -31,6 +31,7 @@ struct AmiscaraWriterApp: App {
             WritingModeCommands()
             TimelineCommands()
             ReviewCommands()
+            NameCommands()
         }
         // "Einstellungen …" (⌘,) in the app menu.
         Settings {

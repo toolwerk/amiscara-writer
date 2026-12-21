@@ -98,6 +98,74 @@ extension SeriesSession {
         names.cursor(keys: keys, certain: certain)
     }
 
+    /// The cursor came to a new name, the almanac does not know it.
+    func cursorNew(name: String, kind: NewNameKind) {
+        names.cursorNew(name: name, kind: kind)
+    }
+
+    /// "Als Figur (Ort) im Almanach anlegen": asks the surface for the
+    /// selection or the new name at the cursor and adds it as `kind`.
+    func askNameAndCreate(kind: EntryType) {
+        guard hasOpenChapter, screen == .writing else { return }
+        nameQuestions += 1
+        nameQuestion = (nameQuestions, kind)
+        askEditorForName(request: nameQuestions)
+    }
+
+    /// The answer of the surface to the question `request`.
+    func nameAtCursor(request: Int, name: String?) {
+        guard let question = nameQuestion, question.request == request else { return }
+        nameQuestion = nil
+        guard let name else {
+            showNameCard()
+            names.say(String(localized: "Text auswählen oder Cursor in einen neuen Namen setzen"))
+            return
+        }
+        createName(name, kind: question.kind)
+    }
+
+    /// Adds `name` as a draft of `kind` to the almanac, without opening it,
+    /// and finds the names in the text again: then it is a known name and the
+    /// side shows its card. One at a time; a failure stays on the side.
+    func createName(_ name: String, kind: EntryType) {
+        showNameCard()
+        guard names.startCreating(name) else { return }
+        Task {
+            switch await almanac.createDraft(kind: kind, name: name) {
+            case .success(let ref):
+                names.finishCreating(error: nil, key: Self.key(ref))
+                openNameScanner()
+            case .failure(let refusal):
+                names.finishCreating(error: refusal.text, key: nil)
+            }
+        }
+    }
+
+    /// "Ignorieren": puts the single word `word` in the exceptions of the
+    /// series (`erwaehnungen.ausnahmen` in `reihe.yml`), so that it never
+    /// counts as a name alone, then loads the series again.
+    func ignoreName(_ word: String) {
+        let path = path
+        Task {
+            let result = await Task.detached {
+                Result { try addSeriesMentionException(seriesPath: path, word: word) }
+            }.value
+            switch result {
+            case .success:
+                names.forgetNew()
+                await reloadAfterChange()
+            case .failure(let error):
+                names.say(settingFailureText(error))
+            }
+        }
+    }
+
+    /// Shows the card beside the text.
+    private func showNameCard() {
+        inspectorTab = .card
+        review.isShown = true
+    }
+
     /// Shows the column beside the text with `tab`, or hides it if it shows
     /// `tab` already.
     func toggleInspector(_ tab: InspectorTab) {
@@ -134,6 +202,9 @@ extension SeriesSession {
                     draft: card.stage == "entwurf",
                     fields: card.fields.map { NameCardField(label: $0.label, value: $0.value) },
                     summary: card.summary)
+            },
+            unknown: found.unknown.map {
+                NewNameMark(from: $0.from, to: $0.to, name: $0.name, kind: $0.kind == .place ? .place : .figure)
             })
     }
 }

@@ -3,9 +3,11 @@
 //! [`crate::SeriesFolder::timeline`] gives every chapter, every scene that stands on its own
 //! (a chapter whose scenes say who tells them or when they play) and every event its period in the
 //! calendar of the series (story time) and its place in the order of the books and
-//! chapters (order of publication). Only what the author wrote down counts for a track:
-//! `pov`, `perspektive`, wiki-links, `beteiligte` and `quelle`. The rules are described for authors in
-//! `docs/format.md`, section "Zeitstrahl".
+//! chapters (order of publication). What the author wrote down counts for a track:
+//! `pov`, `perspektive`, wiki-links, `beteiligte` and `quelle`. [`SeriesFolder::timeline_with`]
+//! adds the certain mentions of the index of the series ([`ChapterMention`]); an item that lies
+//! on a track only through them names it in [`TimelineItem::mentioned_only`]. The rules are
+//! described for authors in `docs/format.md`, section "Zeitstrahl".
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -110,8 +112,27 @@ pub struct TimelineItem {
     pub slot_part: usize,
     /// Number of parts of the slot; 1 for everything but a scene.
     pub slot_parts: usize,
-    /// Indexes into [`Timeline::tracks`], ascending; never empty.
+    /// Indexes into [`Timeline::tracks`], ascending; never empty. What the author wrote down
+    /// and the mentions together, every track once.
     pub tracks: Vec<usize>,
+    /// The tracks of `tracks` the item lies on only because it mentions their entry,
+    /// ascending; empty for an event.
+    pub mentioned_only: Vec<usize>,
+}
+
+/// A place in a chapter that surely names a figure or thread, as the index of the mentions
+/// finds it. The model does not read the index; the caller passes its places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChapterMention {
+    /// Folder of the book under `baende/`.
+    pub book: String,
+    /// File of the chapter in `manuskript/`.
+    pub chapter: String,
+    /// 1-based line in the whole file.
+    pub line: usize,
+    pub kind: EntryKind,
+    /// Id of the entry.
+    pub id: String,
 }
 
 /// A book on the axis of the order of publication.
@@ -153,24 +174,52 @@ struct ChapterKeys {
     shared: Vec<usize>,
     /// What counts for one scene only, one per scene; empty if the chapter is one item.
     scenes: Vec<Vec<usize>>,
+    /// What the chapter mentions outside of its scenes, or anywhere if it is one item.
+    mentioned_shared: Vec<usize>,
+    /// What one scene mentions, one per scene as in `scenes`.
+    mentioned_scenes: Vec<Vec<usize>>,
 }
 
 impl ChapterKeys {
     fn sort(&mut self) {
-        self.shared.sort_unstable();
-        self.shared.dedup();
-        for own in &mut self.scenes {
-            own.sort_unstable();
-            own.dedup();
-            own.retain(|key| self.shared.binary_search(key).is_err());
+        fn sort_lists(shared: &mut Vec<usize>, scenes: &mut [Vec<usize>]) {
+            shared.sort_unstable();
+            shared.dedup();
+            for own in scenes {
+                own.sort_unstable();
+                own.dedup();
+                own.retain(|key| shared.binary_search(key).is_err());
+            }
         }
+        sort_lists(&mut self.shared, &mut self.scenes);
+        sort_lists(&mut self.mentioned_shared, &mut self.mentioned_scenes);
     }
 
-    /// How often the scenes lie on a track, after [`ChapterKeys::sort`].
+    /// How often the scenes lie on a track at most, after [`ChapterKeys::sort`].
     fn places(&self) -> usize {
-        let places = |own: &Vec<usize>| (own.len() + self.shared.len()).max(1);
-        self.scenes.iter().map(places).sum()
+        let shared = self.shared.len() + self.mentioned_shared.len();
+        let mentioned = |at: usize| self.mentioned_scenes.get(at).map_or(0, Vec::len);
+        let places = |(at, own): (usize, &Vec<usize>)| (own.len() + mentioned(at) + shared).max(1);
+        self.scenes.iter().enumerate().map(places).sum()
     }
+
+    /// Makes the chapter one item: what its scenes lie on counts for all of it.
+    fn join_scenes(&mut self) {
+        let own = std::mem::take(&mut self.scenes);
+        self.shared.extend(own.into_iter().flatten());
+        let mentioned = std::mem::take(&mut self.mentioned_scenes);
+        self.mentioned_shared
+            .extend(mentioned.into_iter().flatten());
+    }
+}
+
+/// The scene of `scenes` that `line` stands in, if it stands in one.
+fn scene_at(scenes: &[Scene], line: usize) -> Option<usize> {
+    let scene = scenes.partition_point(|s| s.last_line < line);
+    scenes
+        .get(scene)
+        .is_some_and(|s| s.first_line <= line)
+        .then_some(scene)
 }
 
 /// Whether the scenes of `chapter` can stand on the timeline one by one: there are at least
@@ -202,16 +251,24 @@ impl SeriesFolder {
     /// date, a series without chapters and events has no items and no tracks.
     #[must_use]
     pub fn timeline(&self) -> Timeline {
-        self.timeline_in(Detail::Scenes)
+        self.timeline_with(&[])
+    }
+
+    /// The timeline with the certain `mentions` of figures and threads: a chapter, or the
+    /// scene a mention stands in, lies on the track of the entry as well. Mentions of other
+    /// kinds, of chapters or entries the series does not have, change nothing.
+    #[must_use]
+    pub fn timeline_with(&self, mentions: &[ChapterMention]) -> Timeline {
+        self.timeline_in(Detail::Scenes, mentions)
     }
 
     /// The timeline with every chapter as one item; it lies also on the tracks of the
     /// perspectives its scenes name.
     pub(crate) fn chapter_timeline(&self) -> Timeline {
-        self.timeline_in(Detail::Chapters)
+        self.timeline_in(Detail::Chapters, &[])
     }
 
-    fn timeline_in(&self, detail: Detail) -> Timeline {
+    fn timeline_in(&self, detail: Detail, mentions: &[ChapterMention]) -> Timeline {
         let anchors = self.anchors();
         let index = BookIndex::new(&self.books);
 
@@ -248,10 +305,11 @@ impl SeriesFolder {
         }
 
         let (of_chapters, threads_of_event) =
-            self.chapter_keys(&chapters, &chapter_at, &entry_at, &index, detail);
+            self.chapter_keys(&chapters, &chapter_at, &entry_at, &index, detail, mentions);
 
-        // What every item lies on; the tracks follow from it.
+        // What every item lies on, written down and mentioned; the tracks follow from it.
         let mut keys: Vec<Vec<usize>> = Vec::new();
+        let mut mentioned: Vec<Vec<usize>> = Vec::new();
         let mut items: Vec<TimelineItem> = Vec::new();
         for (slot, ((book, chapter), on)) in chapters.iter().zip(of_chapters).enumerate() {
             let place = SourcePlace {
@@ -302,6 +360,7 @@ impl SeriesFolder {
                     slot_part: scene.map_or(0, |(part, _)| part),
                     slot_parts: scene.map_or(1, |_| chapter.scenes.len()),
                     tracks: Vec::new(),
+                    mentioned_only: Vec::new(),
                 }
             };
             if on.scenes.is_empty() {
@@ -310,11 +369,16 @@ impl SeriesFolder {
                     _ => item(None, of_chapter()),
                 });
                 keys.push(on.shared);
+                mentioned.push(on.mentioned_shared);
             } else {
+                let mut named = on.mentioned_scenes.into_iter();
                 for ((part, scene), mut own) in chapter.scenes.iter().enumerate().zip(on.scenes) {
                     items.push(item(Some((part, scene)), of_scene(scene)));
                     own.extend(&on.shared);
                     keys.push(own);
+                    let mut own = named.next().unwrap_or_default();
+                    own.extend(&on.mentioned_shared);
+                    mentioned.push(own);
                 }
             }
         }
@@ -359,6 +423,7 @@ impl SeriesFolder {
                 on.extend(threads);
             }
             keys.push(on);
+            mentioned.push(Vec::new());
             items.push(TimelineItem {
                 kind: ItemKind::Event,
                 name: event.name,
@@ -371,10 +436,11 @@ impl SeriesFolder {
                 slot_part: 0,
                 slot_parts: 1,
                 tracks: Vec::new(),
+                mentioned_only: Vec::new(),
             });
         }
 
-        let tracks = self.tracks(&keys, &mut items);
+        let tracks = self.tracks(&keys, &mentioned, &mut items);
         let ticks = self
             .calendar
             .as_ref()
@@ -389,8 +455,8 @@ impl SeriesFolder {
         }
     }
 
-    /// What every chapter of `chapters` lies on, sorted, and the threads of every event by
-    /// its id. A chapter whose scenes would exceed [`MAX_SCENE_PLACES`] is one item.
+    /// What every chapter of `chapters` lies on and mentions, sorted, and the threads of every
+    /// event by its id. A chapter whose scenes would exceed [`MAX_SCENE_PLACES`] is one item.
     fn chapter_keys<'a>(
         &'a self,
         chapters: &[(&'a BookFolder, &'a ChapterFile)],
@@ -398,6 +464,7 @@ impl SeriesFolder {
         entry_at: &HashMap<(EntryKind, &str), usize>,
         index: &BookIndex,
         detail: Detail,
+        mentions: &[ChapterMention],
     ) -> (Vec<ChapterKeys>, HashMap<&'a str, Vec<usize>>) {
         let mut keys: Vec<ChapterKeys> = Vec::with_capacity(chapters.len());
 
@@ -422,6 +489,7 @@ impl SeriesFolder {
             if detail == Detail::Scenes && has_scene_items(chapter) {
                 let of_scene = |scene| figure(perspective(scene).or(pov)).into_iter().collect();
                 on.scenes = chapter.scenes.iter().map(of_scene).collect();
+                on.mentioned_scenes = vec![Vec::new(); chapter.scenes.len()];
             } else if let [only] = chapter.scenes.as_slice() {
                 on.shared.extend(figure(perspective(only).or(pov)));
             } else {
@@ -447,10 +515,8 @@ impl SeriesFolder {
                     {
                         let on = &mut keys[at];
                         // The scene the link stands in; the workshop belongs to none.
-                        let scenes = &chapters[at].1.scenes;
-                        let scene = scenes.partition_point(|s| s.last_line < link.line);
-                        let inside = scenes.get(scene).is_some_and(|s| s.first_line <= link.line);
-                        match on.scenes.get_mut(scene).filter(|_| inside) {
+                        let scene = scene_at(&chapters[at].1.scenes, link.line);
+                        match scene.and_then(|scene| on.scenes.get_mut(scene)) {
                             Some(own) => own.push(entry),
                             None => on.shared.push(entry),
                         }
@@ -497,13 +563,31 @@ impl SeriesFolder {
             }
         }
 
+        // Certain mentions in the index, like a link in the chapter.
+        for mention in mentions {
+            if !matches!(mention.kind, EntryKind::Figure | EntryKind::Thread) {
+                continue;
+            }
+            let (Some(&at), Some(&entry)) = (
+                chapter_at.get(&(mention.book.as_str(), mention.chapter.as_str())),
+                entry_at.get(&(mention.kind, mention.id.as_str())),
+            ) else {
+                continue;
+            };
+            let on = &mut keys[at];
+            let scene = scene_at(&chapters[at].1.scenes, mention.line);
+            match scene.and_then(|scene| on.mentioned_scenes.get_mut(scene)) {
+                Some(own) => own.push(entry),
+                None => on.mentioned_shared.push(entry),
+            }
+        }
+
         let mut room = MAX_SCENE_PLACES;
         for (on, (_, chapter)) in keys.iter_mut().zip(chapters) {
             on.sort();
             let places = on.places();
             if places > room {
-                let own = std::mem::take(&mut on.scenes);
-                on.shared.extend(own.into_iter().flatten());
+                on.join_scenes();
                 on.shared.extend(figure(chapter.chapter.pov.as_deref()));
                 on.sort();
             } else {
@@ -513,10 +597,16 @@ impl SeriesFolder {
         (keys, threads_of_event)
     }
 
-    /// The tracks that `keys` use, in their order, and for every item its tracks.
-    fn tracks(&self, keys: &[Vec<usize>], items: &mut [TimelineItem]) -> Vec<TimelineTrack> {
+    /// The tracks that `keys` and `mentioned` use, in their order, and for every item its
+    /// tracks.
+    fn tracks(
+        &self,
+        keys: &[Vec<usize>],
+        mentioned: &[Vec<usize>],
+        items: &mut [TimelineItem],
+    ) -> Vec<TimelineTrack> {
         let mut used = vec![false; self.entries.len()];
-        for &key in keys.iter().flatten() {
+        for &key in keys.iter().chain(mentioned).flatten() {
             used[key] = true;
         }
         let mut tracks = Vec::new();
@@ -539,15 +629,25 @@ impl SeriesFolder {
         }
         let rest = tracks.len();
         let mut rest_used = false;
-        for (item, keys) in items.iter_mut().zip(keys) {
+        for ((item, keys), named) in items.iter_mut().zip(keys).zip(mentioned) {
             let mut on: Vec<usize> = keys.iter().map(|&key| number[key]).collect();
             on.sort_unstable();
             on.dedup();
+            let mut only: Vec<usize> = named
+                .iter()
+                .map(|&key| number[key])
+                .filter(|track| on.binary_search(track).is_err())
+                .collect();
+            only.sort_unstable();
+            only.dedup();
+            on.extend(&only);
+            on.sort_unstable();
             if on.is_empty() {
                 on.push(rest);
                 rest_used = true;
             }
             item.tracks = on;
+            item.mentioned_only = only;
         }
         if rest_used {
             tracks.push(TimelineTrack {

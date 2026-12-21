@@ -21,7 +21,9 @@ pub enum BlockKind {
     ThematicBreak,
     /// A heading, also a setext heading (`Text` with `---` below).
     Heading { level: u8, text: String },
-    /// Every other block: quotes, lists, code, tables, footnote definitions, HTML.
+    /// A comment `<!-- -->` on lines of its own, with whatever stands behind its `-->`.
+    Comment,
+    /// Every other block: quotes, lists, code, tables, footnote definitions, other HTML.
     Other,
 }
 
@@ -49,6 +51,8 @@ pub fn blocks(text: &str) -> Vec<Block> {
                     level: h.level,
                     text: plain_text(node),
                 },
+                // Type 2 is the comment `<!--` up to `-->`.
+                NodeValue::HtmlBlock(html) if html.block_type == 2 => BlockKind::Comment,
                 _ => BlockKind::Other,
             };
             let sp = ast.sourcepos;
@@ -97,6 +101,26 @@ mod tests {
                 level: 2,
                 text: "Text".to_owned()
             }]
+        );
+    }
+
+    #[test]
+    fn comments_on_lines_of_their_own_are_blocks() {
+        let text = "<!-- eins -->\nText <!-- im Satz -->\n\n<!--\nzwei\n-->\n\n<div>\n<!-- drei -->\n</div>\n\n    <!-- vier -->\n";
+        assert_eq!(
+            kinds(text),
+            vec![
+                BlockKind::Comment,
+                para("Text"),
+                BlockKind::Comment,
+                BlockKind::Other,
+                BlockKind::Other,
+            ]
+        );
+        let first = &blocks(text)[0];
+        assert_eq!(
+            &text[first.pos.bytes.start..first.pos.bytes.end],
+            "<!-- eins -->"
         );
     }
 

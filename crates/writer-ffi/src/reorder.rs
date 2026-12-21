@@ -59,6 +59,7 @@ impl From<ReorderError> for ReorderFailure {
             | ReorderError::Number(_)
             | ReorderError::Scenes
             | ReorderError::LastScene
+            | ReorderError::PlannedScene
             | ReorderError::Footnote(_)
             | ReorderError::Link(_)
             | ReorderError::NoBook => Self::Refused { reason },
@@ -478,6 +479,7 @@ mod tests {
             (ReorderError::Number(name()), "Refused"),
             (ReorderError::Scenes, "Refused"),
             (ReorderError::LastScene, "Refused"),
+            (ReorderError::PlannedScene, "Refused"),
             (ReorderError::Footnote("1".into()), "Refused"),
             (ReorderError::Link(name()), "Refused"),
             (ReorderError::NoBook, "Refused"),

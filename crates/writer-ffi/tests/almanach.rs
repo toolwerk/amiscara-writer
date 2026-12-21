@@ -436,9 +436,9 @@ fn an_entry_swapped_for_a_link_is_not_saved_through_it() {
     let refused = place
         .set_field("art".into(), text("Hafen"))
         .expect_err("refused");
-    assert!(
-        matches!(&refused, EntryFailure::Write { reason } if reason.contains("Verknüpfung")),
-        "{refused:?}"
+    assert_eq!(
+        refused.to_string(),
+        "Die Datei konnte nicht gesichert werden: Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein."
     );
     assert_eq!(fs::read(&target).expect("target"), before);
 }

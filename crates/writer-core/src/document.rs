@@ -586,7 +586,7 @@ impl Document {
                     replace_unchanged(&place.dir, &place.name, &bytes, inner.disk)?;
                 }
             }
-            None => put_at(&inner.path, &bytes)?,
+            None => write_atomic(&inner.path, &bytes)?,
         }
         inner.disk = Fingerprint::of(&bytes);
         inner.format = format;
@@ -938,29 +938,6 @@ fn encode(text: &str, format: TextFormat) -> Result<Vec<u8>, DocumentError> {
     Ok(bytes)
 }
 
-/// The file a save writes to: the target of a symbolic link (also of one
-/// whose target is gone, so the link stays), otherwise `path`.
-fn resolve(path: &Path) -> PathBuf {
-    if let Ok(target) = fs::canonicalize(path) {
-        return target;
-    }
-    let mut current = path.to_path_buf();
-    // Follow a chain of links by hand, with a limit against loops.
-    for _ in 0..32 {
-        if !is_link(&current) {
-            break;
-        }
-        let Ok(link) = fs::read_link(&current) else {
-            break;
-        };
-        current = match current.parent() {
-            Some(parent) => parent.join(link),
-            None => link,
-        };
-    }
-    current
-}
-
 /// Whether a symbolic link lies at `path`.
 fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
@@ -975,17 +952,11 @@ fn write_error(refusal: &WriteRefusal) -> DocumentError {
     })
 }
 
-/// Replaces the file at `path` with `bytes` as [`put_at`], but a symbolic link stays and
-/// its target is replaced: for files of the app itself, not for those of an author.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
-    put_at(&resolve(path), bytes)
-}
-
 /// Replaces the file at `path` with `bytes` through a temporary file in the same folder; a
 /// symbolic link at `path` is refused. On macOS and Linux the folder is opened once and the
 /// file written there with [`OpenDir::write`]; elsewhere the same rules apply by path.
 /// Rights lose setuid, setgid and sticky bit.
-fn put_at(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     {
         let failed = |reason: String| DocumentError::Write(reason);
@@ -1378,7 +1349,7 @@ mod tests {
             doc.acknowledge_disk().expect("acknowledge");
             assert_eq!(doc.save("neu\n", false), refused, "{target:?}");
             // The way behind the first check refuses the link as well.
-            assert_eq!(super::put_at(&path, b"neu\n"), refused, "{target:?}");
+            assert_eq!(super::write_atomic(&path, b"neu\n"), refused, "{target:?}");
 
             assert_eq!(fs::read_to_string(&away).ok().as_deref(), target);
             assert!(super::is_link(&path));
@@ -1409,25 +1380,6 @@ mod tests {
             Err(DocumentError::Write(_))
         ));
         assert_eq!(fs::read(&path).expect("read"), b"alt\n");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn files_of_the_app_keep_their_link() {
-        use std::os::unix::fs::symlink;
-
-        let dir = TempDir::new("app-link");
-        let path = dir.file("ziel.json", b"alt");
-        let link = dir.0.join("link.json");
-        symlink("ziel.json", &link).expect("symlink");
-        super::write_atomic(&link, b"neu").expect("write");
-        assert!(super::is_link(&link));
-        assert_eq!(fs::read(&path).expect("read"), b"neu");
-        // A link whose target is gone stays as well.
-        fs::remove_file(&path).expect("remove target");
-        super::write_atomic(&link, b"wieder").expect("write");
-        assert!(super::is_link(&link));
-        assert_eq!(fs::read(&path).expect("read"), b"wieder");
     }
 
     #[cfg(unix)]

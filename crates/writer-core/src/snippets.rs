@@ -264,7 +264,8 @@ pub fn expand_snippet_now(
 ///
 /// # Errors
 ///
-/// [`SnippetError::Write`].
+/// [`SnippetError::Write`], also if a symbolic link lies at `path`: nothing is written
+/// through it.
 pub fn create_document(path: &Path, text: &str) -> Result<(), SnippetError> {
     write_atomic(path, text.as_bytes()).map_err(|e| SnippetError::Write(e.to_string()))
 }
@@ -320,6 +321,23 @@ mod tests {
 
     fn ids(list: &[super::SnippetInfo]) -> Vec<&str> {
         list.iter().map(|s| s.id.as_str()).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_document_is_created_through_a_link() {
+        let dir = TempDir::new("snip-link");
+        fs::create_dir_all(&dir.0).expect("folder");
+        let (target, link) = (dir.0.join("privat.md"), dir.0.join("neu.md"));
+        std::os::unix::fs::symlink(&target, &link).expect("link");
+        assert!(matches!(
+            create_document(&link, "x"),
+            Err(SnippetError::Write(_))
+        ));
+        assert!(!target.exists());
+        fs::write(&target, "alt").expect("target");
+        assert!(create_document(&link, "x").is_err());
+        assert_eq!(fs::read_to_string(&target).expect("target"), "alt");
     }
 
     #[test]

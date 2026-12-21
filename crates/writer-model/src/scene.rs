@@ -221,14 +221,14 @@ pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
             } else {
                 scene.pos.bytes.start
             };
-            line_start(markdown, start)..scene.pos.bytes.end
+            indented_line_start(markdown, start)..scene.pos.bytes.end
         })
         .collect()
 }
 
 /// The start of the line of `at` in `markdown` if only blanks and tabs stand between them,
 /// else `at`.
-pub(crate) fn line_start(markdown: &str, at: usize) -> usize {
+pub(crate) fn indented_line_start(markdown: &str, at: usize) -> usize {
     let before = &markdown[..at];
     let line = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
     if before[line..].bytes().all(|b| b == b' ' || b == b'\t') {

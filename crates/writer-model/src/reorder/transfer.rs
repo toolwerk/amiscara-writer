@@ -22,7 +22,9 @@ use super::{
     one_sentence, open_chapter, save_chapter,
 };
 use crate::chapter::read_chapter;
-use crate::scene::{bare_workshop_start, line_start, read_scenes, scene_bodies, workshop_start};
+use crate::scene::{
+    bare_workshop_start, indented_line_start, read_scenes, scene_bodies, workshop_start,
+};
 use crate::stats::count_words;
 use crate::text::{breaks, lines};
 use crate::workshop::is_blank;
@@ -352,7 +354,7 @@ fn scene_cut(source: &str, bodies: &[Range<usize>], index: usize) -> Option<Rang
         let brk = (0..all.len()).find(|&i| is_break(i) && all[i].pos.bytes.start >= body.end)?;
         let next = all.get(brk + 1)?;
         // The indentation of the next block stays with it.
-        Some(body.start..line_start(source, next.pos.bytes.start))
+        Some(body.start..indented_line_start(source, next.pos.bytes.start))
     }
 }
 
@@ -1099,6 +1101,12 @@ mod tests {
         )
         .expect("move");
         assert_eq!(rest, "  <!-- ort: W -->\r\nZwei.\r\n");
+
+        // A first scene indented by a few blanks takes them along.
+        let (rest, moved) =
+            move_scene_out("  Eins.\n\n---\n\nZwei.\n", 1, "A.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.\n");
+        assert_eq!(moved, "A.\n\n---\n\n  Eins.\n");
 
         // Indented with a tab.
         let source = "Hier.\n\n---\n\n\teingerückt\n\nText.\n";

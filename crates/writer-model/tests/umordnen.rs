@@ -1358,6 +1358,23 @@ mod transfer {
     }
 
     #[test]
+    fn an_indented_scene_keeps_its_indentation_in_the_other_chapter() {
+        let source = "Eins.\n\n---\n\n    eingerückt\n\nZwei.\n";
+        let dir = series(&[("01-a.md", source), ("02-b.md", OTHER)]);
+        let root = dir.path();
+        let (a, b) = (["Eins.", "Zwei."].map(String::from).to_vec(), other_seen());
+        let steps = move_scene_to(root, at("01-a.md", 2, &a), at("02-b.md", 2, &b)).expect("move");
+        assert_eq!(read(root, "01-a.md"), "Eins.\n");
+        assert_eq!(
+            read(root, "02-b.md"),
+            "# Abschied\n\nHafen.\n\n***\n\n    eingerückt\n\nZwei.\n\n***\n\nLetztes Mal.\n"
+        );
+        take_back_texts(root, &steps).expect("back");
+        assert_eq!(read(root, "01-a.md"), source);
+        assert_eq!(read(root, "02-b.md"), OTHER);
+    }
+
+    #[test]
     fn a_scene_moves_into_another_book() {
         let dir = series(&[("01-a.md", SCENES)]);
         let root = dir.path();

@@ -1765,9 +1765,31 @@ do {
     check(nextStart.finds == [second] && nextStart.problems[second.id]?.hasPrefix("Der Text ist gesichert") == true,
           "gesichert, aber die Notkopie bleibt: auch das steht da")
     try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    // Während ein Schritt läuft: Später und ein zweiter Schritt
+    let failing = Task { await nextStart.save(second, to: blocked) }
+    while nextStart.busy.isEmpty { await Task.yield() }
+    nextStart.postpone()
+    check(nextStart.finds == [second], "Später lässt den Text stehen, für den ein Schritt läuft")
     await nextStart.discard(second)
+    await failing.value
+    check(nextStart.finds == [second] && nextStart.problems[second.id]?.hasPrefix("Der Text wurde nicht gesichert") == true
+              && files().contains(second.name),
+          "ein zweiter Schritt am selben Text läuft nicht, der Grund des ersten steht da")
+    let discarding = Task { await nextStart.discard(second) }
+    while nextStart.busy.isEmpty { await Task.yield() }
     await nextStart.finish()
-    check(nextStart.finds.isEmpty && !files().contains(second.name), "Verwerfen löscht nur diese Notkopie")
+    check(!files().contains(second.name), "das Beenden wartet auf den laufenden Schritt")
+    await discarding.value
+    check(nextStart.finds.isEmpty && nextStart.problems.isEmpty, "Verwerfen löscht nur diese Notkopie")
+    let twice = OrphanedTexts(store: store)
+    let again = keep(empty, "leer", after: 20)
+    await twice.load(openSeries: [])
+    check(twice.finds.map(\.entry) == [again], "eine neue Notkopie steht wieder da")
+    if let find = twice.finds.first {
+        try! fm.removeItem(at: folder.appendingPathComponent(find.name))
+        await twice.discard(find)
+    }
+    check(twice.finds.isEmpty && twice.problems.isEmpty, "ist die Notkopie schon weg, ist das Verwerfen fertig")
     check(files().count == before.count - 2, "die Notkopien vorhandener Reihen bleiben")
 
     let onVolume = "/Volumes/Reise/reihe"

@@ -2,7 +2,8 @@ import Foundation
 
 /// Text of a chapter that could not be written to its file, kept on this
 /// Mac until it is saved, put aside as a copy or discarded. After a crash
-/// or a forced quit the window of the series offers it again.
+/// or a forced quit the window of the series offers it again, or the start
+/// window if the series folder is gone (`OrphanedTexts`).
 ///
 /// Foundation only, so `scripts/app-logic-test.sh` tests it without the app.
 struct RecoveryEntry: Codable, Equatable, Sendable {

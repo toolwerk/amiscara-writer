@@ -356,11 +356,12 @@ fn almanac(folder: &SeriesFolder) -> Almanac {
         .map(|e| (key(e), e.name.as_str()))
         .collect();
     // What the name in a field leads to, worked out once per name.
+    let resolver = folder.resolver();
     let mut resolved: HashMap<String, Option<Key>> = HashMap::new();
     let mut resolve = |target: &str| -> Option<Key> {
         resolved
             .entry(target.to_owned())
-            .or_insert_with(|| match folder.resolve_link(target) {
+            .or_insert_with(|| match resolver.resolve(target) {
                 Resolution::Entry { kind, id } => Some((kind, id)),
                 Resolution::Ambiguous(_) | Resolution::Missing => None,
             })

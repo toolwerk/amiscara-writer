@@ -463,6 +463,40 @@ impl OpenDir {
     ///
     /// The error of the system.
     pub fn create_file(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.create_file_with(name, bytes, std::fs::File::sync_all)
+    }
+
+    /// Like [`OpenDir::create_file`], but on macOS and iOS only hands the file over to
+    /// the disk (`fsync`), which may still hold it in its cache when the power fails.
+    /// The next file on the same volume written with [`OpenDir::create_file`]
+    /// (`F_FULLFSYNC`) empties that cache, with every file handed over before. So a group
+    /// of files is on disk after one slow step instead of one for each file. Elsewhere
+    /// the same as [`OpenDir::create_file`].
+    ///
+    /// # Errors
+    ///
+    /// As [`OpenDir::create_file`].
+    pub fn create_file_in_group(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.create_file_with(name, bytes, |file| {
+            #[cfg(target_vendor = "apple")]
+            {
+                Ok(rustix::io::retry_on_intr(|| rustix::fs::fsync(file))?)
+            }
+            #[cfg(not(target_vendor = "apple"))]
+            {
+                file.sync_all()
+            }
+        })
+    }
+
+    /// Creates the file `name` with `bytes` and secures it with `sync`; see
+    /// [`OpenDir::create_file`].
+    fn create_file_with(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        sync: impl FnOnce(&std::fs::File) -> io::Result<()>,
+    ) -> io::Result<()> {
         use std::io::Write as _;
 
         if !plain(name) {
@@ -479,7 +513,7 @@ impl OpenDir {
             .write(true)
             .create_new(true)
             .open(self.path.join(name))?;
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        let written = file.write_all(bytes).and_then(|()| sync(&file));
         if written.is_err() {
             drop(file);
             let _ = self.remove_file(name);
@@ -1223,6 +1257,18 @@ mod tests {
         assert_eq!(
             fs::read(dir.path().join("a/b/neu.md")).expect("read"),
             b"Neu.\n"
+        );
+        open.create_file_in_group("gruppe.md", b"Gruppe.\n")
+            .expect("create");
+        assert_eq!(
+            open.create_file_in_group("gruppe.md", b"X")
+                .expect_err("exists")
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            fs::read(dir.path().join("a/b/gruppe.md")).expect("read"),
+            b"Gruppe.\n"
         );
         let made = open.create_folder("c", false).expect("folder");
         made.create_file("d.md", b"D").expect("file");

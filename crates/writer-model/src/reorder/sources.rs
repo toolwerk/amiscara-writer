@@ -1,7 +1,7 @@
 //! Keeping the sources in the almanac right when the numbers of chapters change.
 //!
 //! A source such as `Band 1, Kapitel 3` finds its chapter by the field `kapitel`. When
-//! that number changes, the source gets the new one, in entries of every kind and only in
+//! that number changes or the chapter goes into another book, the source gets the new one, in entries of every kind and only in
 //! the field `quelle`. A source Writer cannot change safely stays as it is and is named
 //! ([`KeptSource`]).
 
@@ -14,7 +14,9 @@ use writer_core::OpenDir;
 use super::{FileChange, ReorderError, below, open_file};
 use crate::entry::{Entry, EntryKind, read_entry};
 use crate::entry_edit::replace_sources;
-use crate::event::{BookIndex, NumberedBook, chapter_key, with_chapter_number};
+use crate::event::{
+    BookIndex, NumberedBook, chapter_key, chapter_part, with_book_number, with_chapter_number,
+};
 use crate::folder::{ALMANAC, MAX_MARKDOWN_BYTES, SeriesFolder, load_series};
 use crate::text::lines;
 use crate::yaml::MAX_YAML_BYTES;
@@ -40,7 +42,8 @@ pub struct KeptSource {
 pub(super) type Numbered<'a> = (Option<&'a str>, &'a str);
 
 /// The chapters of a book before and after a change, each in the order of the book. A
-/// chapter has the file name from before the change in both.
+/// chapter has the same name in both, from before the change: its file name, with the folder
+/// of the book if more than one book changes.
 pub(super) struct BookNumbers<'a> {
     pub folder: &'a str,
     pub before: Vec<Numbered<'a>>,
@@ -54,6 +57,8 @@ pub(super) struct SourcePlan {
     /// The names of the entries in `changes`, in their order.
     pub changed: Vec<String>,
     pub kept: Vec<KeptSource>,
+    /// The sources that named no chapter before and name one after the change.
+    pub found: Vec<KeptSource>,
 }
 
 /// The chapter every number leads to; of two with the same number the first counts.
@@ -67,47 +72,66 @@ fn leads_to<'a>(chapters: &[Numbered<'a>]) -> HashMap<String, &'a str> {
     found
 }
 
-/// The index of the books of `series` in which only `folder` has chapters, those given.
-fn index<'a>(series: &'a SeriesFolder, folder: &str, chapters: &[Numbered<'a>]) -> BookIndex<'a> {
+/// The index of the books of `series` in which only those of `books` have chapters, the
+/// ones `chapters` gives.
+fn index<'a>(
+    series: &'a SeriesFolder,
+    books: &[BookNumbers<'a>],
+    chapters: impl Fn(&BookNumbers<'a>) -> Vec<Numbered<'a>>,
+) -> BookIndex<'a> {
     BookIndex::of(series.books.iter().filter_map(|book| {
         let mut numbered = NumberedBook::of(book)?;
-        numbered.chapters = if book.folder == folder {
-            chapters
-                .iter()
-                .filter_map(|(number, file)| Some(((*number)?, *file)))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        numbered.chapters = books
+            .iter()
+            .filter(|numbers| numbers.folder == book.folder)
+            .flat_map(&chapters)
+            .filter_map(|(number, file)| Some((number?, file)))
+            .collect();
         Some(numbered)
     }))
 }
 
-/// Plans the change of every source that names a chapter of `book`. Writes nothing.
-/// Passes over the sources in `left`, which the change that is now taken back kept: they
-/// are right again without a change.
+/// Plans the change of every source that names a chapter of `books`. Writes nothing.
+/// Passes over the sources in `left`, which the change that is now taken back kept or
+/// found: they are right again without a change.
 ///
 /// # Errors
 ///
 /// [`ReorderError::Read`] if the series cannot be loaded.
 pub(super) fn plan_sources(
     root: &Path,
-    book: &BookNumbers<'_>,
+    books: &[BookNumbers<'_>],
     left: &[KeptSource],
 ) -> Result<SourcePlan, ReorderError> {
     let mut plan = SourcePlan::default();
-    let (leads_before, leads_after) = (leads_to(&book.before), leads_to(&book.after));
-    if leads_before == leads_after {
+    let leads: Vec<_> = books
+        .iter()
+        .map(|book| (leads_to(&book.before), leads_to(&book.after)))
+        .collect();
+    if leads.iter().all(|(before, after)| before == after) {
         return Ok(plan);
     }
     let series = load_series(root).map_err(|e| ReorderError::Read(e.to_string()))?;
+    let band = |folder: &str| {
+        let book = series.books.iter().find(|book| book.folder == folder)?;
+        NumberedBook::of(book).map(|book| book.number)
+    };
     let targets = Targets {
-        before: index(&series, book.folder, &book.before),
-        after: index(&series, book.folder, &book.after),
-        numbers: book
-            .after
+        before: index(&series, books, |book| book.before.clone()),
+        after: index(&series, books, |book| book.after.clone()),
+        places: books
             .iter()
-            .filter_map(|(number, file)| Some((*file, (*number)?)))
+            .flat_map(|book| {
+                let band = band(book.folder);
+                book.after.iter().filter_map(move |(number, file)| {
+                    let place = Place {
+                        folder: book.folder,
+                        band,
+                        number: (*number)?,
+                    };
+                    Some((*file, place))
+                })
+            })
             .collect(),
     };
 
@@ -131,13 +155,15 @@ pub(super) fn plan_sources(
             .clone();
         plan_entry(entry, dir, &targets, &left, &mut plan);
     }
-    // A number that leads to another chapter than before.
-    let moved: HashSet<&str> = leads_before
-        .iter()
-        .filter(|(number, file)| leads_after.get(*number) != Some(file))
-        .map(|(number, _)| number.as_str())
-        .collect();
-    unread(root, &series, book.folder, &moved, &left, &mut plan);
+    for (book, (before, after)) in books.iter().zip(&leads) {
+        // A number that leads to another chapter than before.
+        let moved: HashSet<&str> = before
+            .iter()
+            .filter(|(number, file)| after.get(*number) != Some(file))
+            .map(|(number, _)| number.as_str())
+            .collect();
+        unread(root, &series, book.folder, &moved, &left, &mut plan);
+    }
     Ok(plan)
 }
 
@@ -159,18 +185,29 @@ impl<'a> Left<'a> {
     }
 }
 
+/// Where a chapter stands after the change.
+struct Place<'a> {
+    folder: &'a str,
+    /// `band` of the book, if it has one.
+    band: Option<&'a str>,
+    /// `kapitel` of the chapter.
+    number: &'a str,
+}
+
 /// What the sources lead to before and after the change.
 struct Targets<'a> {
     before: BookIndex<'a>,
     after: BookIndex<'a>,
-    /// `kapitel` after the change by file name.
-    numbers: HashMap<&'a str, &'a str>,
+    /// Every chapter with a number after the change.
+    places: HashMap<&'a str, Place<'a>>,
 }
 
 /// What a source has to become.
 enum Wanted {
-    /// It names no chapter of the book or still the same one.
+    /// It names no chapter of the books or still the same one.
     Same,
+    /// It named no chapter and names one now.
+    Found,
     Changed(String),
     /// No source would lead to the chapter for sure.
     Unclear,
@@ -178,19 +215,43 @@ enum Wanted {
 
 impl Targets<'_> {
     fn wanted(&self, source: &str) -> Wanted {
-        let chapter = |index: &BookIndex<'_>, text: &str| index.place(text)?.chapter;
-        let Some(file) = chapter(&self.before, source) else {
-            return Wanted::Same;
+        let after = |text: &str| self.after.place(text)?.chapter;
+        let Some((folder, file)) = self
+            .before
+            .place(source)
+            .and_then(|place| Some((place.book, place.chapter?)))
+        else {
+            return if after(source).is_some() {
+                Wanted::Found
+            } else {
+                Wanted::Same
+            };
         };
-        if chapter(&self.after, source).as_ref() == Some(&file) {
+        if after(source).as_ref() == Some(&file) {
             return Wanted::Same;
         }
-        self.numbers
+        self.places
             .get(file.as_str())
-            .filter(|number| number.trim().len() <= MAX_NUMBER_BYTES)
-            .and_then(|number| with_chapter_number(source, number.trim()))
-            .filter(|new| chapter(&self.after, new).as_ref() == Some(&file))
+            .and_then(|place| place.source(source, &folder))
+            .filter(|new| after(new).as_ref() == Some(&file))
             .map_or(Wanted::Unclear, Wanted::Changed)
+    }
+}
+
+impl Place<'_> {
+    /// `source`, which names the chapter in the book `folder`, with the numbers it has here.
+    fn source(&self, source: &str, folder: &str) -> Option<String> {
+        let short = |number: &str| number.len() <= MAX_NUMBER_BYTES;
+        let number = Some(self.number.trim()).filter(|n| short(n))?;
+        let new = if chapter_key(chapter_part(source)?) == chapter_key(number) {
+            source.to_owned()
+        } else {
+            with_chapter_number(source, number)?
+        };
+        if self.folder == folder {
+            return Some(new);
+        }
+        with_book_number(&new, self.band.map(str::trim).filter(|n| short(n))?)
     }
 }
 
@@ -225,6 +286,7 @@ fn plan_entry(
     for (index, source) in sources.iter().enumerate() {
         match targets.wanted(source) {
             Wanted::Same => {}
+            Wanted::Found => plan.found.push(kept(index, source)),
             _ if left
                 .sources
                 .contains(&(path.as_str(), place(index), source.as_str())) => {}
@@ -312,7 +374,11 @@ fn unread(
         else {
             continue;
         };
-        if speaks_of(&String::from_utf8_lossy(&bytes), number, moved) {
+        // It may speak of both books of a move.
+        let named = |kept: &KeptSource| kept.path == path && kept.source.is_empty();
+        if speaks_of(&String::from_utf8_lossy(&bytes), number, moved)
+            && !plan.kept.iter().any(named)
+        {
             plan.kept.push(KeptSource {
                 path,
                 name: file.to_owned(),

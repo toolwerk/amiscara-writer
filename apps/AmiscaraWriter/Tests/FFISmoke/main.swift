@@ -276,6 +276,17 @@ do {
     guard try String(contentsOf: first, encoding: .utf8) == firstText,
         try String(contentsOf: second, encoding: .utf8) == secondText
     else { fail("Zurücknehmen stellt die Kapitel nicht wieder her") }
+    let other = temp.appending(path: "baende/02/manuskript")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    let intoOther = try moveChapter(
+        seriesPath: temp.path, fromBook: "01", file: "01-kapitel.md", toBook: "02", seen: [], at: 0)
+    guard intoOther.toFile == "01-kapitel.md", intoOther.fromFiles == ["01-kapitel.md"],
+        try String(contentsOf: other.appending(path: "01-kapitel.md"), encoding: .utf8) == firstText
+    else { fail("Kapitel in anderem Band weicht ab: \(intoOther)") }
+    guard try undoMoveChapter(seriesPath: temp.path, done: intoOther).isEmpty,
+        try String(contentsOf: first, encoding: .utf8) == firstText,
+        try String(contentsOf: second, encoding: .utf8) == secondText
+    else { fail("Zurücknehmen bringt das Kapitel nicht in seinen Band zurück") }
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Umordnen: unerwarteter Fehler \(error)")

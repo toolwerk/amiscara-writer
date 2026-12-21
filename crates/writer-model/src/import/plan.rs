@@ -1300,6 +1300,7 @@ fn render(draft: &Draft) -> Result<Rendered, String> {
         "Der Text enthält Überschriften, die Writer als Abschnitt des Formulars lesen würde."
             .to_owned()
     })?;
+    text = entry_edit::with_aliases(kind, None, &text);
     if text.len() as u64 > MAX_MARKDOWN_BYTES {
         return Err("Der Eintrag wäre größer, als Writer Dateien liest.".into());
     }

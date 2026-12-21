@@ -553,6 +553,7 @@ Ein Eintrag ist eine Markdown-Datei im Ordner seines Typs. Der Dateiname ohne `.
 ---
 name: Merle Fanholt
 aliase: [Merle, die Fanholt]
+aliases: [Merle Fanholt, Merle, die Fanholt]
 art: Robbenvolk
 beruf: Leuchtturmwärterin
 geburt: 1170-03-01
@@ -567,6 +568,7 @@ Merle hütet das Leuchtfeuer.
 |---|---|---|
 | `name` | ja | Name des Eintrags; leer zählt als fehlend |
 | `aliase` | nein | Liste anderer Namen |
+| `aliases` | nein | Name und andere Namen für andere Markdown-Programme; Writer schreibt das Feld, liest es aber nicht |
 | `stand` | nein | `entwurf`, `importiert` oder `fertig`; ein anderer Wert ergibt einen Hinweis |
 | `quelle` | nein | Liste, wo der Eintrag erzählt oder erwähnt wird |
 | `kategorie` | nein | Text |
@@ -576,7 +578,14 @@ Merle hütet das Leuchtfeuer.
 
 Andere Felder bleiben erhalten und werden ohne Meldung übergangen.
 
-Vorgemerkt (#290): Writer schreibt zusätzlich das Feld `aliases` mit dem Namen und den anderen Namen des Eintrags, damit auch andere Markdown-Programme Verweise per Name auflösen (siehe "Verweise"). Dateinamen und vorhandene Links bleiben, wie sie sind.
+Das Feld `aliases` lässt andere Markdown-Programme Verweise per Name auflösen (siehe "Verweise"):
+
+- Writer schreibt es in jeden neuen Eintrag, aus dem Formular und aus dem Import. Vorhandene Einträge bekommen es erst, wenn der Autor sie im Formular ändert, gleich an welcher Stelle. Beim Laden schreibt Writer nichts, und er stellt nie mehrere Einträge auf einmal um. Auch ein angenommener Vorschlag aus der Fundliste und das Umordnen ergänzen das Feld nicht.
+- Es enthält zuerst `name`, dann die Werte aus `aliase`. Ändern sich diese beiden, folgt es mit derselben Änderung, und ein Name, den der Eintrag nicht mehr trägt, fällt heraus.
+- Eigene Werte des Autors in `aliases` bleiben und stehen dahinter. Für Writer sind sie keine Namen des Eintrags; wer sie dort braucht, trägt sie in `aliase` ein.
+- Sind alle Namen schon enthalten, ändert Writer das Feld nicht, auch nicht die Reihenfolge.
+- Ließe sich das Feld nicht ohne Verlust ändern, bleibt es stehen und Writer sichert nur die eigentliche Änderung: bei einem Kommentar in einer mehrzeiligen Liste, mehreren Namen mit Komma ohne Klammern (`aliases: Merle, die Fanholt`) oder einem Wert, der keine Liste von Texten ist.
+- Wer die Zeile löscht, bekommt sie mit der nächsten Änderung im Formular wieder.
 
 ### Typen und ihre Felder
 
@@ -898,7 +907,7 @@ Groß- und Kleinschreibung spielen keine Rolle, ein `.md` am Ende auch nicht. Um
 
 Führt ein Verweis zu genau einem Eintrag, zählt er dort als Rückverweis: Zu jedem Eintrag kennt Writer die Kapitel und Einträge, die auf ihn verweisen, mit Zeile. Ein Eintrag, der auf sich selbst verweist, ist nicht sein eigener Rückverweis. Passen in der ersten Stufe mit Treffern mehrere Einträge, zum Beispiel zwei Einträge mit demselben Namen in `figuren/` und `lexikon/`, meldet Writer einen Hinweis mit Zeile und zählt den Verweis bei keinem; ein Pfad wie `[[figuren/konrad]]` macht ihn eindeutig. Ein Verweis, zu dem es keinen Eintrag gibt, etwa auf ein Kapitel oder eine Notiz, bleibt ohne Meldung offen; nur wenn er einem Namen aus dem Almanach fast gleicht, nennt ihn die Prüfung der Namen (siehe "Namen prüfen").
 
-Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme, die Wiki-Links über den Dateinamen auflösen, finden nur Verweise per Pfad oder Kennung, nicht per Name oder Alias. Wer die Dateien auch dort lesen will, schreibt die Kennung und setzt den Namen als Anzeigetext: `[[figuren/bernadette|Bernadette]]` oder `[[bernadette|Bernadette von Aktenberg]]`. Vorgemerkt (#290) ist das Feld `aliases`, über das solche Programme auch Verweise per Name finden (siehe "Felder aller Typen").
+Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme lösen Wiki-Links über den Dateinamen auf, viele auch über das Feld `aliases`, das Writer dafür schreibt (siehe "Felder aller Typen"). Dort führen dann auch `[[Bernadette von Aktenberg]]` und `[[Bernadette]]` zum Eintrag. Programme, die `aliases` nicht kennen, finden nur Verweise per Pfad oder Kennung. Wer die Dateien auch dort lesen will, schreibt die Kennung und setzt den Namen als Anzeigetext: `[[figuren/bernadette|Bernadette]]` oder `[[bernadette|Bernadette von Aktenberg]]`.
 
 ### Einträge anlegen und ändern
 
@@ -906,25 +915,26 @@ Writer legt einen Eintrag als Entwurf an und ändert ihn Feld für Feld. Alles, 
 
 **Anlegen**
 
-- Der Eintrag entsteht im Ordner seines Typs, zum Beispiel `almanach/gegenstaende/`, mit `name` und `stand: entwurf`. Fehlt der Ordner, legt Writer ihn an. Steht `almanach/` oder der Ordner des Typs anders geschrieben da, etwa `Orte/`, oder ist er eine Verknüpfung, legt Writer nichts an und meldet das, weil er Einträge dort nicht lädt.
+- Der Eintrag entsteht im Ordner seines Typs, zum Beispiel `almanach/gegenstaende/`, mit `name`, `aliases` und `stand: entwurf`. Fehlt der Ordner, legt Writer ihn an. Steht `almanach/` oder der Ordner des Typs anders geschrieben da, etwa `Orte/`, oder ist er eine Verknüpfung, legt Writer nichts an und meldet das, weil er Einträge dort nicht lädt.
 - Den Dateinamen bildet Writer aus dem Namen: klein geschrieben, `ä`, `ö`, `ü` und `ß` als `ae`, `oe`, `ue` und `ss`, jedes andere Zeichen außer Buchstaben und Ziffern als Bindestrich, mehrere Bindestriche als einer, keiner am Anfang oder Ende, höchstens 80 Zeichen. Aus `Formular A38` wird `formular-a38.md`, aus `Reichszinnstraße` wird `reichszinnstrasse.md`. Bleibt nichts übrig, etwa bei `???`, legt Writer nichts an.
 - Gibt es im Ordner schon eine Markdown-Datei mit diesem Namen, auch in anderer Groß- und Kleinschreibung, meldet Writer das und legt nichts an. Eine vorhandene Datei wird nie überschrieben.
 
 ```markdown
 ---
 name: Formular A38
+aliases: [Formular A38]
 stand: entwurf
 ---
 ```
 
 **Felder ändern**
 
-- Writer ändert nur Felder des Formulars. `typ` und eigene Felder bleiben, wie sie sind.
+- Writer ändert nur Felder des Formulars und führt `aliases` nach (siehe "Felder aller Typen"). `typ` und eigene Felder bleiben, wie sie sind.
 - Ein geändertes Feld bleibt an seiner Stelle. Ein Kommentar hinter dem Feldnamen und Wert auf derselben Zeile, etwa `art: Robbenvolk # vorläufig` oder `beruf: | # Notiz`, bleibt stehen. Kommentarzeilen, die am Zeilenanfang beginnen, gehören zum nächsten Feld und bleiben ebenfalls. Nur Kommentare innerhalb eines mehrzeiligen Werts, etwa hinter einzelnen Listenpunkten oder hinter seiner letzten Zeile, fallen beim Ändern dieses Felds mit dem alten Wert weg. In einem Textblock mit `|` oder `>` ist eine Zeile mit `#` Text, kein Kommentar. Würde eine Änderung einen anderen Kommentar entfernen oder lässt sich nicht sicher sagen, ob hinter dem Feldnamen ein Kommentar steht, speichert Writer nichts und meldet das.
 - Steht in einem Feld des Formulars ein Wert anderer Art, etwa eine Tabelle, wo das Formular Text erwartet, ändert Writer das Feld nicht und meldet das, statt den Wert zu überschreiben.
 - Ein neues Feld kommt hinter das letzte vorhandene Feld, das im Formular davor steht, sonst vor das erste vorhandene, das im Formular danach steht, und vor die Kommentarzeilen direkt darüber.
 - Ein geleertes Feld verschwindet samt seiner Zeilen und dem Kommentar dahinter. `name` lässt sich nicht leeren.
-- Ein geänderter Name ändert nur das Feld `name`. Die Datei behält ihren Namen, er ist die Kennung des Eintrags. Verweise auf den alten Namen ändert Writer nicht mit.
+- Ein geänderter Name ändert nur die Felder `name` und `aliases`. Die Datei behält ihren Namen, er ist die Kennung des Eintrags. Verweise auf den alten Namen ändert Writer nicht mit.
 - Werte schreibt Writer ohne Anführungszeichen, wo sie so gelesen werden wie eingegeben, sonst in doppelten Anführungszeichen, zum Beispiel `"Reichszinnstraße: Ost"` oder `"true"` als Text.
 - Listen behalten ihre Form: eine Liste in eckigen Klammern bleibt in Klammern, eine Liste mit `-` je Zeile bleibt so. Eine neue Liste schreibt Writer in Klammern, `aliase: [Merle, die Fanholt]`. Leere Listenpunkte fallen weg.
 - Bei `stand` nimmt Writer nur `entwurf`, `importiert` und `fertig` an, bei `typ_pruefen` nur `true` und `false`.
@@ -1137,7 +1147,7 @@ Löschen entfernt nach Rückfrage den Ordner der Fassung endgültig, nicht in de
 | Freitext | Die Zeile bleibt wortgleich im Text des Eintrags; eine CSV-Zelle wird zum Absatz, der mit dem Spaltennamen beginnt. |
 | nicht übernehmen | Der Abschnitt oder die Spalte entfällt. |
 
-Hat der Typ eines Eintrags das gewählte Feld nicht, ist das Feld schon belegt, ist der Wert länger als 1000 Zeichen oder lehnt das Feld ihn ab, bleibt er im Freitext. Bleibt ein zugeordneter Wert im Freitext, obwohl der Typ das Feld hat, steht das in der Vorschau als Hinweis am Eintrag (höchstens 20 Hinweise je Eintrag). Jeder neue Eintrag bekommt `stand: importiert`, ein Eintrag aus einem Absatz mit fettem Anfang, auch einem beschrifteten, `stand: entwurf` und dazu einen Hinweis in der Vorschau (nennt eine andere Datei ihn mit eigener Überschrift, gilt `importiert`), und als `kategorie` die Überschrift seines Abschnitts, wenn keine Zeile die Kategorie nennt. Die Kategorie zählt wie ein Feld: Steht derselbe Eintrag in zwei Dateien unter verschiedenen Abschnitten oder hat der vorhandene Eintrag eine andere Kategorie, ist das ein Widerspruch.
+Hat der Typ eines Eintrags das gewählte Feld nicht, ist das Feld schon belegt, ist der Wert länger als 1000 Zeichen oder lehnt das Feld ihn ab, bleibt er im Freitext. Bleibt ein zugeordneter Wert im Freitext, obwohl der Typ das Feld hat, steht das in der Vorschau als Hinweis am Eintrag (höchstens 20 Hinweise je Eintrag). Jeder neue Eintrag bekommt `aliases` (siehe "Felder aller Typen") und `stand: importiert`, ein Eintrag aus einem Absatz mit fettem Anfang, auch einem beschrifteten, `stand: entwurf` und dazu einen Hinweis in der Vorschau (nennt eine andere Datei ihn mit eigener Überschrift, gilt `importiert`), und als `kategorie` die Überschrift seines Abschnitts, wenn keine Zeile die Kategorie nennt. Die Kategorie zählt wie ein Feld: Steht derselbe Eintrag in zwei Dateien unter verschiedenen Abschnitten oder hat der vorhandene Eintrag eine andere Kategorie, ist das ein Widerspruch.
 
 ### Vorschau
 

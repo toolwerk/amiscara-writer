@@ -339,7 +339,7 @@ Einzelheiten zum Format stehen in [`format.md`](format.md), was davon noch nicht
 2. **Schreibverlauf** im Reihenordner, je Gerät eine eigene Datei, beim Anzeigen zusammengezählt (#177, Umsetzung #288).
 3. **Umordnen zählt nicht als Bearbeitung**: Nur umnummerierte Dateien behalten ihr Änderungsdatum (#204, Umsetzung #289).
 4. **Sichern über eine Verknüpfung** lehnt der Kern selbst ab (#209).
-5. **Zusätzliches Feld `aliases`** mit Name und anderen Namen für andere Markdown-Programme; Dateinamen und Links bleiben (#151, Umsetzung #290).
+5. **Zusätzliches Feld `aliases`** mit Name und anderen Namen für andere Markdown-Programme; Dateinamen und Links bleiben (#151, umgesetzt mit #290).
 6. **Keine Markierung von Merkmalen** im Text (#163).
 7. **Import**: ein zweiter Schalter je Abschnitt für beschriftete Absätze im Text eines Eintrags, anfangs aus (#265).
 8. **Notkopien**, deren Reihenordner fehlt oder verschoben wurde, bietet Writer zum Sichern oder Verwerfen an (Umsetzung #291).

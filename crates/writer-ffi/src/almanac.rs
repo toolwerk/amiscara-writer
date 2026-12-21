@@ -649,7 +649,7 @@ impl EntryDocument {
     }
 
     /// Creates the entry `name` of `kind` as a draft in the series folder `series_path`,
-    /// with the fields `name` and `stand: entwurf`. Never overwrites a file.
+    /// with the fields `name`, `aliases` and `stand: entwurf`. Never overwrites a file.
     ///
     /// # Errors
     ///

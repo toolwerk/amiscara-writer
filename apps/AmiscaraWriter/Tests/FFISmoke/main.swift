@@ -317,7 +317,7 @@ do {
     try entry.setProse(prose: "Am Wasser.")
     let entryFile = temp.appendingPathComponent("almanach/orte/alte-mole.md")
     guard try String(contentsOf: entryFile, encoding: .utf8)
-        == "---\nname: Alte Mole\nart: Hafen\nstand: entwurf\n---\n\nAm Wasser.\n"
+        == "---\nname: Alte Mole\naliases: [Alte Mole]\nart: Hafen\nstand: entwurf\n---\n\nAm Wasser.\n"
     else { fail("Eintrag weicht ab: \(try String(contentsOf: entryFile, encoding: .utf8))") }
     guard entry.content()?.values.first(where: { $0.key == "art" })?.value == .text(value: "Hafen") else {
         fail("Inhalt des Eintrags weicht ab")

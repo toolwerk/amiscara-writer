@@ -181,9 +181,9 @@ pub fn unknown_names(
     let mut words: Vec<Candidate> = Vec::new();
     for &(from, to) in &spans {
         let mut before: Option<(usize, &str)> = None;
-        // The start of the line of the word and how far the text was looked at for it:
-        // each part of the block is searched for a line break once.
-        let (mut line, mut seen) = (from, from);
+        // The start of the line of the word, how far the text was looked at for it and
+        // where the line has more than marks: each part of the block is read once.
+        let (mut line, mut seen, mut body) = (from, from, None);
         for (at, word) in words_at(&text[from..to]) {
             let (start, end) = (from + at, from + at + word.len());
             let previous = before.replace((end, word));
@@ -212,13 +212,15 @@ pub fn unknown_names(
             });
             if let Some(at) = text[seen..start].rfind('\n') {
                 line = seen + at + 1;
+                body = None;
             }
             seen = start;
+            let body = *body.get_or_insert_with(|| line + line_body(&text[line..to]));
             words.push(Candidate {
                 start,
                 end,
                 key,
-                sentence_start: !titled && starts_sentence(&text[line..start]),
+                sentence_start: !titled && (body >= start || ends_sentence(&text[line..start])),
                 place,
             });
         }
@@ -368,22 +370,25 @@ fn hyphen_before(before: &str) -> bool {
     chars.next().is_some_and(hyphen) && !chars.next().is_some_and(hyphen)
 }
 
-/// Whether a word behind `line`, the text of its line up to it, starts a sentence: at
-/// the start of the line, or behind `.`, `!`, `?`, `:` or `…`, with nothing but blanks,
-/// quotes and marks of emphasis between. A line of marks only counts as its start, so the
-/// sign that ends a sentence before is looked for in the line.
-fn starts_sentence(line: &str) -> bool {
-    let marks = |c: char| {
-        c.is_whitespace() || QUOTES.contains(&c) || matches!(c, '*' | '_') || c == char::from(MASK)
-    };
-    // Also behind the marks of a list, a quote or a heading.
-    if line
-        .chars()
-        .all(|c| marks(c) || matches!(c, '>' | '#' | '-' | '+'))
-    {
-        return true;
-    }
-    line.trim_end_matches(marks)
+/// Blanks, quotes and marks of emphasis, which may stand between the end of a sentence
+/// and the next word.
+fn is_mark(c: char) -> bool {
+    c.is_whitespace() || QUOTES.contains(&c) || matches!(c, '*' | '_') || c == char::from(MASK)
+}
+
+/// Where `line` has more than marks, also those of a list, a quote or a heading: a word
+/// there or before starts a sentence.
+fn line_body(line: &str) -> usize {
+    line.find(|c: char| !is_mark(c) && !matches!(c, '>' | '#' | '-' | '+'))
+        .unwrap_or(line.len())
+}
+
+/// Whether a word behind `before`, the text of its line up to it, stands behind `.`, `!`,
+/// `?`, `:` or `…`, with nothing but marks between. A word at the start of the line is
+/// taken care of with [`line_body`], so the sign is looked for in the line only.
+fn ends_sentence(before: &str) -> bool {
+    before
+        .trim_end_matches(is_mark)
         .ends_with(['.', '!', '?', ':', '…'])
 }
 

@@ -2902,6 +2902,14 @@ do {
     check(names.startCreating("Reichsarchiv der Verstorbenen"), "eine Auswahl wird angelegt")
     names.finishCreating(error: nil, key: "place:reichsarchiv-der-verstorbenen")
     check(!names.awaitsCard, "das Angebot eines anderen Namens bleibt frei")
+
+    // Beim Umordnen ist das Kapitel kurz losgelassen, bleibt aber dasselbe.
+    names.cursorNew(name: "Ödwald", kind: .place)
+    names.release()
+    check(names.startCreating("Ödwald"), "angelegt wird auch beim Umordnen")
+    _ = names.request(chapter: "d")
+    names.finishCreating(error: nil, key: "place:odwald")
+    check(names.awaitsCard, "nach dem Umordnen wird die Karte erwartet")
 }
 
 if failures > 0 {

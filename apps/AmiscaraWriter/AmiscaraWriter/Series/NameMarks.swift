@@ -169,7 +169,8 @@ struct NameMarks {
     mutating func startCreating(_ name: String) -> Bool {
         guard creating == nil else { return false }
         creating = name
-        createdHere = chapter != nil
+        // While reordering the chapter is let go but stays the one shown.
+        createdHere = chapter != nil || keepShown
         notice = nil
         return true
     }

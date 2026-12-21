@@ -19,6 +19,11 @@ pub fn lines(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The number of line breaks in `text`.
+pub fn breaks(text: &str) -> usize {
+    lines(text).filter(|l| l.ends_with(['\n', '\r'])).count()
+}
+
 /// The byte offsets at which the lines of `text` start; `\n`, `\r\n` and `\r` break a line.
 pub fn line_starts(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();

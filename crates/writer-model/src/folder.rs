@@ -671,11 +671,18 @@ impl Loader<'_> {
     }
 
     /// The text of a Markdown file, at most [`MAX_MARKDOWN_BYTES`], with a hint if it
-    /// may give more table cells than [`writer_markdown::MAX_TABLE_CELLS`]: every reader
-    /// then reads its tables as text.
+    /// holds more line breaks and punctuation marks than [`writer_markdown::MAX_MARKS`]
+    /// (every reader then reads it as plain text) or else may give more table cells than
+    /// [`writer_markdown::MAX_TABLE_CELLS`] (every reader then reads its tables as text).
     fn markdown(&mut self, path: &Path, kind: Kind) -> Option<String> {
         let text = self.text(path, kind, MAX_MARKDOWN_BYTES)?;
-        if let Some(line) = writer_markdown::too_many_table_cells(&text) {
+        if let Some(line) = writer_markdown::too_many_marks(&text) {
+            let message = format!(
+                "Die Datei hat mehr als {} Zeilenumbrüche und Satzzeichen, Writer liest sie als einfachen Text.",
+                thousands(writer_markdown::MAX_MARKS)
+            );
+            self.diagnostics(path, vec![Diagnostic::hint(line, None, None, message)]);
+        } else if let Some(line) = writer_markdown::too_many_table_cells(&text) {
             let message = format!(
                 "Die Datei hat mehr als {} Tabellenzellen, Writer liest ihre Tabellen als Text.",
                 thousands(writer_markdown::MAX_TABLE_CELLS)
@@ -2140,8 +2147,7 @@ mod tests {
             let length = usize::try_from(length).expect("length");
             format!(
                 "{start}{}",
-                "x\n"
-                    .repeat(length)
+                "x ".repeat(length)
                     .get(..length - start.len())
                     .expect("fill")
             )
@@ -2241,6 +2247,71 @@ mod tests {
             "{:?}",
             folder.messages
         );
+    }
+
+    #[test]
+    fn files_with_too_many_marks_get_a_hint_and_keep_their_front_matter() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/band.yml", "titel: B\n");
+        // A table over many short lines passes the limit on table cells too; only the
+        // hint on marks is given.
+        let body = format!(
+            "# A\n\n|a|b|\n|-|-|\n{}",
+            "x\n".repeat(writer_markdown::MAX_MARKS)
+        );
+        let chapter = format!("---\ntitel: A\n---\n{body}");
+        let entry = format!("---\nname: N\nart: x\n---\n{body}");
+        write(root, "baende/01/manuskript/a.md", &chapter);
+        write(root, "almanach/orte/a.md", &entry);
+        let folder = load(&dir);
+        let line = |text: &str| writer_markdown::too_many_marks(text);
+        assert_eq!(
+            found(&folder),
+            vec![
+                ("almanach/orte/a.md".into(), Severity::Hint, line(&entry)),
+                (
+                    "baende/01/manuskript/a.md".into(),
+                    Severity::Hint,
+                    line(&chapter)
+                ),
+            ]
+        );
+        assert!(line(&chapter).is_some());
+        assert_eq!(
+            folder.messages[0].message,
+            "Die Datei hat mehr als 100.000 Zeilenumbrüche und Satzzeichen, Writer liest sie als einfachen Text."
+        );
+        assert_eq!(
+            folder.books[0].chapters[0].chapter.title.as_deref(),
+            Some("A")
+        );
+        assert_eq!(folder.entries.len(), 1);
+
+        // The calendar is read the same way.
+        write(
+            root,
+            "reihe.yml",
+            "titel: Muschelhafen\nkalender: almanach/zeit/kalender.md\n",
+        );
+        let calendar = include_str!("../../../testdaten/reich/almanach/zeit/kalender.md");
+        write(root, "almanach/zeit/kalender.md", calendar);
+        let below = load(&dir).calendar;
+        assert!(below.is_some());
+        let body = format!("{calendar}\n{body}");
+        write(root, "almanach/zeit/kalender.md", &body);
+        let folder = load(&dir);
+        assert!(
+            found(&folder).contains(&(
+                "almanach/zeit/kalender.md".into(),
+                Severity::Hint,
+                line(&body)
+            )),
+            "{:?}",
+            folder.messages
+        );
+        // Its front matter counts as below the limit.
+        assert_eq!(folder.calendar, below);
     }
 
     #[test]
@@ -2426,9 +2497,10 @@ mod tests {
         assert!(!hint.contains('\u{202e}'), "{hint}");
     }
 
-    /// The Markdown parser would need many minutes for such a line.
+    /// Far above the limit on marks such a line is read as plain text, which must take no
+    /// long either.
     #[test]
-    fn a_long_line_of_links_does_not_slow_down_loading() {
+    fn a_long_line_of_links_above_the_limit_on_marks_loads_fast() {
         let dir = series();
         let line = "[[a]] ".repeat(600_000);
         write(dir.path(), "baende/01/band.yml", "titel: B\n");
@@ -2441,7 +2513,13 @@ mod tests {
         let start = std::time::Instant::now();
         let folder = load(&dir);
         assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
-        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        // Above the limit on marks both are read as plain text.
+        assert_eq!(folder.messages.len(), 2, "{:?}", folder.messages);
+        assert!(
+            folder.messages.iter().all(|m| m.severity == Severity::Hint),
+            "{:?}",
+            folder.messages
+        );
         assert_eq!(folder.entries.len(), 1);
     }
 

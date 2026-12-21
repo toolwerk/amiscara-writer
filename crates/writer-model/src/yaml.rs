@@ -767,7 +767,7 @@ pub(crate) fn front_matter(markdown: &str) -> Option<(String, usize)> {
     let before = markdown
         .get(..front.content.bytes.start)
         .unwrap_or_default();
-    Some((front.text, line_breaks(before)))
+    Some((front.text, crate::text::breaks(before)))
 }
 
 /// Like [`front_matter`], for a file whose text behind it is read by [`body`]: the front
@@ -946,16 +946,6 @@ fn front_part(markdown: &str) -> Option<&str> {
         end += markdown.get(end..).and_then(line_break).unwrap_or(0);
     }
     markdown.get(..end)
-}
-
-/// Line breaks of any kind (`\n`, `\r\n`, `\r`).
-fn line_breaks(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    bytes
-        .iter()
-        .enumerate()
-        .filter(|&(i, &b)| b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n')))
-        .count()
 }
 
 #[cfg(test)]
@@ -1214,7 +1204,7 @@ mod tests {
         ] {
             let whole = writer_markdown::parse(text)
                 .front_matter
-                .map(|f| (f.text, super::line_breaks(&text[..f.content.bytes.start])));
+                .map(|f| (f.text, crate::text::breaks(&text[..f.content.bytes.start])));
             assert_eq!(front_matter(text), whole, "{text:?}");
         }
     }

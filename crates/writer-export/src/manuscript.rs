@@ -15,7 +15,7 @@ use writer_model::{
     manuscript_text, one_line, read_chapter, read_text,
 };
 
-use crate::prose::{Block, Prose, read_prose};
+use crate::prose::{Block, Prose, plain_prose, read_prose};
 use crate::rtf::{Layout, Writer};
 
 /// What the caller chooses for a manuscript.
@@ -157,9 +157,17 @@ pub fn render(document: &Document, options: &ManuscriptOptions) -> String {
     write(document, &chapters, options)
 }
 
-/// The manuscript text of `chapter` as prose.
+/// The manuscript text of `chapter` as prose. A chapter file above
+/// [`writer_markdown::MAX_MARKS`] is plain text as a whole, also if its manuscript text
+/// alone would be below: its footnote and reference definitions in the workshop are gone
+/// with the workshop, so its references stay as written.
 fn prose(chapter: &ChapterText) -> Prose {
-    read_prose(&manuscript_text(&chapter.markdown))
+    let manuscript = manuscript_text(&chapter.markdown);
+    if writer_markdown::too_many_marks(&chapter.markdown).is_some() {
+        plain_prose(&manuscript)
+    } else {
+        read_prose(&manuscript)
+    }
 }
 
 /// [`render`] with the prose of the chapters of `document`, in their order.

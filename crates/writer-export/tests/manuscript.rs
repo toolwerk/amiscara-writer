@@ -443,3 +443,29 @@ fn titles_fall_back_to_what_is_there() {
     assert_eq!(m.file_name, "ohne-01-anfang.rtf");
     at(&m.rtf, "\\qr 01-anfang / {\\field");
 }
+
+/// A chapter file above the limit on marks is plain text as a whole, also where its
+/// manuscript text alone would be below (#272): neither comments nor the workshop get in,
+/// and footnote references stay as written, their definitions in the workshop being gone.
+#[test]
+fn a_chapter_with_too_many_marks_is_exported_as_plain_text() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "reihe.yml", "titel: R\n");
+    write(dir.path(), "baende/b/band.yml", "titel: B\n");
+    let notes = "- Notiz\n".repeat(writer_markdown::MAX_MARKS / 2);
+    write(
+        dir.path(),
+        "baende/b/manuskript/01.md",
+        format!(
+            "---\ntitel: T\n---\n# Kopf\n\nEins[^1] <!-- Randnotiz --> zwei.\n\nWerkstatt\n---\n\n[^1]: Geheim.\n\n{notes}"
+        ),
+    );
+    let series = load_series(dir.path()).expect("series");
+    let rtf = export_chapter(&series, "b", "01.md", &options(Layout::NormPage, None))
+        .expect("manuscript")
+        .rtf;
+    at(&rtf, "# Kopf Eins[^1]  zwei.");
+    for left_out in ["Randnotiz", "Werkstatt", "Geheim", "Notiz", "titel:"] {
+        assert!(!rtf.contains(left_out), "{left_out}: {rtf}");
+    }
+}

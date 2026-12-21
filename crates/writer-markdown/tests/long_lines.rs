@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 use writer_markdown::links::{self, Files, Lookup};
 use writer_markdown::{LintRules, lint, parse, relink};
 
-/// Far above what linear time needs in a debug build, far below the minutes
-/// that quadratic time takes for this text.
-const LIMIT: Duration = Duration::from_secs(10);
+/// Far above what linear time needs in a debug build, below what quadratic
+/// time takes for this text.
+const LIMIT: Duration = Duration::from_secs(2);
 
 struct NoFiles;
 
@@ -20,10 +20,12 @@ impl Files for NoFiles {
 
 #[test]
 fn many_links_in_one_line() {
-    // About 400 KB in one line: links, images, wikilinks and bare addresses.
+    // About 160 KB in one line: links, images, wikilinks and bare addresses, just below
+    // the limit on marks, above which the text is plain text.
     let unit = "ä [a](b.md) ![c](d.png) [[e]] https://x.de/f ";
-    let count = 400_000 / unit.len();
+    let count = 160_000 / unit.len();
     let text = unit.repeat(count);
+    assert_eq!(writer_markdown::too_many_marks(&text), None);
 
     let start = Instant::now();
     let model = parse(&text);

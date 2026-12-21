@@ -1134,7 +1134,8 @@ fn block_mark(line: &str) -> Option<usize> {
 /// Whether `text`, a line without blanks at its start, starts an HTML block or a comment
 /// where a paragraph could start: a comment, `<?`, `<!` with a letter, CDATA, one of the
 /// tags of HTML blocks, or any other tag alone on the line.
-fn starts_html_block(text: &str) -> bool {
+#[must_use]
+pub fn starts_html_block(text: &str) -> bool {
     const BLOCK_TAGS: &[&str] = &[
         "address",
         "article",
@@ -2153,13 +2154,27 @@ mod tests {
 
     #[test]
     fn many_open_comments_in_a_footnote_take_no_long() {
-        let text = format!(
-            "T[^1]\n\n[^1]: Eins.\n{}",
-            "    <!-- a --> b <!-- c\n\n".repeat(16_000)
-        );
-        let start = std::time::Instant::now();
-        assert_eq!(comment_cuts(&text).len(), 16_000);
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        let text = |count: usize| {
+            format!(
+                "T[^1]\n\n[^1]: Eins.\n{}",
+                "    <!-- a --> b <!-- c\n\n".repeat(count)
+            )
+        };
+        assert_eq!(crate::too_many_marks(&text(7_000)), None);
+        // Four times the comments take about four times as long, not sixteen times.
+        let fastest = |count: usize| {
+            let text = text(count);
+            (0..3)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    assert_eq!(comment_cuts(&text).len(), count);
+                    start.elapsed()
+                })
+                .min()
+                .expect("three runs")
+        };
+        let (few, many) = (fastest(1_750), fastest(7_000));
+        assert!(many < few * 8, "{few:?} {many:?}");
     }
 
     #[test]
@@ -2271,9 +2286,10 @@ mod tests {
 
     #[test]
     fn many_comment_blocks_in_a_row_take_no_long() {
-        let text = "<!-- x -->\n".repeat(20_000);
+        let text = "<!-- x -->\n".repeat(12_000);
+        assert_eq!(crate::too_many_marks(&text), None);
         let start = std::time::Instant::now();
-        assert_eq!(cut(&text), "\n".repeat(20_000));
+        assert_eq!(cut(&text), "\n".repeat(12_000));
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 }

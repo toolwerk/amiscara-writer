@@ -11,7 +11,7 @@ use comrak::nodes::NodeValue;
 
 use crate::links::{decode, is_external};
 use crate::model::LinkKind;
-use crate::parse::{parse, tree};
+use crate::parse::{parse, too_many_marks, tree};
 use crate::position::{LineIndex, Pos};
 
 /// What kind of link a [`Target`] belongs to.
@@ -58,13 +58,17 @@ pub struct Target {
 }
 
 /// The targets of `text` in document order. A link whose path cannot be
-/// told apart safely (e.g. written with HTML entities) is left out.
+/// told apart safely (e.g. written with HTML entities) is left out. None above
+/// [`crate::MAX_MARKS`], where the text is plain text.
 #[must_use]
 pub fn targets(text: &str) -> Vec<Target> {
     let (body, has_bom) = match text.strip_prefix('\u{feff}') {
         Some(rest) => (rest, true),
         None => (text, false),
     };
+    if too_many_marks(text).is_some() {
+        return Vec::new();
+    }
     let index = LineIndex::new(body, has_bom);
     let base = index.byte_base();
     let mut out = Vec::new();
@@ -641,5 +645,12 @@ mod tests {
         assert_eq!(&text[t[0].path.bytes.start..t[0].path.bytes.end], "b.md");
         assert_eq!(&text[t[1].path.bytes.start..t[1].path.bytes.end], "C");
         assert_eq!(t[1].path.editor.start, 13);
+    }
+
+    #[test]
+    fn beyond_the_limit_on_marks_there_are_none() {
+        let text = format!("[a](b.md)\n\n[c]: d.md\n\n{}", "x\n".repeat(99_000));
+        assert_eq!(raw(&text), ["b.md", "d.md"]);
+        assert!(targets(&text.repeat(2)).is_empty());
     }
 }

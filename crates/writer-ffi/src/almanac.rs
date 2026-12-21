@@ -649,7 +649,7 @@ impl EntryDocument {
     }
 
     /// Creates the entry `name` of `kind` as a draft in the series folder `series_path`,
-    /// with the fields `name` and `stand: entwurf`. Never overwrites a file.
+    /// with the fields `name`, `aliases` and `stand: entwurf`. Never overwrites a file.
     ///
     /// # Errors
     ///
@@ -692,7 +692,8 @@ impl EntryDocument {
     }
 
     /// Sets the field `key` and saves; `Empty`, an empty text or an empty list removes
-    /// the field. Everything else in the file stays as it is.
+    /// the field. Everything else in the file stays as it is, but for `aliases`: every
+    /// change through this object brings it up to date with the names of the entry.
     ///
     /// # Errors
     ///

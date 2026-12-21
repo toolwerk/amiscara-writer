@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::Path;
 
-use writer_model::{EditError, EntryFile, EntryFileError, EntryKind, EntryStage, FieldValue};
+use writer_model::{
+    EditError, EntryFile, EntryFileError, EntryKind, EntryStage, FieldValue, load_series,
+};
 
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -29,7 +31,7 @@ fn a_new_entry_is_a_draft_with_its_name() {
     assert_eq!(file.path(), path);
     assert_eq!(
         fs::read_to_string(&path).expect("read"),
-        "---\nname: Formular A38\nstand: entwurf\n---\n"
+        "---\nname: Formular A38\naliases: [Formular A38]\nstand: entwurf\n---\n"
     );
     let entry = file.entry().value.expect("entry");
     assert_eq!(
@@ -41,7 +43,7 @@ fn a_new_entry_is_a_draft_with_its_name() {
         EntryFile::create(root.path(), EntryKind::Place, "Reichszinnstraße: Ost").expect("create");
     assert_eq!(
         fs::read_to_string(file.path()).expect("read"),
-        "---\nname: \"Reichszinnstraße: Ost\"\nstand: entwurf\n---\n"
+        "---\nname: \"Reichszinnstraße: Ost\"\naliases: [\"Reichszinnstraße: Ost\"]\nstand: entwurf\n---\n"
     );
     assert!(
         file.path()
@@ -89,11 +91,55 @@ fn changes_are_saved_at_once_and_keep_the_rest() {
     file.set_prose("Unten.").expect("prose");
     assert_eq!(
         fs::read_to_string(&path).expect("read"),
-        "---\nname: Merle\n# Notiz\nart: Robbenvolk # vorläufig\nberuf: Lotsin\neigenes: x\n---\n\nUnten.\n\n## Aussehen\n\nGrau.\n\n## Verlauf\nA.\n"
+        "---\nname: Merle\naliases: [Merle]\n# Notiz\nart: Robbenvolk # vorläufig\nberuf: Lotsin\neigenes: x\n---\n\nUnten.\n\n## Aussehen\n\nGrau.\n\n## Verlauf\nA.\n"
     );
     assert_eq!(
         file.set_field("name", FieldValue::Empty),
         Err(EntryFileError::Edit(EditError::NameRequired))
+    );
+}
+
+/// An older entry gets `aliases` with its next change, not before; the field follows the
+/// names and keeps what the author put there.
+#[test]
+fn aliases_come_with_a_change_and_follow_the_names() {
+    let root = tempfile::tempdir().expect("dir");
+    let text = "---\nname: Merle\nart: Robbe # vorläufig\n---\nText.\n";
+    write(root.path(), "almanach/figuren/merle.md", text);
+    write(
+        root.path(),
+        "almanach/figuren/finn.md",
+        "---\nname: Finn\naliases: [Finno]\n---\n",
+    );
+    let read = |file: &EntryFile| fs::read_to_string(file.path()).expect("read");
+    // Loading the series writes nothing.
+    write(root.path(), "reihe.yml", "titel: Probe\n");
+    let series = load_series(root.path()).expect("series");
+    assert_eq!(series.entries.len(), 2);
+    let merle = EntryFile::open(root.path(), EntryKind::Figure, "merle.md").expect("open");
+    assert_eq!(read(&merle), text);
+    merle
+        .set_field("name", FieldValue::Text("Merle".into()))
+        .expect("unchanged");
+    assert_eq!(read(&merle), text);
+    merle.set_prose("Neu.").expect("prose");
+    assert_eq!(
+        read(&merle),
+        "---\nname: Merle\naliases: [Merle]\nart: Robbe # vorläufig\n---\n\nNeu.\n"
+    );
+    let finn = EntryFile::open(root.path(), EntryKind::Figure, "finn.md").expect("open");
+    finn.set_field("aliase", FieldValue::List(vec!["Fi".into()]))
+        .expect("aliase");
+    assert_eq!(
+        read(&finn),
+        "---\nname: Finn\naliase: [Fi]\naliases: [Finn, Fi, Finno]\n---\n"
+    );
+    finn.set_field("name", FieldValue::Text("Finn Falke".into()))
+        .expect("name");
+    finn.set_field("aliase", FieldValue::Empty).expect("aliase");
+    assert_eq!(
+        read(&finn),
+        "---\nname: Finn Falke\naliases: [Finn Falke, Finno]\n---\n"
     );
 }
 
@@ -111,7 +157,7 @@ fn line_endings_stay() {
         .expect("field");
     assert_eq!(
         fs::read_to_string(&path).expect("read"),
-        "---\r\nname: T\r\nmodul: M\r\n---\r\nText.\r\n"
+        "---\r\nname: T\r\naliases: [T]\r\nmodul: M\r\n---\r\nText.\r\n"
     );
 }
 
@@ -257,7 +303,7 @@ fn a_second_name_put_in_place_after_opening_never_changes_the_other_file() {
             assert_eq!(found, Ok(()));
             assert_eq!(
                 fs::read_to_string(file.path()).expect("read"),
-                "---\nname: Mole\nart: Kai\n---\n"
+                "---\nname: Mole\naliases: [Mole]\nart: Kai\n---\n"
             );
         } else {
             assert_eq!(found, Err(EntryFileError::ChangedOnDisk));
@@ -309,7 +355,7 @@ fn a_missing_folder_or_file_is_named() {
 #[cfg(unix)]
 #[test]
 fn a_folder_swapped_after_opening_is_not_written() {
-    let text = "---\nname: Mole\nstand: entwurf\n---\n";
+    let text = "---\nname: Mole\naliases: [Mole]\nstand: entwurf\n---\n";
     for new in [false, true] {
         for swapped in ["almanach", "almanach/orte"] {
             let root = tempfile::tempdir().expect("dir");
@@ -364,7 +410,12 @@ fn encodings_stay() {
             .iter()
             .position(|&b| b == b'\n')
             .expect("end");
-    expected.splice(at..end, b"art: \xd6lm\xfchle".iter().copied());
+    expected.splice(
+        at..end,
+        b"aliases: [M\xfchle am Gr\xfcnbach]\nart: \xd6lm\xfchle"
+            .iter()
+            .copied(),
+    );
     assert_eq!(fs::read(&path).expect("read"), expected);
 
     // A character missing in the encoding is not written, the file stays.
@@ -372,6 +423,19 @@ fn encodings_stay() {
     let found = file.set_field("art", FieldValue::Text("Mühle \u{2192} Kai".into()));
     assert!(matches!(found, Err(EntryFileError::Write(_))), "{found:?}");
     assert_eq!(fs::read(&path).expect("read"), before);
+
+    // Nor does a name written as an escape keep the change from being saved.
+    let path = folder.join("escape.md");
+    let latin: &[u8] =
+        b"---\nname: M\xfchle\naliase: [\"\\u4e2d\"]\n---\nAm \xf6stlichen Ufer, gro\xdf.\n";
+    fs::write(&path, latin).expect("write");
+    let file = EntryFile::open(root.path(), EntryKind::Place, "escape.md").expect("open");
+    file.set_field("art", FieldValue::Text("Mole".into()))
+        .expect("field");
+    assert_eq!(
+        fs::read(&path).expect("read"),
+        b"---\nname: M\xfchle\naliase: [\"\\u4e2d\"]\nart: Mole\n---\nAm \xf6stlichen Ufer, gro\xdf.\n"
+    );
 
     // UTF-8 with a byte order mark keeps it.
     let path = folder.join("kai.md");
@@ -381,7 +445,7 @@ fn encodings_stay() {
         .expect("field");
     assert_eq!(
         fs::read(&path).expect("read"),
-        b"\xef\xbb\xbf---\nname: Kai\nart: Anleger\n---\n"
+        b"\xef\xbb\xbf---\nname: Kai\naliases: [Kai]\nart: Anleger\n---\n"
     );
 }
 
@@ -399,6 +463,6 @@ fn mixed_line_endings_become_the_most_frequent_one() {
         .expect("field");
     assert_eq!(
         fs::read_to_string(&path).expect("read"),
-        "---\r\nname: T\r\nmodul: M\r\n---\r\nText.\r\n"
+        "---\r\nname: T\r\naliases: [T]\r\nmodul: M\r\n---\r\nText.\r\n"
     );
 }

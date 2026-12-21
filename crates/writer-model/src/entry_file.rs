@@ -188,7 +188,7 @@ pub struct EntryFile {
 
 impl EntryFile {
     /// Creates the entry `name` of `kind` as a draft in the series folder `root`:
-    /// `almanach/<folder of the kind>/<file_id>.md` with the fields `name` and
+    /// `almanach/<folder of the kind>/<file_id>.md` with the fields `name`, `aliases` and
     /// `stand: entwurf`. The folder is created if it is missing.
     ///
     /// # Errors
@@ -219,6 +219,7 @@ impl EntryFile {
             "---\nname: {}\nstand: entwurf\n---\n",
             entry_edit::name_value(name)
         );
+        let text = entry_edit::with_aliases(kind, None, &text);
         dir.create_file(&file, text.as_bytes())
             .map_err(|e| match e.kind() {
                 io::ErrorKind::AlreadyExists => EntryFileError::Exists(dir.path().join(&file)),
@@ -320,12 +321,21 @@ impl EntryFile {
         self.save(&text, &changed)
     }
 
-    /// Writes `changed` unless it equals `text`, never over a change from outside.
+    /// Writes `changed` with its names in `aliases` (see [`entry_edit::with_aliases`])
+    /// unless it equals `text`, never over a change from outside. If the encoding of the
+    /// file lacks a character of a name (written there as an escape), only `changed` is
+    /// written.
     fn save(&self, text: &str, changed: &str) -> Result<(), EntryFileError> {
         if changed == text {
             return Ok(());
         }
-        Ok(self.document.save(changed, false)?)
+        let named = entry_edit::with_aliases(self.kind, Some(text), changed);
+        match self.document.save(&named, false) {
+            Err(DocumentError::Unencodable { .. }) if named != changed => {
+                Ok(self.document.save(changed, false)?)
+            }
+            saved => Ok(saved?),
+        }
     }
 }
 

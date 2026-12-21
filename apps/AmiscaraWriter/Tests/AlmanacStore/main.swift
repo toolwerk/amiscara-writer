@@ -113,7 +113,10 @@ let finnFile = "almanach/figuren/finn.md"
 await store.open(finn)
 await settle("Formular von Finn") { store.draft != nil && store.selection == finn }
 let historySlot = EntrySlot.section(HistoryText.section)
-let finnBefore = read(finnFile)
+// Mit der ersten Änderung kommt das Feld aliases dazu, jede andere Zeile bleibt.
+check(!read(finnFile).contains("aliases:"), "Testreihe: Finn soll noch kein aliases haben")
+let finnBefore = read(finnFile).replacingOccurrences(
+    of: "aliase: [Finn]\n", with: "aliase: [Finn]\naliases: [Finn Formlos, Finn]\n")
 let finnRows = historyRows(text: store.text(historySlot))
 check(finnRows.count == 1 && finnRows[0].parts?.statement == "Beruf", "Verlauf von Finn nicht als Zeile gelesen: \(finnRows)")
 if let row = finnRows.first, var parts = row.parts {

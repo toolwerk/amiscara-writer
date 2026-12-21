@@ -256,7 +256,7 @@ fn the_plan_shows_entries_numbers_and_what_is_left_out() {
     let merle = &found.entries[0];
     assert_eq!(
         merle.text,
-        "---\nname: Merle Fanholt\nrolle: Lotsin\nart: Robbenvolk\nberuf: Lotsin\nwohnort: Alte Mole\n\
+        "---\nname: Merle Fanholt\naliases: [Merle Fanholt]\nrolle: Lotsin\nart: Robbenvolk\nberuf: Lotsin\nwohnort: Alte Mole\n\
          alter_angabe: 41 Jahre\nstand: importiert\nkategorie: Hauptfiguren\n---\n\n\
          Merle kennt jede Sandbank vor der Küste. Sie redet wenig und hört viel.\n\n\
          **Familie:** eine Schwester im Binnenland, zu der sie\nseit Jahren keinen Kontakt hat\n\n\
@@ -279,7 +279,7 @@ fn the_plan_shows_entries_numbers_and_what_is_left_out() {
     assert!(
         found.entries[2]
             .text
-            .contains("name: Tomke\naliase: [Tom]\n")
+            .contains("name: Tomke\naliase: [Tom]\naliases: [Tomke, Tom]\n")
     );
 
     // Two sources, two ages: the first stays, both are shown with their place.
@@ -674,7 +674,7 @@ fn values_that_fit_no_field_stay_in_the_prose() {
     assert_eq!(
         found.entries[0].text,
         format!(
-            "---\nname: \"Alte: Mole\"\nstand: importiert\n---\n\n**Art:** {long}\n\n**Liegt in:** Hafen\n"
+            "---\nname: \"Alte: Mole\"\naliases: [\"Alte: Mole\"]\nstand: importiert\n---\n\n**Art:** {long}\n\n**Liegt in:** Hafen\n"
         )
     );
     let reasons: Vec<_> = found.skipped.iter().map(|s| s.reason.as_str()).collect();
@@ -799,7 +799,7 @@ fn a_short_value_is_not_lost_because_a_sentence_holds_its_letters() {
     // last cell repeats four whole words of it and adds nothing.
     assert_eq!(
         found.entries[0].text,
-        "---\nname: Merle\nstand: importiert\nkategorie: Figuren\n---\n\n\
+        "---\nname: Merle\naliases: [Merle]\nstand: importiert\nkategorie: Figuren\n---\n\n\
          Merle ist sture Lotsin, alt geworden.\n\n**Notiz:** alt\n\n## Eigenarten\n\nstur\n"
     );
     assert!(!found.sources[1].adds_nothing);
@@ -914,9 +914,9 @@ fn two_parts_of_a_heading_for_one_field_lose_nothing() {
     )
     .expect("plan");
     assert!(
-        found.entries[0]
-            .text
-            .starts_with("---\nname: Merle Fanholt (MF)\nrolle: Lotsin\n"),
+        found.entries[0].text.starts_with(
+            "---\nname: Merle Fanholt (MF)\naliases: [Merle Fanholt (MF)]\nrolle: Lotsin\n"
+        ),
         "{}",
         found.entries[0].text
     );

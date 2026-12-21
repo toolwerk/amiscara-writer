@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use writer_ffi::{
-    SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series, load_timeline,
-    manuscript_word_count, review_series,
+    SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series,
+    load_timeline_in, manuscript_word_count, review_series,
 };
 
 const BOOKS: usize = 8;
@@ -249,8 +249,10 @@ fn misst_grosse_reihe() {
     measure(&mut over, "Almanach", SHEET_LIMIT, || {
         load_almanac(path.clone()).expect("almanac");
     });
+    // The index of the mentions in a folder of its own, not in the cache of the user.
+    let cache = tempfile::tempdir().expect("cache folder");
     measure(&mut over, "Zeitstrahl", SHEET_LIMIT, || {
-        load_timeline(path.clone()).expect("timeline");
+        load_timeline_in(&path, Some(cache.path())).expect("timeline");
     });
     measure(&mut over, "Figurenverlauf", SHEET_LIMIT, || {
         let courses = load_figure_course(path.clone(), Some("figur-0".to_owned())).expect("course");

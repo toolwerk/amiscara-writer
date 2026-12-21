@@ -12,8 +12,8 @@ use std::rc::Rc;
 
 use writer_model::text::line_starts;
 use writer_model::{
-    BOOKS, Entry, LinkSource, MANUSCRIPT, Resolution, SeriesFolder, one_line, shown, word_key,
-    word_len, words,
+    BOOKS, Entry, EntryKind, LinkSource, MANUSCRIPT, Resolution, SeriesFolder, one_line, shown,
+    word_key, words, words_at,
 };
 
 use crate::consistency::MAX_FINDINGS;
@@ -35,14 +35,14 @@ const MIN_LINK_LETTERS: usize = 3;
 const LONG_LINK_LETTERS: usize = 8;
 
 /// Endings with which a name still counts as itself ("Bernadettes").
-const ENDINGS: [&str; 8] = ["s", "es", "n", "en", "ns", "e", "er", "em"];
+const ENDINGS: [&str; 5] = ["s", "es", "n", "en", "ns"];
 
-/// Endings that change with the case of an adjective: "Goldener Hirsch" is
-/// "Goldenen Hirsch" as well.
+/// Endings of an adjective, which change with its case: "Goldener Hirsch" is "Goldenen
+/// Hirsch" as well.
 const CASE_ENDINGS: [&str; 5] = ["e", "en", "er", "es", "em"];
 
-/// Letters before such an ending, so that "der" and "den" are not the same.
-const MIN_STEM_LETTERS: usize = 3;
+/// Words behind which an adjective stands as a name: "Fafnir der Unversicherte".
+const ARTICLES: [&str; 6] = ["der", "die", "das", "den", "dem", "des"];
 
 /// Words of names others are compared with at most, and spellings close to one that a run
 /// keeps; far more than a series needs, but a made-up one cannot fill the memory.
@@ -91,8 +91,8 @@ struct NameWords<'a> {
     /// Every word of a name or alias in the form of [`word_key`]; none of them is a
     /// misspelling.
     all: HashSet<String>,
-    /// The words of `all` with an ending of [`CASE_ENDINGS`], by what stands before it.
-    stems: HashMap<String, String>,
+    /// Other cases of a word of `all`, each with that word ([`cases`]).
+    cases: HashMap<String, String>,
     /// The words others are compared with, each with the first entry that has it.
     compared: Vec<(Vec<char>, &'a Entry)>,
     /// Where each stands in `compared`.
@@ -105,13 +105,13 @@ impl<'a> NameWords<'a> {
     fn new(entries: &'a [Entry]) -> Self {
         let mut names = Self {
             all: HashSet::new(),
-            stems: HashMap::new(),
+            cases: HashMap::new(),
             compared: Vec::new(),
             positions: HashMap::new(),
             near: HashMap::new(),
         };
         for entry in entries {
-            for word in names_of(entry).flat_map(|name| words(name)) {
+            for (word, adjective) in names_of(entry).flat_map(|name| parts(name, entry.kind)) {
                 let key = word_key(word);
                 let letters: Vec<char> = key.chars().collect();
                 // "der" and "vom" in "Orden vom heiligen Stuhl" are no names.
@@ -126,12 +126,9 @@ impl<'a> NameWords<'a> {
                     }
                     names.compared.push((letters, entry));
                     names.positions.insert(key.clone(), at);
-                }
-                for stem in stems(&key) {
-                    names
-                        .stems
-                        .entry(stem.to_owned())
-                        .or_insert_with(|| key.clone());
+                    for case in cases(&key, entry.kind, adjective) {
+                        names.cases.entry(case).or_insert_with(|| key.clone());
+                    }
                 }
                 names.all.insert(key);
             }
@@ -148,7 +145,7 @@ impl<'a> NameWords<'a> {
             .iter()
             .filter_map(|ending| key.strip_suffix(ending))
             .find(|base| self.all.contains(*base))
-            .or_else(|| stems(key).find_map(|stem| self.stems.get(stem).map(String::as_str)))
+            .or_else(|| self.cases.get(key).map(String::as_str))
     }
 
     /// Whether `letters` may be close to a word of `compared`.
@@ -156,9 +153,10 @@ impl<'a> NameWords<'a> {
         traces(letters).any(|trace| self.near.contains_key(&trace))
     }
 
-    /// The most frequent word of `compared` one letter away from `letters` that occurs
-    /// more than `count` times, with its entry; `near` has the most frequent first.
-    /// Counts what it costs in `steps`.
+    /// The entry of a word of `compared` one letter away from `letters` that occurs more
+    /// than `count` times; of several the first of the almanac, so that the finding stays
+    /// the same when another name becomes more frequent. `near` has the most frequent
+    /// first. Counts what it costs in `steps`.
     fn nearest(
         &self,
         letters: &[char],
@@ -166,37 +164,56 @@ impl<'a> NameWords<'a> {
         counts: &[usize],
         steps: &mut usize,
     ) -> Option<&'a Entry> {
-        let mut best: Option<usize> = None;
-        for trace in traces(letters) {
-            let found = self
-                .near
-                .get(&trace)
-                .into_iter()
-                .flatten()
-                .take(MAX_NEAR)
-                .copied()
-                .take_while(|&at| counts[at] > count)
-                .find(|&at| {
-                    *steps += letters.len();
-                    let (name, _) = &self.compared[at];
-                    name[0] == letters[0] && one_apart(name, letters)
-                });
-            if let Some(at) = found
-                && best.is_none_or(|b| (Reverse(counts[at]), at) < (Reverse(counts[b]), b))
-            {
-                best = Some(at);
-            }
-        }
-        best.map(|at| self.compared[at].1)
+        traces(letters)
+            .filter_map(|trace| self.near.get(&trace))
+            .flat_map(|near| {
+                near.iter()
+                    .copied()
+                    .take(MAX_NEAR)
+                    .take_while(|&at| counts[at] > count)
+            })
+            .filter(|&at| {
+                *steps += letters.len();
+                let (name, _) = &self.compared[at];
+                name[0] == letters[0] && one_apart(name, letters)
+            })
+            .min()
+            .map(|at| self.compared[at].1)
     }
 }
 
-/// `key` without each ending of [`CASE_ENDINGS`] it has.
-fn stems(key: &str) -> impl Iterator<Item = &str> {
-    CASE_ENDINGS
-        .iter()
-        .filter_map(move |ending| key.strip_suffix(ending))
-        .filter(|stem| stem.chars().nth(MIN_STEM_LETTERS - 1).is_some())
+/// The words of `name`, the name of an entry of `kind`, each with whether it is an
+/// adjective: behind an article, or before a word that begins in upper case. In the name
+/// of a figure such a word is a first name ("Peter Hagen").
+fn parts(name: &str, kind: EntryKind) -> impl Iterator<Item = (&str, bool)> {
+    let mut behind_article = false;
+    let mut rest = words(name).peekable();
+    std::iter::from_fn(move || {
+        let word = rest.next()?;
+        let before_name = kind != EntryKind::Figure
+            && rest
+                .peek()
+                .is_some_and(|next| next.starts_with(char::is_uppercase));
+        let adjective = behind_article || before_name;
+        behind_article = ARTICLES.contains(&word_key(word).as_str());
+        Some((word, adjective))
+    })
+}
+
+/// The other cases of `key`, a word in the name of an entry of `kind`, that are only one
+/// letter away from it and no [`ENDINGS`].
+fn cases(key: &str, kind: EntryKind, adjective: bool) -> Vec<String> {
+    let mut cases = Vec::new();
+    if adjective {
+        for stem in CASE_ENDINGS.iter().filter_map(|e| key.strip_suffix(e)) {
+            cases.extend(CASE_ENDINGS.iter().map(|ending| format!("{stem}{ending}")));
+        }
+    }
+    if kind != EntryKind::Figure {
+        // "Formulare", "im Reiche"; the name of a person has no such form.
+        cases.push(format!("{key}e"));
+    }
+    cases
 }
 
 /// A number for `letters` and for each word that is left of them without one letter behind
@@ -281,7 +298,7 @@ fn word_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
         let mut seen = HashSet::new();
         for (at, word) in paragraphs
             .iter()
-            .flat_map(|&(from, to)| words_at(&prose, from, to))
+            .flat_map(|&(from, to)| words_at(&prose[from..to]).map(move |(at, w)| (from + at, w)))
         {
             // No word has more letters than bytes, nor fewer than a quarter of them.
             if word.len() < MIN_LETTERS - 1 || word.len() > 4 * MAX_LETTERS {
@@ -289,7 +306,10 @@ fn word_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
             }
             let key = word_key(word);
             if let Some(name) = names.name(&key) {
-                if let Some(&at) = names.positions.get(name) {
+                // "große" says nothing about how often "Große Halle" occurs.
+                if word.starts_with(char::is_uppercase)
+                    && let Some(&at) = names.positions.get(name)
+                {
                     counts[at] += 1;
                 }
                 continue;
@@ -353,24 +373,6 @@ fn word_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
         })
         .take(MAX_FINDINGS)
         .collect()
-}
-
-/// The words of `text` between the bytes `from` and `to`, each with its byte offset.
-fn words_at(text: &str, from: usize, to: usize) -> impl Iterator<Item = (usize, &str)> {
-    let mut at = from;
-    std::iter::from_fn(move || {
-        while at < to {
-            let rest = &text[at..to];
-            let len = word_len(rest);
-            if len > 0 {
-                let found = (at, &rest[..len]);
-                at += len;
-                return Some(found);
-            }
-            at += rest.chars().next()?.len_utf8();
-        }
-        None
-    })
 }
 
 /// An entry for a message: its name and where it is.

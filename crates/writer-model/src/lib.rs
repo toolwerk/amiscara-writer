@@ -86,9 +86,10 @@ pub use history::{
     MAX_HISTORY_LINES, StateLine, history_line, history_rows, read_history, state_at,
 };
 pub use reorder::{
-    ExpectedChapter, KeptSource, ReorderError, Reordered, SceneAt, Stage, TextStep, move_scene,
-    move_scene_out, move_scene_to, move_scene_to_with, move_scene_with, reorder_chapters,
-    reorder_chapters_back, reorder_chapters_with, take_back_texts,
+    ChapterMove, ExpectedChapter, KeptSource, NumberChange, ReorderError, Reordered, SceneAt,
+    Stage, TextStep, move_chapter, move_chapter_with, move_scene, move_scene_out, move_scene_to,
+    move_scene_to_with, move_scene_with, reorder_chapters, reorder_chapters_back,
+    reorder_chapters_with, take_back_texts, undo_move_chapter, undo_move_chapter_with,
 };
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
@@ -98,13 +99,13 @@ pub use story::StorySpan;
 pub use style::{
     DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_FORBIDDEN_CHARS, MAX_FORBIDDEN_WORDS,
     MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules, word_char, word_key,
-    word_len, words,
+    word_len, words, words_at,
 };
 pub use timeline::{
     ItemKind, MAX_TICKS, REST_TRACK, Timeline, TimelineBook, TimelineItem, TimelineTick,
     TimelineTrack, TrackKind,
 };
-pub use wiki::{LinkSource, Resolution, WikiLink};
+pub use wiki::{LinkSource, Resolution, Resolver, WikiLink};
 pub use workshop::{Workshop, manuscript_text, read_workshop};
 pub use yaml::MAX_YAML_BYTES;
 

@@ -51,6 +51,22 @@ fn findings(root: &Path) -> Vec<Finding> {
     check_names(&load_series(root).expect("series"))
 }
 
+fn entry(root: &Path, file: &str, name: &str) {
+    write(
+        root,
+        &format!("almanach/{file}.md"),
+        &format!("---\nname: {name}\n---\n"),
+    );
+}
+
+/// The words the findings are about.
+fn spellings(root: &Path) -> Vec<String> {
+    findings(root)
+        .iter()
+        .filter_map(|f| Some(f.message.split_once('„')?.1.split_once('“')?.0.to_owned()))
+        .collect()
+}
+
 /// The findings of one chapter with `text`, in which Bernadette is named often enough.
 fn of_text(text: &str) -> Vec<Finding> {
     let root = series(&[&format!("Bernadette, Bernadette und Bernadette.\n\n{text}")]);
@@ -95,8 +111,6 @@ fn names_their_endings_and_other_words_are_no_findings() {
         "Sie trug eine bernadete Farbe.",
         "Dann kam Bernd herein.",
         "Dann kam Gernadette herein.",
-        "Jest und Josta waren da.",
-        "Der Mann sprach Vom Wetter.",
         "Dann kam Bernatete herein.",
     ] {
         assert_eq!(of_text(text), Vec::new(), "{text}");
@@ -111,21 +125,99 @@ fn a_name_in_another_case_is_no_misspelling() {
         "Alter Wald, Alter Wald, im Alten Wald.",
         "Goldenes, Goldene, Goldenem und Formularen, Goldenar.",
     ]);
-    for (id, name) in [
-        ("hirsch", "Goldener Hirsch"),
-        ("a38", "Formular A38"),
-        ("wald", "Alter Wald"),
-        ("fafnir", "Fafnir der Unversicherte"),
+    entry(root.path(), "orte/hirsch", "Goldener Hirsch");
+    entry(root.path(), "orte/wald", "Alter Wald");
+    entry(root.path(), "lexikon/a38", "Formular A38");
+    entry(root.path(), "figuren/fafnir", "Fafnir der Unversicherte");
+    assert_eq!(spellings(root.path()), ["Goldenar"]);
+}
+
+#[test]
+fn the_name_of_a_person_does_not_change_its_ending() {
+    let root = series(&[
+        "Walter Hagen, Walter Hagen, Walter Hagen. Walte, Hager, Walten, Walters Hut, Waltere.",
+        "Johannes, Johannes. Johanne.",
+    ]);
+    entry(root.path(), "figuren/walter", "Walter Hagen");
+    entry(root.path(), "figuren/johannes", "Johannes");
+    assert_eq!(
+        spellings(root.path()),
+        ["Walte", "Hager", "Walten", "Waltere", "Johanne"]
+    );
+}
+
+#[test]
+fn short_words_and_lower_case_words_of_a_name_are_not_compared() {
+    let root = series(&[
+        "Jost, Jost, Jost. Josta kam.",
+        "Der Orden vom heiligen Stuhl, vom heiligen, vom heiligen. Heilagen.",
+    ]);
+    entry(root.path(), "gruppen/orden", "Orden vom heiligen Stuhl");
+    assert_eq!(spellings(root.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_word_in_lower_case_does_not_count_for_the_name() {
+    let root = series(&["Die große Tür, die große Stadt. Größe zählt."]);
+    entry(root.path(), "orte/halle", "Große Halle");
+    assert_eq!(spellings(root.path()), Vec::<String>::new());
+}
+
+#[test]
+fn of_several_names_the_first_one_more_frequent_is_told() {
+    for (text, told) in [
+        // Marla comes first in the almanac, but does not occur.
+        ("Merla, Merla. Morla.", "figuren/merla"),
+        ("Marla, Marla, Merla, Merla, Merla. Morla.", "figuren/marla"),
     ] {
-        write(
-            root.path(),
-            &format!("almanach/figuren/{id}.md"),
-            &format!("---\nname: {name}\n---\n"),
-        );
+        let root = series(&[text]);
+        entry(root.path(), "figuren/marla", "Marla");
+        entry(root.path(), "figuren/merla", "Merla");
+        let found = findings(root.path());
+        assert_eq!(found.len(), 1, "{text}");
+        assert!(found[0].message.contains(told), "{found:?}");
     }
-    let found = findings(root.path());
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].message.starts_with("„Goldenar“"));
+}
+
+#[test]
+fn the_label_of_a_link_is_checked_like_other_words() {
+    let found = of_text("Dann kam [[bernadette|Bernadete]] herein.");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].kind, FindingKind::NameVariant);
+}
+
+#[test]
+fn the_length_of_a_link_decides_how_close_it_must_be() {
+    let long = "a".repeat(58);
+    let root = series(&[&format!(
+        "[[Ug]] [[Uga]] [[Tannbar]] [[Tannbari]] [[{long}xb]] [[{long}xxb]]"
+    )]);
+    entry(root.path(), "orte/ug", "Ugx");
+    entry(root.path(), "orte/tann", "Tannbxxi");
+    entry(root.path(), "orte/lang", &format!("{long}xx"));
+    assert_eq!(
+        spellings(root.path()),
+        [
+            "Uga".to_owned(),
+            "Tannbari".to_owned(),
+            // Sixty letters; the one with sixty-one is not compared.
+            format!("{}…", "a".repeat(40)),
+        ]
+    );
+}
+
+#[test]
+fn words_and_links_stand_in_the_order_of_the_file() {
+    let found = of_text("[[Bernadete]]\n\nBernadotte\n\n[[Bernadetta]]");
+    let places: Vec<_> = found.iter().map(|f| (f.kind, f.line)).collect();
+    assert_eq!(
+        places,
+        [
+            (FindingKind::LinkVariant, Some(9)),
+            (FindingKind::NameVariant, Some(11)),
+            (FindingKind::LinkVariant, Some(13)),
+        ]
+    );
 }
 
 #[test]

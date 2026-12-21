@@ -45,6 +45,16 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
+			<string>Kapitel aus Amiscara Writer</string>
+			<key>UTTypeIdentifier</key>
+			<string>net.staude.amiscara.writer.chapter</string>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
 			<string>Szene aus Amiscara Writer</string>
 			<key>UTTypeIdentifier</key>
 			<string>net.staude.amiscara.writer.scene</string>

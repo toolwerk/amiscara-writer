@@ -95,16 +95,21 @@ pub fn word_len(text: &str) -> usize {
 
 /// The words of `text` as [`word_len`] finds them; what stands between them is skipped.
 pub fn words(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = text;
+    words_at(text).map(|(_, word)| word)
+}
+
+/// Like [`words`], each with its byte offset in `text`.
+pub fn words_at(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut at = 0;
     std::iter::from_fn(move || {
-        while let Some(c) = rest.chars().next() {
-            let len = word_len(rest);
+        while let Some(c) = text[at..].chars().next() {
+            let len = word_len(&text[at..]);
             if len > 0 {
-                let (word, behind) = rest.split_at(len);
-                rest = behind;
-                return Some(word);
+                let found = (at, &text[at..at + len]);
+                at += len;
+                return Some(found);
             }
-            rest = &rest[c.len_utf8()..];
+            at += c.len_utf8();
         }
         None
     })

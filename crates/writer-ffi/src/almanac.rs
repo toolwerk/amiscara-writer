@@ -633,12 +633,10 @@ impl EntryDocument {
         file: String,
     ) -> Result<Arc<Self>, EntryFailure> {
         let name = Path::new(&file);
-        let plain = name.file_name().is_some_and(|n| n == name.as_os_str())
-            && !file.contains(['/', '\\', '\0'])
-            && name
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("md"));
-        if !plain {
+        let markdown = name
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+        if !markdown || !crate::is_plain_name(&file) {
             return Err(EntryFailure::Read {
                 reason: "Der Dateiname des Eintrags ist kein schlichter Name einer Markdown-Datei."
                     .into(),

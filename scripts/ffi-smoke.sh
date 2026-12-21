@@ -19,7 +19,11 @@ swiftc -O -swift-version 6 -I "$SLICE/Headers" -L "$SLICE" -lwriter_ffi \
     "$GEN/writer_ffi.swift" "$ROOT/apps/AmiscaraWriter/Tests/FFISmoke/main.swift" \
     -o "$OUT/ffi-smoke"
 
-RESULT="$("$OUT/ffi-smoke" "$ROOT/testdaten/reich")"
+# Der Zeitstrahl schreibt den Index der Erwähnungen in den Cache-Ordner unter
+# HOME; der Probelauf bekommt einen eigenen, der danach verschwindet.
+CACHE_HOME="$(mktemp -d)"
+trap 'rm -rf "$CACHE_HOME"' EXIT
+RESULT="$(HOME="$CACHE_HOME" "$OUT/ffi-smoke" "$ROOT/testdaten/reich")"
 echo "$RESULT"
 
 EXPECTED="writer-ffi ok: 3 Bände, 6 Kapitel, 9 Szenen"

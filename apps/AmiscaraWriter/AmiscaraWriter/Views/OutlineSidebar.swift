@@ -64,7 +64,7 @@ struct OutlineSidebar: View {
                     } label: {
                         row(book.label, detail: book.status?.label)
                             .onDrop(of: [Self.chapterType], isTargeted: nil) { providers in
-                                receiveChapter(providers, intoBook: book.folder, at: book.chapters.count)
+                                receiveChapter(providers, intoBook: book.folder, at: nil)
                             }
                     }
                 }
@@ -180,8 +180,8 @@ struct OutlineSidebar: View {
     }
 
     /// Takes a chapter of another book dropped into the book `folder` before
-    /// its chapter at `index`.
-    private func receiveChapter(_ providers: [NSItemProvider], intoBook folder: String, at index: Int) -> Bool {
+    /// its chapter at `index`, `nil` for the end.
+    private func receiveChapter(_ providers: [NSItemProvider], intoBook folder: String, at index: Int?) -> Bool {
         guard !session.isReordering else { return false }
         return receive(providers) { (drag: ChapterDrag) in
             Task { await session.moveChapter(drag, toBook: folder, at: index) }

@@ -512,6 +512,7 @@ final class FakeLogFolder: @unchecked Sendable {
     private var losesAnswer = false
     private var booked = 0
     private var isAway = false
+    private var isUnreadable = false
     private var delay: TimeInterval = 0
 
     /// Wie oft wirklich etwas dazukam.
@@ -523,6 +524,8 @@ final class FakeLogFolder: @unchecked Sendable {
     func loseAnswer(_ value: Bool) { lock.withLock { losesAnswer = value } }
     /// Der Reihenordner ist gerade nicht da.
     func away(_ value: Bool) { lock.withLock { isAway = value } }
+    /// Eintragen gelingt, das Lesen danach nicht.
+    func unreadable(_ value: Bool) { lock.withLock { isUnreadable = value } }
     /// Ein Laufwerk, das erst nach einer Weile antwortet.
     func slow(_ value: TimeInterval) { lock.withLock { delay = value } }
     func put(_ days: [String: Int], device: String, path: String) {
@@ -534,7 +537,7 @@ final class FakeLogFolder: @unchecked Sendable {
             read: { path, device in
                 Thread.sleep(forTimeInterval: self.lock.withLock { self.delay })
                 return try self.lock.withLock {
-                    if self.isAway { throw Failure() }
+                    if self.isAway || self.isUnreadable { throw Failure() }
                     var sum = WritingLogFolder.Log()
                     for (name, log) in self.logs[path] ?? [:] {
                         sum.days.merge(log.days) { $0.addingReportingOverflow($1).overflow ? .max : $0 + $1 }
@@ -652,6 +655,16 @@ do {
     last.add(-2, on: today, forSeriesAt: a)
     await last.settle(forSeriesAt: a).value
     check((try? fake.folder.read(a, id))?.days[today] == 1081, "danach wird nachgetragen")
+
+    // Eingetragen, aber danach nicht zu lesen
+    fake.unreadable(true)
+    last.add(4, on: today, forSeriesAt: a)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1085, "was eingetragen ist, zählt auch ohne neues Lesen einmal")
+    fake.unreadable(false)
+    last.add(-4, on: today, forSeriesAt: a)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1081, "danach stimmt der Wert wieder")
 
     // Ein Laufwerk, das nicht antwortet, hält das Beenden nicht auf
     fake.slow(2)

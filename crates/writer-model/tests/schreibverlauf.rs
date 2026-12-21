@@ -167,9 +167,11 @@ fn keeps_the_newest_days_and_reads_the_own_file_among_many() {
     assert!(!kept.contains_key("1004-01-01") && kept.contains_key("1005-01-01"));
     // Days in the future never push out the ones booked now.
     let future: LogDays = (0..MAX_LOG_DAYS)
-        .map(|n| (format!("9999-{:02}-{:02}", 1 + n / 31 % 12, 1 + n % 31), 1))
+        .map(|n| (format!("{:04}-01-01", 9000 + n), 1))
         .collect();
+    assert_eq!(future.len(), MAX_LOG_DAYS);
     book_writing(dir.path(), B, TWO, &future).expect("booked");
+    assert_eq!(read_writing_log(dir.path(), B).days, future);
     book_writing(dir.path(), B, ONE, &days(&[("2026-12-21", 7)])).expect("booked");
     let kept = read_writing_log(dir.path(), B).days;
     assert_eq!(kept.len(), MAX_LOG_DAYS);

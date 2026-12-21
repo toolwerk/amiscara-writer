@@ -186,6 +186,16 @@ struct ImportSheet: View {
                     .disabled(group.kind == nil || store.isBusy)
                     .padding(.leading, 16)
                 }
+                if group.labelled > 0 {
+                    Toggle(
+                        "Beschriftete Absätze als Einträge (bis zu \(group.labelled))",
+                        isOn: Binding(
+                            get: { group.labelledAsEntries },
+                            set: { store.setLabelled($0, group: index, path: file.path) }))
+                    .help("Jeder Absatz im Text eines Eintrags, der mit einer Beschriftung wie „**Name:**“ beginnt, wird ein eigener Eintrag mit Stand „entwurf“. Beschriftungen, denen unten ein Feld oder Abschnitt zugeordnet ist, bleiben beim Eintrag.")
+                    .disabled(group.kind == nil || store.isBusy)
+                    .padding(.leading, 16)
+                }
             }
         }
         if !markdown.labels.isEmpty {

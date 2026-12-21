@@ -151,6 +151,9 @@ pub struct GroupOutline {
     /// Number of names that begin a paragraph or list item in bold in it, outside or
     /// inside its entries: entries if [`Mapping::paragraphs`] says so.
     pub paragraphs: usize,
+    /// Number of paragraphs and list items with a label `**Name:**` in the text of its
+    /// entries, field lines among them: entries if [`Mapping::labelled`] says so.
+    pub labelled: usize,
 }
 
 /// Where a named value of an entry stands in a Markdown file.
@@ -202,6 +205,10 @@ pub struct Mapping {
     /// Markdown: for every section of the outline, in its order, whether its paragraphs
     /// and list items with a bold start are entries of their own, as drafts. Empty: none.
     pub paragraphs: Vec<bool>,
+    /// Markdown: for every section of the outline, in its order, whether the paragraphs
+    /// with a label in the text of its entries are entries of their own, as drafts, but
+    /// for labels that [`Mapping::labels`] gives a field or section. Empty: none.
+    pub labelled: Vec<bool>,
     /// Markdown: where named values go; one that is not listed stays in the prose.
     pub labels: Vec<LabelMapping>,
     /// CSV: the kind of every row.

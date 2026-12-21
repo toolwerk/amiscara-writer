@@ -80,7 +80,7 @@ struct SeriesOverviewView: View {
                         }
                     }
                 }
-                Text("Nach dem Änderungsdatum der Kapiteldateien.")
+                Text("Nach dem Änderungsdatum der Kapiteldateien, ohne das Umordnen auf diesem Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

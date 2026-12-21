@@ -29,6 +29,7 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use writer_core::{DirEntryKind, Document, DocumentError, OpenDir, OpenRefusal};
 
@@ -44,7 +45,7 @@ mod sources;
 mod transfer;
 
 pub use across::{
-    ChapterMove, NumberChange, move_chapter, move_chapter_with, undo_move_chapter,
+    ChapterMove, MoveUndone, NumberChange, move_chapter, move_chapter_with, undo_move_chapter,
     undo_move_chapter_with,
 };
 pub use sources::KeptSource;
@@ -550,6 +551,72 @@ impl FileChange {
             other => other,
         })
     }
+
+    /// Saves the text after. Returns when the file last changed before and since, `None`
+    /// if the system does not say or another program wrote into it right after.
+    fn save_after(&self) -> Result<Option<(SystemTime, SystemTime)>, ReorderError> {
+        self.save_after_with(|| {})
+    }
+
+    /// [`FileChange::save_after`], calling `saved` right after the save; for tests.
+    fn save_after_with(
+        &self,
+        saved: impl FnOnce(),
+    ) -> Result<Option<(SystemTime, SystemTime)>, ReorderError> {
+        let modified = || self.dir.info(&self.name).ok()??.modified;
+        // The save refuses a file changed since it was read, so this is the time of the
+        // text before.
+        let before = modified();
+        self.save(&self.after)?;
+        saved();
+        let after = modified();
+        // Read after the time was taken: with the text of this save the time is its own.
+        let own = open_file(&self.dir, &self.name, &self.label)
+            .is_ok_and(|now| now.text() == self.document.text());
+        Ok(before.zip(after).filter(|_| own))
+    }
+}
+
+/// A chapter file that was written anew only for its number in `kapitel`, and when it last
+/// changed before and since. The file has the new time, so a synchronization by time takes
+/// the new number over; what shows when a chapter was worked on needs the one before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renumbered {
+    /// The folder of the book and the file name, both since the change.
+    pub book: String,
+    pub file: String,
+    pub before: SystemTime,
+    pub after: SystemTime,
+}
+
+/// The name of the file `name` after `renames`.
+fn new_name<'a>(renames: &'a [(String, String)], name: &'a str) -> &'a str {
+    renames
+        .iter()
+        .find(|(old, _)| old == name)
+        .map_or(name, |(_, new)| new)
+}
+
+/// The chapters in `saved`, of one or both books, with their times; `place` gives the
+/// folder of the book and the file name a chapter has since.
+fn renumbered_times(
+    saved: &[(&FileChange, Option<(SystemTime, SystemTime)>)],
+    place: impl Fn(&FileChange) -> (String, String),
+) -> Vec<Renumbered> {
+    saved
+        .iter()
+        .filter(|(change, _)| !change.entry)
+        .filter_map(|(change, times)| {
+            let (before, after) = (*times)?;
+            let (book, file) = place(change);
+            Some(Renumbered {
+                book,
+                file,
+                before,
+                after,
+            })
+        })
+        .collect()
 }
 
 /// What [`reorder_chapters`] changed.
@@ -561,6 +628,8 @@ pub struct Reordered {
     pub sources_changed: Vec<String>,
     /// The sources that no longer name their chapter, as Writer could not change them.
     pub sources_kept: Vec<KeptSource>,
+    /// The chapters written anew for their number.
+    pub renumbered: Vec<Renumbered>,
 }
 
 /// Puts the chapters of the book `book_folder` of the series at `root` into `order` (the
@@ -661,9 +730,11 @@ pub fn reorder_chapters_with(
     check_change_folders(&[&manuscript], &sources.changes)?;
     // The entries first: each has its new text whole or its old one at any moment.
     let mut saved: Vec<&FileChange> = Vec::new();
+    let mut times = Vec::new();
     for change in sources.changes.iter().chain(&chapters) {
-        if let Err(e) = change.save(&change.after) {
-            return Err(take_back(&manuscript, e, &saved, &[]));
+        match change.save_after() {
+            Ok(changed) => times.push((change, changed)),
+            Err(e) => return Err(take_back(&manuscript, e, &saved, &[])),
         }
         saved.push(change);
     }
@@ -672,10 +743,15 @@ pub fn reorder_chapters_with(
     if let Err(e) = rename_all(&manuscript, &renames, &mut done) {
         return Err(take_back(&manuscript, e, &saved, &done));
     }
+    let renumbered = renumbered_times(&times, |change| {
+        let file = new_name(&renames, &change.name);
+        (book_folder.to_owned(), file.to_owned())
+    });
     Ok(Reordered {
         renames,
         sources_changed: sources.changed,
         sources_kept: sources.kept,
+        renumbered,
     })
 }
 
@@ -1314,6 +1390,36 @@ mod tests {
         let read = |name: &str| fs::read_to_string(folder.join(name)).expect("read");
         assert_eq!(read("01-a.md"), texts[0]);
         assert_eq!(read("02-b.md"), "Von außen.\n");
+    }
+
+    #[test]
+    fn a_chapter_written_from_outside_right_after_the_save_tells_no_times() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("01-a.md");
+        let open = Rc::new(OpenDir::below(dir.path(), Path::new("")).expect("open"));
+        let change = || {
+            fs::write(&path, "---\nkapitel: 1\n---\nA.\n").expect("write");
+            let document = Document::open(&path).expect("open");
+            let before = document.text();
+            let after = set_chapter_number(&before, "2").expect("number");
+            FileChange {
+                dir: Rc::clone(&open),
+                name: "01-a.md".into(),
+                label: "01-a.md".into(),
+                entry: false,
+                document,
+                before,
+                after,
+            }
+        };
+        assert!(change().save_after().expect("save").is_some());
+        // The time would be that of the other program, whose change is work on the chapter.
+        let outside = || fs::write(&path, "Von außen.\n").expect("write");
+        assert_eq!(change().save_after_with(outside), Ok(None));
+        assert_eq!(fs::read_to_string(&path).expect("read"), "Von außen.\n");
+        // Gone right after: no time either, and no failure.
+        let gone = || fs::remove_file(&path).expect("remove");
+        assert_eq!(change().save_after_with(gone), Ok(None));
     }
 
     #[test]

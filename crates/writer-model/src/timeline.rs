@@ -245,7 +245,7 @@ fn has_scene_items(chapter: &ChapterFile) -> bool {
 }
 
 /// `text` for one of many scenes, cut after [`MAX_SCENE_TEXT`] characters.
-fn brief(text: &str) -> String {
+pub(crate) fn brief(text: &str) -> String {
     match text.char_indices().nth(MAX_SCENE_TEXT) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),

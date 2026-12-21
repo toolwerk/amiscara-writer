@@ -2735,6 +2735,7 @@ do {
     check(FigureRegisterFilter.letter(of: "ada") == "A", "der Buchstabe steht groß")
     check(FigureRegisterFilter.letter(of: "Ärmel") == "A", "Ä steht unter A")
     check(FigureRegisterFilter.letter(of: "Émile") == "E", "É steht unter E")
+    check(FigureRegisterFilter.letter(of: "ßa") == "S", "ß steht unter S: \(FigureRegisterFilter.letter(of: "ßa"))")
     check(FigureRegisterFilter.letter(of: "42er") == "#", "ein Name ohne Buchstaben am Anfang steht unter #")
     check(FigureRegisterFilter.letter(of: "") == "#", "ein leerer Name steht unter #")
 

@@ -9,6 +9,9 @@ struct FigureRegisterSheet: View {
     let session: SeriesSession
     @State private var state = LoadState.loading
     @State private var query = ""
+    /// The figures the search keeps, under their letters; worked out once per
+    /// load and search, not on every drawing of the sheet.
+    @State private var sections: [(letter: String, items: [RegisterFigure])] = []
     /// Whether the open chapter could not be saved before the last load.
     @State private var chapterUnsaved = false
 
@@ -39,6 +42,9 @@ struct FigureRegisterSheet: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .onChange(of: query) {
+            if case .loaded(let register) = state { sections = Self.sections(of: register, query: query) }
+        }
         .padding(20)
         .frame(minWidth: 620, idealWidth: 820, minHeight: 440, idealHeight: 620)
         // Loads again whenever the outline was loaded again.
@@ -50,10 +56,16 @@ struct FigureRegisterSheet: View {
             switch result {
             case .success(let register):
                 state = .loaded(register)
+                sections = Self.sections(of: register, query: query)
             case .failure(let problem):
                 state = .failed(problem.text)
             }
         }
+    }
+
+    private static func sections(of register: FigureRegister, query: String) -> [(letter: String, items: [RegisterFigure])] {
+        let shown = register.figures.filter { FigureRegisterFilter.matches(name: $0.name, query: query) }
+        return FigureRegisterFilter.sections(shown, name: \.name)
     }
 
     @ViewBuilder private var content: some View {
@@ -74,7 +86,6 @@ struct FigureRegisterSheet: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            let shown = register.figures.filter { FigureRegisterFilter.matches(name: $0.name, query: query) }
             HStack {
                 TextField("Name suchen", text: $query)
                     .textFieldStyle(.roundedBorder)
@@ -87,14 +98,14 @@ struct FigureRegisterSheet: View {
                 )
                 .foregroundStyle(.secondary)
             }
-            if shown.isEmpty {
+            if sections.isEmpty {
                 Text("Keine Figur passt zur Suche.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(FigureRegisterFilter.sections(shown, name: \.name), id: \.letter) { section in
+                        ForEach(sections, id: \.letter) { section in
                             Text(section.letter)
                                 .font(.title3.bold())
                                 .padding(.top, 6)
@@ -142,6 +153,9 @@ private struct FigureRegisterRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(figure.name)
                     .bold()
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .help(figure.name)
                 if !figure.life.isEmpty {
                     Text("(\(figure.life))")
                         .foregroundStyle(.secondary)
@@ -151,6 +165,7 @@ private struct FigureRegisterRow: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(figure.books, id: \.folder) { book in
+                let jumpable = session.jumpableChapters(inBook: book.folder)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(FigureRegisterText.book(label: book.label, title: book.title) + ":")
                         .foregroundStyle(.secondary)
@@ -160,7 +175,7 @@ private struct FigureRegisterRow: View {
                         .help(FigureRegisterText.book(label: book.label, title: book.title))
                     RegisterChapterFlow(spacing: 10) {
                         ForEach(book.chapters, id: \.file) { chapter in
-                            chapterButton(book: book, chapter: chapter)
+                            chapterButton(book: book, chapter: chapter, canJump: jumpable.contains(chapter.file))
                         }
                     }
                 }
@@ -169,36 +184,48 @@ private struct FigureRegisterRow: View {
         }
     }
 
-    private func chapterButton(book: RegisterBook, chapter: RegisterChapter) -> some View {
+    private func chapterButton(book: RegisterBook, chapter: RegisterChapter, canJump: Bool) -> some View {
         let ref = ChapterRef(bookFolder: book.folder, file: chapter.file)
         return Button(FigureRegisterText.chapter(name: chapter.name, mentions: Int(chapter.mentions))) {
             session.jumpFromFigureRegister(to: ref)
         }
         .buttonStyle(.link)
-        .disabled(!session.canJump(toChapter: ref))
-        .help(chapter.file)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .frame(maxWidth: 320, alignment: .leading)
+        .disabled(!canJump)
+        .help(chapter.name)
     }
 }
 
 /// Lays its views out in lines, left to right, and starts a new line where
-/// the next one does not fit.
+/// the next one does not fit. Measures every view once per change of its
+/// views, not once per pass.
 private struct RegisterChapterFlow: Layout {
     var spacing: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        let rows = rows(width: width, subviews: subviews)
+    func makeCache(subviews: Subviews) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(.unspecified) }
+    }
+
+    func updateCache(_ cache: inout [CGSize], subviews: Subviews) {
+        cache = makeCache(subviews: subviews)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
+        let rows = rows(width: proposal.width ?? .infinity, sizes: cache)
         let height = rows.reduce(0) { $0 + $1.height } + spacing / 2 * CGFloat(max(rows.count - 1, 0))
         let used = rows.map(\.width).max() ?? 0
         return CGSize(width: proposal.width ?? used, height: height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
         var y = bounds.minY
-        for row in rows(width: bounds.width, subviews: subviews) {
+        for row in rows(width: bounds.width, sizes: cache) {
             var x = bounds.minX
             for index in row.indexes {
-                let size = subviews[index].sizeThatFits(.unspecified)
+                // A view wider than the line gets the line.
+                let size = CGSize(width: min(cache[index].width, bounds.width), height: cache[index].height)
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
@@ -212,11 +239,10 @@ private struct RegisterChapterFlow: Layout {
         var height: CGFloat = 0
     }
 
-    private func rows(width: CGFloat, subviews: Subviews) -> [Row] {
+    private func rows(width: CGFloat, sizes: [CGSize]) -> [Row] {
         var rows: [Row] = []
         var row = Row()
-        for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
+        for (index, size) in sizes.enumerated() {
             let needed = row.indexes.isEmpty ? size.width : row.width + spacing + size.width
             if needed > width, !row.indexes.isEmpty {
                 rows.append(row)

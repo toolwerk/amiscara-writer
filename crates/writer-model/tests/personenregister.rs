@@ -182,3 +182,31 @@ fn the_test_series_has_every_figure_in_the_register() {
     assert!(figures > 0);
     assert_eq!(register.figures.len(), figures);
 }
+
+#[test]
+fn equal_names_follow_the_file_and_a_book_without_band_yml_its_folder() {
+    let dir = TempDir::new().expect("temp folder");
+    let root = dir.path();
+    write(root, "reihe.yml", "titel: R\n");
+    let long = "Lang".repeat(100);
+    write(
+        root,
+        "baende/ohne/manuskript/01.md",
+        &format!("---\ntitel: {long}\n---\nText.\n"),
+    );
+    write(root, "almanach/figuren/zweite.md", "---\nname: Anna\n---\n");
+    write(root, "almanach/figuren/erste.md", "---\nname: anna\n---\n");
+    write(root, "almanach/figuren/emile.md", "---\nname: Émile\n---\n");
+    write(root, "almanach/figuren/eva.md", "---\nname: Eva\n---\n");
+    let series = load_series(root).expect("series");
+    let register =
+        series.figure_register(&[mention("ohne", "01.md", 5, EntryKind::Figure, "erste")]);
+    let ids: Vec<_> = register.figures.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["erste", "zweite", "emile", "eva"]);
+
+    let book = &figure(&register, "erste").books[0];
+    assert_eq!((book.label.as_str(), book.title.as_str()), ("ohne", ""));
+    let name = &book.chapters[0].name;
+    assert_eq!(name.chars().count(), 201);
+    assert!(name.ends_with('…'));
+}

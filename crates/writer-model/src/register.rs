@@ -10,7 +10,10 @@ use std::collections::HashMap;
 
 use crate::entry::{EntryDetails, EntryKind};
 use crate::folder::SeriesFolder;
-use crate::timeline::{ChapterMention, book_label, chapter_name};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
+
+use crate::timeline::{ChapterMention, book_label, brief, chapter_name};
 
 /// Every figure of a series with where it is mentioned.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -42,7 +45,7 @@ pub struct RegisterBook {
     pub folder: String,
     /// `Band <n>`, without `band` the name of the folder.
     pub label: String,
-    /// `titel` of `band.yml`; empty without a readable one.
+    /// `titel` of `band.yml`, cut after 200 characters; empty without a readable one.
     pub title: String,
     /// The chapters that name the figure, in the order of the book.
     pub chapters: Vec<RegisterChapter>,
@@ -53,7 +56,8 @@ pub struct RegisterBook {
 pub struct RegisterChapter {
     /// File name in `manuskript/`.
     pub file: String,
-    /// Title of the chapter, without one `Kapitel <n>` or the file name.
+    /// Title of the chapter, without one `Kapitel <n>` or the file name, cut after 200
+    /// characters.
     pub name: String,
     /// Number of the certain places of the figure in the chapter, at least 1.
     pub mentions: usize,
@@ -114,7 +118,7 @@ impl SeriesFolder {
                             title: book
                                 .book
                                 .as_ref()
-                                .map(|b| b.title.trim().to_owned())
+                                .map(|b| brief(b.title.trim()))
                                 .unwrap_or_default(),
                             chapters: Vec::new(),
                         });
@@ -123,7 +127,7 @@ impl SeriesFolder {
                     if let Some(last) = books.last_mut() {
                         last.chapters.push(RegisterChapter {
                             file: chapter.file.clone(),
-                            name: chapter_name(chapter),
+                            name: brief(&chapter_name(chapter)),
                             mentions: *n,
                         });
                     }
@@ -160,18 +164,18 @@ fn life(birth: Option<&str>, death: Option<&str>) -> String {
     parts.join(", ")
 }
 
-/// The key the register sorts names by: lower case, `ä`, `ö` and `ü` as `a`, `o` and `u`,
-/// `ß` as `ss`, so "Ärmel" stands with the A.
+/// The key the register sorts names by: lower case without accents, so "Ärmel" stands with
+/// the A and "Émile" with the E, `ß` as `ss`.
 #[must_use]
 pub fn register_key(name: &str) -> String {
     let mut key = String::with_capacity(name.len());
-    for c in name.trim().chars().flat_map(char::to_lowercase) {
-        match c {
-            'ä' => key.push('a'),
-            'ö' => key.push('o'),
-            'ü' => key.push('u'),
-            'ß' => key.push_str("ss"),
-            c => key.push(c),
+    for c in name.trim().nfd().filter(|&c| !is_combining_mark(c)) {
+        for c in c.to_lowercase() {
+            if c == 'ß' {
+                key.push_str("ss");
+            } else {
+                key.push(c);
+            }
         }
     }
     key
@@ -196,5 +200,8 @@ mod tests {
         assert!(register_key("Arnold") < register_key("Bertha"));
         assert_eq!(register_key("Straße"), "strasse");
         assert_eq!(register_key("Öde"), register_key("ode"));
+        assert!(register_key("Edda") < register_key("Émile"));
+        assert!(register_key("Émile") < register_key("Eva"));
+        assert_eq!(register_key("Łódź"), "łodz");
     }
 }

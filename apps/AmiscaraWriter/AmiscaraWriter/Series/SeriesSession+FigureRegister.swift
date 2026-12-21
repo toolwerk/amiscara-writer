@@ -17,6 +17,13 @@ extension SeriesSession {
         return (saved, result.mapError { TimelineProblem(text: seriesErrorText($0)) })
     }
 
+    /// The files of the chapters of the book in `folder` a click can open
+    /// now; empty while a reordering runs or if the outline lacks the book.
+    func jumpableChapters(inBook folder: String) -> Set<String> {
+        guard !isReordering, let book = book(folder: folder) else { return [] }
+        return Set(book.chapters.map(\.file))
+    }
+
     /// Chooses `chapter` in the outline and closes the sheet. Does nothing if
     /// the chapter is gone or a reordering runs.
     func jumpFromFigureRegister(to chapter: ChapterRef) {

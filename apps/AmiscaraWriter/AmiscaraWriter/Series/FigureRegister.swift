@@ -17,16 +17,17 @@ enum FigureRegisterFilter {
     }
 
     /// The letter a figure called `name` stands under: its first letter in
-    /// upper case without accents ("Ä" under "A"), "#" for a name that does
-    /// not begin with a letter.
+    /// upper case without accents ("Ä" under "A", "ß" under "S"), "#" for a
+    /// name that does not begin with a letter.
     static func letter(of name: String) -> String {
         guard let first = name.trimmingCharacters(in: .whitespacesAndNewlines).first, first.isLetter else {
             return "#"
         }
-        return String(first)
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "de_DE"))
-            .uppercased()
+        let folded = String(first).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: german)
+        return String(folded.uppercased().prefix(1))
     }
+
+    private static let german = Locale(identifier: "de_DE")
 
     /// `items` in groups under their letter, in the order they come; the
     /// core has sorted them already. An item whose letter had a group before

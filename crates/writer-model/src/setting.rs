@@ -14,6 +14,7 @@ use crate::goal::{
     after_key, continued, indent_of, line_of, read_back, set_line, split_comment, unusual_start,
     value_and_comment, with_line_end,
 };
+use crate::mention::MAX_MENTION_WORDS;
 use crate::series::{
     DASH_KEY, DASHES, Dash, QUOTES, QUOTES_KEY, Quotes, Series, Typography, read_series,
 };
@@ -49,6 +50,8 @@ pub enum SettingError {
     NotKept,
     /// What should become an exception is not a single word.
     NotAWord,
+    /// The exceptions have as many words as are read already.
+    TooManyExceptions,
 }
 
 impl fmt::Display for SettingError {
@@ -75,6 +78,10 @@ impl fmt::Display for SettingError {
             ),
             Self::NotAWord => f.write_str(
                 "Ignorieren lässt sich nur ein einzelnes Wort aus Buchstaben und Ziffern.",
+            ),
+            Self::TooManyExceptions => write!(
+                f,
+                "Die Liste `ausnahmen` hat schon {MAX_MENTION_WORDS} Wörter, mehr liest Writer nicht. Bitte zuerst ein Wort daraus entfernen."
             ),
         }
     }
@@ -187,6 +194,9 @@ pub fn add_mention_exception(text: &str, word: &str) -> Result<String, SettingEr
     let key = word_key(word);
     if series.mentions.exceptions.contains(&key) {
         return Ok(text.to_owned());
+    }
+    if series.mentions.exceptions.len() >= MAX_MENTION_WORDS {
+        return Err(SettingError::TooManyExceptions);
     }
     let changed = write_exception(text, &plain_word(word))?;
     let mut wanted = series.clone();
@@ -323,6 +333,9 @@ fn write_exception(text: &str, value: &str) -> Result<String, SettingError> {
                     } else {
                         format!("[{}, {value}]", inner.trim_end())
                     }
+                } else if matches!(written, "~" | "null" | "Null" | "NULL") {
+                    // An empty value, no word.
+                    format!("[{value}]")
                 } else if unusual_start(written) {
                     return Err(unusual);
                 } else {
@@ -916,6 +929,14 @@ mod tests {
                 "titel: A\nerwaehnungen:\n  ausnahmen:\nziel: 1\n",
                 "titel: A\nerwaehnungen:\n  ausnahmen: [Markt]\nziel: 1\n",
             ),
+            (
+                "titel: A\nerwaehnungen:\n  ausnahmen: ~\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Markt]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ausnahmen: null # leer\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Markt] # leer\n",
+            ),
         ] {
             assert_eq!(
                 add_mention_exception(text, "Markt").as_deref(),
@@ -923,6 +944,21 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn a_full_list_of_exceptions_takes_no_more() {
+        let words: Vec<String> = (0..super::MAX_MENTION_WORDS)
+            .map(|n| format!("Wort{n}"))
+            .collect();
+        let text = format!(
+            "titel: A\nerwaehnungen:\n  ausnahmen: [{}]\n",
+            words.join(", ")
+        );
+        assert_eq!(
+            add_mention_exception(&text, "Markt"),
+            Err(SettingError::TooManyExceptions)
+        );
     }
 
     #[test]

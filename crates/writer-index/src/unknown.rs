@@ -25,6 +25,9 @@ pub const MAX_VOCABULARY: usize = 1_000_000;
 /// Most words of one new name: "Hanne Quastenfels" is one, a sentence of names is not.
 pub const MAX_NAME_WORDS: usize = 4;
 
+/// Most characters of one new name; a longer one is left out.
+pub const MAX_NAME_CHARS: usize = 200;
+
 /// Most words in lower case between a word that goes with a noun and the noun.
 const MAX_BETWEEN: usize = 3;
 
@@ -178,6 +181,9 @@ pub fn unknown_names(
     let mut words: Vec<Candidate> = Vec::new();
     for &(from, to) in &spans {
         let mut before: Option<(usize, &str)> = None;
+        // The start of the line of the word and how far the text was looked at for it:
+        // each part of the block is searched for a line break once.
+        let (mut line, mut seen) = (from, from);
         for (at, word) in words_at(&text[from..to]) {
             let (start, end) = (from + at, from + at + word.len());
             let previous = before.replace((end, word));
@@ -204,11 +210,15 @@ pub fn unknown_names(
             let place = previous.is_some_and(|(prev_end, prev)| {
                 &text[prev_end..start] == " " && PLACE_WORDS.contains(&prev.to_lowercase().as_str())
             });
+            if let Some(at) = text[seen..start].rfind('\n') {
+                line = seen + at + 1;
+            }
+            seen = start;
             words.push(Candidate {
                 start,
                 end,
                 key,
-                sentence_start: !titled && starts_sentence(&text[from..start]),
+                sentence_start: !titled && starts_sentence(&text[line..start]),
                 place,
             });
         }
@@ -256,6 +266,7 @@ pub fn unknown_names(
         .collect();
     named
         .into_iter()
+        .filter(|(_, name, _)| name.chars().count() <= MAX_NAME_CHARS)
         .map(|(bytes, name, _)| {
             let place = places.contains(&word_key(&name));
             UnknownName { bytes, name, place }
@@ -357,11 +368,11 @@ fn hyphen_before(before: &str) -> bool {
     chars.next().is_some_and(hyphen) && !chars.next().is_some_and(hyphen)
 }
 
-/// Whether a word behind `before`, the text of its block up to it, starts a sentence: at
-/// the start of the block or a line, or behind `.`, `!`, `?`, `:` or `…`, with nothing but
-/// blanks, quotes and marks of emphasis between.
-fn starts_sentence(before: &str) -> bool {
-    let line = &before[before.rfind('\n').map_or(0, |at| at + 1)..];
+/// Whether a word behind `line`, the text of its line up to it, starts a sentence: at
+/// the start of the line, or behind `.`, `!`, `?`, `:` or `…`, with nothing but blanks,
+/// quotes and marks of emphasis between. A line of marks only counts as its start, so the
+/// sign that ends a sentence before is looked for in the line.
+fn starts_sentence(line: &str) -> bool {
     let marks = |c: char| {
         c.is_whitespace() || QUOTES.contains(&c) || matches!(c, '*' | '_') || c == char::from(MASK)
     };
@@ -372,8 +383,7 @@ fn starts_sentence(before: &str) -> bool {
     {
         return true;
     }
-    before
-        .trim_end_matches(marks)
+    line.trim_end_matches(marks)
         .ends_with(['.', '!', '?', ':', '…'])
 }
 
@@ -479,6 +489,12 @@ mod tests {
                 "Da kam Archivrat Kunz mit Stempel, RFA, B2 und X.",
                 &rules
             ),
+            names(&["Kunz"])
+        );
+        // A name longer than the surface takes is left out.
+        let long = format!("Q{}", "u".repeat(super::MAX_NAME_CHARS));
+        assert_eq!(
+            found_with(&[], &format!("Da kam {long} mit Kunz."), &rules),
             names(&["Kunz"])
         );
         // An exception counts in the genitive as well.

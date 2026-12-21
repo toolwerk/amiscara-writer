@@ -87,6 +87,11 @@ struct NameMarks {
     private(set) var notice: String?
     /// The key of the entry just added: its card shows once a result has it.
     private var cardToShow: String?
+    /// The name of the entry just added, as it was offered.
+    private var cardName: String?
+    /// Whether the name being added came from the chapter still open; else
+    /// its card does not show up by itself in another one.
+    private var createdHere = false
     /// The open chapter was let go to be opened again (reordering): the
     /// next request keeps the shown cards although its key is new.
     private var keepShown = false
@@ -103,6 +108,8 @@ struct NameMarks {
                 shownCertain = true
                 shownNew = nil
                 notice = nil
+                cardToShow = nil
+                createdHere = false
             }
         }
         keepShown = false
@@ -151,10 +158,10 @@ struct NameMarks {
         cardToShow = nil
     }
 
-    /// Whether a name was added and its card has not come yet; until then the
-    /// side offers nothing to add.
+    /// Whether the new name offered was just added and its card has not come
+    /// yet; until then the side does not offer to add it again.
     var awaitsCard: Bool {
-        cardToShow != nil
+        cardToShow != nil && shownNew != nil && cardName == shownNew?.name
     }
 
     /// Starts adding `name` to the almanac; `false` while another one is
@@ -162,6 +169,7 @@ struct NameMarks {
     mutating func startCreating(_ name: String) -> Bool {
         guard creating == nil else { return false }
         creating = name
+        createdHere = chapter != nil
         notice = nil
         return true
     }
@@ -169,11 +177,16 @@ struct NameMarks {
     /// Adding the name ended: with `error` the side says why it failed,
     /// else the card of the entry with `key` shows once a result has it. A
     /// failure keeps the card of a name added before. The card waited for
-    /// goes when the cursor comes to another name.
+    /// goes when the cursor comes to another name or the chapter changes; a
+    /// name added while another chapter opened shows no card there.
     mutating func finishCreating(error: String?, key: String?) {
+        if error == nil, createdHere {
+            cardToShow = key
+            cardName = creating
+        }
         creating = nil
+        createdHere = false
         notice = error
-        if error == nil { cardToShow = key }
     }
 
     /// The new name offered is no longer new (it was ignored).
@@ -199,6 +212,7 @@ struct NameMarks {
         shownNew = nil
         notice = nil
         cardToShow = nil
+        createdHere = false
         keepShown = false
     }
 

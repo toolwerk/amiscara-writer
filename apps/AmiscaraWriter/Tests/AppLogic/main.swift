@@ -2890,6 +2890,18 @@ do {
     check(names.creating == "Kunz", "ein laufendes Anlegen bleibt bis zu seinem Ende")
     names.finishCreating(error: nil, key: "figure:kunz")
     check(names.creating == nil, "danach ist es vorbei")
+    let kunz = NameCard(key: "figure:kunz", name: "Kunz", kind: "Figur", draft: true, fields: [], summary: nil)
+    let fuenfte = names.request(chapter: "c")
+    check(names.finish(generation: fuenfte, chapter: "c", version: 0,
+                       names: ScannedNames(marks: [], cards: [kunz], unknown: [])),
+          "ein Ergebnis im nächsten Kapitel zählt")
+    check(names.shown.isEmpty, "die Karte eines Namens aus einem anderen Kapitel springt nicht auf")
+
+    // Angelegt wird eine Auswahl, nicht der angebotene Name: das Angebot bleibt frei.
+    names.cursorNew(name: "Quastenfels", kind: .figure)
+    check(names.startCreating("Reichsarchiv der Verstorbenen"), "eine Auswahl wird angelegt")
+    names.finishCreating(error: nil, key: "place:reichsarchiv-der-verstorbenen")
+    check(!names.awaitsCard, "das Angebot eines anderen Namens bleibt frei")
 }
 
 if failures > 0 {

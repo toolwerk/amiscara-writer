@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use writer_model::writing_log::{LOG_FOLDER, MAX_LOG_BYTES, MAX_LOG_DAYS, MAX_LOG_FILES};
-use writer_model::{LogDays, LogError, book_writing, is_log_id, load_series, read_writing_log};
+use writer_model::{LogDays, LogError, WritingLog, book_writing, is_log_id, load_series};
 
 const A: &str = "0123456789abcdef0123456789abcdef";
 const B: &str = "fedcba9876543210fedcba9876543210";
@@ -15,6 +15,10 @@ fn series() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("reihe.yml"), "titel: Test\n").expect("reihe.yml");
     dir
+}
+
+fn read_writing_log(root: &Path, device: &str) -> WritingLog {
+    writer_model::read_writing_log(root, device).expect("readable")
 }
 
 fn days(list: &[(&str, i64)]) -> LogDays {
@@ -161,6 +165,15 @@ fn keeps_the_newest_days_and_reads_the_own_file_among_many() {
     let kept = read_writing_log(dir.path(), B).days;
     assert_eq!(kept.len(), MAX_LOG_DAYS);
     assert!(!kept.contains_key("1004-01-01") && kept.contains_key("1005-01-01"));
+    // Days in the future never push out the ones booked now.
+    let future: LogDays = (0..MAX_LOG_DAYS)
+        .map(|n| (format!("9999-{:02}-{:02}", 1 + n / 31 % 12, 1 + n % 31), 1))
+        .collect();
+    book_writing(dir.path(), B, TWO, &future).expect("booked");
+    book_writing(dir.path(), B, ONE, &days(&[("2026-12-21", 7)])).expect("booked");
+    let kept = read_writing_log(dir.path(), B).days;
+    assert_eq!(kept.len(), MAX_LOG_DAYS);
+    assert_eq!(kept["2026-12-21"], 7);
     fs::remove_file(file(dir.path(), B)).expect("remove");
 
     let last = "f".repeat(32);
@@ -188,6 +201,13 @@ fn nothing_is_written_into_a_folder_that_is_no_series() {
         Err(LogError::NoSeries)
     );
     assert_eq!(fs::read_dir(dir.path()).expect("folder").count(), 0);
+    // Not the same as an empty log: the volume may be gone for a moment.
+    for root in [dir.path().to_owned(), dir.path().join("weg")] {
+        assert_eq!(
+            writer_model::read_writing_log(&root, A),
+            Err(LogError::NoSeries)
+        );
+    }
     assert_eq!(
         book_writing(&dir.path().join("weg"), A, ONE, &one),
         Err(LogError::NoSeries)
@@ -272,4 +292,25 @@ fn follows_no_link_and_keeps_the_file_without_the_right_to_write() {
         ));
         assert_eq!(fs::read(file(dir.path(), A)).expect("file"), before);
     }
+
+    // In a folder where no file can be created nothing is written in place either.
+    let dir = series();
+    book_writing(dir.path(), A, ONE, &one).expect("booked");
+    let folder = dir.path().join(LOG_FOLDER);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("rights");
+    if fs::write(folder.join("probe"), "").is_err() {
+        assert!(matches!(
+            book_writing(dir.path(), A, TWO, &one),
+            Err(LogError::Write(_))
+        ));
+        assert_eq!(fs::read(file(dir.path(), A)).expect("file"), before);
+    }
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).expect("rights");
+    if fs::read_dir(&folder).is_err() {
+        assert!(matches!(
+            writer_model::read_writing_log(dir.path(), A),
+            Err(LogError::Read(_))
+        ));
+    }
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("rights");
 }

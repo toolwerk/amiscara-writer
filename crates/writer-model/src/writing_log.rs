@@ -17,7 +17,7 @@ use writer_core::{DirEntryKind, OpenDir, OpenRefusal, WriteRefusal};
 use yaml_rust2::Event;
 use yaml_rust2::parser::Parser;
 
-use crate::folder::SERIES_FILE;
+use crate::folder::{NotWritable, SERIES_FILE, check_writable};
 
 /// The folder of the writing log in the series folder.
 pub const LOG_FOLDER: &str = "schreibverlauf";
@@ -44,7 +44,7 @@ pub struct WritingLog {
     pub last_booking: Option<String>,
 }
 
-/// Why nothing was booked. The file is as before then.
+/// Why the log was not read or nothing was booked. The file is as before then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogError {
     /// Device or booking is no id, or a day is no day.
@@ -53,6 +53,8 @@ pub enum LogError {
     NoSeries,
     /// The file of the device or its folder is there but is not what Writer wrote.
     NotUnderstood(String),
+    /// The series folder or the folder of the log cannot be read right now.
+    Read(String),
     /// Writing failed.
     Write(String),
 }
@@ -66,6 +68,7 @@ impl std::fmt::Display for LogError {
                 f,
                 "Der Schreibverlauf dieses Geräts ist nicht lesbar und bleibt unverändert: {reason}"
             ),
+            Self::Read(reason) => write!(f, "Der Schreibverlauf ist nicht lesbar: {reason}"),
             Self::Write(reason) => {
                 write!(f, "Der Schreibverlauf wurde nicht gesichert: {reason}")
             }
@@ -109,17 +112,26 @@ struct DeviceLog {
 }
 
 /// Adds up the writing logs of all devices in the series folder `root`; `device` is the id
-/// of the own one. Never fails: without the folder the log is empty, and a file that is
-/// not understood is skipped.
-#[must_use]
-pub fn read_writing_log(root: &Path, device: &str) -> WritingLog {
+/// of the own one. A series without the folder has an empty log, and a file or folder that
+/// is not understood is skipped.
+///
+/// # Errors
+///
+/// [`LogError::NoSeries`] and [`LogError::Read`]: the series is not there or not readable
+/// right now, which says nothing about its log.
+pub fn read_writing_log(root: &Path, device: &str) -> Result<WritingLog, LogError> {
     let mut log = WritingLog::default();
-    let Ok(folder) = OpenDir::below(root, Path::new(LOG_FOLDER)) else {
-        return log;
+    let series = open_series(root)?;
+    let folder = match series.folder(LOG_FOLDER) {
+        Ok(folder) => folder,
+        Err(OpenRefusal::Unreadable(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(LogError::Read(e.to_string()));
+        }
+        Err(_) => return Ok(log),
     };
     let mut devices: Vec<String> = folder
         .entries()
-        .unwrap_or_default()
+        .map_err(|e| LogError::Read(e.to_string()))?
         .into_iter()
         .filter(|(_, kind)| *kind == DirEntryKind::File)
         .filter_map(|(name, _)| Some(name.strip_suffix(".yml")?.to_owned()))
@@ -139,7 +151,17 @@ pub fn read_writing_log(root: &Path, device: &str) -> WritingLog {
             log.last_booking = file.booking;
         }
     }
-    log
+    Ok(log)
+}
+
+/// Opens the series folder `root`. Another folder may lie at the path by now, e.g. the
+/// empty place of a volume, so its `reihe.yml` must be there.
+fn open_series(root: &Path) -> Result<OpenDir, LogError> {
+    let series = OpenDir::below(root, Path::new("")).map_err(|_| LogError::NoSeries)?;
+    match series.kind(SERIES_FILE) {
+        Ok(Some(DirEntryKind::File | DirEntryKind::Link)) => Ok(series),
+        _ => Err(LogError::NoSeries),
+    }
 }
 
 /// Adds `days` to the file of `device` in the series folder `root` and creates it if
@@ -158,13 +180,7 @@ pub fn book_writing(
     if !is_log_id(device) || !is_log_id(booking) || !days.keys().all(|day| is_day(day)) {
         return Err(LogError::Input);
     }
-    let series = OpenDir::below(root, Path::new("")).map_err(|_| LogError::NoSeries)?;
-    // Another folder may lie at the path by now, e.g. the empty place of a volume.
-    match series.kind(SERIES_FILE) {
-        Ok(Some(DirEntryKind::File | DirEntryKind::Link)) => {}
-        _ => return Err(LogError::NoSeries),
-    }
-    let folder = series
+    let folder = open_series(root)?
         .create_folder(LOG_FOLDER, false)
         .map_err(|refusal| match refusal {
             WriteRefusal::Link => {
@@ -186,8 +202,21 @@ pub fn book_writing(
         *sum = sum.saturating_add(*words);
     }
     while file.days.len() > MAX_LOG_DAYS {
-        file.days.pop_first();
+        // Never a day booked just now while others are left: days in the future, from a
+        // wrong clock or another hand, would push out today.
+        let oldest = file.days.keys().find(|day| !days.contains_key(*day));
+        match oldest.cloned() {
+            Some(day) => drop(file.days.remove(&day)),
+            None => drop(file.days.pop_first()),
+        }
     }
+    // Without the right to create files the file would be written in place, and a failure
+    // midway would lose what no other place holds anymore.
+    check_writable(&folder, LOG_FOLDER).map_err(|refusal| match refusal {
+        NotWritable::Create(e) | NotWritable::Remove { error: e, .. } => {
+            LogError::Write(e.to_string())
+        }
+    })?;
     let text = written(device, booking, &file.days);
     folder
         .write(&format!("{device}.yml"), text.as_bytes())

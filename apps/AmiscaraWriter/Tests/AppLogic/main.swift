@@ -511,6 +511,8 @@ final class FakeLogFolder: @unchecked Sendable {
     private var refused = false
     private var losesAnswer = false
     private var booked = 0
+    private var isAway = false
+    private var delay: TimeInterval = 0
 
     /// Wie oft wirklich etwas dazukam.
     var bookings: Int { lock.withLock { booked } }
@@ -519,6 +521,10 @@ final class FakeLogFolder: @unchecked Sendable {
     func refuse(_ value: Bool) { lock.withLock { refused = value } }
     /// Schreibt noch, meldet danach aber einen Fehler: wie ein Ende der App dazwischen.
     func loseAnswer(_ value: Bool) { lock.withLock { losesAnswer = value } }
+    /// Der Reihenordner ist gerade nicht da.
+    func away(_ value: Bool) { lock.withLock { isAway = value } }
+    /// Ein Laufwerk, das erst nach einer Weile antwortet.
+    func slow(_ value: TimeInterval) { lock.withLock { delay = value } }
     func put(_ days: [String: Int], device: String, path: String) {
         lock.withLock { logs[path, default: [:]][device] = .init(days: days, lastBooking: "x") }
     }
@@ -526,10 +532,12 @@ final class FakeLogFolder: @unchecked Sendable {
     var folder: WritingLogFolder {
         WritingLogFolder(
             read: { path, device in
-                self.lock.withLock {
+                Thread.sleep(forTimeInterval: self.lock.withLock { self.delay })
+                return try self.lock.withLock {
+                    if self.isAway { throw Failure() }
                     var sum = WritingLogFolder.Log()
                     for (name, log) in self.logs[path] ?? [:] {
-                        sum.days.merge(log.days, uniquingKeysWith: +)
+                        sum.days.merge(log.days) { $0.addingReportingOverflow($1).overflow ? .max : $0 + $1 }
                         if name == device { sum.lastBooking = log.lastBooking }
                     }
                     return sum
@@ -537,7 +545,7 @@ final class FakeLogFolder: @unchecked Sendable {
             },
             book: { path, device, booking, days in
                 try self.lock.withLock {
-                    if self.refused { throw Failure() }
+                    if self.refused || self.isAway { throw Failure() }
                     var own = self.logs[path]?[device] ?? .init()
                     if own.lastBooking != booking {
                         own.days.merge(days, uniquingKeysWith: +)
@@ -620,17 +628,60 @@ do {
     check(after.log(forSeriesAt: a).words(on: today) == 1061, "nach dem Absturz wird nichts doppelt gebucht")
 
     // Schreiben, während eingetragen wird
-    for _ in 0..<20 {
+    for n in 1...20 {
         after.add(1, on: today, forSeriesAt: a)
         after.settle(forSeriesAt: a)
         await Task.yield()
-        check(after.log(forSeriesAt: a).words(on: today) >= 1061, "zwischendurch fehlt nichts")
+        check(after.log(forSeriesAt: a).words(on: today) == 1061 + n, "zwischendurch fehlt nichts und zählt nichts doppelt")
     }
-    await after.finish()
+    await after.finish(within: .seconds(60))
+    check((try? fake.folder.read(a, id))?.days[today] == 1081, "das Beenden wartet auf das Eintragen")
     check(after.log(forSeriesAt: a).words(on: today) == 1081, "jedes Sichern zählt einmal")
     let last = WritingLogStore(file: file, folder: fake.folder)
     await last.settle(forSeriesAt: a).value
-    check(last.log(forSeriesAt: a).words(on: today) == 1081, "das Beenden wartet auf das Eintragen")
+    check(last.log(forSeriesAt: a).words(on: today) == 1081, "der nächste Start zeigt denselben Wert")
+
+    // Der Ordner ist für einen Moment weg: die Anzeige bleibt, neue Wörter kommen dazu
+    fake.away(true)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1081, "ein fehlender Ordner ist kein leerer Verlauf")
+    last.add(2, on: today, forSeriesAt: a)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1083, "neue Wörter zählen auch ohne den Ordner")
+    fake.away(false)
+    last.add(-2, on: today, forSeriesAt: a)
+    await last.settle(forSeriesAt: a).value
+    check((try? fake.folder.read(a, id))?.days[today] == 1081, "danach wird nachgetragen")
+
+    // Ein Laufwerk, das nicht antwortet, hält das Beenden nicht auf
+    fake.slow(2)
+    let hanging = last.settle(forSeriesAt: a)
+    let asked = ContinuousClock.now
+    await last.finish(within: .milliseconds(50))
+    check(ContinuousClock.now - asked < .seconds(2), "das Beenden wartet nicht ohne Ende")
+    fake.slow(0)
+    await hanging.value
+
+    // Kennung von Hand entfernt, während noch etwas einzutragen ist: eine neue, nichts bleibt liegen
+    let cloned = place.appendingPathComponent("geklont.json")
+    let entry = String(repeating: "c", count: 32)
+    try! Data(#"{"version":2,"reihen":{},"buchungen":{"/reihe/d":{"kennung":"\#(entry)","tage":{"days":{"2026-12-21":6}}}}}"#.utf8).write(to: cloned)
+    let renewed = WritingLogStore(file: cloned, folder: fake.folder)
+    await renewed.settle(forSeriesAt: "/reihe/d").value
+    let fresh = fake.devices("/reihe/d")
+    check(fresh.count == 1 && fresh[0].count == 32 && fresh[0] != id, "ohne Kennung entsteht vor dem Eintragen eine neue")
+    let kept = (try? JSONDecoder().decode(WritingLogFile.self, from: Data(contentsOf: cloned)))
+    check(kept?.device == fresh.first && kept?.bookings.isEmpty == true, "und der Mac behält sie")
+
+    // Tage in der Zukunft aus fremder Hand verdrängen nichts, riesige Zahlen kippen nicht um
+    let future = Dictionary(uniqueKeysWithValues: (0..<400).map { (String(format: "9999-%02d-%02d", 1 + $0 / 31 % 12, 1 + $0 % 31) + "x\($0)", 1) })
+    fake.put(future.merging([day: Int.max]) { $1 }, device: "fremd", path: "/reihe/d")
+    renewed.add(3, on: today, forSeriesAt: "/reihe/d")
+    renewed.add(3, on: day, forSeriesAt: "/reihe/d")
+    check(renewed.log(forSeriesAt: "/reihe/d").words(on: today) == 9, "vor dem Lesen zählt das eigene Gerät")
+    await renewed.settle(forSeriesAt: "/reihe/d").value
+    check(renewed.log(forSeriesAt: "/reihe/d").words(on: today) == 9, "fremde Tage verdrängen den heutigen nicht")
+    check(renewed.add(3, on: day, forSeriesAt: "/reihe/d").words(on: day) == Int.max, "zu große Zahlen bleiben am Anschlag")
 
     // Der Mac kann nichts festhalten: dann geht auch nichts in die Reihe, es könnte doppelt zählen
     let before = fake.bookings
@@ -643,7 +694,7 @@ do {
     }
     try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: place.path)
     await last.settle(forSeriesAt: a).value
-    check(last.log(forSeriesAt: a).words(on: today) == fake.folder.read(a, id).days[today], "danach steht alles in der Reihe")
+    check(last.log(forSeriesAt: a).words(on: today) == (try? fake.folder.read(a, id))?.days[today], "danach steht alles in der Reihe")
 
     // Nur Nullen: keine Datei wegen nichts
     last.add(4, on: today, forSeriesAt: "/reihe/c")

@@ -88,7 +88,7 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Tabellenzellen in einem Markdown-Text | 100.000 | Writer liest die Tabellen dieses Texts als gewöhnlichen Text; beim Laden der Reihe ein Hinweis an der Datei |
 | Datei eines Geräts im Schreibverlauf | 64 KB | Writer zählt sie nicht mit und überschreibt sie nicht |
 | Dateien im Schreibverlauf | 200 | Writer zählt die übrigen nicht mit |
-| Tage in der Datei eines Geräts | 400 | Die ältesten fallen weg, wenn neue dazukommen |
+| Tage in der Datei eines Geräts | 400 | Die ältesten fallen weg, wenn neue dazukommen, die neuen selbst nie |
 | Zeichen in einem Datum | 500 | Das Datum ist nicht lesbar; wo Writer es beim Laden prüft, ein Hinweis |
 | Zeilenumbrüche und ASCII-Satzzeichen in einem Markdown-Text, zusammen | 100.000 | Writer liest den Text als einfachen Text; beim Laden der Reihe ein Hinweis an der Datei |
 
@@ -533,14 +533,14 @@ tage:
 | `buchung` | Kennung des letzten Eintragens, damit Writer nach einem Absturz nichts doppelt zählt |
 | `tage` | Wörter je Tag (`JJJJ-MM-TT` in Ortszeit): dazugekommene minus gestrichene, auch negativ |
 
-- Die Kennung sind 32 zufällige Zeichen `0-9a-f`. Writer würfelt sie einmal je Gerät aus; sie sagt nichts über das Gerät oder seinen Besitzer.
+- Die Kennung sind 32 zufällige Zeichen `0-9a-f`. Writer würfelt sie einmal je Gerät aus; sie enthält weder Namen noch andere Angaben. Sie ist in allen Reihen dieses Geräts dieselbe: Wer zwei Reihen mit ihrem Schreibverlauf bekommt, kann erkennen, dass sie am selben Gerät geschrieben wurden.
 - Es zählt nur eine Datei, deren Name genau eine Kennung mit der Endung `.yml` ist und deren `geraet` dieselbe nennt. Eine Konfliktkopie, die ein Abgleich daneben legt, heißt anders und zählt deshalb nicht doppelt.
 - Eine Datei, die Writer nicht versteht (anderes Feld, andere Version, zu groß, Verknüpfung, zweiter Name), übergeht er ohne Meldung und überschreibt sie nie. Ist es die des eigenen Geräts, bleiben neue Wörter auf dem Mac und zählen dort mit.
-- Wer den Verlauf nicht mehr haben will, löscht den Ordner.
+- Wer den Reihenordner mit anderen teilt, teilt auch den Verlauf. Löscht man den Ordner `schreibverlauf/`, sind die bisherigen Tage weg; mit den nächsten Wörtern legt Writer ihn wieder an.
 
-Die Mac-App schreibt jede Änderung zuerst auf den Mac (`~/Library/Application Support/AmiscaraWriter/schreibverlauf.json`) und trägt sie dann in den Reihenordner ein. Lässt sich dort nicht schreiben, bleiben die Wörter auf dem Mac, zählen dort weiter mit und werden beim nächsten Sichern oder Öffnen der Reihe nachgetragen. Der Verlauf früherer Versionen, der nur auf dem Mac lag, kommt beim ersten Öffnen einer Reihe auf demselben Weg in ihren Ordner; vorher legt die App daneben die Kopie `schreibverlauf-vor-uebernahme.json` ab und löscht sie nie.
+Die Mac-App schreibt jede Änderung zuerst auf den Mac (`~/Library/Application Support/AmiscaraWriter/schreibverlauf.json`) und trägt sie dann in den Reihenordner ein. Lässt sich dort nicht schreiben oder keine Datei anlegen, bleiben die Wörter auf dem Mac, zählen dort weiter mit und werden beim nächsten Sichern oder Öffnen der Reihe nachgetragen. Der Verlauf früherer Versionen, der nur auf dem Mac lag, kommt beim ersten Öffnen einer Reihe auf demselben Weg in ihren Ordner; vorher legt die App daneben die Kopie `schreibverlauf-vor-uebernahme.json` ab und löscht sie nie.
 
-Eine Grenze: Wird ein Mac mit allen Daten auf einen zweiten übertragen und an beiden weitergeschrieben, haben beide dieselbe Kennung und schreiben dieselbe Datei. Dann kann der Abgleich Wörter des einen verwerfen. Abhilfe: auf einem der beiden bei beendeter App die Zeile `geraet` in der `schreibverlauf.json` löschen, das nächste Eintragen legt eine neue Kennung an.
+Zwei Grenzen, wenn Daten eines Macs auf einem zweiten liegen: Wird ein Mac mit allen Daten auf einen zweiten übertragen und an beiden weitergeschrieben, haben beide dieselbe Kennung und schreiben dieselbe Datei. Dann kann der Abgleich Wörter des einen verwerfen. Abhilfe: auf einem der beiden bei beendeter App die Zeile `geraet` in der `schreibverlauf.json` löschen, das nächste Eintragen legt eine neue Kennung an. Wurde schon vor der Übernahme übertragen (oder ein Mac aus einer Sicherung von davor zurückgespielt), trägt jeder denselben alten Verlauf unter einer eigenen Kennung ein, und die alten Tage zählen doppelt. Abhilfe: in einer der beiden Dateien unter `schreibverlauf/` diese Tage löschen.
 
 ## Almanach-Einträge
 

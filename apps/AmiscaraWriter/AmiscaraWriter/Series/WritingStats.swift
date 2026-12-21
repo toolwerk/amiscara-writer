@@ -43,6 +43,20 @@ struct WritingLog: Codable, Equatable, Sendable {
         trim()
     }
 
+    /// The sum of several logs, with every day: the days of one must not push
+    /// out those of another.
+    init(sumOf logs: [[String: Int]]) {
+        for log in logs {
+            days.merge(log) { Self.sum($0, $1) }
+        }
+    }
+
+    /// Never traps or turns round on a file someone filled with huge numbers.
+    private static func sum(_ a: Int, _ b: Int) -> Int {
+        let (sum, overflow) = a.addingReportingOverflow(b)
+        return overflow ? (a > 0 ? .max : .min) : sum
+    }
+
     func words(on day: String) -> Int {
         days[day] ?? 0
     }
@@ -50,14 +64,8 @@ struct WritingLog: Codable, Equatable, Sendable {
     /// Adds the balance of a save to `day`.
     mutating func add(_ delta: Int, on day: String) {
         guard delta != 0 else { return }
-        // Never trap on a file someone filled with huge numbers.
-        days[day] = (days[day] ?? 0).addingReportingOverflow(delta).partialValue
+        days[day] = Self.sum(days[day] ?? 0, delta)
         trim()
-    }
-
-    /// Adds every day of `other`.
-    mutating func add(_ other: WritingLog) {
-        for (day, words) in other.days { add(words, on: day) }
     }
 
     private mutating func trim() {

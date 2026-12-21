@@ -4,7 +4,7 @@ extension WritingLogFolder {
     /// The files in the series folder, through the core.
     static let core = WritingLogFolder(
         read: { path, device in
-            let log = readWritingLog(path: path, device: device)
+            let log = try readWritingLog(path: path, device: device)
             return Log(days: log.days.mapValues { Int(clamping: $0) }, lastBooking: log.lastBooking)
         },
         book: { path, device, booking, days in

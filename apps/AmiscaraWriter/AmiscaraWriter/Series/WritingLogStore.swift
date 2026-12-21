@@ -12,8 +12,9 @@ struct WritingLogFolder: Sendable {
         var lastBooking: String?
     }
 
-    /// Path of the series and id of this Mac.
-    let read: @Sendable (String, String) -> Log
+    /// Path of the series and id of this Mac. Throws if the folder is not
+    /// there or not readable right now.
+    let read: @Sendable (String, String) throws -> Log
     /// Adds days to the file of this Mac: path, id of this Mac, id of the
     /// booking, words per day. The same booking twice in a row counts once.
     let book: @Sendable (String, String, String, [String: Int]) throws -> Void
@@ -43,6 +44,8 @@ final class WritingLogStore {
     private var known: [String: WritingLogFolder.Log] = [:]
     /// The last `settle` of each series; the next waits for it.
     private var work: [String: Task<Void, Never>] = [:]
+    /// How many of them are not done.
+    private var running = 0
     private let log = Logger(subsystem: "net.staude.amiscara.writer", category: "stats")
 
     /// `~/Library/Application Support/AmiscaraWriter/schreibverlauf.json`.
@@ -111,12 +114,12 @@ final class WritingLogStore {
     func log(forSeriesAt path: String) -> WritingLog {
         let key = Self.key(path)
         let inFolder = known[key] ?? WritingLogFolder.Log()
-        var sum = WritingLog(days: inFolder.days)
+        var logs = [inFolder.days]
         if let booking = content.bookings[key], booking.id != inFolder.lastBooking {
-            sum.add(booking.days)
+            logs.append(booking.days.days)
         }
-        if let open = content.series[key] { sum.add(open) }
-        return sum
+        if let open = content.series[key] { logs.append(open.days) }
+        return WritingLog(sumOf: logs)
     }
 
     /// Adds the balance of a save to `day` of the series and writes the file
@@ -137,18 +140,23 @@ final class WritingLogStore {
     @discardableResult
     func settle(forSeriesAt path: String) -> Task<Void, Never> {
         let key = Self.key(path)
+        running += 1
         let task = Task { [previous = work[key]] in
             await previous?.value
             await self.settleNow(path: path, key: key)
+            self.running -= 1
         }
         work[key] = task
         return task
     }
 
-    /// Waits until every `settle` asked for is done, before the app quits.
-    func finish() async {
-        for task in work.values {
-            await task.value
+    /// Waits until every `settle` asked for is done, before the app quits,
+    /// but not longer than `limit`: the folder may lie on a volume that does
+    /// not answer, and this Mac holds the words until they are in the folder.
+    func finish(within limit: Duration = .seconds(5)) async {
+        let end = ContinuousClock.now + limit
+        while running > 0, ContinuousClock.now < end {
+            try? await Task.sleep(for: .milliseconds(10))
         }
     }
 
@@ -157,7 +165,7 @@ final class WritingLogStore {
         while true {
             let booking = nextBooking(key: key)
             let device = content.device ?? ""
-            let (failure, inFolder) = await Task.detached { () -> (Error?, WritingLogFolder.Log) in
+            let (failure, inFolder) = await Task.detached { () -> (Error?, WritingLogFolder.Log?) in
                 var failure: Error?
                 if let booking {
                     do {
@@ -166,10 +174,17 @@ final class WritingLogStore {
                         failure = error
                     }
                 }
-                return (failure, folder.read(path, device))
+                return (failure, try? folder.read(path, device))
             }.value
             // Both at once, so the words never count twice or not at all in between.
-            known[key] = inFolder
+            // A folder that cannot be read says nothing: what was known stays.
+            if let inFolder {
+                known[key] = inFolder
+            } else if let booking, failure == nil, known[key]?.lastBooking != booking.id {
+                let before = known[key]?.days ?? [:]
+                known[key] = .init(
+                    days: WritingLog(sumOf: [before, booking.days.days]).days, lastBooking: booking.id)
+            }
             guard booking != nil else { return }
             if let failure {
                 // The words stay here; the next save or opening tries again.
@@ -187,9 +202,18 @@ final class WritingLogStore {
     /// it cannot be kept here first and so might count twice.
     private func nextBooking(key: String) -> WritingLogFile.Booking? {
         guard file != nil, content.version >= WritingLogFile.currentVersion else { return nil }
-        if let booking = content.bookings[key] { return booking }
-        guard let open = content.series[key] else { return nil }
         let before = content
+        if let booking = content.bookings[key] {
+            if content.device != nil { return booking }
+            // The id was taken out by hand: the new one is kept first too.
+            content.device = Self.newID()
+            guard write() else {
+                content = before
+                return nil
+            }
+            return booking
+        }
+        guard let open = content.series[key] else { return nil }
         content.series[key] = nil
         if !open.days.values.contains(where: { $0 != 0 }) {
             write()

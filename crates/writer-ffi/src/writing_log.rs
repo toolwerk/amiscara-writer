@@ -17,7 +17,7 @@ pub struct SeriesWritingLog {
     pub last_booking: Option<String>,
 }
 
-/// Why nothing was booked. The file is as before then.
+/// Why the log was not read or nothing was booked. The file is as before then.
 ///
 /// Flat: in Swift every case carries `message`, the German text for the author.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
@@ -29,6 +29,8 @@ pub enum WritingLogFailure {
     NoSeries { reason: String },
     /// The file of the device or its folder is not what Writer wrote.
     NotUnderstood { reason: String },
+    /// The folder cannot be read right now.
+    Read { reason: String },
     /// Writing failed.
     Write { reason: String },
 }
@@ -39,6 +41,7 @@ impl std::fmt::Display for WritingLogFailure {
             Self::Input { reason }
             | Self::NoSeries { reason }
             | Self::NotUnderstood { reason }
+            | Self::Read { reason }
             | Self::Write { reason } => f.write_str(reason),
         }
     }
@@ -53,21 +56,29 @@ impl From<LogError> for WritingLogFailure {
             LogError::Input => Self::Input { reason },
             LogError::NoSeries => Self::NoSeries { reason },
             LogError::NotUnderstood(_) => Self::NotUnderstood { reason },
+            LogError::Read(_) => Self::Read { reason },
             LogError::Write(_) => Self::Write { reason },
         }
     }
 }
 
 /// Adds up the writing logs of all devices in the series folder at `path`; `device` is
-/// the id of the own one. Never fails: what is missing or not understood counts nothing.
-#[must_use]
+/// the id of the own one. A file that is not understood counts nothing.
+///
+/// # Errors
+///
+/// [`WritingLogFailure::NoSeries`] and [`WritingLogFailure::Read`] if the series is not
+/// there or not readable right now.
 #[uniffi::export]
-pub fn read_writing_log(path: String, device: String) -> SeriesWritingLog {
-    let log = writer_model::read_writing_log(Path::new(&path), &device);
-    SeriesWritingLog {
+pub fn read_writing_log(
+    path: String,
+    device: String,
+) -> Result<SeriesWritingLog, WritingLogFailure> {
+    let log = writer_model::read_writing_log(Path::new(&path), &device)?;
+    Ok(SeriesWritingLog {
         days: log.days.into_iter().collect(),
         last_booking: log.last_booking,
-    }
+    })
 }
 
 /// Adds `days` to the file of `device` in the series folder at `path`. The same `booking`
@@ -111,10 +122,10 @@ mod tests {
         book().expect("booked before");
         assert_eq!(
             read_writing_log(path.clone(), device.clone()),
-            SeriesWritingLog {
+            Ok(SeriesWritingLog {
                 days: days.clone(),
                 last_booking: Some(booking.clone())
-            }
+            })
         );
     }
 }

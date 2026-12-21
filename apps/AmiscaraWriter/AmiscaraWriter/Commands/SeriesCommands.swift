@@ -3,8 +3,9 @@ import SwiftUI
 /// File menu: "Reihe öffnen …" (⌘O), "Zuletzt geöffnet" with the folder
 /// names and "Liste leeren", "Sichern" (⌘S) and "Neu laden" (⌘R),
 /// "Reihenübersicht" (⌘0), "Schnappschuss anlegen …" (⇧⌘S), "Fassungen vergleichen …" and
-/// "Dateien importieren …" (Markdown and CSV files into the almanac) for the
-/// series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
+/// "Dateien importieren …" (Markdown and CSV files into the almanac) and
+/// "Exportieren …" (⇧⌘E, manuscript or e-book of a book, manuscript of the
+/// chosen chapter) for the series in front. Edit menu: "Umordnen rückgängig" (⌥⌘Z) takes the newest
 /// reordering of chapters or scenes in the outline back; ⌘Z stays with the
 /// text in the editor. Menu "Darstellung": "Schreiben" (⌘1) and
 /// "Almanach" (⌘2).
@@ -85,6 +86,13 @@ struct SeriesCommands: Commands {
                 guard let session, !session.hasOpenSheet else { return }
                 session.showsImport = true
             }
+            .disabled(session?.outline == nil || session?.hasOpenSheet == true)
+            Divider()
+            Button("Exportieren …") {
+                guard let session, session.outline != nil, !session.hasOpenSheet else { return }
+                session.showsExport = true
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(session?.outline == nil || session?.hasOpenSheet == true)
         }
         CommandGroup(after: .undoRedo) {

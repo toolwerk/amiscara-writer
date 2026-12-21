@@ -3,7 +3,8 @@
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
-// Schnappschüsse samt Vergleich zweier Fassungen (Versions), die
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions), das
+// Export-Blatt (ExportRules), die
 // Reihenübersicht (SeriesOverview), das Umordnen in der Gliederung
 // (OutlineReorder), die Lage der Einträge auf dem Zeitstrahl (Timeline),
 // den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
@@ -552,6 +553,30 @@ do {
     check(SnapshotDraft.isValid(name: "Fa\u{00AD}ssung \u{1F469}\u{200D}\u{1F4BB}"), "Formatzeichen wie der weiche Trennstrich sollen gelten, wie im Kern")
     check(!SnapshotDraft.isValid(name: String(repeating: "e\u{0301}", count: 41)), "gezählt werden Zeichen wie im Kern, nicht sichtbare Buchstaben")
     check(SnapshotDraft.suggestedNames == ["Rohfassung", "Probelese", "Lektorat"], "Vorschläge für Namen")
+}
+
+// Export: Band zum Start, Kapitel allein nur beim Manuskript, Name des Autors
+do {
+    let chapter = ChapterRef(bookFolder: "02-zwei", file: "01-anfang.md")
+    let chosen = OutlineSelection(chapter: chapter, scene: 2)
+    let books = ["01-eins", "02-zwei"]
+    check(ExportDraft.defaultBook(selection: nil, books: books) == "01-eins", "ohne Kapitel soll der erste Band gewählt sein")
+    check(ExportDraft.defaultBook(selection: chosen, books: books) == "02-zwei", "mit Kapitel soll sein Band gewählt sein")
+    check(ExportDraft.defaultBook(selection: chosen, books: ["01-eins"]) == "01-eins",
+          "fehlt der Band des Kapitels, soll der erste gelten")
+    check(ExportDraft.defaultBook(selection: chosen, books: []) == nil, "ohne Bände gibt es keinen Band")
+
+    check(ExportDraft.chapter(for: .manuscript, book: "02-zwei", selection: chosen) == chapter,
+          "das gewählte Kapitel soll beim Manuskript seines Bands allein wählbar sein")
+    check(ExportDraft.chapter(for: .manuscript, book: "01-eins", selection: chosen) == nil,
+          "in einem anderen Band soll das Kapitel nicht wählbar sein")
+    check(ExportDraft.chapter(for: .ebook, book: "02-zwei", selection: chosen) == nil,
+          "ein E-Book eines einzelnen Kapitels gibt es nicht")
+    check(ExportDraft.chapter(for: .manuscript, book: "02-zwei", selection: nil) == nil, "ohne Kapitel nur der Band")
+
+    check(ExportDraft.author("  Ada Autorin \n") == "Ada Autorin", "der Name soll ohne Leerraum außen gelten")
+    check(ExportDraft.author(" ") == nil && ExportDraft.author("") == nil, "ein leerer Name gilt als nicht angegeben")
+    check(ExportDraft.authorKey == "export.autor", "Schlüssel für den Namen des Autors")
 }
 
 // Fassungen: Vorgabe und Erhalt der beiden Seiten im Vergleich
@@ -1905,6 +1930,51 @@ do {
 
     let alone = await queue.run { 42 }
     check(alone == 42, "eine leere Warteschlange soll den Vorgang ausführen und sein Ergebnis geben")
+}
+
+// Verlauf als Tabelle: eine Zeile ersetzen, entfernen und anfügen
+do {
+    let text = "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- 1490 Wärterin\n\nNoch ein Satz."
+    check(HistoryText.replacing(line: 1, with: "- ab 1489 | Beruf | Lotsin", in: text)
+          == "Ein Satz.\n- ab 1489 | Beruf | Lotsin\r\n- 1490 Wärterin\n\nNoch ein Satz.",
+          "Ersetzen soll nur die Zeile ändern, ihr Zeilenende bleibt")
+    check(HistoryText.replacing(line: 9, with: "x", in: text) == text, "eine fehlende Zeile ändert nichts")
+    check(HistoryText.removing(line: 1, in: text) == "Ein Satz.\n- 1490 Wärterin\n\nNoch ein Satz.",
+          "Entfernen soll die Zeile samt ihrem Zeilenende nehmen")
+    check(HistoryText.removing(line: 4, in: text) == "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- 1490 Wärterin\n",
+          "die letzte Zeile geht mit dem Zeilenende davor")
+    check(HistoryText.removing(line: 0, in: "- a | b | c\n") == "", "die einzige Zeile geht ganz")
+    check(HistoryText.removing(line: 1, in: "x\n- a\n") == "x\n", "die letzte Zeile mit Zeilenende dahinter")
+    check(HistoryText.removing(line: 7, in: text) == text, "eine fehlende Zeile entfernt nichts")
+    check(HistoryText.appending("- am 1 | A | b", after: 2, in: text)
+          == "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- 1490 Wärterin\n- am 1 | A | b\n\nNoch ein Satz.",
+          "Anfügen soll hinter der Zeile einfügen, mit deren Zeilenende")
+    check(HistoryText.appending("- am 1 | A | b", after: 1, in: text)
+          == "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- am 1 | A | b\r\n- 1490 Wärterin\n\nNoch ein Satz.",
+          "die neue Zeile übernimmt den Zeilenumbruch der Zeile davor")
+    check(HistoryText.appending("- am 1 | A | b", after: nil, in: text) == text + "\n- am 1 | A | b",
+          "ohne Tabellenzeile kommt die neue Zeile ans Ende")
+    check(HistoryText.appending("- am 1 | A | b", after: nil, in: "") == "- am 1 | A | b", "ein leerer Abschnitt")
+    check(HistoryText.appending("- am 1 | A | b", after: 0, in: "- a\n") == "- a\n- am 1 | A | b\n",
+          "hinter der letzten Zeile mit Zeilenende")
+    check(HistoryText.appendedIndex(after: 2, in: text) == 3, "die neue Zeile steht hinter der Zeile")
+    check(HistoryText.appendedIndex(after: nil, in: text) == 5, "am Ende ohne Zeilenende davor")
+    check(HistoryText.appendedIndex(after: nil, in: "") == 0, "im leeren Abschnitt die erste Zeile")
+    check(HistoryText.appendedIndex(after: 0, in: "- a\n") == 1, "hinter der letzten Zeile")
+    for (after, base) in [(2, text), (1, text), (0, "- a\n"), (0, "- a")] {
+        let new = HistoryText.appending("- neu", after: after, in: base)
+        let index = HistoryText.appendedIndex(after: after, in: base)
+        check(EntryFindingPlace.range(ofLine: index, in: new).map { String(new[$0]) } == "- neu",
+              "die gezählte Zeile soll die neue sein: \(after) in \(base.debugDescription)")
+    }
+    check(HistoryText.freeLine("  1490 Wärterin ") == .line("- 1490 Wärterin"), "eine freie Zeile bekommt ihr Listenzeichen")
+    for refused in ["", "   ", "a\nb", "<!-- alt", "``` code", "~~~"] {
+        if case .line = HistoryText.freeLine(refused) {
+            check(false, "\(refused.debugDescription) darf nicht als Zeile geschrieben werden")
+        }
+    }
+    check(HistoryText.hasFreeText(text, rows: [1, 2]), "Sätze sind Freitext")
+    check(!HistoryText.hasFreeText("- a\n\n  \n- b", rows: [0, 3]), "Leerzeilen sind kein Freitext")
 }
 
 if failures > 0 {

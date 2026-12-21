@@ -413,7 +413,9 @@ Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines e
 - Lässt sich ein Kapitel nicht lesen, entsteht kein Manuskript, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn das Kapitel oder alle Kapitel des Bands keinen Manuskripttext haben oder die Kapitel eines Bands zusammen größer als 256 MB sind.
 - Die Datei braucht eine Textverarbeitung, die Fußnoten und Seitenränder aus RTF liest. Ein Programm, das nur einen Teil von RTF liest, zeigt den Text, aber unter Umständen keine Fußnoten und keine Kopfzeile.
 
-Bis der Befehl `amiscara-writer` und die App den Export anbieten, erzeugt ein Probeaufruf im Repository die Datei:
+In der App exportiert "Ablage > Exportieren …" das Manuskript: Band wählen, Ziel "Manuskript (RTF)", für das gewählte Kapitel auf Wunsch nur dieses, Layout und Name des Autors. Den Namen behält die App auf dem Mac für den nächsten Export. Writer sichert vorher das offene Kapitel, erzeugt die Datei und fragt erst dann nach dem Speicherort, vorgeschlagen ist der Name des Bandordners, bei einem Kapitel dazu der Name seiner Datei. Eine Meldung steht im Blatt, eine Datei entsteht dann nicht.
+
+Bis der Befehl `amiscara-writer` den Export anbietet, erzeugt ein Probeaufruf im Repository die Datei auch ohne App:
 
 ```bash
 cargo run -p writer-export --example manuskript -- <reihe> <band> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>] <ziel.rtf>
@@ -436,7 +438,9 @@ Zum Lesen und Weitergeben schreibt Writer einen Band als E-Book (EPUB 3). Hinein
 - Die Dateien im E-Book heißen `chapter-001.xhtml`, `chapter-002.xhtml` und so weiter. Namen von Kapiteldateien und Ordnern der Reihe stehen nicht im E-Book.
 - Lässt sich ein Kapitel nicht lesen, entsteht kein E-Book, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn alle Kapitel des Bands keinen Manuskripttext haben, die Kapitel zusammen größer als 256 MB sind oder die Dateien des E-Books zusammen größer als 512 MB würden.
 
-Bis der Befehl `amiscara-writer` und die App den Export anbieten, erzeugt ein Probeaufruf im Repository die Datei:
+In der App exportiert "Ablage > Exportieren …" mit dem Ziel "E-Book (EPUB)" den gewählten Band, mit dem Namen des Autors wie beim Manuskript; vorgeschlagen ist der Name des Bandordners.
+
+Bis der Befehl `amiscara-writer` den Export anbietet, erzeugt ein Probeaufruf im Repository die Datei auch ohne App:
 
 ```bash
 cargo run -p writer-export --example ebook -- <reihe> <band> [--autor <name>] <ziel.epub>
@@ -566,6 +570,8 @@ Im Abschnitt `Verlauf` hält eine Zeile fest, was ab wann gilt:
 - `ab` hält einen Zustand fest. Er gilt bis zur nächsten Zeile mit derselben Aussage oder bis zum Datum nach `bis`; der Tag, Monat oder das Jahr nach `bis` gehört noch dazu. Je Aussage gilt ein Wert zur Zeit, eine spätere Zeile löst die frühere ab. Groß- und Kleinschreibung der Aussage spielt keine Rolle.
 - `am` hält eine Angabe zu einem Zeitpunkt fest, etwa ein Alter. Sie zählt nicht zum Stand und hat kein `bis`.
 - Was nicht mit `- ` oder `* ` beginnt, ist Freitext und bleibt ohne Meldung stehen, zum Beispiel ein Satz oder eine nummerierte Liste. Ebenso zählen Zeilen in einem auskommentierten Block und in einem Codeblock nicht; es gilt dieselbe Regel wie für Überschriften (siehe "Prosa und Abschnitte"). Ein Kommentar hinter einer Verlauf-Zeile gehört zu ihrem letzten Teil.
+
+Das Formular des Almanachs zeigt die Zeilen mit `- ` oder `* ` als Tabelle mit Datum, Aussage, Wert und Quelle; ob ein Datum zum Kalender passt, meldet dort die Prüfung, nicht die Tabelle. Eine Zeile, deren Teile sich nicht trennen lassen, steht mit Warnzeichen und ganzem Text darin. Angelegt und geändert wird eine Zeile in den Feldern unter der Tabelle. Writer schreibt dabei nur diese Zeile, in der Form `- ab <Datum> bis <Datum> | Aussage | Wert | Quelle`: Ein leeres `bis` und eine leere Quelle fallen weg, nach `am` steht nie ein `bis`. Ein Teil mit `|` oder Zeilenumbruch und ein Datum mit ` bis ` lassen sich in den Feldern nicht übernehmen. Bei einer Zeile, deren Teile sich nicht trennen lassen, gibt es ein Feld für die ganze Zeile; es darf nicht leer sein und nicht mit `<!--`, drei Backticks oder `~~~` beginnen, weil das die folgenden Zeilen verbergen würde. Eine neue Zeile kommt hinter die letzte Zeile der Tabelle; endet der Abschnitt ohne Tabellenzeile in einem offenen Kommentar oder Codeblock, schreibt Writer sie nicht und verweist auf den Text des Abschnitts. Freitext und alle übrigen Zeilen bleiben unverändert und sind unter der Tabelle als Text des Abschnitts zu bearbeiten.
 
 Aus den Zeilen mit `ab` nennt Writer den Stand eines Eintrags zu einem Datum oder zu `Band <n>`, dem Beginn der Erzählzeit des Bandes: je Aussage den Wert, der dann gilt. Ist ein Datum ungenau, etwa `2024-07` oder `um 1984`, und fällt der gefragte Zeitpunkt in diese Unschärfe, heißt der Wert "unsicher". Hat der jüngste Wert dann vielleicht noch nicht begonnen, nennt Writer auch den vorigen, beide als unsicher. Zwei Daten mit demselben `Band <n>` gelten als derselbe Zeitpunkt.
 

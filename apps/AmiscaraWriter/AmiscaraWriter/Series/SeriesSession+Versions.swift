@@ -44,8 +44,8 @@ extension SeriesSession {
     }
 
     /// Saves the form of the almanac and the open chapter, so that the files
-    /// hold what the window shows.
-    private func saveFirst() async -> VersionProblem? {
+    /// hold what the window shows. Also before an export.
+    func saveFirst() async -> VersionProblem? {
         guard await almanac.flush() else {
             return VersionProblem(text: almanac.problem ?? String(localized: "Das Formular ließ sich nicht sichern."))
         }

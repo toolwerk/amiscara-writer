@@ -2,7 +2,7 @@
 
 Stand: 2026-12-16. Issue #2, Meilenstein M0 Spikes. Werkzeug: `spikes/erwaehnungen`.
 
-**Vorläufig:** Die Stichprobe von Hand (100 Urteile) und das Lesen eines Kapitels auf Übersehenes stehen noch aus. Alle Zahlen beruhen auf einer Vergleichsliste, die ein KI-Agent erstellt hat. Abschnitt "Stichprobe" wird vor dem Merge ergänzt.
+**Vorläufig:** Alle Zahlen beruhen auf einer Vergleichsliste, die ein KI-Agent erstellt hat. Die Stichprobe (100 Urteile) und ein Kapitel auf Übersehenes hat Claude, also ebenfalls eine KI, vorgesichtet; die unklaren Fälle entscheidet der Maintainer, das steht noch aus. Abschnitt "Stichprobe" wird vor dem Merge ergänzt.
 
 ## Ergebnis
 
@@ -124,13 +124,17 @@ Großgeschriebene Wörter ohne Kandidat, ohne Satzanfänge und Alltagswörter: K
 
 ## Grenzen der Vergleichsliste
 
-- Die Vergleichsliste stammt von einem KI-Agenten. Sie ist bisher nicht von Hand bestätigt. Die Zahlen oben gelten unter dieser Einschränkung.
+- Die Vergleichsliste stammt von einem KI-Agenten. Sie ist bisher nicht von einem Menschen bestätigt, eine Stichprobe hat eine KI vorgesichtet (siehe "Stichprobe"). Die Zahlen oben gelten unter dieser Einschränkung.
 - Erwähnungen ohne Kandidat (153) kennt die Liste nur, soweit der Agent sie beim Lesen der Umgebungen und beim Durchsuchen nachgetragen hat. Die Stichprobe zieht nur aus den Urteilen zu Kandidaten; die Zusatzzeilen prüft sie nicht, und das gelesene Kapitel deckt nur Übersehenes auf. An ihnen hängen 103 der 146 übersehenen Orts-Erwähnungen. Erwähnungen durch Pronomen und Umschreibungen ("der alte Mann") zählen bewusst nicht als Erwähnung.
 - Die Urteile hängen am Almanach: Ändert sich ein Name oder kommt ein Eintrag dazu, der an einer Stelle passt, passt die Kandidatenliste nicht mehr, und das Werkzeug bricht ab, bis Kandidaten und Urteile nachgezogen sind.
 
 ## Stichprobe
 
-Steht aus. Gezogen mit Seed 20261201: 100 Urteile zur Prüfung von Hand und Kapitel 7 zum Lesen auf Übersehenes. In Kapitel 7 nennt die Vergleichsliste 126 Erwähnungen. Ergebnis (Fehlerquote der Urteile, Anteil übersehener Erwähnungen im Kapitel) folgt nach dem Ausfüllen mit `messen` ohne `--vorlaeufig`.
+Gezogen mit Seed 20261201: 100 Urteile und Kapitel 7 zum Lesen auf Übersehenes. In Kapitel 7 nennt die Vergleichsliste 126 Erwähnungen.
+
+Wer gesichtet hat: Nach der Entscheidung des Maintainers vom 2026-12-21 sichtet Claude (KI) die Stichprobe und das Kapitel vor, mit dem Zusammenhang im Text und dem Almanach; der Maintainer entscheidet nur die unklaren Fälle. Die übrigen Urteile hat kein Mensch geprüft. Claude sah dabei das Urteil der Vergleichsliste, die Prüfung ist also nicht blind, und eine KI prüft hier die Arbeit einer KI: Gemeinsame Fehler können unentdeckt bleiben.
+
+Die Vorsichtung ist erledigt, die Entscheidung der unklaren Fälle steht aus. Das Ergebnis (Fehlerquote der Urteile, Anteil übersehener Erwähnungen im Kapitel) folgt danach mit `messen` ohne `--vorlaeufig`.
 
 ## Ort der Ausgabe
 
@@ -147,10 +151,12 @@ Dieser Bericht enthält nur Zahlen, Namen und Wortformen. Er ist mit `pruefe-tex
 - Mehrdeutige Stellen mit allen Einträgen als Vorschlag; die Bestätigung des Autors wird je Stelle gespeichert und übersteht Änderungen im Text, solange die Stelle zu finden ist.
 - Ausnahmeliste je Reihe für Wörter, die nie oder nur bestätigt als Erwähnung gelten (Stempel, Menschen, Mantel).
 - Zusammensetzungen nicht im Index, nur als Hilfe beim Suchen.
-- Abschnitte für Anmerkungen und Werkstatt am Kapitelende nicht mitzählen.
+- Abschnitte für Anmerkungen und Werkstatt am Kapitelende und Kommentare nicht mitzählen. Dafür gibt es im Kern schon die Regel `writer_model::workshop` (`manuscript_text`, `read_workshop`; `docs/format.md`, Abschnitt "Werkstatt und Kommentare"); der Index nutzt sie und baut keine eigene. Der Spike hat sie vereinfacht nachgebaut: Er achtet auf Groß- und Kleinschreibung der Überschrift und kennt keine Kommentare. In Band 1 kommen keine Kommentare vor.
 - Prüfmenge für die Tests: neu geschriebene Sätze zu jeder Art oben, nicht der Band.
 
-### Almanach und Import
+### Almanach und Import (#29 Importassistent)
+
+Der Importassistent ist inzwischen gebaut. Er kann den Zusatz nach dem Strich in ein Feld legen (`docs/format.md`, Abschnitt "Import"); die Punkte gelten für die Zuordnung beim Import des Reichs und für `spikes/import-reich`, aus dem der Almanach dieser Messung stammt.
 
 - Orte: Beschreibung nach dem Strich nicht in den Namen, sondern in ein eigenes Feld; der reine Ortsname wird Name oder Alias.
 - Figuren: Rufnamen und Rollen als Aliase anbieten, wenn sie im Band nur eine Figur bezeichnen.

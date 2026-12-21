@@ -7,6 +7,7 @@
 
 mod convert;
 mod export;
+mod index;
 mod open;
 mod usage;
 
@@ -55,6 +56,7 @@ struct Cli {
 enum Command {
     Oeffnen(open::Args),
     Export(export::Args),
+    Index(index::Args),
     Umwandeln(convert::Args),
 }
 
@@ -72,6 +74,7 @@ where
         Ok(cli) => match cli.command {
             Command::Oeffnen(args) => open::run(&args, out, err),
             Command::Export(args) => export::run(&args, out, err),
+            Command::Index(args) => index::run(&args, out, err),
             Command::Umwandeln(args) => convert::run(&args, out, err),
         },
         Err(e) => usage::report(&e, out, err),

@@ -20,7 +20,6 @@
 
 pub mod consistency;
 pub mod finding;
-mod name_forms;
 pub mod names;
 mod prose;
 pub mod review;
@@ -30,7 +29,6 @@ pub mod typography;
 
 pub use consistency::{MAX_FINDINGS, check_consistency};
 pub use finding::{Finding, FindingKind, Origin, Suggestion};
-pub use name_forms::NameForms;
 pub use names::{check_names, check_names_in};
 pub use review::{
     INTENDED_FILE, IntendedMark, MAX_INTENDED, REVIEW_FOLDER, Review, ReviewError, ReviewFinding,
@@ -40,3 +38,4 @@ pub use review::{
 pub use style::{check_chapter_style, check_style, check_style_in, name_words};
 pub use time::{check_time, check_time_in};
 pub use typography::{check_chapter_typography, check_typography, check_typography_in};
+pub use writer_model::name_forms::NameForms;

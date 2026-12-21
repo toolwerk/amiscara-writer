@@ -2,7 +2,7 @@ import Foundation
 import OSLog
 
 /// The writing log in the series folder (`schreibverlauf/`, one file for
-/// each device). The rules are in the core (`writing_log`); here it is a pair
+/// each device). The rules are in the core (`writing_log`); here it is a set
 /// of functions, so `scripts/app-logic-test.sh` tests the store without it.
 struct WritingLogFolder: Sendable {
     struct Log: Equatable, Sendable {
@@ -12,9 +12,12 @@ struct WritingLogFolder: Sendable {
         var lastBooking: String?
     }
 
-    /// Path of the series and id of this Mac. Throws if the folder is not
+    /// Path of the series and id of this Mac there. Throws if the folder is not
     /// there or not readable right now.
     let read: @Sendable (String, String) throws -> Log
+    /// Whether the folder has a file of this id. Throws if that is not known
+    /// right now.
+    let exists: @Sendable (String, String) throws -> Bool
     /// Adds days to the file of this Mac: path, id of this Mac, id of the
     /// booking, words per day. The same booking twice in a row counts once.
     let book: @Sendable (String, String, String, [String: Int]) throws -> Void
@@ -88,8 +91,8 @@ final class WritingLogStore {
             self.file = nil
             log.error("Schreibverlauf nicht zu lesen, in diesem Lauf wird nichts gesichert: \(error.localizedDescription, privacy: .public)")
         }
-        if content.version < WritingLogFile.currentVersion, keepCopy(of: file) {
-            content.version = WritingLogFile.currentVersion
+        if content.version < WritingLogFile.currentVersion, content.version >= 2 || keepCopy(of: file) {
+            content.giveEachSeriesItsID()
         }
     }
 
@@ -163,8 +166,9 @@ final class WritingLogStore {
     private func settleNow(path: String, key: String) async {
         guard let folder else { return }
         while true {
+            await dropForeignID(path: path, key: key, folder: folder)
             let booking = nextBooking(key: key)
-            let device = content.device ?? ""
+            let device = booking?.device ?? content.devices[key] ?? ""
             let (failure, inFolder) = await Task.detached { () -> (Error?, WritingLogFolder.Log?) in
                 var failure: Error?
                 if let booking {
@@ -197,16 +201,34 @@ final class WritingLogStore {
         }
     }
 
+    /// Forgets the id of the series before days go into its folder if no file
+    /// there has it: the folder was emptied, or another series lies at the
+    /// path by now, which must not get the id of the first. A booking on its
+    /// way loses it too: without the file it is not in the folder, so it
+    /// cannot count twice under a new one.
+    private func dropForeignID(path: String, key: String, folder: WritingLogFolder) async {
+        let booking = content.bookings[key]
+        guard booking != nil || content.series[key] != nil,
+              let device = booking?.device ?? content.devices[key] else { return }
+        let exists = await Task.detached { try? folder.exists(path, device) }.value
+        guard exists == false else { return }
+        content.bookings[key]?.device = nil
+        if content.devices[key] == device { content.devices[key] = nil }
+    }
+
     /// The booking to bring into the folder: the one under way, or the open
     /// days under a new id once this Mac holds it. `nil`: nothing to book, or
     /// it cannot be kept here first and so might count twice.
     private func nextBooking(key: String) -> WritingLogFile.Booking? {
         guard file != nil, content.version >= WritingLogFile.currentVersion else { return nil }
         let before = content
-        if let booking = content.bookings[key] {
-            if content.device != nil { return booking }
-            // The id was taken out by hand: the new one is kept first too.
-            content.device = Self.newID()
+        if let waiting = content.bookings[key] {
+            if waiting.device != nil { return waiting }
+            // Without an id (`dropForeignID`, or taken out by hand) it gets one, kept first
+            // too. Its own id is new as well: the first series may hold the old one.
+            let booking = WritingLogFile.Booking(
+                id: Self.newID(), device: deviceID(key: key), days: waiting.days)
+            content.bookings[key] = booking
             guard write() else {
                 content = before
                 return nil
@@ -219,8 +241,7 @@ final class WritingLogStore {
             write()
             return nil
         }
-        if content.device == nil { content.device = Self.newID() }
-        let booking = WritingLogFile.Booking(id: Self.newID(), days: open)
+        let booking = WritingLogFile.Booking(id: Self.newID(), device: deviceID(key: key), days: open)
         content.bookings[key] = booking
         guard write() else {
             content = before
@@ -229,7 +250,15 @@ final class WritingLogStore {
         return booking
     }
 
-    /// A random id for this Mac or a booking: 32 characters `0-9a-f`.
+    /// The id of this Mac in the series, a new one if it has none yet.
+    private func deviceID(key: String) -> String {
+        if let id = content.devices[key] { return id }
+        let id = Self.newID()
+        content.devices[key] = id
+        return id
+    }
+
+    /// A random id for this Mac in a series or a booking: 32 characters `0-9a-f`.
     private static func newID() -> String {
         UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     }

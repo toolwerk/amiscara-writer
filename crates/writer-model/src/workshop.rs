@@ -436,7 +436,7 @@ fn without(markdown: &str, from: usize, to: usize, mut cut: Vec<CommentCut>) -> 
 /// Byte ranges, each to the end of its last line with the line break, of the footnote
 /// definitions from `start` on that the text before `start` refers to, directly or
 /// through other such definitions, in their order in the file.
-fn used_footnotes(markdown: &str, model: &Model, start: usize) -> Vec<(usize, usize)> {
+pub(crate) fn used_footnotes(markdown: &str, model: &Model, start: usize) -> Vec<(usize, usize)> {
     // The definitions from `start` on, ordered by their start (as in the model).
     let late: Vec<(usize, usize)> = model
         .footnotes

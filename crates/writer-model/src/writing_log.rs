@@ -3,7 +3,9 @@
 //!
 //! A device writes only its own file `<id>.yml`; [`read_writing_log`] adds up all of them.
 //! So two devices never write over each other when the folder is synchronized. The id is
-//! random and says nothing about the device or its owner. A file counts only if its name
+//! random, says nothing about the device or its owner, and is another one in every series,
+//! so two series do not show that they were written on the same device. The caller keeps it
+//! and asks [`has_writing_log`] whether it belongs to the folder. A file counts only if its name
 //! is an id and its content names the same one: a copy a synchronization puts beside it
 //! after a conflict has another name and does not count twice.
 //!
@@ -104,6 +106,26 @@ fn is_day(day: &str) -> bool {
         && number(8..10).is_some_and(|day| (1..=31).contains(&day))
 }
 
+/// Whether the series folder `root` holds a file of `device`, understood or not. If not,
+/// another series may lie at the path by now, and the id must not go into it.
+///
+/// # Errors
+///
+/// [`LogError::Input`] if `device` is no id; [`LogError::NoSeries`] and [`LogError::Read`]
+/// as in [`read_writing_log`].
+pub fn has_writing_log(root: &Path, device: &str) -> Result<bool, LogError> {
+    if !is_log_id(device) {
+        return Err(LogError::Input);
+    }
+    let Some(folder) = open_log_folder(root)? else {
+        return Ok(false);
+    };
+    folder
+        .kind(&format!("{device}.yml"))
+        .map(|kind| kind.is_some())
+        .map_err(|e| LogError::Read(e.to_string()))
+}
+
 /// The file of one device.
 #[derive(Debug, Default)]
 struct DeviceLog {
@@ -121,13 +143,8 @@ struct DeviceLog {
 /// right now, which says nothing about its log.
 pub fn read_writing_log(root: &Path, device: &str) -> Result<WritingLog, LogError> {
     let mut log = WritingLog::default();
-    let series = open_series(root)?;
-    let folder = match series.folder(LOG_FOLDER) {
-        Ok(folder) => folder,
-        Err(OpenRefusal::Unreadable(e)) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(LogError::Read(e.to_string()));
-        }
-        Err(_) => return Ok(log),
+    let Some(folder) = open_log_folder(root)? else {
+        return Ok(log);
     };
     let mut devices: Vec<String> = folder
         .entries()
@@ -152,6 +169,18 @@ pub fn read_writing_log(root: &Path, device: &str) -> Result<WritingLog, LogErro
         }
     }
     Ok(log)
+}
+
+/// Opens the folder of the logs in the series folder `root`; `None` if there is none, or a
+/// link or file in its place. Not readable right now is an error: that says nothing.
+fn open_log_folder(root: &Path) -> Result<Option<OpenDir>, LogError> {
+    match open_series(root)?.folder(LOG_FOLDER) {
+        Ok(folder) => Ok(Some(folder)),
+        Err(OpenRefusal::Unreadable(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(LogError::Read(e.to_string()))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 /// Opens the series folder `root`. Another folder may lie at the path by now, e.g. the

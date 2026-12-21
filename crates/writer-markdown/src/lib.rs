@@ -32,7 +32,7 @@ pub mod relink;
 mod section;
 pub mod toc;
 
-pub use blocks::{Block, BlockKind, blocks};
+pub use blocks::{Block, BlockKind, blocks, code_blocks};
 pub use comments::{CommentCut, comment_cuts, comments, starts_html_block};
 pub use format::{Bullet, FormatOutcome, FormatRule, FormatRules, HeadingStyle, format};
 pub use hidden::{HiddenBlock, hidden_blocks};

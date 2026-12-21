@@ -27,8 +27,8 @@ mod course;
 mod export;
 mod goals;
 mod import;
-mod register;
 mod names;
+mod register;
 mod reorder;
 mod review;
 mod settings;
@@ -67,11 +67,11 @@ pub use import::{
     ImportSource, ImportSourceSummary, ImportTarget, ImportTargetField, ImportTargets,
     import_apply, import_inspect, import_plan, import_targets,
 };
+pub use names::{CardField, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner, RecognizedNames};
 pub use register::{
     FigureRegister, RegisterBook, RegisterChapter, RegisterFigure, load_figure_register,
     load_figure_register_in,
 };
-pub use names::{CardField, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner, RecognizedNames};
 pub use reorder::{
     ChapterMove, ChapterMoveUndone, ChapterRename, ChapterReorder, KeptSource, NumberChange,
     RenumberedChapter, ReorderFailure, ScenePlace, TextStep, move_chapter, move_scene,

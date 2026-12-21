@@ -1223,6 +1223,16 @@ do {
     let scene = TimelineEntry(tracks: [0], days: nil, slot: 0, chapter: first, scene: 2, slotPart: 1, slotParts: 4)
     check(TimelineLayout.target(of: scene) == OutlineSelection(chapter: first, scene: 2), "eine Szene führt an ihren Anfang")
 
+    var expansion = OutlineExpansion()
+    expansion.seriesExpanded = false
+    expansion.setExpanded(false, book: first.bookFolder)
+    let folded = expansion
+    expansion.reveal(OutlineSelection(chapter: first, scene: nil))
+    check(expansion == folded, "ein Sprung zum Kapitel klappt nichts auf")
+    expansion.reveal(OutlineSelection(chapter: first, scene: 2))
+    check(expansion.seriesExpanded && expansion.isExpanded(book: first.bookFolder) && expansion.isExpanded(chapter: first),
+          "ein Sprung zur Szene klappt Reihe, Band und Kapitel auf")
+
     // Szenen teilen sich den Platz ihres Kapitels
     let shared = TimelineLayout.make(
         entries: (0..<4).map { TimelineEntry(tracks: [0], days: nil, slot: 1, chapter: first, scene: UInt32($0 + 1), slotPart: $0, slotParts: 4) },

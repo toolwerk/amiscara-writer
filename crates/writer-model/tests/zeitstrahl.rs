@@ -456,21 +456,71 @@ fn too_many_scenes_leave_their_chapter_one_item() {
 
 #[test]
 fn scenes_of_all_chapters_have_a_limit_on_the_tracks() {
+    // A scene on no track counts as one on the rest.
+    for (info, track) in [("perspektive: Bo", "Bo"), ("datum: 2026-06-20", REST_TRACK)] {
+        let scene = format!("<!-- {info} -->\nText.\n\n---\n\n");
+        let dir = series_with_scenes("", &scene.repeat(MAX_SCENE_ITEMS));
+        let mut folder = load_series(dir.path()).expect("series");
+        // Every scene lies on one track; the source of Cy names the first chapter only.
+        folder.entries.retain(|entry| entry.id != "cy");
+        let chapters = &mut folder.books[0].chapters;
+        let chapter = chapters[0].clone();
+        let most = MAX_SCENE_PLACES / MAX_SCENE_ITEMS;
+        *chapters = vec![chapter; most + 1];
+        let timeline = folder.timeline();
+        let last = |item: &&TimelineItem| item.slot == Some(most);
+        assert_eq!(timeline.items.len(), MAX_SCENE_PLACES + 1);
+        let last: Vec<_> = timeline.items.iter().filter(last).collect();
+        assert_eq!((last.len(), last[0].kind), (1, ItemKind::Chapter));
+        assert_eq!(tracks_of(&timeline, last[0]), [track]);
+    }
+}
+
+#[test]
+fn tracks_of_the_whole_chapter_count_for_every_scene() {
     let scene = "<!-- perspektive: Bo -->\nText.\n\n---\n\n";
-    let dir = series_with_scenes("", &scene.repeat(MAX_SCENE_ITEMS));
-    let mut folder = load_series(dir.path()).expect("series");
-    // Every scene lies on one track; the source of Cy names the first chapter only.
-    folder.entries.retain(|entry| entry.id != "cy");
-    let chapters = &mut folder.books[0].chapters;
-    let chapter = chapters[0].clone();
-    let most = MAX_SCENE_PLACES / MAX_SCENE_ITEMS;
-    *chapters = vec![chapter; most + 1];
-    let timeline = folder.timeline();
-    let last = |item: &&TimelineItem| item.slot == Some(most);
-    assert_eq!(timeline.items.len(), MAX_SCENE_PLACES + 1);
-    let last: Vec<_> = timeline.items.iter().filter(last).collect();
-    assert_eq!((last.len(), last[0].kind), (1, ItemKind::Chapter));
-    assert_eq!(tracks_of(&timeline, last[0]), ["Bo"]);
+    let dir = series_with_scenes("pov: Ada\n", &scene.repeat(MAX_SCENE_ITEMS));
+    write(
+        dir.path(),
+        "baende/01-eins/manuskript/02.md",
+        &scene.repeat(2),
+    );
+    // Every scene lies on its own track and on those of all figures with a source.
+    let most = MAX_SCENE_PLACES / MAX_SCENE_ITEMS - 1;
+    for (figures, split) in [(most, true), (most + 1, false)] {
+        let mut folder = load_series(dir.path()).expect("series");
+        let at = folder.entries.iter().position(|entry| entry.id == "cy");
+        let figure = folder.entries[at.expect("Cy")].clone();
+        for number in 1..figures {
+            let mut other = figure.clone();
+            other.id = format!("cy{number}");
+            folder.entries.push(other);
+        }
+        let timeline = folder.timeline();
+        let items = |slot| timeline.items.iter().filter(move |i| i.slot == Some(slot));
+        assert_eq!(items(0).count(), if split { MAX_SCENE_ITEMS } else { 1 });
+        // What a chapter does not take is left for the next one.
+        assert_eq!(items(1).count(), if split { 1 } else { 2 });
+        if !split {
+            let chapter = item(&timeline, "Hafen");
+            assert_eq!(tracks_of(&timeline, chapter)[..3], ["Ada", "Bo", "Cy"]);
+            assert_eq!(chapter.tracks.len(), figures + 2);
+        }
+    }
+}
+
+#[test]
+fn a_link_counts_for_the_scene_around_its_line() {
+    let dir = series_with_scenes(
+        "",
+        "Eins.\n\nWeiter.\n\nMit [[Bo]].\n\n---\n\n- [[Faden]]\n\n---\n\n\
+         <!-- ende: 2026-06-20 -->\nZwei.\n\n- Liste\n- [[Ada]]\n",
+    );
+    let timeline = timeline(&dir);
+    let tracks = |name| tracks_of(&timeline, item(&timeline, name));
+    // The list between the breaks is no scene, so its link counts for the whole chapter.
+    assert_eq!(tracks("Hafen, Szene 1"), ["Bo", "Cy", "Faden"]);
+    assert_eq!(tracks("Hafen, Szene 2"), ["Ada", "Cy", "Faden"]);
 }
 
 #[test]
@@ -483,4 +533,12 @@ fn a_scene_does_not_repeat_a_long_title() {
     let timeline = timeline(&dir);
     let name = &timeline.items[1].name;
     assert_eq!(*name, format!("{}…, Szene 2", "ä".repeat(200)));
+    write(
+        dir.path(),
+        path,
+        &text.replace("kapitel: 1", &format!("kapitel: {title}")),
+    );
+    let told_in = &self::timeline(&dir).items[1].told_in;
+    assert!(told_in.starts_with("Band 1, ä") && told_in.ends_with("ä…, Szene 2"));
+    assert_eq!(told_in.chars().count(), 200 + "…, Szene 2".chars().count());
 }

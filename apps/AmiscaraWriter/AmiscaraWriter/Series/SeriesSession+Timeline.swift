@@ -61,6 +61,7 @@ extension SeriesSession {
         // A scene that is gone meanwhile leads to its chapter.
         let numbers = chapter(target.chapter)?.scenes.map(\.number) ?? []
         target.scene = OutlineSelection.keptScene(target.scene, among: numbers)
+        outlineExpansion.reveal(target)
         if selection?.chapter != target.chapter {
             selection = target
         } else if target.scene != nil {

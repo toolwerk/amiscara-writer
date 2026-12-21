@@ -683,7 +683,7 @@ Hinweise zu Ereignissen meldet Writer beim Laden mit Datei und Feld, ohne Zeile.
 
 ### Zeitstrahl
 
-Der Zeitstrahl zeigt die Kapitel aller Bände, wo Szenen eigene Angaben haben die Szenen, und die Ereignisse des Almanachs auf Spuren, eine je Figur und eine je Strang. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Zeitstrahl" (⇧⌘T), ein Klick auf einen Eintrag öffnet das Kapitel, in dem er erzählt wird.
+Der Zeitstrahl zeigt die Kapitel aller Bände, wo Szenen eigene Angaben haben die Szenen, und die Ereignisse des Almanachs auf Spuren, eine je Figur und eine je Strang. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Zeitstrahl" (⇧⌘T), ein Klick auf einen Eintrag öffnet das Kapitel, in dem er erzählt wird, bei einer Szene an ihrem Anfang.
 
 **Szenen.** Sagt mindestens eine Szene eines Kapitels, aus wessen Sicht oder wann sie spielt (`perspektive`, `datum` oder `ende` in ihrer Kommentarzeile, siehe "Szenen"), stehen alle Szenen dieses Kapitels einzeln auf dem Zeitstrahl, mit der Nummer hinter dem Namen des Kapitels. Eine Szene ohne eigene Perspektive oder ohne eigenes Datum übernimmt die Angabe des Kapitels. Ein Klick auf eine Szene springt an ihren Anfang. Ein `ort` allein teilt ein Kapitel nicht. Ein Kapitel mit nur einer Szene bleibt ein Eintrag; nennt sie Perspektive oder Datum, gelten sie für den Eintrag. Ein Kapitel mit mehr als 50 Szenen bleibt ebenfalls ein Eintrag, auf dem Datum des Kapitels und den Spuren aller seiner Szenen (siehe "Größengrenzen"). Alle anderen Kapitel stehen als ein Eintrag da.
 
@@ -699,7 +699,7 @@ Was das ganze Kapitel meint, zählt für jede seiner Szenen: eine `quelle`, die 
 
 **Erzählte Zeit.** Ein Kapitel steht auf seiner `erzaehlzeit`, ohne eigene auf der seines Bandes. Eine Szene steht auf ihrem eigenen Datum, ohne eigenes dort, wo das Kapitel stünde; kann der Kalender ihr Datum nicht lesen, hat sie keins. Ein Ereignis steht von `datum` bis `ende`. Über der Achse stehen die Jahre, bei vielen Jahren nur jedes n-te. Ein Eintrag ohne lesbares Datum steht nicht auf dieser Achse, ebenso jeder Eintrag einer Reihe ohne lesbaren Kalender; die App nennt ihre Zahl unter dem Zeitstrahl.
 
-**Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Stehen seine Szenen einzeln da, teilen sie sich diesen Platz zu gleichen Teilen. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band mit Kapiteln führt. Ein Band ohne Kapitel hat keinen Platz. Ein Ereignis ohne Quelle mit Platz steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel.
+**Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Stehen seine Szenen einzeln da, teilen sie sich diesen Platz zu gleichen Teilen. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band mit Kapiteln führt. Ein Band ohne Kapitel hat keinen Platz. Ein Ereignis ohne Quelle mit Platz steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel oder einer Szene.
 
 ### Figurenverlauf
 

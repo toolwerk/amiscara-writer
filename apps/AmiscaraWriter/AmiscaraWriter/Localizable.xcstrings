@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "de",
   "strings": {
+    "%@ Die Eingabe im Formular lässt sich nicht sichern.": {},
     "%@, Zeile %llu": {},
     "%@, kein Eintrag": {},
     "%lld Fehler": {},
@@ -102,6 +103,7 @@
     "Strang": {},
     "Stränge": {},
     "Suchen": {},
+    "Szene": {},
     "Typ": {},
     "Unerwarteter Fehler im Kern.": {},
     "Verweis in Zeile %llu": {},

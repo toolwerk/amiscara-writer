@@ -1,5 +1,6 @@
 // Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
-// von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
+// von außen (ExternalOpen), die Übergabe der geladenen Reihe an ihr neues
+// Fenster (SeriesHandover), die Auswahl in der Gliederung (OutlineSelection),
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
@@ -10,7 +11,8 @@
 // den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
 // (AlmanacRules), den Import von Dateien (ImportRules), die Fundliste
 // (FindingList), die Einstellungen (SettingsRules), Notkopien für die
-// Wiederherstellung und die Reihen der letzten Sitzung (Recovery) und die
+// Wiederherstellung, auch die ohne Reihe (OrphanedTexts), und die Reihen der
+// letzten Sitzung (Recovery) und die
 // Warteschlange für Sichern und Laden des Almanachs (SerialWork). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
@@ -498,6 +500,253 @@ do {
     let memory = WritingLogStore(file: nil)
     check(memory.add(3, on: "2026-12-13", forSeriesAt: "/reihe/a").words(on: "2026-12-13") == 3, "ohne Datei zählt der Lauf")
     try? FileManager.default.removeItem(at: temp)
+}
+
+/// Der Schreibverlauf in den Reihenordnern, nachgestellt wie im Kern: je Reihe
+/// und Gerät die Tage und die letzte Buchung.
+final class FakeLogFolder: @unchecked Sendable {
+    struct Failure: Error {}
+    private let lock = NSLock()
+    private var logs: [String: [String: WritingLogFolder.Log]] = [:]
+    private var refused = false
+    private var losesAnswer = false
+    private var booked = 0
+    private var isAway = false
+    private var isUnreadable = false
+    private var delay: TimeInterval = 0
+
+    /// Wie oft wirklich etwas dazukam.
+    var bookings: Int { lock.withLock { booked } }
+    func devices(_ path: String) -> [String] { lock.withLock { (logs[path] ?? [:]).keys.sorted() } }
+    /// Ohne Schreibrecht im Reihenordner.
+    func refuse(_ value: Bool) { lock.withLock { refused = value } }
+    /// Schreibt noch, meldet danach aber einen Fehler: wie ein Ende der App dazwischen.
+    func loseAnswer(_ value: Bool) { lock.withLock { losesAnswer = value } }
+    /// Der Reihenordner ist gerade nicht da.
+    func away(_ value: Bool) { lock.withLock { isAway = value } }
+    /// Eintragen gelingt, das Lesen danach nicht.
+    func unreadable(_ value: Bool) { lock.withLock { isUnreadable = value } }
+    /// Ein Laufwerk, das erst nach einer Weile antwortet.
+    func slow(_ value: TimeInterval) { lock.withLock { delay = value } }
+    func put(_ days: [String: Int], device: String, path: String) {
+        lock.withLock { logs[path, default: [:]][device] = .init(days: days, lastBooking: "x") }
+    }
+
+    var folder: WritingLogFolder {
+        WritingLogFolder(
+            read: { path, device in
+                Thread.sleep(forTimeInterval: self.lock.withLock { self.delay })
+                return try self.lock.withLock {
+                    if self.isAway || self.isUnreadable { throw Failure() }
+                    var sum = WritingLogFolder.Log()
+                    for (name, log) in self.logs[path] ?? [:] {
+                        sum.days.merge(log.days) { $0.addingReportingOverflow($1).overflow ? .max : $0 + $1 }
+                        if name == device { sum.lastBooking = log.lastBooking }
+                    }
+                    return sum
+                }
+            },
+            book: { path, device, booking, days in
+                Thread.sleep(forTimeInterval: self.lock.withLock { self.delay })
+                try self.lock.withLock {
+                    if self.refused || self.isAway { throw Failure() }
+                    var own = self.logs[path]?[device] ?? .init()
+                    if own.lastBooking != booking {
+                        own.days.merge(days, uniquingKeysWith: +)
+                        own.lastBooking = booking
+                        self.logs[path, default: [:]][device] = own
+                        self.booked += 1
+                    }
+                    if self.losesAnswer { throw Failure() }
+                }
+            }
+        )
+    }
+}
+
+// Verlauf im Reihenordner: Übernahme genau einmal, alle Geräte zusammen, nichts geht verloren
+do {
+    let fm = FileManager.default
+    let place = temp.appendingPathComponent("verlauf-reihe")
+    try? fm.removeItem(at: place)
+    try! fm.createDirectory(at: place, withIntermediateDirectories: true)
+    let file = place.appendingPathComponent("schreibverlauf.json")
+    let copy = place.appendingPathComponent("schreibverlauf-vor-uebernahme.json")
+    let a = "/reihe/a", b = "/reihe/b", day = "2026-12-20", today = "2026-12-21"
+    let old = Data(#"{"version":1,"reihen":{"/reihe/a":{"days":{"2026-12-20":300,"2026-12-21":40}},"/reihe/b":{"days":{"2026-12-20":7}}}}"#.utf8)
+    try! old.write(to: file)
+    let fake = FakeLogFolder()
+
+    // Ohne Schreibrecht bleibt der bisherige Verlauf auf dem Mac
+    fake.refuse(true)
+    let first = WritingLogStore(file: file, folder: fake.folder)
+    check(first.log(forSeriesAt: a).days == [day: 300, today: 40], "der bisherige Verlauf zählt schon vor der Übernahme")
+    await first.settle(forSeriesAt: a).value
+    check(first.log(forSeriesAt: a).days == [day: 300, today: 40] && fake.bookings == 0,
+          "ohne Schreibrecht zeigt Writer dieselben Werte")
+    check((try? Data(contentsOf: copy)) == old, "vor der Übernahme liegt eine Kopie des bisherigen Verlaufs da")
+    first.add(5, on: today, forSeriesAt: a)
+    await first.settle(forSeriesAt: a).value
+    check(first.log(forSeriesAt: a).words(on: today) == 45, "auch neue Wörter zählen ohne Schreibrecht")
+
+    // Neuer Start, jetzt mit Schreibrecht: Übernahme, dann Nachtrag
+    fake.refuse(false)
+    let second = WritingLogStore(file: file, folder: fake.folder)
+    check(second.log(forSeriesAt: a).days == [day: 300, today: 45], "nichts geht mit dem Lauf verloren")
+    await second.settle(forSeriesAt: a).value
+    check(second.log(forSeriesAt: a).days == [day: 300, today: 45], "nach der Übernahme stehen dieselben Werte da")
+    check(fake.devices(a).count == 1 && fake.devices(b).isEmpty, "eine Datei für dieses Gerät, nur in der geöffneten Reihe")
+    let id = fake.devices(a).first ?? ""
+    check(id.count == 32 && id.allSatisfy { "0123456789abcdef".contains($0) }, "die Kennung ist zufällig und kein Name")
+    let count = fake.bookings
+    for _ in 0..<3 {
+        let again = WritingLogStore(file: file, folder: fake.folder)
+        await again.settle(forSeriesAt: a).value
+        check(again.log(forSeriesAt: a).days == [day: 300, today: 45], "jeder weitere Start zeigt dieselben Werte")
+    }
+    check(fake.bookings == count, "übernommen wird genau einmal")
+    check((try? Data(contentsOf: copy)) == old, "die Kopie bleibt, wie sie war")
+
+    // Ein anderes Gerät zählt mit
+    fake.put([today: 1000], device: "anderes", path: a)
+    let third = WritingLogStore(file: file, folder: fake.folder)
+    await third.settle(forSeriesAt: a).value
+    check(third.log(forSeriesAt: a).words(on: today) == 1045, "alle Geräte zählen zusammen")
+    check(third.add(-45, on: today, forSeriesAt: a).words(on: today) == 1000, "gestrichene Wörter gehen vom eigenen Teil ab")
+    check(third.log(forSeriesAt: b).days == [day: 7], "die andere Reihe wartet auf ihr Öffnen")
+    await third.settle(forSeriesAt: b).value
+    check(third.log(forSeriesAt: b).days == [day: 7] && fake.devices(b) == [id], "auch sie wird dann übernommen")
+    await third.settle(forSeriesAt: a).value
+    check(third.log(forSeriesAt: a).words(on: today) == 1000, "nach dem Eintragen steht derselbe Wert da")
+
+    // Ende der App nach dem Eintragen, bevor der Mac es weiß
+    fake.loseAnswer(true)
+    let crashed = WritingLogStore(file: file, folder: fake.folder)
+    crashed.add(60, on: today, forSeriesAt: a)
+    await crashed.settle(forSeriesAt: a).value
+    check(crashed.log(forSeriesAt: a).words(on: today) == 1060, "schon eingetragen zählt nicht noch einmal")
+    fake.loseAnswer(false)
+    let after = WritingLogStore(file: file, folder: fake.folder)
+    after.add(1, on: today, forSeriesAt: a)
+    await after.settle(forSeriesAt: a).value
+    check(after.log(forSeriesAt: a).words(on: today) == 1061, "nach dem Absturz wird nichts doppelt gebucht")
+
+    // Schreiben, während eingetragen wird
+    fake.slow(0.02)
+    for n in 1...20 {
+        after.add(1, on: today, forSeriesAt: a)
+        after.settle(forSeriesAt: a)
+        await Task.yield()
+        check(after.log(forSeriesAt: a).words(on: today) == 1061 + n, "zwischendurch fehlt nichts und zählt nichts doppelt")
+    }
+    fake.slow(0.2)
+    after.settle(forSeriesAt: a)
+    check((try? fake.folder.read(a, id))?.days[today] != 1081, "vor dem Beenden ist noch etwas einzutragen")
+    await after.finish(within: .seconds(60))
+    fake.slow(0)
+    check((try? fake.folder.read(a, id))?.days[today] == 1081, "das Beenden wartet auf das Eintragen")
+    check(after.log(forSeriesAt: a).words(on: today) == 1081, "jedes Sichern zählt einmal")
+    let last = WritingLogStore(file: file, folder: fake.folder)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1081, "der nächste Start zeigt denselben Wert")
+
+    // Der Ordner ist für einen Moment weg: die Anzeige bleibt, neue Wörter kommen dazu
+    fake.away(true)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1081, "ein fehlender Ordner ist kein leerer Verlauf")
+    last.add(2, on: today, forSeriesAt: a)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1083, "neue Wörter zählen auch ohne den Ordner")
+    fake.away(false)
+    last.add(-2, on: today, forSeriesAt: a)
+    await last.settle(forSeriesAt: a).value
+    check((try? fake.folder.read(a, id))?.days[today] == 1081, "danach wird nachgetragen")
+
+    // Eingetragen, aber danach nicht zu lesen
+    fake.unreadable(true)
+    last.add(4, on: today, forSeriesAt: a)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1085, "was eingetragen ist, zählt auch ohne neues Lesen einmal")
+    fake.unreadable(false)
+    last.add(-4, on: today, forSeriesAt: a)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == 1081, "danach stimmt der Wert wieder")
+
+    // Ein Laufwerk, das nicht antwortet, hält das Beenden nicht auf
+    fake.slow(2)
+    let hanging = last.settle(forSeriesAt: a)
+    let asked = ContinuousClock.now
+    await last.finish(within: .milliseconds(50))
+    check(ContinuousClock.now - asked < .seconds(2), "das Beenden wartet nicht ohne Ende")
+    fake.slow(0)
+    await hanging.value
+
+    // Kennung von Hand entfernt, während noch etwas einzutragen ist: eine neue, nichts bleibt liegen
+    let cloned = place.appendingPathComponent("geklont.json")
+    let entry = String(repeating: "c", count: 32)
+    try! Data(#"{"version":2,"reihen":{},"buchungen":{"/reihe/d":{"kennung":"\#(entry)","tage":{"days":{"2026-12-21":6}}}}}"#.utf8).write(to: cloned)
+    let renewed = WritingLogStore(file: cloned, folder: fake.folder)
+    await renewed.settle(forSeriesAt: "/reihe/d").value
+    let fresh = fake.devices("/reihe/d")
+    check(fresh.count == 1 && fresh[0].count == 32 && fresh[0] != id, "ohne Kennung entsteht vor dem Eintragen eine neue")
+    let kept = (try? JSONDecoder().decode(WritingLogFile.self, from: Data(contentsOf: cloned)))
+    check(kept?.device == fresh.first && kept?.bookings.isEmpty == true, "und der Mac behält sie")
+
+    // Tage in der Zukunft aus fremder Hand verdrängen nichts, riesige Zahlen kippen nicht um
+    let future = Dictionary(uniqueKeysWithValues: (0..<400).map { (String(format: "9999-%02d-%02d", 1 + $0 / 31 % 12, 1 + $0 % 31) + "x\($0)", 1) })
+    fake.put(future.merging([day: Int.max]) { $1 }, device: "fremd", path: "/reihe/d")
+    renewed.add(3, on: today, forSeriesAt: "/reihe/d")
+    renewed.add(3, on: day, forSeriesAt: "/reihe/d")
+    check(renewed.log(forSeriesAt: "/reihe/d").words(on: today) == 9, "vor dem Lesen zählt das eigene Gerät")
+    await renewed.settle(forSeriesAt: "/reihe/d").value
+    check(renewed.log(forSeriesAt: "/reihe/d").words(on: today) == 9, "fremde Tage verdrängen den heutigen nicht")
+    check(renewed.add(3, on: day, forSeriesAt: "/reihe/d").words(on: day) == Int.max, "zu große Zahlen bleiben am Anschlag")
+
+    // Der Mac kann nichts festhalten: dann geht auch nichts in die Reihe, es könnte doppelt zählen
+    let before = fake.bookings
+    try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: place.path)
+    if !fm.isWritableFile(atPath: place.path) {
+        last.add(9, on: today, forSeriesAt: a)
+        await last.settle(forSeriesAt: a).value
+        check(last.log(forSeriesAt: a).words(on: today) == 1090 && fake.bookings == before,
+              "was der Mac nicht festhält, wird nicht eingetragen und zählt im Lauf")
+    }
+    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: place.path)
+    await last.settle(forSeriesAt: a).value
+    check(last.log(forSeriesAt: a).words(on: today) == (try? fake.folder.read(a, id))?.days[today], "danach steht alles in der Reihe")
+
+    // Nur Nullen: keine Datei wegen nichts
+    last.add(4, on: today, forSeriesAt: "/reihe/c")
+    last.add(-4, on: today, forSeriesAt: "/reihe/c")
+    await last.settle(forSeriesAt: "/reihe/c").value
+    check(fake.devices("/reihe/c").isEmpty, "ohne Wörter entsteht keine Datei")
+
+    // Ohne Kopie des bisherigen Verlaufs keine Übernahme
+    let stuck = place.appendingPathComponent("ohne-kopie")
+    try! fm.createDirectory(at: stuck, withIntermediateDirectories: true)
+    let stuckFile = stuck.appendingPathComponent("schreibverlauf.json")
+    try! old.write(to: stuckFile)
+    // Eine Verknüpfung ins Leere: der Ordner ist beschreibbar, nur die Kopie gelingt nicht
+    let stuckCopy = stuck.appendingPathComponent("schreibverlauf-vor-uebernahme.json")
+    try! fm.createSymbolicLink(at: stuckCopy, withDestinationURL: stuck.appendingPathComponent("fehlt/ziel.json"))
+    do {
+        let other = FakeLogFolder()
+        let uncopied = WritingLogStore(file: stuckFile, folder: other.folder)
+        await uncopied.settle(forSeriesAt: a).value
+        check(uncopied.log(forSeriesAt: a).days == [day: 300, today: 40] && other.bookings == 0,
+              "ohne Kopie bleibt der Verlauf auf dem Mac")
+    }
+    check((try? Data(contentsOf: stuckFile)) == old, "und bleibt unverändert")
+    // Eine Kopie liegt schon da: sie bleibt, die Übernahme läuft
+    try! fm.removeItem(at: stuckCopy)
+    try! Data("frühere Kopie".utf8).write(to: stuckCopy)
+    let another = FakeLogFolder()
+    let copied = WritingLogStore(file: stuckFile, folder: another.folder)
+    await copied.settle(forSeriesAt: a).value
+    check(copied.log(forSeriesAt: a).days == [day: 300, today: 40] && another.bookings == 1,
+          "mit vorhandener Kopie wird übernommen")
+    check((try? String(contentsOf: stuckCopy, encoding: .utf8)) == "frühere Kopie", "eine vorhandene Kopie wird nie ersetzt")
+    try? fm.removeItem(at: temp)
 }
 
 // Schreibmodi: Abbildung auf die Editor-Fläche, Rückfall und Ablage
@@ -1219,6 +1468,28 @@ do {
 
     // Sprungziel: das Kapitel ohne Szene, sonst keins
     check(TimelineLayout.target(of: entries[0]) == OutlineSelection(chapter: first, scene: nil), "ein Eintrag mit Kapitel führt dorthin")
+    let scene = TimelineEntry(tracks: [0], days: nil, slot: 0, chapter: first, scene: 2, slotPart: 1, slotParts: 4)
+    check(TimelineLayout.target(of: scene) == OutlineSelection(chapter: first, scene: 2), "eine Szene führt an ihren Anfang")
+
+    var expansion = OutlineExpansion()
+    expansion.seriesExpanded = false
+    expansion.setExpanded(false, book: first.bookFolder)
+    let folded = expansion
+    expansion.reveal(OutlineSelection(chapter: first, scene: nil))
+    check(expansion == folded, "ein Sprung zum Kapitel klappt nichts auf")
+    expansion.reveal(OutlineSelection(chapter: first, scene: 2))
+    check(expansion.seriesExpanded && expansion.isExpanded(book: first.bookFolder) && expansion.isExpanded(chapter: first),
+          "ein Sprung zur Szene klappt Reihe, Band und Kapitel auf")
+
+    // Szenen teilen sich den Platz ihres Kapitels
+    let shared = TimelineLayout.make(
+        entries: (0..<4).map { TimelineEntry(tracks: [0], days: nil, slot: 1, chapter: first, scene: UInt32($0 + 1), slotPart: $0, slotParts: 4) },
+        axis: .publication, trackCount: 1, slots: 2)
+    check(shared.rows == [1], "Szenen eines Kapitels stehen in einer Zeile: \(shared.rows)")
+    check(shared.bars.map(\.start) == [0.5, 0.625, 0.75, 0.875], "vier Szenen teilen den zweiten Platz: \(shared.bars)")
+    check(shared.bars.allSatisfy { near($0.width, 0.125) }, "jede Szene ist gleich breit")
+    let odd = TimelineLayout.span(slot: 1, part: 4, parts: 4, slots: 2)
+    check(near(odd.start, 0.5) && near(odd.width, 0.5), "ein Teil, den es nicht gibt, ist der ganze Platz")
     check(TimelineLayout.target(of: entries[2]) == nil, "ein Eintrag ohne Kapitel führt nirgends hin")
 
     check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
@@ -1679,6 +1950,125 @@ do {
     try? FileManager.default.removeItem(at: temp)
 }
 
+// Notkopien ohne Reihe: Ordner weg, ohne reihe.yml, offen, umbenannt, hinter einer Verknüpfung
+do {
+    let root = temp.appendingPathComponent("ohne-reihe")
+    try? FileManager.default.removeItem(at: root)
+    func makeSeries(_ name: String) -> String {
+        let url = root.appendingPathComponent(name)
+        try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try! Data("titel: Test\n".utf8).write(to: url.appendingPathComponent("reihe.yml"))
+        return url.path
+    }
+    let folder = root.appendingPathComponent("wiederherstellung")
+    let store = RecoveryStore(folder: folder)
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func keep(_ path: String, _ text: String, after seconds: TimeInterval) -> RecoveryEntry {
+        let entry = RecoveryEntry(
+            series: RecoveryStore.key(path), bookFolder: "01-band", file: "01-kapitel.md", text: text,
+            savedAt: start.addingTimeInterval(seconds))
+        check(store.keep(entry, run: "lauf1"), "Notkopie für den Test nicht geschrieben")
+        return entry
+    }
+    func files() -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+    }
+    let there = makeSeries("da"), gone = makeSeries("weg"), empty = makeSeries("leer")
+    let linked = makeSeries("verlinkt"), cased = makeSeries("Schreibweise")
+    let inThere = keep(there, "da", after: 0)
+    let inEmpty = keep(empty, "leer", after: 20)
+    let inGone = keep(gone, "weg", after: 10)
+    let inLinked = keep(linked, "verlinkt", after: 30)
+    let inCased = keep(cased, "Schreibweise", after: 40)
+    check(store.orphans(openSeries: []).isEmpty, "solange alle Reihen da sind, fehlt keine")
+
+    let fm = FileManager.default
+    try! fm.moveItem(atPath: gone, toPath: gone + "-neu")
+    try! fm.removeItem(atPath: empty + "/reihe.yml")
+    try! fm.moveItem(atPath: linked, toPath: linked + "-neu")
+    try! fm.createSymbolicLink(atPath: linked, withDestinationPath: linked + "-neu")
+    try! fm.moveItem(atPath: cased, toPath: root.path + "/schreibweise")
+    let before = files()
+    check(store.orphans(openSeries: []).map(\.entry) == [inGone, inEmpty],
+          "nur Reihen ohne Ordner oder ohne reihe.yml fehlen, die älteste Notkopie zuerst")
+    check(store.orphans(openSeries: [gone]).map(\.entry) == [inEmpty], "das offene Fenster hält seine Notkopien selbst")
+    check(store.entries(forSeriesAt: there).map(\.entry) == [inThere], "eine vorhandene Reihe zeigt sie in ihrem Fenster")
+    check(store.entries(forSeriesAt: linked + "-neu").map(\.entry) == [inLinked],
+          "liegt am alten Platz eine Verknüpfung, gehört die Notkopie zur Reihe am neuen")
+    check(store.entries(forSeriesAt: root.path + "/schreibweise").map(\.entry) == [inCased],
+          "nur anders geschrieben ist es dieselbe Reihe")
+    check(store.entries(forSeriesAt: gone + "-neu").isEmpty, "eine verschobene Reihe wird nicht erraten")
+    try! fm.createDirectory(atPath: gone + "/reihe.yml", withIntermediateDirectories: true)
+    check(store.orphans(openSeries: []).map(\.entry) == [inGone, inEmpty], "ein Ordner reihe.yml ist keine Reihe")
+    try! fm.removeItem(atPath: gone)
+    check(files() == before, "Nachsehen löscht nichts")
+
+    // Startfenster: sichern, verwerfen, später
+    let texts = OrphanedTexts(store: store)
+    check(!texts.isLoaded && texts.finds.isEmpty, "vor dem Laden ist nichts bekannt")
+    await texts.load(openSeries: [])
+    check(texts.isLoaded && texts.finds.map(\.entry) == [inGone, inEmpty], "das Startfenster nennt die Notkopien ohne Reihe")
+    let first = texts.finds[0], second = texts.finds[1]
+    let blocked = root.appendingPathComponent("fehlt/ziel.md")
+    await texts.save(first, to: blocked)
+    check(texts.problems[first.id] != nil && texts.finds.count == 2 && files() == before && texts.busy.isEmpty,
+          "scheitert das Sichern, bleibt die Notkopie und der Grund steht da")
+    let target = root.appendingPathComponent("ziel.md")
+    try! Data("alt".utf8).write(to: target)
+    await texts.save(first, to: target)
+    check((try? String(contentsOf: target, encoding: .utf8)) == "weg", "der Text liegt am gewählten Ort")
+    check(texts.problems.isEmpty && texts.finds == [second] && !files().contains(first.name),
+          "erst nach dem Sichern ist die Notkopie weg")
+    texts.postpone()
+    check(texts.finds.isEmpty && files().contains(second.name), "Später blendet aus und löscht nichts")
+    await texts.load(openSeries: [])
+    check(texts.finds.isEmpty, "in diesem Lauf bleibt sie ausgeblendet")
+    let nextStart = OrphanedTexts(store: store)
+    await nextStart.load(openSeries: [])
+    check(nextStart.finds == [second], "beim nächsten Start steht sie wieder da")
+    try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    await nextStart.discard(second)
+    check(nextStart.finds == [second] && nextStart.problems[second.id] != nil,
+          "lässt sich die Notkopie nicht löschen, steht der Grund da")
+    await nextStart.save(second, to: target)
+    check(nextStart.finds == [second] && nextStart.problems[second.id]?.hasPrefix("Der Text ist gesichert") == true,
+          "gesichert, aber die Notkopie bleibt: auch das steht da")
+    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    // Während ein Schritt läuft: Später und ein zweiter Schritt. Ein Task,
+    // der sofort beginnt, ist hier sicher mitten in seinem Schritt.
+    let failing = Task.immediate { await nextStart.save(second, to: blocked) }
+    check(!nextStart.busy.isEmpty, "der Schritt läuft")
+    nextStart.postpone()
+    check(nextStart.finds == [second], "Später lässt den Text stehen, für den ein Schritt läuft")
+    await nextStart.discard(second)
+    await failing.value
+    check(nextStart.finds == [second] && nextStart.problems[second.id]?.hasPrefix("Der Text wurde nicht gesichert") == true
+              && files().contains(second.name),
+          "ein zweiter Schritt am selben Text läuft nicht, der Grund des ersten steht da")
+    let discarding = Task.immediate { await nextStart.discard(second) }
+    await nextStart.finish()
+    check(!files().contains(second.name), "das Beenden wartet auf den laufenden Schritt")
+    await discarding.value
+    check(nextStart.finds.isEmpty && nextStart.problems.isEmpty, "Verwerfen löscht nur diese Notkopie")
+    let twice = OrphanedTexts(store: store)
+    let again = keep(empty, "leer", after: 20)
+    await twice.load(openSeries: [])
+    check(twice.finds.map(\.entry) == [again], "eine neue Notkopie steht wieder da")
+    if let find = twice.finds.first {
+        try! fm.removeItem(at: folder.appendingPathComponent(find.name))
+        await twice.discard(find)
+    }
+    check(twice.finds.isEmpty && twice.problems.isEmpty, "ist die Notkopie schon weg, ist das Verwerfen fertig")
+    check(files().count == before.count - 2, "die Notkopien vorhandener Reihen bleiben")
+
+    let onVolume = "/Volumes/Reise/reihe"
+    check(RecoveryRule.missingVolume(of: onVolume, exists: { _ in false }) == "Reise", "ein fehlendes Laufwerk beim Namen nennen")
+    check(RecoveryRule.missingVolume(of: onVolume, exists: { $0 == "/Volumes/Reise" }) == nil, "das Laufwerk ist da")
+    check(RecoveryRule.missingVolume(of: "/Users/a/Volumes/x", exists: { _ in false }) == nil, "kein Laufwerk")
+    check(RecoveryRule.suggestedName(for: inGone) == "01-kapitel-notkopie.md", "der Vorschlag ersetzt nicht das Kapitel")
+    try? fm.removeItem(at: root)
+}
+
 // Notkopien: wann eine nötig ist und wann sie geht
 do {
     check(RecoveryRule.needsCopy(phase: .missing, text: "a", fileText: "a"), "fehlt die Datei, braucht auch gleicher Text eine Notkopie")
@@ -2109,6 +2499,28 @@ do {
     }
     check(HistoryText.hasFreeText(text, rows: [1, 2]), "Sätze sind Freitext")
     check(!HistoryText.hasFreeText("- a\n\n  \n- b", rows: [0, 3]), "Leerzeilen sind kein Freitext")
+}
+
+// Übergabe der geladenen Reihe an ihr neues Fenster
+do {
+    let start = Date(timeIntervalSince1970: 1_000)
+    let end = start.addingTimeInterval(1)
+    var handover = SeriesHandover<String>()
+    check(handover.take("/a", now: end) == nil, "ohne geladene Reihe muss das Fenster selbst laden")
+    handover.keep(.init(series: "A", started: start, finished: end), for: "/a")
+    handover.keep(.init(series: "B", started: start, finished: end), for: "/b")
+    let first = handover.take("/a", now: end)
+    check(first?.series == "A" && first?.started == start, "das Fenster soll die Reihe seines Ordners bekommen")
+    check(handover.take("/a", now: end) == nil, "eine geladene Reihe gibt es nur einmal")
+    check(handover.take("/b", now: end.addingTimeInterval(5))?.series == "B", "nach 5 Sekunden gilt sie noch")
+    handover.keep(.init(series: "B", started: start, finished: end), for: "/b")
+    check(handover.take("/b", now: end.addingTimeInterval(5.1)) == nil, "danach lädt das Fenster neu")
+    check(handover.take("/b", now: end) == nil, "auch eine zu alte Reihe ist danach weg")
+    handover.keep(.init(series: "A", started: start, finished: end), for: "/a")
+    check(handover.take("/a", now: end.addingTimeInterval(-1)) == nil, "nach zurückgestellter Uhr lädt das Fenster neu")
+    handover.keep(.init(series: "alt", started: start, finished: end), for: "/a")
+    handover.keep(.init(series: "neu", started: start, finished: end), for: "/a")
+    check(handover.take("/a", now: end)?.series == "neu", "die zuletzt geladene Reihe gilt")
 }
 
 if failures > 0 {

@@ -252,7 +252,7 @@ fn an_entry_is_created_and_changed_field_by_field() {
     let file = dir.path().join("almanach/figuren/merle-fanholt.md");
     assert_eq!(
         fs::read_to_string(&file).expect("file"),
-        "---\nname: Merle Fanholt\nstand: entwurf\n---\n"
+        "---\nname: Merle Fanholt\naliases: [Merle Fanholt]\nstand: entwurf\n---\n"
     );
     assert!(matches!(
         EntryDocument::create(root.clone(), EntryType::Figure, "Merle Fanholt".into()),
@@ -345,7 +345,7 @@ fn an_entry_is_created_and_changed_field_by_field() {
     let mole_file = dir.path().join("almanach/orte/mole.md");
     assert_eq!(
         fs::read_to_string(&mole_file).expect("file"),
-        "---\n# bleibt\nname: Mole\nart: Hafen\neigenes: 7\n---\nAm Wasser.\n"
+        "---\n# bleibt\nname: Mole\naliases: [Mole]\nart: Hafen\neigenes: 7\n---\nAm Wasser.\n"
     );
     // Prose and sections change only their place too.
     place
@@ -356,7 +356,9 @@ fn an_entry_is_created_and_changed_field_by_field() {
         .expect("prose");
     let changed = fs::read_to_string(&mole_file).expect("file");
     assert!(
-        changed.starts_with("---\n# bleibt\nname: Mole\nart: Hafen\neigenes: 7\n---\n"),
+        changed.starts_with(
+            "---\n# bleibt\nname: Mole\naliases: [Mole]\nart: Hafen\neigenes: 7\n---\n"
+        ),
         "{changed}"
     );
     assert!(
@@ -372,7 +374,7 @@ fn an_entry_is_created_and_changed_field_by_field() {
         .expect("emptied section");
     assert_eq!(
         fs::read_to_string(&mole_file).expect("file"),
-        "---\n# bleibt\nname: Mole\nart: Hafen\neigenes: 7\n---\n\nAm Wasser, bei Flut darunter.\n"
+        "---\n# bleibt\nname: Mole\naliases: [Mole]\nart: Hafen\neigenes: 7\n---\n\nAm Wasser, bei Flut darunter.\n"
     );
 
     // A value of the wrong kind is an error of the core, no gap.
@@ -408,7 +410,7 @@ fn a_file_changed_from_outside_is_not_overwritten() {
     again.set_field("art".into(), text("Hafen")).expect("field");
     assert_eq!(
         fs::read_to_string(&file).expect("file"),
-        "---\nname: Mole\nart: Hafen\n---\nVon außen.\n"
+        "---\nname: Mole\naliases: [Mole]\nart: Hafen\n---\nVon außen.\n"
     );
 
     fs::remove_file(&file).expect("remove");
@@ -433,12 +435,17 @@ fn an_entry_swapped_for_a_link_is_not_saved_through_it() {
     fs::write(&target, &before).expect("target");
     fs::remove_file(&file).expect("remove");
     std::os::unix::fs::symlink(&target, &file).expect("link");
-    let refused = place
-        .set_field("art".into(), text("Hafen"))
-        .expect_err("refused");
     assert_eq!(
-        refused.to_string(),
-        "Die Datei konnte nicht gesichert werden: Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein."
+        place.set_field("art".into(), text("Hafen")),
+        Err(EntryFailure::ChangedOnDisk)
+    );
+    // Opened again, as the form does then, the author learns the reason.
+    let again = EntryDocument::open(path_string(dir.path()), EntryType::Place, "mole.md".into());
+    assert_eq!(
+        again.err().map(|e| e.to_string()).as_deref(),
+        Some(
+            "Die Datei konnte nicht gelesen werden: Die Datei ist eine Verknüpfung, Writer folgt ihr nicht."
+        )
     );
     assert_eq!(fs::read(&target).expect("target"), before);
 }
@@ -509,10 +516,14 @@ fn only_a_plain_file_name_is_opened() {
             Err(EntryFailure::Read { .. })
         ));
         // A folder that is missing is none to open a file in.
-        assert!(matches!(
-            EntryDocument::open(root.clone(), EntryType::Item, "fehlt.md".into()),
-            Err(EntryFailure::Read { .. })
-        ));
+        let missing = EntryDocument::open(root.clone(), EntryType::Item, "fehlt.md".into());
+        assert_eq!(
+            missing.err().map(|e| e.to_string()),
+            Some(format!(
+                "Die Datei konnte nicht gelesen werden: Der Ordner `{}` fehlt oder ist eine Verknüpfung, Writer ändert dort nichts.",
+                dir.path().join("almanach/gegenstaende").display()
+            ))
+        );
     }
 }
 

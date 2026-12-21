@@ -136,7 +136,7 @@ final class SeriesSession {
     private var booking = WordBooking()
     /// The words written in this window since it opened; negative if more went than came.
     var sessionWords: Int { booking.session }
-    /// The words written in this series per day, on this Mac.
+    /// The words written in this series per day, on all devices.
     private(set) var writingLog: WritingLog
     /// The words of the open chapter as its file holds them.
     var chapterWords: Int? { booking.chapterWords }
@@ -681,8 +681,11 @@ final class SeriesSession {
 
     /// Loads the folder again in the background, after saving the open
     /// chapter. The chosen chapter stays only if it still exists; its file
-    /// is then compared with what the editor knows.
-    func reload(whileReordering: Bool = false) async {
+    /// is then compared with what the editor knows. With `loaded` (a new
+    /// window, see `SeriesHandover`) the folder is not read once more.
+    func reload(
+        whileReordering: Bool = false, loaded: SeriesHandover<SeriesOutline>.Loaded? = nil
+    ) async {
         // A reordering loads the folder itself once the files are in place.
         guard !isLoading, whileReordering || !isReordering else { return }
         isLoading = true
@@ -691,8 +694,13 @@ final class SeriesSession {
         await almanac.flush()
         almanacWritesSeen = almanac.writes
         let path = path
-        let loadStart = Date()
-        let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
+        let loadStart = loaded?.started ?? Date()
+        let result: Result<SeriesOutline, Error>
+        if let loaded {
+            result = .success(loaded.series)
+        } else {
+            result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
+        }
         await almanac.refresh()
         if case .success = result { await loadRecovered() }
         switch result {
@@ -702,6 +710,7 @@ final class SeriesSession {
             savedAt = RecentChapters.kept(savedAt, afterLoadFrom: loadStart)
             loadError = nil
             outlineRevision += 1
+            settleWritingLog()
             guard let selection else { return }
             if chapter(selection.chapter) == nil {
                 // Never drop unsaved text: the chapter stays until it is saved or copied.
@@ -732,6 +741,12 @@ final class SeriesSession {
                 closeChapter()
             }
         }
+    }
+
+    /// The scene already chosen was chosen once more: the cursor goes back to
+    /// its start.
+    func jumpAgain() {
+        jumpRevision += 1
     }
 
     /// Sets the choice without its side effects.
@@ -977,6 +992,19 @@ final class SeriesSession {
         if let chapter = openSelection?.chapter { savedAt[chapter] = Date() }
         guard delta != 0 else { return }
         writingLog = logStore.add(delta, on: WritingDay.key(for: Date()), forSeriesAt: path)
+        settleWritingLog()
+    }
+
+    /// Brings the words of this Mac into the series folder and takes over
+    /// what other devices wrote there.
+    func settleWritingLog() {
+        let settled = logStore.settle(forSeriesAt: path)
+        Task { [weak self] in
+            await settled.value
+            guard let self else { return }
+            let now = self.logStore.log(forSeriesAt: self.path)
+            if now != self.writingLog { self.writingLog = now }
+        }
     }
 
     /// The words written today.

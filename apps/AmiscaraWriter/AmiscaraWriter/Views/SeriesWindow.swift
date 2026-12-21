@@ -117,7 +117,7 @@ struct SeriesWindow: View {
             ExportSheet(session: session)
         }
         .focusedSceneValue(session)
-        .task { await session.reload() }
+        .task { await session.reload(loaded: library.takeLoaded(path: session.path)) }
         .onAppear {
             library.openWindowAction = { openWindow(value: $0) }
             library.windowOpened(path: session.path)

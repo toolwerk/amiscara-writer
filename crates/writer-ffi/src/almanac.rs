@@ -625,8 +625,8 @@ impl EntryDocument {
     /// # Errors
     ///
     /// `Read` if `file` is no plain name of a Markdown file, if `almanach/`, the folder of
-    /// the kind or the file is a link, or if the file cannot be read as text; `TooLarge`
-    /// above the size the core reads.
+    /// the kind or the file is a link, if the file has a second name (a hard link), or if
+    /// it cannot be read as text; `TooLarge` above the size the core reads.
     #[uniffi::constructor]
     pub fn open(
         series_path: String,
@@ -643,34 +643,18 @@ impl EntryDocument {
                     .into(),
             });
         }
-        let kind = EntryKind::from(kind);
-        // The series loader passes over links, so no entry is changed through one.
-        let mut folder = Path::new(&series_path).to_path_buf();
-        for part in [writer_model::ALMANAC, kind.folder()] {
-            folder.push(part);
-            let real = std::fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_dir());
-            if !real {
-                return Err(EntryFailure::Read {
-                    reason: format!(
-                        "Der Ordner `{}` fehlt oder ist eine Verknüpfung, Writer ändert dort nichts.",
-                        folder.display()
-                    ),
-                });
-            }
-        }
-        let path = folder.join(name);
         Ok(Arc::new(Self {
-            file: EntryFile::open(&path, kind)?,
+            file: EntryFile::open(Path::new(&series_path), kind.into(), &file)?,
         }))
     }
 
     /// Creates the entry `name` of `kind` as a draft in the series folder `series_path`,
-    /// with the fields `name` and `stand: entwurf`. Never overwrites a file.
+    /// with the fields `name`, `aliases` and `stand: entwurf`. Never overwrites a file.
     ///
     /// # Errors
     ///
-    /// `InvalidName`, `Exists`, `UnusualFolder`, `Read` or `Write`; nothing stays behind
-    /// then.
+    /// `InvalidName`, `Exists`, `UnusualFolder`, `Read` or `Write`; no file stays
+    /// behind then, unless another program touches the new file right away (`Read`).
     #[uniffi::constructor]
     pub fn create(
         series_path: String,
@@ -708,7 +692,8 @@ impl EntryDocument {
     }
 
     /// Sets the field `key` and saves; `Empty`, an empty text or an empty list removes
-    /// the field. Everything else in the file stays as it is.
+    /// the field. Everything else in the file stays as it is, but for `aliases`: every
+    /// change through this object brings it up to date with the names of the entry.
     ///
     /// # Errors
     ///

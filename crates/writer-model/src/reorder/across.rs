@@ -3,10 +3,12 @@
 //! Both books follow the rules of reordering within a book. In the book the chapter leaves,
 //! the chapters behind it close up: the numbers of the file names stay at their places and
 //! the last one gets free, of the whole numbers in `kapitel` the highest. The book it comes
-//! to gets the number after its last one, and the highest whole number plus one. Sources in
-//! the almanac follow (module `sources`). The way back takes exactly the remembered names
+//! to gets the number after its last one, and the highest whole number plus one. Chapters
+//! whose file name starts with no number keep their names. Sources in the almanac follow
+//! (module `sources`). The way back takes exactly the remembered names
 //! and numbers, so gaps between the numbers come back as they were.
 
+use std::cmp::Ordering;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -61,26 +63,31 @@ pub struct ChapterMove {
 struct MoveNames {
     /// The file name of the chapter in its new book.
     file: String,
+    /// The place it comes to stand before there.
+    at: usize,
     from: Vec<(String, String)>,
     to: Vec<(String, String)>,
 }
 
 /// The names when the chapter `file` of the book with the chapters `source` comes to stand
 /// before place `at` (from 0, up to their number) of the chapters `target` of another book.
+/// `None` is the end: behind the last chapter with a number in its name. Chapters without
+/// one keep their names in both books.
 ///
 /// # Errors
 ///
 /// [`ReorderError::Changed`] if there is no such chapter or place,
-/// [`ReorderError::NoNumber`] if a name that has to change starts with no number,
+/// [`ReorderError::NoNumber`] if `file` starts with no number and `target` has chapters, or
+/// if a chapter without a number would have to make room,
 /// [`ReorderError::Taken`] if another chapter has the name the chapter would get,
 /// [`ReorderError::Ambiguous`] if the new names would not stand in order.
 fn plan_move(
     source: &[String],
     file: &str,
     target: &[String],
-    at: usize,
+    at: Option<usize>,
 ) -> Result<MoveNames, ReorderError> {
-    if !source.iter().any(|name| name == file) || at > target.len() {
+    if !source.iter().any(|name| name == file) || at.is_some_and(|at| at > target.len()) {
         return Err(ReorderError::Changed);
     }
     let staying: Vec<String> = source
@@ -88,34 +95,91 @@ fn plan_move(
         .filter(|name| *name != file)
         .cloned()
         .collect();
-    let closed = names_at_places(&source[..staying.len()], &staying)?;
-    check_order(&closed)?;
+    let places = with_number(source);
+    let closing = with_number(&staying);
+    let from = pairs(
+        &closing,
+        &names_at_places(&places[..closing.len()], &closing)?,
+    );
+    check_order(&renamed(&staying, &from))?;
 
-    let Some(last) = target.last() else {
+    if target.is_empty() {
         return Ok(MoveNames {
             file: file.to_owned(),
-            from: pairs(&staying, &closed),
+            at: 0,
+            from,
             to: Vec::new(),
         });
-    };
-    let (number, _) = numbered(last).ok_or_else(|| ReorderError::NoNumber(last.clone()))?;
-    let (_, rest) = numbered(file).ok_or_else(|| ReorderError::NoNumber(file.to_owned()))?;
-    let mut places = target.to_vec();
-    places.push(format!("{}{rest}", next_number(number)));
-    let mut order = target.to_vec();
-    order.insert(at, places[target.len()].clone());
-    let mut names = names_at_places(&places, &order)?;
-    let folded: Vec<String> = names.iter().map(|name| name.to_lowercase()).collect();
-    if folded.iter().filter(|name| **name == folded[at]).count() > 1 {
-        return Err(ReorderError::Taken(names.swap_remove(at)));
     }
-    check_order(&names)?;
-    let file = names.remove(at);
-    Ok(MoveNames {
-        file,
-        from: pairs(&staying, &closed),
-        to: pairs(target, &names),
-    })
+    let (_, rest) = numbered(file).ok_or_else(|| ReorderError::NoNumber(file.to_owned()))?;
+    let mut places = with_number(target);
+    let new = match places.last().and_then(|last| numbered(last)) {
+        Some((number, _)) => format!("{}{rest}", next_number(number)),
+        None => file.to_owned(),
+    };
+    // Without a place: behind the last number, else where the name stands in order.
+    let at = at.unwrap_or_else(|| {
+        target
+            .iter()
+            .rposition(|name| numbered(name).is_some())
+            .map_or_else(
+                || target.partition_point(|name| natural(name, &new).is_lt()),
+                |last| last + 1,
+            )
+    });
+    let moving = with_number(target);
+    let place = with_number(&target[..at]).len();
+    let mut order = moving.clone();
+    order.insert(place, new.clone());
+    places.push(new);
+    let mut names = names_at_places(&places, &order)?;
+    let file = names.remove(place);
+    let to = pairs(&moving, &names);
+
+    // A chapter without a number stays, so nothing can come to stand on its other side.
+    let wrong_side = |name: &&String, wanted: Ordering| {
+        numbered(name).is_none() && natural(name, &file) != wanted
+    };
+    let before = target[..at]
+        .last()
+        .filter(|n| wrong_side(n, Ordering::Less));
+    let behind = target.get(at).filter(|n| wrong_side(n, Ordering::Greater));
+    if let Some(name) = before.or(behind) {
+        return Err(ReorderError::NoNumber(name.clone()));
+    }
+    let mut all = renamed(target, &to);
+    let folded = file.to_lowercase();
+    if all.iter().any(|name| name.to_lowercase() == folded) {
+        return Err(ReorderError::Taken(file));
+    }
+    all.insert(at, file.clone());
+    check_order(&all)?;
+    Ok(MoveNames { file, at, from, to })
+}
+
+/// The names of `names` that start with a number.
+fn with_number(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| numbered(name).is_some())
+        .cloned()
+        .collect()
+}
+
+/// `names` with the new names of `renames`.
+fn renamed(names: &[String], renames: &[(String, String)]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| new_name(renames, name).to_owned())
+        .collect()
+}
+
+/// The name of the file `name` after `renames`.
+fn new_name<'a>(renames: &'a [(String, String)], name: &'a str) -> &'a str {
+    renames
+        .iter()
+        .find(|(old, _)| old == name)
+        .map_or(name, |(_, new)| new)
 }
 
 fn pairs(old: &[String], new: &[String]) -> Vec<(String, String)> {
@@ -226,10 +290,7 @@ impl<'a> Side<'a> {
 
     /// The name of the file `name` after the change.
     fn new_name<'b>(&'b self, name: &'b str) -> &'b str {
-        self.renames
-            .iter()
-            .find(|(old, _)| old == name)
-            .map_or(name, |(_, new)| new)
+        new_name(&self.renames, name)
     }
 
     /// The chapters with a new number, to be saved under their old names.
@@ -271,9 +332,9 @@ impl<'a> Side<'a> {
 }
 
 /// Moves the chapter `file` of the book `from_book` of the series at `root` into the book
-/// `to_book`, before place `at` (from 0) of its chapters `seen`, as many as it has for the
-/// end. `seen` are the file names the outline shows: with others by now, `at` would mean
-/// another place, and nothing is moved.
+/// `to_book`, before place `at` (from 0) of its chapters `seen`, `None` for the end: behind
+/// its last chapter with a number in the file name. `seen` are the file names the outline
+/// shows: with others by now, `at` would mean another place, and nothing is moved.
 ///
 /// # Errors
 ///
@@ -283,7 +344,7 @@ pub fn move_chapter(
     (from_book, file): (&str, &str),
     to_book: &str,
     seen: &[String],
-    at: usize,
+    at: Option<usize>,
 ) -> Result<ChapterMove, ReorderError> {
     move_chapter_with(root, (from_book, file), (to_book, seen, at), &mut |_| {})
 }
@@ -297,7 +358,7 @@ pub fn move_chapter(
 pub fn move_chapter_with(
     root: &Path,
     (from_book, file): (&str, &str),
-    (to_book, seen, at): (&str, &[String], usize),
+    (to_book, seen, at): (&str, &[String], Option<usize>),
     between: &mut dyn FnMut(Stage),
 ) -> Result<ChapterMove, ReorderError> {
     let mut leaving = Side::open(root, from_book)?;
@@ -311,7 +372,8 @@ pub fn move_chapter_with(
     let moved = position(&leaving.names, file)?;
     leaving.read();
     coming.read();
-    (leaving.wanted, coming.wanted) = plan_numbers(&leaving.numbers, moved, &coming.numbers, at);
+    (leaving.wanted, coming.wanted) =
+        plan_numbers(&leaving.numbers, moved, &coming.numbers, plan.at);
     leaving.renames.clone_from(&plan.from);
     coming.renames.clone_from(&plan.to);
 
@@ -640,9 +702,9 @@ mod tests {
         source: &[&str],
         file: &str,
         target: &[&str],
-        at: usize,
+        at: impl Into<Option<usize>>,
     ) -> Result<MoveNames, ReorderError> {
-        plan_move(&names(source), file, &names(target), at)
+        plan_move(&names(source), file, &names(target), at.into())
     }
 
     const SOURCE: [&str; 4] = [
@@ -673,6 +735,7 @@ mod tests {
                 ),
                 Ok(MoveNames {
                     file: file.into(),
+                    at,
                     from: closed.clone(),
                     to: pairs(&to),
                 }),
@@ -687,6 +750,7 @@ mod tests {
             plan(&["01-a.md", "05-b.md", "9-c.md"], "01-a.md", &[], 0),
             Ok(MoveNames {
                 file: "01-a.md".into(),
+                at: 0,
                 from: pairs(&[("05-b.md", "01-b.md"), ("9-c.md", "05-c.md")]),
                 to: vec![],
             })
@@ -704,6 +768,71 @@ mod tests {
     }
 
     #[test]
+    fn chapters_without_a_number_stay_and_the_others_close_up() {
+        let moved = |file: &str, at, from: &[(&str, &str)], to: &[(&str, &str)]| {
+            Ok(MoveNames {
+                file: file.into(),
+                at,
+                from: pairs(from),
+                to: pairs(to),
+            })
+        };
+        // In the book the chapter leaves, before and behind the numbers.
+        assert_eq!(
+            plan(
+                &["(motto).md", "01-a.md", "02-b.md", "anhang.md"],
+                "01-a.md",
+                &[],
+                0
+            ),
+            moved("01-a.md", 0, &[("02-b.md", "01-b.md")], &[])
+        );
+        assert_eq!(
+            plan(&["01-a.md", "02-b.md", "anhang.md"], "anhang.md", &[], None),
+            moved("anhang.md", 0, &[], &[])
+        );
+        // In the book it comes to.
+        let target = ["(motto).md", "01-x.md", "02-y.md", "anhang.md", "dank.md"];
+        let into = |at: Option<usize>| plan(&["05-a.md"], "05-a.md", &target, at);
+        assert_eq!(
+            into(Some(0)),
+            Err(ReorderError::NoNumber("(motto).md".into()))
+        );
+        assert_eq!(
+            into(Some(1)),
+            moved(
+                "01-a.md",
+                1,
+                &[],
+                &[("01-x.md", "02-x.md"), ("02-y.md", "03-y.md")]
+            )
+        );
+        assert_eq!(
+            into(Some(2)),
+            moved("02-a.md", 2, &[], &[("02-y.md", "03-y.md")])
+        );
+        assert_eq!(into(Some(3)), moved("03-a.md", 3, &[], &[]));
+        assert_eq!(into(None), into(Some(3)));
+        assert_eq!(
+            into(Some(4)),
+            Err(ReorderError::NoNumber("anhang.md".into()))
+        );
+        assert_eq!(into(Some(5)), Err(ReorderError::NoNumber("dank.md".into())));
+        // Without any number there the chapter keeps its name.
+        let bare = ["(motto).md", "anhang.md"];
+        for at in [None, Some(1)] {
+            assert_eq!(
+                plan(&["05-a.md"], "05-a.md", &bare, at),
+                moved("05-a.md", 1, &[], &[])
+            );
+        }
+        assert_eq!(
+            plan(&["05-a.md"], "05-a.md", &bare, 2),
+            Err(ReorderError::NoNumber("anhang.md".into()))
+        );
+    }
+
+    #[test]
     fn what_has_no_clear_place_is_refused() {
         let no_number = |name: &str| Err(ReorderError::NoNumber(name.into()));
         assert_eq!(plan(&SOURCE, "09-x.md", &[], 0), Err(ReorderError::Changed));
@@ -714,14 +843,6 @@ mod tests {
         assert_eq!(
             plan(&["01-a.md", "b.md"], "b.md", &["01-a.md"], 1),
             no_number("b.md")
-        );
-        assert_eq!(
-            plan(&["01-a.md", "b.md"], "01-a.md", &[], 0),
-            no_number("b.md")
-        );
-        assert_eq!(
-            plan(&SOURCE, "03-flut.md", &["01-a.md", "x.md"], 0),
-            no_number("x.md")
         );
         // Without the first one, the two behind it would change places.
         assert_eq!(

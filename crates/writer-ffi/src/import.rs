@@ -704,7 +704,7 @@ mod tests {
         assert_eq!(result.failure, None);
         assert_eq!(
             fs::read_to_string(root.path().join("almanach/orte/alte-mole.md")).expect("entry"),
-            "---\nname: Alte Mole\nart: Hafen\nstand: importiert\n---\n\n**Notiz:** Am Wasser.\n"
+            "---\nname: Alte Mole\naliases: [Alte Mole]\nart: Hafen\nstand: importiert\n---\n\n**Notiz:** Am Wasser.\n"
         );
         let again = import_plan(series, sources).expect("plan");
         assert!(again.entries[0].exists);

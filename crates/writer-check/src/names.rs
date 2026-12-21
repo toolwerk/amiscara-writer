@@ -12,12 +12,13 @@ use std::rc::Rc;
 
 use writer_model::text::line_starts;
 use writer_model::{
-    BOOKS, Entry, EntryKind, LinkSource, MANUSCRIPT, Resolution, SeriesFolder, one_line, shown,
-    word_key, words, words_at,
+    BOOKS, Entry, LinkSource, MANUSCRIPT, Resolution, SeriesFolder, one_line, shown, word_key,
+    words_at,
 };
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
+use crate::name_forms::{MAX_KNOWN, MAX_LETTERS, NameForms, name_parts, names_of};
 use crate::prose::{MASK, chapter_prose, chapters_findings, mask_bare_links};
 use crate::review::ReviewScope;
 
@@ -25,36 +26,16 @@ use crate::review::ReviewScope;
 /// are too often one letter away from each other.
 const MIN_LETTERS: usize = 5;
 
-/// Letters above which a word or a link is no longer compared.
-const MAX_LETTERS: usize = 60;
-
 /// Letters a link needs to be compared with the names.
 const MIN_LINK_LETTERS: usize = 3;
 
 /// Letters from which a link may be two letters away from a name instead of one.
 const LONG_LINK_LETTERS: usize = 8;
 
-/// Endings with which a name still counts as itself ("Bernadettes").
-const ENDINGS: [&str; 5] = ["s", "es", "n", "en", "ns"];
-
-/// Endings of an adjective, which change with its case: "Goldener Hirsch" is "Goldenen
-/// Hirsch" as well.
-const CASE_ENDINGS: [&str; 5] = ["e", "en", "er", "es", "em"];
-
-/// Words behind which an adjective stands as a name: "Fafnir der Unversicherte".
-const ARTICLES: [&str; 6] = ["der", "die", "das", "den", "dem", "des"];
-
 /// Words of names others are compared with at most, and spellings close to one that a run
 /// keeps; far more than a series needs, but a made-up one cannot fill the memory.
 const MAX_NAMES: usize = 20_000;
 const MAX_SPELLINGS: usize = 100_000;
-
-/// Words of names that are never a misspelling, and names a link is compared with, that a
-/// run keeps.
-const MAX_KNOWN: usize = 200_000;
-
-/// Other cases of words of names a run keeps, about as many as [`MAX_NAMES`] words have.
-const MAX_CASES: usize = 5 * MAX_NAMES;
 
 /// Names one spelling is compared with at most for each trace, the most frequent first;
 /// only a made-up almanac has more names that differ in the same letter.
@@ -88,19 +69,11 @@ pub fn check_names_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding
     findings
 }
 
-/// The names and aliases of `entry`.
-fn names_of(entry: &Entry) -> impl Iterator<Item = &String> {
-    std::iter::once(&entry.name).chain(&entry.aliases)
-}
-
 /// The words of the names of a series.
 struct NameWords<'a> {
-    /// Every word of a name or alias in the form of [`word_key`]; none of them is a
-    /// misspelling.
-    all: HashSet<String>,
-    /// Other cases of the words of `all` ([`cases`]), each with where those words stand in
-    /// `compared`: "Goldenen" may be "Goldener Hirsch" and "Goldene Aue".
-    cases: HashMap<String, Vec<usize>>,
+    /// What counts as a name and so is no misspelling; the places are those in
+    /// `compared`.
+    forms: NameForms,
     /// The words others are compared with, each with the first entry that has it.
     compared: Vec<(Vec<char>, &'a Entry)>,
     /// Where each stands in `compared`.
@@ -112,18 +85,13 @@ struct NameWords<'a> {
 impl<'a> NameWords<'a> {
     fn new(entries: &'a [Entry]) -> Self {
         let mut names = Self {
-            all: HashSet::new(),
-            cases: HashMap::new(),
+            forms: NameForms::default(),
             compared: Vec::new(),
             positions: HashMap::new(),
             near: HashMap::new(),
         };
         for entry in entries {
-            for (word, adjective) in names_of(entry).flat_map(|name| parts(name, entry.kind)) {
-                // Longer words of the text are passed over too.
-                if word.len() > 4 * MAX_LETTERS {
-                    continue;
-                }
+            for (word, adjective) in name_parts(entry) {
                 let key = word_key(word);
                 let letters: Vec<char> = key.chars().collect();
                 // "der" and "vom" in "Orden vom heiligen Stuhl" are no names.
@@ -139,45 +107,18 @@ impl<'a> NameWords<'a> {
                     names.compared.push((letters, entry));
                     names.positions.insert(key.clone(), at);
                 }
-                // For every entry with the word, and for shorter words too: "Goldener" may
-                // be the first name of a figure and an adjective in a later place.
-                // An adjective may be written in lower case: "Gasthaus zur alten Post".
-                if (adjective || word.starts_with(char::is_uppercase))
-                    && names.cases.len() < MAX_CASES
-                {
-                    let at = names.positions.get(&key).copied();
-                    for case in cases(&key, entry.kind, adjective) {
-                        let of = names.cases.entry(case).or_default();
-                        of.extend(at.filter(|at| !of.contains(at)));
-                    }
-                }
-                if names.all.len() < MAX_KNOWN {
-                    names.all.insert(key);
-                }
+                let at = names.positions.get(&key).copied();
+                names.forms.add(word, key, entry.kind, adjective, at);
             }
         }
         names
     }
 
-    /// Whether `key` is a word of a name, as it stands or in another case: where the words
-    /// it counts for stand in `compared`, none if they are too short; `None` if it is not.
+    /// Whether `key` counts as a name ([`NameForms`]): where the words it counts for stand
+    /// in `compared`, none if they are too short; `None` if it does not.
     fn name(&self, key: &str) -> Option<Vec<usize>> {
-        let position = |name: &str| self.positions.get(name).copied();
-        if self.all.contains(key) {
-            return Some(position(key).into_iter().collect());
-        }
-        // "Goldenen" is "Goldene" with an ending and "Goldener" in another case.
-        let base = ENDINGS
-            .iter()
-            .filter_map(|ending| key.strip_suffix(ending))
-            .find(|base| self.all.contains(*base));
-        let case = self.cases.get(key);
-        if base.is_none() && case.is_none() {
-            return None;
-        }
-        let mut of = case.cloned().unwrap_or_default();
-        of.extend(base.and_then(position).filter(|at| !of.contains(at)));
-        Some(of)
+        self.forms
+            .places(key, |name| self.positions.get(name).copied())
     }
 
     /// Whether `letters` may be close to a word of `compared`.
@@ -212,40 +153,6 @@ impl<'a> NameWords<'a> {
             .min()
             .map(|at| self.compared[at].1)
     }
-}
-
-/// The words of `name`, the name of an entry of `kind`, each with whether it is an
-/// adjective: behind an article, or before a word that begins in upper case. In the name
-/// of a figure such a word is a first name ("Peter Hagen").
-fn parts(name: &str, kind: EntryKind) -> impl Iterator<Item = (&str, bool)> {
-    let mut behind_article = false;
-    let mut rest = words(name).peekable();
-    std::iter::from_fn(move || {
-        let word = rest.next()?;
-        let before_name = kind != EntryKind::Figure
-            && rest
-                .peek()
-                .is_some_and(|next| next.starts_with(char::is_uppercase));
-        let adjective = behind_article || before_name;
-        behind_article = ARTICLES.contains(&word_key(word).as_str());
-        Some((word, adjective))
-    })
-}
-
-/// The other cases of `key`, a word in the name of an entry of `kind`, beyond the
-/// [`ENDINGS`] any name may have; some of those are among them again.
-fn cases(key: &str, kind: EntryKind, adjective: bool) -> Vec<String> {
-    let mut cases = Vec::new();
-    if adjective {
-        for stem in CASE_ENDINGS.iter().filter_map(|e| key.strip_suffix(e)) {
-            cases.extend(CASE_ENDINGS.iter().map(|ending| format!("{stem}{ending}")));
-        }
-    }
-    if kind != EntryKind::Figure {
-        // "Formulare", "im Reiche"; the name of a person has no such form.
-        cases.push(format!("{key}e"));
-    }
-    cases
 }
 
 /// A number for `letters` and for each word that is left of them without one letter behind

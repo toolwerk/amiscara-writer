@@ -1,7 +1,8 @@
 // Prüft den Zustand des Almanach-Formulars (AlmanacStore) ohne Fenster gegen
 // eine Kopie der Testreihe, deren Pfad das erste Argument ist: Laden, Feld
 // ändern und sichern, abgelehnter Wert, Änderung von außen, Eintrag anlegen,
-// Datei entfernt und wieder da. Die Kopie liegt in einem temporären Ordner und
+// Datei entfernt und wieder da; dazu den Schreibverlauf (WritingLogStore) auf
+// dem Weg in den Reihenordner. Die Kopie liegt in einem temporären Ordner und
 // wird danach gelöscht. Aufruf über scripts/almanac-store-test.sh.
 import Foundation
 
@@ -112,7 +113,10 @@ let finnFile = "almanach/figuren/finn.md"
 await store.open(finn)
 await settle("Formular von Finn") { store.draft != nil && store.selection == finn }
 let historySlot = EntrySlot.section(HistoryText.section)
-let finnBefore = read(finnFile)
+// Mit der ersten Änderung kommt das Feld aliases dazu, jede andere Zeile bleibt.
+check(!read(finnFile).contains("aliases:"), "Testreihe: Finn soll noch kein aliases haben")
+let finnBefore = read(finnFile).replacingOccurrences(
+    of: "aliase: [Finn]\n", with: "aliase: [Finn]\naliases: [Finn Formlos, Finn]\n")
 let finnRows = historyRows(text: store.text(historySlot))
 check(finnRows.count == 1 && finnRows[0].parts?.statement == "Beruf", "Verlauf von Finn nicht als Zeile gelesen: \(finnRows)")
 if let row = finnRows.first, var parts = row.parts {
@@ -163,10 +167,74 @@ check(await store.flush(), "Sichern nach der Rückkehr der Datei meldet keinen E
 check(read(moleFile).contains("art: Hafen\n"), "zurückgekehrte Datei enthält die Eingabe nicht")
 check(!store.hasUnsavedInput && store.problem == nil, "nach dem Sichern bleibt Eingabe oder Meldung")
 
+// Datei gegen eine Verknüpfung getauscht: das Formular nennt den Grund
+let beforeSwap = read(moleFile)
+let secret = copy.appendingPathComponent("privat.md")
+store.setText(.field("art"), "Kai")
+do {
+    try Data(beforeSwap.utf8).write(to: secret)
+    try files.removeItem(at: copy.appendingPathComponent(moleFile))
+    try files.createSymbolicLink(at: copy.appendingPathComponent(moleFile), withDestinationURL: secret)
+} catch {
+    fail("Datei nicht gegen eine Verknüpfung getauscht: \(error)")
+}
+check(!(await store.flush()), "Sichern durch eine Verknüpfung ging durch")
+check((store.problem ?? "").contains("ist eine Verknüpfung"), "Grund zur Verknüpfung fehlt: \(store.problem ?? "-")")
+check((store.problem ?? "").hasSuffix("Die Eingabe im Formular lässt sich nicht sichern."),
+      "Hinweis zur Eingabe fehlt: \(store.problem ?? "-")")
+check(store.text(.field("art")) == "Kai", "Eingabe nach dem Tausch der Datei verloren")
+check(read("privat.md") == beforeSwap, "Ziel der Verknüpfung wurde geändert")
+
+// Dasselbe mit einem zweiten Namen einer anderen Datei; der Eintrag ist wieder geöffnet
+try? files.removeItem(at: copy.appendingPathComponent(moleFile))
+write(beforeSwap, to: moleFile)
+check(await store.flush(), "Sichern nach dem Zurücklegen der Datei meldet keinen Erfolg: \(store.problem ?? "-")")
+store.setText(.field("art"), "Steg")
+let foreign = beforeSwap + "Privat.\n"
+write(foreign, to: "privat.md")
+do {
+    try files.removeItem(at: copy.appendingPathComponent(moleFile))
+    try files.linkItem(at: secret, to: copy.appendingPathComponent(moleFile))
+} catch {
+    fail("Datei nicht gegen einen zweiten Namen getauscht: \(error)")
+}
+check(!(await store.flush()), "Sichern in eine Datei mit zweitem Namen ging durch")
+check((store.problem ?? "").contains("zweiten Namen"), "Grund zum zweiten Namen fehlt: \(store.problem ?? "-")")
+check(read("privat.md") == foreign, "Datei mit zweitem Namen wurde geändert")
+try? files.removeItem(at: copy.appendingPathComponent(moleFile))
+write(beforeSwap, to: moleFile)
+check(await store.flush(), "Sichern nach der Rückkehr der Datei meldet keinen Erfolg: \(store.problem ?? "-")")
+
 // Ohne Eingabe geht die Auswahl mit der Datei
 try? files.removeItem(at: copy.appendingPathComponent(moleFile))
 await store.refresh()
 check(store.selection == nil && store.draft == nil, "Auswahl bleibt nach dem Entfernen der Datei ohne Eingabe")
+
+// Schreibverlauf: vom Mac in den Reihenordner, über den echten Kern
+let localLog = copy.appendingPathComponent("mac/schreibverlauf.json")
+try? files.createDirectory(at: localLog.deletingLastPathComponent(), withIntermediateDirectories: true)
+write(#"{"version":1,"reihen":{"\#(WritingLogStore.key(copy.path))":{"days":{"2026-12-20":300}}}}"#, to: "mac/schreibverlauf.json")
+let logStore = WritingLogStore(file: localLog, folder: .core)
+logStore.add(12, on: "2026-12-21", forSeriesAt: copy.path)
+await logStore.settle(forSeriesAt: copy.path).value
+let logFolder = copy.appendingPathComponent("schreibverlauf")
+let logFiles = (try? files.contentsOfDirectory(atPath: logFolder.path)) ?? []
+check(logFiles.count == 1 && logFiles[0].count == 36 && logFiles[0].hasSuffix(".yml"), "Dateien des Schreibverlaufs: \(logFiles)")
+let logText = read("schreibverlauf/\(logFiles[0])")
+check(logText.contains("\"2026-12-20\": 300\n") && logText.contains("\"2026-12-21\": 12\n"), "Tage fehlen: \(logText)")
+check(!logText.contains(ProcessInfo.processInfo.hostName) && !logText.contains(NSUserName()), "die Datei nennt Rechner oder Benutzer")
+let otherMac = WritingLogStore(file: copy.appendingPathComponent("anderer-mac/schreibverlauf.json"), folder: .core)
+otherMac.add(8, on: "2026-12-21", forSeriesAt: copy.path)
+await otherMac.settle(forSeriesAt: copy.path).value
+check(otherMac.log(forSeriesAt: copy.path).days == ["2026-12-20": 300, "2026-12-21": 20], "beide Geräte zählen zusammen")
+check(read("schreibverlauf/\(logFiles[0])") == logText, "ein Gerät hat die Datei des anderen geändert")
+await logStore.settle(forSeriesAt: copy.path).value
+check(logStore.log(forSeriesAt: copy.path).days == ["2026-12-20": 300, "2026-12-21": 20], "das erste Gerät zählt das zweite mit")
+write("version: 2\n", to: "schreibverlauf/\(logFiles[0])")
+logStore.add(5, on: "2026-12-21", forSeriesAt: copy.path)
+await logStore.settle(forSeriesAt: copy.path).value
+check(read("schreibverlauf/\(logFiles[0])") == "version: 2\n", "eine unverstandene Datei wurde überschrieben")
+check(logStore.log(forSeriesAt: copy.path).words(on: "2026-12-21") == 13, "die Wörter bleiben auf dem Mac")
 
 try? files.removeItem(at: copy)
 print("almanac-store ok: \(checks) Prüfungen")

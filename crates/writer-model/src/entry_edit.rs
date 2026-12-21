@@ -12,7 +12,7 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::entry::{Entry, EntryKind, read_entry, split_text_with_spans, without_blank_edges};
-use crate::form::{FormField, ValueKind};
+use crate::form::{FormField, Need, ValueKind};
 use crate::text::lines;
 use crate::yaml::{self, Fields, Map, Value, quoted};
 
@@ -88,6 +88,15 @@ impl fmt::Display for EditError {
 
 impl std::error::Error for EditError {}
 
+/// The field other Markdown programs resolve links by name with. Writer writes it (see
+/// [`with_aliases`]) but never reads it, so it is no field of the form.
+const ALIASES: FormField = FormField {
+    key: "aliases",
+    label: "aliases",
+    value: ValueKind::List,
+    need: Need::Optional,
+};
+
 /// Sets the field `key` of an entry of `kind` in `text` to `value`, or removes it with
 /// [`FieldValue::Empty`], an empty text or an empty list. Returns the new text; with the
 /// value the field already has, `text` unchanged.
@@ -108,6 +117,17 @@ pub fn set_field(
         .iter()
         .find(|f| f.key == key)
         .ok_or_else(|| EditError::UnknownField(key.to_owned()))?;
+    set(kind, text, field, value)
+}
+
+/// [`set_field`] for a `field` that need not be part of the form.
+fn set(
+    kind: EntryKind,
+    text: &str,
+    field: &FormField,
+    value: FieldValue,
+) -> Result<String, EditError> {
+    let key = field.key;
     let wanted = wanted(field, value)?;
     let map = fields_of(text).ok_or(EditError::NotAnEntry)?;
     let (present, unexpected) = current(&map, field);
@@ -151,6 +171,58 @@ pub fn set_field(
     check_field(kind, text, &changed, field, &wanted)?;
     check_comments(text, &changed, droppable)?;
     Ok(changed)
+}
+
+/// `text`, a changed or new entry, with its name and other names in the field `aliases`:
+/// first those, then the values the author put there, in their order. `before` is the
+/// text before the change; a name only it has goes from the list. If the field holds all
+/// names and none of the old ones, or cannot be changed without losing something of the
+/// author (e.g. a comment in the list), `text` comes back unchanged.
+pub(crate) fn with_aliases(kind: EntryKind, before: Option<&str>, text: &str) -> String {
+    changed_aliases(kind, before, text).unwrap_or_else(|| text.to_owned())
+}
+
+fn changed_aliases(kind: EntryKind, before: Option<&str>, text: &str) -> Option<String> {
+    let names = |text: &str| -> Option<Vec<String>> {
+        let entry = entry_of(kind, text).ok()?;
+        let mut names: Vec<String> = Vec::new();
+        for name in std::iter::once(entry.name).chain(entry.aliases) {
+            let name = name.trim();
+            if !name.is_empty() && !names.iter().any(|n| n == name) {
+                names.push(name.to_owned());
+            }
+        }
+        Some(names)
+    };
+    let now = names(text)?;
+    let old = before.and_then(names).unwrap_or_default();
+    let map = fields_of(text)?;
+    // Several names in one text: other programs split it at the commas.
+    if let Some(Value::Text(t)) = map.get(ALIASES.key).map(|n| &n.value)
+        && t.contains(',')
+    {
+        return None;
+    }
+    let present = match current(&map, &ALIASES) {
+        (_, true) => return None,
+        (FieldValue::List(items), _) => items,
+        _ => Vec::new(),
+    };
+    let outdated = |value: &String| {
+        let value = value.trim();
+        old.iter().any(|n| n == value) && !now.iter().any(|n| n == value)
+    };
+    let holds = |name: &String| present.iter().any(|p| p.trim() == name);
+    if now.iter().all(holds) && !present.iter().any(outdated) {
+        return None;
+    }
+    let own = |value: &String| now.iter().any(|n| n == value.trim());
+    let others = present.iter().filter(|p| !own(p) && !outdated(p)).cloned();
+    let list = now.iter().cloned().chain(others).collect();
+    let changed = set(kind, text, &ALIASES, FieldValue::List(list)).ok()?;
+    // The author did not touch this field: no comment in it may go.
+    check_comments(text, &changed, Vec::new()).ok()?;
+    Some(changed)
 }
 
 /// Sets the prose of an entry, the text outside the named sections. An empty `prose`
@@ -562,9 +634,12 @@ fn continues(line: &str) -> bool {
 /// Byte offset at which a new `field` goes: behind the last field of the form before it,
 /// else in front of the first one behind it, else in front of the closing line.
 fn insertion(kind: EntryKind, field: &FormField, map: &Map, lines: &Lines<'_>) -> usize {
-    let fields = kind.form().fields;
+    let mut fields: Vec<&FormField> = kind.form().fields.iter().collect();
+    // Right behind the other names.
+    let names = fields.iter().position(|f| f.key == "aliase");
+    fields.insert(names.map_or(0, |i| i + 1), &ALIASES);
     let me = fields.iter().position(|f| f.key == field.key).unwrap_or(0);
-    let placed = |f: &FormField| {
+    let placed = |f: &&FormField| {
         map.get(f.key)
             .and(lines.key_line(f.key))
             .map(|i| lines.field(i))
@@ -597,6 +672,11 @@ fn render(
         FieldValue::Text(t) => format!("{key}: {}{comment}\n", scalar(t)),
         FieldValue::Flag(b) => format!("{key}: {b}{comment}\n"),
         FieldValue::List(items) => {
+            let list_item = if key == ALIASES.key {
+                alias_item
+            } else {
+                list_item
+            };
             if let Some((lines, range)) = &old
                 && let Some(indent) = block_indent(key, lines, range.clone())
             {
@@ -793,6 +873,16 @@ fn list_item(text: &str) -> String {
             }
         });
     if plain { text.to_owned() } else { quoted(text) }
+}
+
+/// `text` as an item of `aliases`, which other programs read: in quotes also where they
+/// could take it for a number, a date or `true` and `false` (`007`, `1984`, `yes`).
+fn alias_item(text: &str) -> String {
+    let word = text.starts_with(char::is_alphabetic)
+        && !["yes", "no", "on", "off"]
+            .iter()
+            .any(|w| text.eq_ignore_ascii_case(w));
+    if word { list_item(text) } else { quoted(text) }
 }
 
 /// Whether two values are equal, whatever their place in the text.
@@ -1006,7 +1096,9 @@ fn check_text(kind: EntryKind, old: &Entry, changed: &str, target: Target<'_>) -
 
 #[cfg(test)]
 mod tests {
-    use super::{EditError, FieldValue, replace_sources, set_field, set_prose, set_section};
+    use super::{
+        EditError, FieldValue, replace_sources, set_field, set_prose, set_section, with_aliases,
+    };
     use crate::entry::{EntryKind, read_entry};
 
     const FIGURE: &str = "---\n# Notiz oben\nname: Merle Fanholt\naliase:\n  - Merle\n  - die Fanholt\n\n# zur Art\nart: Robbenvolk # vorläufig\neigenes: [x, y]\nberuf: Lotsin\n---\nMerle hütet das Feuer.\n";
@@ -1021,6 +1113,80 @@ mod tests {
 
     fn figure(key: &str, value: FieldValue) -> String {
         set_field(EntryKind::Figure, FIGURE, key, value).expect("change")
+    }
+
+    #[test]
+    fn aliases_hold_the_name_and_the_other_names() {
+        for (fields, expected) in [
+            (
+                "name: N\nstand: fertig\n",
+                "name: N\naliases: [N]\nstand: fertig\n",
+            ),
+            (
+                "name: N\naliase: [A, N, \"B, C\"]\nart: x\n",
+                "name: N\naliase: [A, N, \"B, C\"]\naliases: [N, A, \"B, C\"]\nart: x\n",
+            ),
+            // Values of the author stay behind them, in the form of the list.
+            (
+                "name: N\naliase: [A]\naliases:\n  - Eigen\n  - A\nart: x\n",
+                "name: N\naliase: [A]\naliases:\n  - N\n  - A\n  - Eigen\nart: x\n",
+            ),
+            (
+                "aliases: Eigen # meins\nname: N\n",
+                "aliases: [N, Eigen] # meins\nname: N\n",
+            ),
+            ("aliases:\nname: N\n", "aliases: [N]\nname: N\n"),
+            // No other program takes a name for a number, a date or a flag.
+            (
+                "name: 1984\naliases: [\"007\", \"yes\", 2020-01-01]\n",
+                "name: 1984\naliases: [\"1984\", \"007\", \"yes\", \"2020-01-01\"]\n",
+            ),
+            // Complete already, in any order.
+            (
+                "name: N\naliase: [A]\naliases: [Eigen, A, N]\n",
+                "name: N\naliase: [A]\naliases: [Eigen, A, N]\n",
+            ),
+        ] {
+            let text = format!("---\n{fields}---\nText.\n");
+            let changed = with_aliases(EntryKind::Place, None, &text);
+            assert_eq!(changed, format!("---\n{expected}---\nText.\n"));
+            assert_eq!(
+                with_aliases(EntryKind::Place, Some(&text), &changed),
+                changed
+            );
+        }
+    }
+
+    #[test]
+    fn aliases_follow_a_changed_name() {
+        let before = "---\nname: Alt\naliase: [A, B]\naliases: [Eigen, Alt, A, B]\n---\n";
+        let text = "---\nname: Neu\naliase: [B, C]\naliases: [Eigen, Alt, A, B]\n---\n";
+        assert_eq!(
+            with_aliases(EntryKind::Figure, Some(before), text),
+            "---\nname: Neu\naliase: [B, C]\naliases: [Neu, B, C, Eigen]\n---\n"
+        );
+        // The old name lives on as another name.
+        let text = "---\nname: Neu\naliase: [Alt]\naliases: [Alt, A, B]\n---\n";
+        assert_eq!(
+            with_aliases(EntryKind::Figure, Some(before), text),
+            "---\nname: Neu\naliase: [Alt]\naliases: [Neu, Alt]\n---\n"
+        );
+    }
+
+    #[test]
+    fn aliases_that_would_lose_something_stay() {
+        for field in [
+            "aliases: Eine, Andere\n",
+            "aliases: {a: b}\n",
+            "aliases: [[a], b]\n",
+            "aliases:\n  - Eigen # wichtig\n",
+            "aliases:\n  # wichtig\n  - Eigen\n",
+            "\"aliases\": [Eigen]\n",
+        ] {
+            let text = format!("---\nname: N\n{field}art: x\n---\nText.\n");
+            assert_eq!(with_aliases(EntryKind::Place, None, &text), text);
+        }
+        assert_eq!(with_aliases(EntryKind::Place, None, "Text."), "Text.");
     }
 
     #[test]

@@ -299,7 +299,8 @@ fn front_matter_workshop_and_comments_stay_out() {
 
     let dir = series_with(&[(
         "01.md",
-        "---\ntitel: Geheim\npov: Niemand\n---\n\n# Offen\n\nEins <!-- Randnotiz --> zwei.\n\n\
+        "---\ntitel: Geheim\npov: Niemand\n---\n\n# Offen\n\n\
+         <!-- perspektive: Szenenfigur; ort: Szenenort; datum: 1488-04-02 -->\nEins <!-- Randnotiz --> zwei.\n\n\
          <!--\nBlocknotiz\n-->\n\nDrei.\n\n## Anmerkungen zum Kapitel\n\nLektorat.\n",
     )]);
     let files = files(dir.path(), &at_time(None));
@@ -307,6 +308,9 @@ fn front_matter_workshop_and_comments_stay_out() {
     for left_out in [
         "Randnotiz",
         "Blocknotiz",
+        "Szenenfigur",
+        "Szenenort",
+        "1488",
         "Anmerkungen",
         "Lektorat",
         "Geheim",

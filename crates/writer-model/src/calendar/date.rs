@@ -1,9 +1,13 @@
 //! Dates as authors write them, read as spans of day numbers.
 
-use super::{Calendar, DateError, Day, LAST_YEAR, fail};
+use super::{Calendar, DateError, Day, LAST_YEAR, fail, name_key};
 use crate::book::StoryTime;
 use crate::story::{StorySpan, read_span};
 use crate::yaml::shown;
+
+/// Characters of a date; no form comes near it. A longer one, such as 60 KB of blanks in
+/// a `band.yml` that every `Band <n>` reads again, is not looked at.
+pub(super) const MAX_DATE_CHARS: usize = 500;
 
 /// How exactly a date is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -99,10 +103,15 @@ impl Calendar {
     ///
     /// # Errors
     ///
-    /// If the date is empty, has an unknown form, lies outside the years of the calendar
+    /// If the date is empty, is longer than 500 characters, has an unknown form, lies outside the years of the calendar
     /// or names a day that does not exist, an unknown book or one without a readable story
     /// time.
     pub fn parse_date(&self, text: &str, anchors: &Anchors) -> Result<DateSpan, DateError> {
+        if text.char_indices().nth(MAX_DATE_CHARS).is_some() {
+            return fail(format!(
+                "Das Datum ist länger als {MAX_DATE_CHARS} Zeichen."
+            ));
+        }
         let text = text.trim();
         if text.is_empty() {
             return fail("Das Datum ist leer.");
@@ -273,15 +282,8 @@ impl Calendar {
             return Err(unknown());
         }
         let name = name.join(" ");
-        let wanted = name.to_lowercase();
-        let Some(section) = self.sections.iter().position(|s| {
-            s.name
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-                == wanted
-        }) else {
+        let wanted = name_key(&name);
+        let Some(section) = self.sections.iter().position(|s| s.key == wanted) else {
             return fail(format!(
                 "`{}`: Einen Monat oder Zusatztag `{}` gibt es nicht.",
                 shown(text),

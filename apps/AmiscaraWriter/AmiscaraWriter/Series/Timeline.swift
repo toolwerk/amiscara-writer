@@ -1,6 +1,6 @@
 import Foundation
 
-/// Rules of the timeline: where a chapter or an event lies in each of the two
+/// Rules of the timeline: where a chapter, a scene or an event lies in each of the two
 /// views and where a click leads. Foundation only, so
 /// `scripts/app-logic-test.sh` tests them without the app; the core says
 /// which tracks, days and slots an item has (`writer_model::timeline`).
@@ -13,7 +13,7 @@ enum TimelineAxis: String, CaseIterable, Sendable {
     case publication
 }
 
-/// A chapter or an event as the layout needs it.
+/// A chapter, a scene or an event as the layout needs it.
 struct TimelineEntry: Equatable, Sendable {
     /// Indexes of the tracks it lies on.
     var tracks: [Int]
@@ -23,6 +23,12 @@ struct TimelineEntry: Equatable, Sendable {
     var slot: Int?
     /// The chapter that tells it; `nil` if only a book or nothing is known.
     var chapter: ChapterRef?
+    /// The scene of `chapter`; `nil` for everything but a scene.
+    var scene: UInt32?
+    /// The part of the slot it takes, from 0, and how many parts the slot
+    /// has: the scenes of a chapter share its slot.
+    var slotPart = 0
+    var slotParts = 1
 }
 
 /// One item on one track.
@@ -74,6 +80,15 @@ struct TimelineLayout: Equatable, Sendable {
         return min(max(Double(slot) / Double(slots), 0), 1)
     }
 
+    /// Where part `part` of `parts` of the slot `slot` begins, 0...1, and how
+    /// wide it is. A part that does not exist is the whole slot.
+    static func span(slot: Int, part: Int, parts: Int, slots: Int) -> (start: Double, width: Double) {
+        let whole = 1 / Double(max(slots, 1))
+        let start = position(ofSlot: slot, slots: slots)
+        guard parts > 1, part >= 0, part < parts else { return (start, whole) }
+        return (start + whole * Double(part) / Double(parts), whole / Double(parts))
+    }
+
     static func make(entries: [TimelineEntry], axis: TimelineAxis, trackCount: Int, slots: Int) -> TimelineLayout {
         let extent = extent(of: entries)
         var leftOut = 0
@@ -97,7 +112,8 @@ struct TimelineLayout: Equatable, Sendable {
                     leftOut += 1
                     continue
                 }
-                spans.append((index, position(ofSlot: slot, slots: slots), 1 / Double(slots)))
+                let span = span(slot: slot, part: entry.slotPart, parts: entry.slotParts, slots: slots)
+                spans.append((index, span.start, span.width))
             }
         }
         spans.sort { ($0.start, $0.entry) < ($1.start, $1.entry) }
@@ -135,10 +151,10 @@ struct TimelineLayout: Equatable, Sendable {
         return TimelineLayout(bars: bars, rows: rows, leftOut: leftOut)
     }
 
-    /// What a click on `entry` chooses in the outline: its chapter, no scene.
-    /// `nil` if the entry names no chapter.
+    /// What a click on `entry` chooses in the outline: its chapter, with the
+    /// scene if the entry is one. `nil` if the entry names no chapter.
     static func target(of entry: TimelineEntry) -> OutlineSelection? {
-        entry.chapter.map { OutlineSelection(chapter: $0, scene: nil) }
+        entry.chapter.map { OutlineSelection(chapter: $0, scene: entry.scene) }
     }
 }
 

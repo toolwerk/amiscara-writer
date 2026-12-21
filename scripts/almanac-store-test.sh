@@ -2,7 +2,8 @@
 # Prüft den Zustand des Almanach-Formulars der Mac-App (AlmanacStore) ohne
 # Fenster gegen eine Kopie der Testreihe testdaten/reich: Laden, Feld ändern
 # und sichern, abgelehnter Wert, Änderung von außen, Eintrag anlegen, Datei
-# entfernt und wieder da.
+# entfernt und wieder da. Dazu der Weg des Schreibverlaufs in den Reihenordner
+# (WritingLogStore).
 # Voraussetzung: scripts/build-ffi.sh wurde ausgeführt.
 set -euo pipefail
 
@@ -25,6 +26,9 @@ swiftc -swift-version 6 -I "$SLICE/Headers" -L "$SLICE" -lwriter_ffi \
     "$APP/AmiscaraWriter/Series/AlmanacRules.swift" \
     "$APP/AmiscaraWriter/Series/SerialWork.swift" \
     "$APP/AmiscaraWriter/Series/SeriesErrorText.swift" \
+    "$APP/AmiscaraWriter/Series/WritingStats.swift" \
+    "$APP/AmiscaraWriter/Series/WritingLogStore.swift" \
+    "$APP/AmiscaraWriter/Series/WritingLogFolder.swift" \
     "$APP/Tests/AlmanacStore/main.swift" \
     -o "$OUT/almanac-store"
 

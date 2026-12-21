@@ -20,6 +20,7 @@ use writer_model::{
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
+use crate::name_forms::NameForms;
 use crate::prose::{MASK, chapter_prose, chapters_findings};
 use crate::review::ReviewScope;
 
@@ -63,14 +64,13 @@ pub fn check_style_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding
 
 /// Checks the text of one chapter file against `rules`.
 ///
-/// `names` are words that never count as a repetition, in the form of
-/// [`word_key`] ([`name_words`]); `path` is the path of the findings. The findings are sorted by line,
+/// `names` are the words that never count as a repetition ([`name_words`]); `path` is the path of the findings. The findings are sorted by line,
 /// the one about the chapter as a whole first; there are at most [`MAX_FINDINGS`].
 #[must_use]
 pub fn check_chapter_style(
     markdown: &str,
     rules: &StyleRules,
-    names: &HashSet<String>,
+    names: &NameForms,
     path: &Path,
 ) -> Vec<Finding> {
     if rules.is_empty() {
@@ -81,17 +81,11 @@ pub fn check_chapter_style(
     findings
 }
 
-/// The words of the names and aliases of all entries of `folder`, in the form of
-/// [`word_key`].
+/// The words that count as a name in `folder`, by the same rule as in the check of the
+/// names.
 #[must_use]
-pub fn name_words(folder: &SeriesFolder) -> HashSet<String> {
-    folder
-        .entries
-        .iter()
-        .flat_map(|entry| std::iter::once(&entry.name).chain(&entry.aliases))
-        .flat_map(|name| words(name))
-        .map(word_key)
-        .collect()
+pub fn name_words(folder: &SeriesFolder) -> NameForms {
+    NameForms::new(&folder.entries)
 }
 
 /// Whether `text` begins and ends inside a word ([`word_len`]), so that it is searched
@@ -203,7 +197,7 @@ impl Phrases {
 /// The rules in the form the check needs.
 struct Rules<'a> {
     style: &'a StyleRules,
-    names: &'a HashSet<String>,
+    names: &'a NameForms,
     fillers: HashSet<&'a str>,
     phrases: Phrases,
     scans: Vec<Scan>,
@@ -212,7 +206,7 @@ struct Rules<'a> {
 }
 
 impl<'a> Rules<'a> {
-    fn new(style: &'a StyleRules, names: &'a HashSet<String>) -> Self {
+    fn new(style: &'a StyleRules, names: &'a NameForms) -> Self {
         let mut phrases = Phrases::default();
         let mut scans = Vec::new();
         let mut messages = Vec::new();
@@ -257,15 +251,10 @@ impl<'a> Rules<'a> {
         }
     }
 
-    /// Whether `word` (in the form of [`word_key`]) is a name: each of its parts is a word
-    /// of a name, also with an `s` behind it.
+    /// Whether `word` (in the form of [`word_key`]) is a name: each of its parts counts as
+    /// one ([`NameForms`]).
     fn is_name(&self, word: &str) -> bool {
-        words(word).all(|part| {
-            self.names.contains(part)
-                || part
-                    .strip_suffix('s')
-                    .is_some_and(|stem| self.names.contains(stem))
-        })
+        words(word).all(|part| self.names.holds(part))
     }
 }
 

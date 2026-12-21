@@ -7,7 +7,8 @@ import Observation
 /// next start opens them again (`restore`).
 ///
 /// A folder opens only if the core loads it; otherwise an alert shows the
-/// text of the core and nothing is remembered.
+/// text of the core and nothing is remembered. The new window gets the
+/// series loaded for that check (`SeriesHandover`).
 @MainActor
 @Observable
 final class SeriesLibrary {
@@ -22,6 +23,9 @@ final class SeriesLibrary {
     /// Series open at the last quit whose folder is gone, for the start
     /// window, until the author has seen them.
     private(set) var missingAtRestore: [String] = []
+
+    /// Unsaved text of series whose folder is gone, for the start window.
+    let orphaned: OrphanedTexts
 
     /// Opens the window of a series; set by the first window that appears.
     /// Paths that arrive before (an `amiscara-writer://` URL or a folder at
@@ -50,11 +54,14 @@ final class SeriesLibrary {
     @ObservationIgnored private var startWindowGate = StartWindowGate()
     /// Folders opened from an address without the author opening them.
     @ObservationIgnored private var unconfirmed = ExternalOpen.Unconfirmed()
+    /// Series loaded to check their folder, until their new window takes them.
+    @ObservationIgnored private var handover = SeriesHandover<SeriesOutline>()
     /// The sessions of the open windows, held weakly.
     @ObservationIgnored private var sessions: [WeakSession] = []
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, recoveryStore: RecoveryStore = .shared) {
         self.defaults = defaults
+        orphaned = OrphanedTexts(store: recoveryStore)
         recentSeries = defaults.stringArray(forKey: Self.recentKey) ?? []
         toRestore = defaults.stringArray(forKey: Self.openKey) ?? []
     }
@@ -185,7 +192,9 @@ final class SeriesLibrary {
     }
 
     /// Waits until every window, open or closed in this run, has finished
-    /// its work on the copies for recovery (`SeriesSession.finishRecoveryWork`).
+    /// its work on the copies for recovery (`SeriesSession.finishRecoveryWork`),
+    /// the start window too, and a few seconds at most for the words written to
+    /// get into the series folders.
     func finishRecoveryWork() async {
         for work in closedRecoveryWork {
             await work.value
@@ -194,6 +203,8 @@ final class SeriesLibrary {
         for session in liveSessions {
             await session.finishRecoveryWork()
         }
+        await orphaned.finish()
+        await WritingLogStore.shared.finish()
     }
 
     /// Compares every open chapter with its file.
@@ -201,6 +212,8 @@ final class SeriesLibrary {
         for session in liveSessions {
             await session.checkDisk()
             await session.almanac.refresh()
+            // Another device may have written since; not while the folder does not load.
+            if session.outline != nil { session.settleWritingLog() }
         }
     }
 
@@ -229,9 +242,14 @@ final class SeriesLibrary {
     private func open(path rawPath: String, remember: Bool) {
         let path = ExternalOpen.normalized(rawPath)
         Task {
+            let started = Date()
             let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
             switch result {
-            case .success:
+            case .success(let outline):
+                // An open window only comes to the front and keeps what it shows.
+                if !self.openSeries.contains(path) {
+                    self.handover.keep(.init(series: outline, started: started, finished: Date()), for: path)
+                }
                 if remember { self.remember(path) }
                 self.showWindow(path)
             case .failure(let error):
@@ -242,6 +260,12 @@ final class SeriesLibrary {
                 Self.showError(error)
             }
         }
+    }
+
+    /// The series just loaded for the new window of `path`, once; `nil` if
+    /// the window has to load it itself.
+    func takeLoaded(path: String) -> SeriesHandover<SeriesOutline>.Loaded? {
+        handover.take(path)
     }
 
     private func remember(_ path: String) {

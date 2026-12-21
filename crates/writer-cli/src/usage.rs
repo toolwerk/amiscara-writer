@@ -5,7 +5,7 @@ use std::io::Write;
 use clap::Error;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 
-use crate::{OK, USAGE, line};
+use crate::{HELP, OK, USAGE, line};
 
 /// Shows what `clap` stopped with and gives the exit code.
 pub(crate) fn report(e: &Error, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -21,7 +21,7 @@ pub(crate) fn report(e: &Error, out: &mut dyn Write, err: &mut dyn Write) -> u8 
         }
         _ => {
             line(err, format_args!("Fehler: {}", message(e)));
-            line(err, "Hilfe: amiscara-writer --help");
+            line(err, HELP);
             USAGE
         }
     }

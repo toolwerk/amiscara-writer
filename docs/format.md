@@ -427,13 +427,11 @@ Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines e
 
 In der App exportiert "Ablage > Exportieren …" das Manuskript: Band wählen, Ziel "Manuskript (RTF)", für das gewählte Kapitel auf Wunsch nur dieses, Layout und Name des Autors. Den Namen behält die App auf dem Mac für den nächsten Export. Writer sichert vorher das offene Kapitel, erzeugt die Datei und fragt erst dann nach dem Speicherort, vorgeschlagen ist der Name des Bandordners, bei einem Kapitel dazu der Name seiner Datei. Eine Meldung steht im Blatt, eine Datei entsteht dann nicht.
 
-Bis der Befehl `amiscara-writer` den Export anbietet, erzeugt ein Probeaufruf im Repository die Datei auch ohne App:
+Ohne App schreibt der Befehl die Datei (siehe "Befehl"):
 
 ```bash
-cargo run -p writer-export --example manuskript -- <reihe> <band> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>] <ziel.rtf>
+amiscara-writer export manuskript <reihe> <band> <ziel.rtf> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>]
 ```
-
-`<band>` ist der Name des Ordners unter `baende/`, `<datei>` der Dateiname des Kapitels. Ohne `--layout` gilt `normseite`.
 
 ### E-Book-Export
 
@@ -452,13 +450,11 @@ Zum Lesen und Weitergeben schreibt Writer einen Band als E-Book (EPUB 3). Hinein
 
 In der App exportiert "Ablage > Exportieren …" mit dem Ziel "E-Book (EPUB)" den gewählten Band, mit dem Namen des Autors wie beim Manuskript; vorgeschlagen ist der Name des Bandordners.
 
-Bis der Befehl `amiscara-writer` den Export anbietet, erzeugt ein Probeaufruf im Repository die Datei auch ohne App:
+Ohne App schreibt der Befehl die Datei (siehe "Befehl"):
 
 ```bash
-cargo run -p writer-export --example ebook -- <reihe> <band> [--autor <name>] <ziel.epub>
+amiscara-writer export ebook <reihe> <band> <ziel.epub> [--autor <name>]
 ```
-
-`<band>` ist der Name des Ordners unter `baende/`.
 
 ### Wortzahl und Ziele
 
@@ -1086,6 +1082,41 @@ Ergebnisse stehen auf der Standardausgabe, Probleme und Fehler auf der Fehleraus
 | 0 | Alles in Ordnung |
 | 1 | Die Dateien haben ein Problem oder etwas ist gescheitert, die Meldungen nennen es |
 | 2 | Falscher Aufruf: unbekannter Befehl, unbekannte oder fehlende Angabe |
+
+### Reihe öffnen
+
+`amiscara-writer oeffnen <reihe>` lädt einen Reihenordner, zeigt seinen Zustand und ändert nichts:
+
+```
+$ amiscara-writer oeffnen .
+Die Küste
+band-1  Flut  12 Kapitel  48210 Wörter
+band-2  Ebbe  3 Kapitel  9120 Wörter
+baende/band-2/band.yml:3:9: Hinweis: Unbekannter Wert `offen`, bekannt sind `idee`, `planung`, `in-schreibung`, `rohfassung`, `ueberarbeitung`, `abgeschlossen`. Der Wert bleibt so erhalten. (Feld `status`)
+0 Fehler, 1 Hinweise
+```
+
+- Zuerst steht der Titel der Reihe; er fehlt, wenn `reihe.yml` nicht lesbar ist.
+- Je Band folgt eine Zeile: Name des Ordners, Titel, Zahl der Kapitel und der Wörter (siehe "Wortzahl und Ziele"), getrennt durch zwei Leerzeichen. Ein Band ohne lesbare `band.yml` heißt `(ohne Titel)`.
+- Dann folgt je Meldung eine Zeile `<pfad>:<zeile>:<spalte>: Fehler|Hinweis: <text>`, dahinter das Feld in Klammern, wenn der Text es nicht schon nennt. Was eine Meldung nicht kennt (Zeile, Spalte, Feld), fehlt. Die Meldungen sind die aus "Meldungen beim Laden des Reihenordners".
+- Meldungen gehören hier zum Ergebnis und stehen auf der Standardausgabe. Der Exit-Code ist 1, sobald die Reihe einen Fehler hat; Hinweise allein ergeben 0. So prüft ein Skript, ob die Reihe ohne Fehler lädt. Eine Datei, die Writer übergeht (zum Beispiel eine Verknüpfung an der Stelle eines Kapitels), ist nur ein Hinweis.
+
+### Exportieren
+
+`amiscara-writer export manuskript` und `amiscara-writer export ebook` schreiben dieselben Dateien wie die App (siehe "Manuskript-Export" und "E-Book-Export"):
+
+| Angabe | Bedeutung |
+|---|---|
+| `<reihe>` | Reihenordner |
+| `<band>` | Name des Bandordners unter `baende/` |
+| `<ziel>` | Datei, die entsteht, mit der Endung `.rtf` beim Manuskript und `.epub` beim E-Book |
+| `--autor <name>` | Name des Autors, sonst steht keiner darin |
+| `--kapitel <datei>` | nur beim Manuskript: allein das Kapitel mit diesem Dateinamen |
+| `--layout <layout>` | nur beim Manuskript: `normseite` oder `standard`, sonst `normseite` |
+
+- Eine vorhandene Datei am Ziel wird ersetzt. Damit eine vertauschte Angabe kein Kapitel überschreibt, ist ein Ziel mit anderer Endung ein falscher Aufruf. Liegt am Ziel eine Verknüpfung oder ein Ordner, schreibt der Befehl nicht.
+- Lässt sich die Reihe nicht laden oder der Band nicht exportieren, endet der Befehl mit Exit-Code 1, und am Ziel ändert sich nichts. Nur wenn sich im Zielordner keine Dateien anlegen lassen, schreibt der Befehl direkt in eine vorhandene Datei; scheitert das mittendrin, ist sie unvollständig.
+- Meldungen, nach denen etwas im Export fehlen kann, stehen auf der Fehlerausgabe, in der Form wie bei `oeffnen`: Fehler in `reihe.yml` und im Band (ohne lesbare `band.yml` steht der Name des Ordners als Titel) und Dateien und Ordner des Bandes, die Writer übergeht. Die Datei entsteht trotzdem, der Exit-Code bleibt 0; scheitert der Export, stehen sie vor dem Grund. Alle Meldungen zeigt `oeffnen`.
 
 ### Buch-Repo umwandeln
 

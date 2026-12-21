@@ -2,8 +2,9 @@
 //! for it in each book.
 //!
 //! [`crate::SeriesFolder::figure_course`] lists the figures of the almanac and gives one of
-//! them its line over all books. The appearances are the items of the timeline that lie
-//! on the track of the figure ([`crate::timeline`]); the states come from the lines of its
+//! them its line over all books. The appearances are the chapters and events of the
+//! timeline that lie on the track of the figure ([`crate::timeline`]), a chapter once however
+//! many of its scenes stand there; the states come from the lines of its
 //! history and [`crate::history::state_at`]. Nothing is worked out a second time here.
 //! The rules are described for authors in `docs/format.md`, section "Figurenverlauf".
 //!
@@ -90,6 +91,7 @@ pub struct CourseBook {
 /// A chapter the figure appears in or an event it takes part in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CourseAppearance {
+    /// A chapter or an event, never a scene.
     pub kind: ItemKind,
     /// Title of the chapter or name of the event, as on the timeline.
     pub name: String,
@@ -201,7 +203,7 @@ impl SeriesFolder {
     /// series without figures has no course.
     #[must_use]
     pub fn figure_course(&self, figure: Option<&str>) -> FigureCourses {
-        let timeline = self.timeline();
+        let timeline = self.chapter_timeline();
         let track_of: HashMap<&str, usize> = timeline
             .tracks
             .iter()

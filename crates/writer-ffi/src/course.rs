@@ -68,6 +68,7 @@ pub struct CourseBook {
 /// A chapter the figure appears in or an event it takes part in.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CourseAppearance {
+    /// A chapter or an event, never a scene.
     pub kind: TimelineItemKind,
     /// Title of the chapter or name of the event.
     pub name: String,

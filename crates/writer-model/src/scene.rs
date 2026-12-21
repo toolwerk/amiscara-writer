@@ -36,6 +36,10 @@ pub struct Scene {
     pub number: u32,
     /// From the start of its first block to the end of its last, without the breaks.
     pub pos: Pos,
+    /// The line `pos` starts in, 1-based in the whole file like [`crate::WikiLink::line`].
+    pub first_line: usize,
+    /// The line `pos` ends in.
+    pub last_line: usize,
     /// The first paragraph of the scene.
     pub opening: Pos,
     /// The text of the first paragraph, after more than 60 characters shortened at the
@@ -67,17 +71,22 @@ pub fn read_scenes(markdown: &str) -> Vec<Scene> {
     let mut scenes = Vec::new();
     let mut part = Part::default();
     let starts = OnceCell::new();
+    // The 1-based line of a byte.
+    let line = |byte: usize| {
+        let starts: &Vec<usize> = starts.get_or_init(|| line_starts(markdown));
+        starts.partition_point(|&start| start <= byte)
+    };
     let all = blocks(markdown);
     let end = workshop_start(&all).unwrap_or(all.len());
     for block in &all[..end] {
         match &block.kind {
             BlockKind::ThematicBreak => {
-                scenes.extend(std::mem::take(&mut part).scene(scenes.len()));
+                scenes.extend(std::mem::take(&mut part).scene(scenes.len(), line));
                 continue;
             }
             BlockKind::Comment => {
                 if part.comments.is_none() && part.opening.is_none() {
-                    part.comments = scene_info(markdown, block.pos, &starts);
+                    part.comments = scene_info(markdown, block.pos, line);
                 }
             }
             kind => {
@@ -99,7 +108,7 @@ pub fn read_scenes(markdown: &str) -> Vec<Scene> {
             None => (block.pos, block.pos),
         });
     }
-    scenes.extend(part.scene(scenes.len()));
+    scenes.extend(part.scene(scenes.len(), line));
     scenes
 }
 
@@ -121,13 +130,17 @@ struct Part {
 }
 
 impl Part {
-    /// The part as the scene behind `before` others; `None` without a paragraph.
-    fn scene(self, before: usize) -> Option<Scene> {
+    /// The part as the scene behind `before` others; `None` without a paragraph. `line` gives
+    /// the line of a byte.
+    fn scene(self, before: usize, line: impl Fn(usize) -> usize) -> Option<Scene> {
         let (first, last) = self.blocks?;
         let (opening, text) = self.opening?;
+        let pos = span(first, last);
         Some(Scene {
             number: u32::try_from(before + 1).unwrap_or(u32::MAX),
-            pos: span(first, last),
+            pos,
+            first_line: line(pos.bytes.start),
+            last_line: line(pos.bytes.end.saturating_sub(1)),
             opening,
             opening_text: shorten(&text),
             // What stands above the first paragraph of the first scene is the head of the
@@ -143,8 +156,8 @@ impl Part {
 
 /// Reads the comment block at `pos` as the information of a scene: one line of parts
 /// `schlüssel: wert` with `;` between them, at least one of them with a key Writer knows.
-/// `None` for every other comment. `starts` keeps the starts of the lines of `markdown`.
-fn scene_info(markdown: &str, pos: Pos, starts: &OnceCell<Vec<usize>>) -> Option<SceneInfo> {
+/// `None` for every other comment. `line` gives the line of a byte.
+fn scene_info(markdown: &str, pos: Pos, line: impl Fn(usize) -> usize) -> Option<SceneInfo> {
     let inner = markdown
         .get(pos.bytes.start..pos.bytes.end)?
         .trim()
@@ -176,10 +189,9 @@ fn scene_info(markdown: &str, pos: Pos, starts: &OnceCell<Vec<usize>>) -> Option
             .filter(|v| v.contains(|c: char| c.is_ascii_digit()))
             .map(str::to_owned)
     };
-    let starts = starts.get_or_init(|| line_starts(markdown));
     Some(SceneInfo {
         pos,
-        line: starts.partition_point(|&start| start <= pos.bytes.start),
+        line: line(pos.bytes.start),
         perspective: perspective.map(str::to_owned),
         place: place.map(str::to_owned),
         story_time: StoryTime {

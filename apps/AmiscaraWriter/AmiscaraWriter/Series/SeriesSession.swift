@@ -743,6 +743,12 @@ final class SeriesSession {
         }
     }
 
+    /// The scene already chosen was chosen once more: the cursor goes back to
+    /// its start.
+    func jumpAgain() {
+        jumpRevision += 1
+    }
+
     /// Sets the choice without its side effects.
     private func setSelection(_ new: OutlineSelection?) {
         applyingSelection = true

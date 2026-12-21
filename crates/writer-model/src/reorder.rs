@@ -1259,6 +1259,29 @@ mod tests {
     }
 
     #[test]
+    fn an_indented_block_keeps_its_indentation_where_its_scene_goes() {
+        let text = "Eins.\n\n---\n\n    eingerückt\n\nText.\n\n---\n\nDrei.\n";
+        assert_eq!(
+            move_scene_in(text, 3, 2).as_deref(),
+            Ok("Eins.\n\n---\n\nDrei.\n\n---\n\n    eingerückt\n\nText.\n")
+        );
+        // As the first scene its block would join the head of the chapter.
+        assert_eq!(move_scene_in(text, 2, 1), Err(ReorderError::Scenes));
+        let tab = "Eins.\n\n---\n\n\teingerückt\n\nText.\n\n---\n\nDrei.\n";
+        assert_eq!(
+            move_scene_in(tab, 2, 3).as_deref(),
+            Ok("Eins.\n\n---\n\nDrei.\n\n---\n\n\teingerückt\n\nText.\n")
+        );
+        // Before the first paragraph an indented block belongs to the head of the chapter
+        // and stays there.
+        let head = "# Titel\n\n    eingerückt\n\nText.\n\n---\n\nZwei.\n";
+        assert_eq!(
+            move_scene_in(head, 1, 2).as_deref(),
+            Ok("# Titel\n\n    eingerückt\n\nZwei.\n\n---\n\nText.\n")
+        );
+    }
+
+    #[test]
     fn every_move_has_its_reverse_or_is_refused() {
         let mut moved_some = 0;
         for from in 1..=3 {

@@ -2301,7 +2301,8 @@ fn a_paragraph_whose_name_is_taken_stays_in_its_entry() {
         assert!(
             flut.notes
                 .iter()
-                .any(|n| n.contains("doppelt.md, Zeile 13 bleibt im Freitext")),
+                .any(|n| n.contains("doppelt.md, Zeile 13 bleibt im Freitext")
+                    && n.contains("gibt es in der Datei schon")),
             "{:?}",
             flut.notes
         );
@@ -2328,6 +2329,63 @@ fn a_heading_goes_before_a_paragraph_of_its_name() {
         assert!(entry_text(&found, "Ebbe").contains("**Hafenbuch:** kurz genannt."));
         assert_eq!(found.skipped_total, 0, "{:?}", found.skipped);
     }
+}
+
+#[test]
+fn a_heading_with_text_or_a_field_keeps_its_name_when_its_paragraphs_leave() {
+    let root = series();
+    for (heading, own) in [
+        ("### Hafenbuch", "Das Verzeichnis.\n\n"),
+        ("### Hafenbuch - Lotsin", ""),
+        ("### Hafenbuch (Lotsin)", ""),
+    ] {
+        let text = format!(
+            "## Figuren\n\n### Ebbe\n\nText.\n\n**Hafenbuch:** kurz.\n\n{heading}\n\n{own}**Dy** allein.\n"
+        );
+        let mut source = all_paragraphs_of(root.path(), &text);
+        for part in [LabelPart::HeadingDash, LabelPart::HeadingBrackets] {
+            let role = Target::Field("rolle".into());
+            source.mapping.labels.push(label(part, "", role));
+        }
+        let found = plan(root.path(), &[source]).expect("plan");
+        let mut names = names_and_stages(&found);
+        names.sort_unstable();
+        assert_eq!(names, [("Dy", true), ("Ebbe", false), ("Hafenbuch", false)]);
+        assert!(entry_text(&found, "Ebbe").contains("**Hafenbuch:** kurz."));
+        let book = entry_text(&found, "Hafenbuch");
+        assert!(book.contains(own.trim()) && !book.contains("Dy"), "{book}");
+        assert_eq!(book.contains("rolle: Lotsin"), own.is_empty(), "{book}");
+        assert_eq!(found.skipped_total, 0, "{:?}", found.skipped);
+    }
+}
+
+#[test]
+fn a_heading_that_is_an_entry_by_a_repeated_paragraph_takes_its_name() {
+    let root = series();
+    let text = "## Figuren\n\n**Ada** eins\n\n**Flut** lose\n\n### Flut\n\n**Ada** zwei.\n";
+    let source = all_paragraphs_of(root.path(), text);
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(names_and_stages(&found), [("Ada", true), ("Flut", false)]);
+    assert!(entry_text(&found, "Flut").contains("**Ada** zwei."));
+    let skipped: Vec<_> = found
+        .skipped
+        .iter()
+        .map(|s| (s.what.as_str(), s.line))
+        .collect();
+    assert_eq!(skipped, [("Flut", Some(5))]);
+}
+
+#[test]
+fn a_paragraph_and_a_heading_of_two_kinds_are_two_entries() {
+    let root = series();
+    let text = "## Figuren\n\n### Ebbe\n\nVor.\n\n**Mole** pfeift.\n\nNach.\n\n## Orte\n\n### Mole\n\nAus Stein.\n";
+    let mut source = all_paragraphs_of(root.path(), text);
+    source.mapping.groups[1] = Some(EntryKind::Place);
+    let found = plan(root.path(), &[source]).expect("plan");
+    let ids = new_ids(&found);
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    // One blank line is left where the paragraph was.
+    assert!(entry_text(&found, "Ebbe").contains("Vor.\n\nNach."));
 }
 
 #[test]
@@ -2377,6 +2435,14 @@ fn a_paragraph_whose_name_gives_no_file_name_stays_in_its_entry() {
     let merle = entry_text(&found, "Merle");
     assert!(merle.contains("**???** wer?"), "{merle}");
     assert!(merle.contains(&format!("**{long}** zu lang")), "{merle}");
+    let notes = &found.entries[0].notes;
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes
+            .iter()
+            .all(|n| n.contains("lässt sich kein Eintrag bilden")),
+        "{notes:?}"
+    );
 }
 
 #[test]

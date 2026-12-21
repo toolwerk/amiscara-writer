@@ -919,7 +919,8 @@ fn markdown(
         mapping.groups[p.group]
             .map(|kind| paragraph_draft(p, kind, index, &source.file, &parts.groups[p.group].title))
     };
-    // The paragraphs that are entries and not yet taken, in the order of the file.
+    // The chosen paragraphs not yet reached, in the order of the file; `own` says which of
+    // them are entries.
     let mut paragraphs = &parts.paragraphs[..];
     for (index_of_raw, raw) in parts.entries.iter().enumerate() {
         let (before, rest) = paragraphs.split_at(paragraphs.partition_point(|p| p.line < raw.line));

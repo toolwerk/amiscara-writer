@@ -1765,9 +1765,10 @@ do {
     check(nextStart.finds == [second] && nextStart.problems[second.id]?.hasPrefix("Der Text ist gesichert") == true,
           "gesichert, aber die Notkopie bleibt: auch das steht da")
     try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-    // Während ein Schritt läuft: Später und ein zweiter Schritt
-    let failing = Task { await nextStart.save(second, to: blocked) }
-    while nextStart.busy.isEmpty { await Task.yield() }
+    // Während ein Schritt läuft: Später und ein zweiter Schritt. Ein Task,
+    // der sofort beginnt, ist hier sicher mitten in seinem Schritt.
+    let failing = Task.immediate { await nextStart.save(second, to: blocked) }
+    check(!nextStart.busy.isEmpty, "der Schritt läuft")
     nextStart.postpone()
     check(nextStart.finds == [second], "Später lässt den Text stehen, für den ein Schritt läuft")
     await nextStart.discard(second)
@@ -1775,8 +1776,7 @@ do {
     check(nextStart.finds == [second] && nextStart.problems[second.id]?.hasPrefix("Der Text wurde nicht gesichert") == true
               && files().contains(second.name),
           "ein zweiter Schritt am selben Text läuft nicht, der Grund des ersten steht da")
-    let discarding = Task { await nextStart.discard(second) }
-    while nextStart.busy.isEmpty { await Task.yield() }
+    let discarding = Task.immediate { await nextStart.discard(second) }
     await nextStart.finish()
     check(!files().contains(second.name), "das Beenden wartet auf den laufenden Schritt")
     await discarding.value

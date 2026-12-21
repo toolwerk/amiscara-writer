@@ -1,5 +1,6 @@
 // Prüft die Regeln der App ohne AppKit: das Öffnen von Reihen über Adressen
-// von außen (ExternalOpen), die Auswahl in der Gliederung (OutlineSelection),
+// von außen (ExternalOpen), die Übergabe der geladenen Reihe an ihr neues
+// Fenster (SeriesHandover), die Auswahl in der Gliederung (OutlineSelection),
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
@@ -2109,6 +2110,28 @@ do {
     }
     check(HistoryText.hasFreeText(text, rows: [1, 2]), "Sätze sind Freitext")
     check(!HistoryText.hasFreeText("- a\n\n  \n- b", rows: [0, 3]), "Leerzeilen sind kein Freitext")
+}
+
+// Übergabe der geladenen Reihe an ihr neues Fenster
+do {
+    let start = Date(timeIntervalSince1970: 1_000)
+    let end = start.addingTimeInterval(1)
+    var handover = SeriesHandover<String>()
+    check(handover.take("/a", now: end) == nil, "ohne geladene Reihe muss das Fenster selbst laden")
+    handover.keep(.init(series: "A", started: start, finished: end), for: "/a")
+    handover.keep(.init(series: "B", started: start, finished: end), for: "/b")
+    let first = handover.take("/a", now: end)
+    check(first?.series == "A" && first?.started == start, "das Fenster soll die Reihe seines Ordners bekommen")
+    check(handover.take("/a", now: end) == nil, "eine geladene Reihe gibt es nur einmal")
+    check(handover.take("/b", now: end.addingTimeInterval(5))?.series == "B", "nach 5 Sekunden gilt sie noch")
+    handover.keep(.init(series: "B", started: start, finished: end), for: "/b")
+    check(handover.take("/b", now: end.addingTimeInterval(5.1)) == nil, "danach lädt das Fenster neu")
+    check(handover.take("/b", now: end) == nil, "auch eine zu alte Reihe ist danach weg")
+    handover.keep(.init(series: "A", started: start, finished: end), for: "/a")
+    check(handover.take("/a", now: end.addingTimeInterval(-1)) == nil, "nach zurückgestellter Uhr lädt das Fenster neu")
+    handover.keep(.init(series: "alt", started: start, finished: end), for: "/a")
+    handover.keep(.init(series: "neu", started: start, finished: end), for: "/a")
+    check(handover.take("/a", now: end)?.series == "neu", "die zuletzt geladene Reihe gilt")
 }
 
 if failures > 0 {

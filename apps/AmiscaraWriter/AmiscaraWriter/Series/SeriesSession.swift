@@ -1128,11 +1128,14 @@ final class SeriesSession {
 
     /// Files of the book `bookFolder` got the new names `names`: the choice
     /// and the steps kept follow. With `previousOrder` (the order before, in
-    /// the new names) the change is kept as a step to take back.
-    func chaptersRenamed(inBook bookFolder: String, _ names: [String: String], previousOrder: [String]?) {
+    /// the new names) the change is kept as a step to take back, with the
+    /// sources `left` it could not change.
+    func chaptersRenamed(
+        inBook bookFolder: String, _ names: [String: String], previousOrder: [String]?, left: [SourceLeft]
+    ) {
         reorderHistory.renamed(inBook: bookFolder, names)
         if let previousOrder {
-            reorderHistory.push(.chapters(bookFolder: bookFolder, previousOrder: previousOrder))
+            reorderHistory.push(.chapters(bookFolder: bookFolder, previousOrder: previousOrder, left: left))
         }
         guard !names.isEmpty else { return }
         review.chaptersRenamed(inBook: bookFolder, names)

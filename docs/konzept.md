@@ -343,6 +343,7 @@ Einzelheiten zum Format stehen in [`format.md`](format.md), was davon noch nicht
 6. **Keine Markierung von Merkmalen** im Text (#163).
 7. **Import**: ein zweiter Schalter je Abschnitt für beschriftete Absätze im Text eines Eintrags, anfangs aus (#265).
 8. **Notkopien**, deren Reihenordner fehlt oder verschoben wurde, bietet Writer zum Sichern oder Verwerfen an (Umsetzung #291).
+9. **Umfang und Prüfungen eines Laufs** wählt der Autor oben in der Fundliste neben dem Text, nicht in einer eigenen Spalte links wie im Entwurf (#212).
 
 ## Offene Entscheidungen
 

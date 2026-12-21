@@ -10,7 +10,8 @@
 //! that are not those of the series. [`review`] is the list of findings for the author: every finding
 //! of every check with its place, whether it is marked as intended, and the two things
 //! that write, only on the wish of the author: remembering a finding as intended and
-//! carrying out a proposal. The checks and their findings are described for authors in
+//! carrying out a proposal. A run may be bound to a book or a chapter and to some of the
+//! checks ([`review_run`]). The checks and their findings are described for authors in
 //! `docs/format.md`.
 
 pub mod consistency;
@@ -24,7 +25,8 @@ pub use consistency::{MAX_FINDINGS, check_consistency};
 pub use finding::{Finding, FindingKind, Origin, Suggestion};
 pub use review::{
     INTENDED_FILE, IntendedMark, MAX_INTENDED, REVIEW_FOLDER, Review, ReviewError, ReviewFinding,
-    all_findings, apply_suggestion, review, set_intended,
+    ReviewRun, ReviewScope, all_findings, apply_suggestion, review, review_run, run_findings,
+    set_intended,
 };
-pub use style::{check_chapter_style, check_style, name_words};
-pub use typography::{check_chapter_typography, check_typography};
+pub use style::{check_chapter_style, check_style, check_style_in, name_words};
+pub use typography::{check_chapter_typography, check_typography, check_typography_in};

@@ -146,6 +146,31 @@ struct TextChange: Equatable, Sendable {
     }
 }
 
+/// A source in the almanac that a step left as it was, though it no longer
+/// names its chapter: taking the step back leaves it alone too.
+struct SourceLeft: Equatable, Sendable {
+    /// The file of the entry in the series folder.
+    let path: String
+    /// The name of the entry.
+    let name: String
+    let index: UInt32
+    let source: String
+
+    /// More names than this many are only counted.
+    static let shownNames = 5
+
+    /// The names of the entries for a message, each once and in order; `nil`
+    /// without any.
+    static func names(_ left: [SourceLeft]) -> String? {
+        var seen = Set<String>()
+        let entries = left.filter { seen.insert($0.path).inserted }.map(\.name)
+        guard !entries.isEmpty else { return nil }
+        let shown = entries.prefix(shownNames).map { "„\($0)“" }.joined(separator: ", ")
+        let more = entries.count - shownNames
+        return more > 0 ? "\(shown) und \(more) weitere" : shown
+    }
+}
+
 extension ChapterRef {
     /// The chapter after files of the book `bookFolder` got the new names `names`.
     func renamed(inBook bookFolder: String, _ names: [String: String]) -> ChapterRef {
@@ -197,8 +222,9 @@ extension OutlineSelection {
 /// One step of reordering, with what takes it back.
 enum ReorderStep: Equatable, Sendable {
     /// The chapters of a book were put into another order; `previousOrder`
-    /// is the order before, in the file names the chapters have now.
-    case chapters(bookFolder: String, previousOrder: [String])
+    /// is the order before, in the file names the chapters have now, `left`
+    /// the sources the step could not change.
+    case chapters(bookFolder: String, previousOrder: [String], left: [SourceLeft] = [])
     /// Scene `from` of `chapter` went to place `to`; `textAfter` is the text
     /// of the file since, the only one the step is taken back in.
     case scene(chapter: ChapterRef, from: UInt32, to: UInt32, textAfter: String)
@@ -243,8 +269,8 @@ struct ReorderHistory: Equatable, Sendable {
         guard !names.isEmpty else { return }
         steps = steps.map { step in
             switch step {
-            case .chapters(let folder, let order) where folder == bookFolder:
-                return .chapters(bookFolder: folder, previousOrder: order.map { names[$0] ?? $0 })
+            case .chapters(let folder, let order, let left) where folder == bookFolder:
+                return .chapters(bookFolder: folder, previousOrder: order.map { names[$0] ?? $0 }, left: left)
             case .scene(let chapter, let from, let to, let text):
                 return .scene(chapter: chapter.renamed(inBook: bookFolder, names), from: from, to: to, textAfter: text)
             case .sceneTransfer(let source, let scene, let target, let place, let changes):

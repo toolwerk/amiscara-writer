@@ -23,7 +23,7 @@ use writer_markdown::relink::{TargetKind, targets};
 const MAX_NOTES: usize = 20;
 
 /// Longest name of an entry in characters.
-const MAX_NAME_CHARS: usize = 200;
+const MAX_NAME_CHARS: usize = source::MAX_ENTRY_NAME_CHARS;
 
 /// `text` with every run of blanks and line breaks as one blank, for comparing.
 fn norm(text: &str) -> String {
@@ -705,6 +705,7 @@ fn own_entries(
     parts: &source::Parts<'_>,
     mapping: &Mapping,
     targets: &Targets<'_>,
+    left_out: &HashSet<usize>,
 ) -> (Vec<bool>, HashMap<Key, usize>) {
     let mut own = vec![false; parts.paragraphs.len()];
     let mut headings: HashMap<Key, usize> = HashMap::new();
@@ -728,7 +729,8 @@ fn own_entries(
     for (index, raw) in parts.entries.iter().enumerate() {
         rest = &rest[rest.partition_point(|p| p.line < raw.line)..];
         let inner = &rest[..rest.partition_point(|p| p.inside == Some(index))];
-        let Some(kind) = mapping.groups[raw.group] else {
+        // A heading left out takes no name from a paragraph.
+        let Some(kind) = mapping.groups[raw.group].filter(|_| !left_out.contains(&raw.line)) else {
             names.push(None);
             continue;
         };
@@ -870,6 +872,16 @@ fn markdown(
     if parts.entries_total > MAX_IMPORT_ENTRIES {
         return Err(ImportError::TooManyEntries);
     }
+    let left_out: HashSet<usize> = mapping.left_out.iter().copied().collect();
+    if left_out
+        .iter()
+        .any(|line| !parts.entries.iter().any(|raw| raw.line == *line))
+    {
+        return Err(mapping_error(
+            &source.file,
+            "Die Zuordnung passt nicht zu den Überschriften der Datei.",
+        ));
+    }
     let chosen: usize = parts
         .groups
         .iter()
@@ -909,7 +921,7 @@ fn markdown(
         }
     }
     run.skipped_total += unlisted;
-    let (own, headings) = own_entries(&parts, mapping, &targets);
+    let (own, headings) = own_entries(&parts, mapping, &targets, &left_out);
     let mut seen = Seen {
         taken: HashSet::new(),
         headings,
@@ -1055,11 +1067,32 @@ fn markdown(
                 raw.title,
                 "Die Überschrift steht über Absätzen mit fettem Anfang, die eigene Einträge sind.",
             );
+        } else if left_out.contains(&raw.line) {
+            // The heading gives no entry; its paragraphs that are entries still are.
+            summary.left_out += 1;
+            run.skip(
+                &source.file,
+                Some(raw.line),
+                raw.title,
+                if raw.collection {
+                    "Sammelüberschrift: Darunter stehen nur eine Liste oder Absätze mit fettem Anfang. In der Zuordnung lässt sie sich doch übernehmen."
+                } else {
+                    "In der Zuordnung ausgenommen."
+                },
+            );
+            for p in stayed {
+                run.skip(
+                    &source.file,
+                    Some(p.text_line),
+                    &p.name,
+                    "Der Absatz steht unter einer Überschrift, die nicht übernommen wird, und sein Name gibt keinen eigenen Eintrag.",
+                );
+            }
         } else {
             // The prose leaves out blank lines at its start.
             let lead = kept.iter().take_while(|l| l.trim().is_empty()).count();
             let origin = Origin::new(index, Lines::Each(kept_lines.split_off(lead)));
-            let left_out = summary.not_imported;
+            let not_imported = summary.not_imported;
             added |= heading_entry(
                 run,
                 draft,
@@ -1072,7 +1105,7 @@ fn markdown(
                 summary,
             )?;
             // The heading is not taken: its paragraphs go with it and are named.
-            if summary.not_imported > left_out {
+            if summary.not_imported > not_imported {
                 for p in stayed {
                     run.skip(
                         &source.file,
@@ -1082,7 +1115,8 @@ fn markdown(
                     );
                 }
             }
-            if let Some((heading, found)) = retitle.filter(|_| summary.not_imported == left_out) {
+            if let Some((heading, found)) = retitle.filter(|_| summary.not_imported == not_imported)
+            {
                 let found = Some(found);
                 run.retitled
                     .entry(heading)

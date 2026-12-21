@@ -9,11 +9,12 @@ use std::path::Path;
 
 use super::csv::{self, Table};
 use super::{
-    ColumnOutline, ColumnTarget, CsvOutline, GroupOutline, ImportError, LabelMapping, LabelOutline,
-    LabelPart, MAX_GROUPS, MAX_IMPORT_ENTRIES, MAX_LISTED, MAX_SOURCE_MB, Mapping, MarkdownOutline,
-    OutlineContent, SourceOutline, Target, fingerprint,
+    ColumnOutline, ColumnTarget, CsvOutline, GroupOutline, HeadingOutline, ImportError,
+    LabelMapping, LabelOutline, LabelPart, MAX_GROUPS, MAX_IMPORT_ENTRIES, MAX_LISTED,
+    MAX_SOURCE_MB, Mapping, MarkdownOutline, OutlineContent, SourceOutline, Target, fingerprint,
 };
 use crate::entry::{EntryKind, Hidden};
+use crate::entry_file::file_id;
 use crate::folder::MAX_MARKDOWN_BYTES;
 use crate::form::ValueKind;
 use crate::text::lines;
@@ -25,6 +26,8 @@ pub(crate) const MAX_SOURCE_LINES: usize = 200_000;
 const MAX_LABEL_CHARS: usize = 80;
 /// Most different names of field lines one file is asked about; further ones stay prose.
 pub(crate) const MAX_LABELS: usize = 300;
+/// Longest name of an entry in characters, as the plan takes it.
+pub(crate) const MAX_ENTRY_NAME_CHARS: usize = 200;
 
 /// A file as read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +223,7 @@ impl<'a> Document<'a> {
                         title,
                         line,
                         body: Vec::new(),
+                        collection: false,
                     });
                 }
                 Some((found, _)) if found < level => {
@@ -249,10 +253,17 @@ impl<'a> Document<'a> {
                     title: "",
                     line: 0,
                     body: Vec::new(),
+                    collection: false,
                 },
             );
             self.mark_fields(&mut entry);
             self.bold_in_entry(&entry, index, &mut parts);
+            entry.collection = self.collection(&entry);
+            parts.groups[entry.group].headings.push(HeadingOutline {
+                line: entry.line,
+                title: crate::one_line(entry.title).trim().to_owned(),
+                collection: entry.collection,
+            });
             parts.entries[index] = entry;
         }
         // Loose paragraphs were found before those within entries; the plan takes them
@@ -435,6 +446,43 @@ impl<'a> Document<'a> {
         split_bold(&text)
     }
 
+    /// Whether the heading of `entry` only gathers other things. With a date in its
+    /// title: below it stand, after at most one paragraph of introduction, at least two
+    /// list items or paragraphs with a bold start and nothing else. Without one: nothing
+    /// but such units, which name at least two entries in bold. A label such as
+    /// `**Beruf:** Lotsin` names nothing, so a figure of field lines stays one.
+    fn collection(&self, entry: &RawEntry<'a>) -> bool {
+        let first_row = entry.line + 1 - self.first_line;
+        let rows: Vec<usize> = (first_row..first_row + entry.body.len()).collect();
+        let units = self.units(&rows);
+        if units.iter().flatten().any(|row| self.apart(*row)) {
+            return false;
+        }
+        let gathered = |unit: &Vec<usize>| {
+            let line = self.rows[unit[0]];
+            list_item(line).is_some() || line.trim_start().starts_with("**")
+        };
+        if has_date(entry.title) {
+            let rest = match units.split_first() {
+                Some((first, rest)) if !gathered(first) => rest,
+                _ => &units[..],
+            };
+            return rest.len() >= 2 && rest.iter().all(gathered);
+        }
+        if units.is_empty() || !units.iter().all(gathered) {
+            return false;
+        }
+        let names = units
+            .iter()
+            .filter(|unit| !label_start(self.rows[unit[0]]))
+            .flat_map(|unit| self.bold_unit(unit))
+            .filter(|(_, name, _)| {
+                name.chars().count() <= MAX_ENTRY_NAME_CHARS && file_id(name).is_some()
+            })
+            .count();
+        names >= 2
+    }
+
     /// Finds the field lines of `entry`: a line `**Name:** value` whose value ends with
     /// the line, so that no sentence is cut in two.
     fn mark_fields(&self, entry: &mut RawEntry<'a>) {
@@ -463,6 +511,43 @@ impl<'a> Document<'a> {
             }
         }
     }
+}
+
+/// Whether `title` holds a date `2026-12-12` or `12.12.2026`, not only a year.
+fn has_date(title: &str) -> bool {
+    let bytes = title.as_bytes();
+    let digits = |from: usize, n: usize| {
+        bytes
+            .get(from..from + n)
+            .is_some_and(|d| d.iter().all(u8::is_ascii_digit))
+    };
+    let free = |at: Option<usize>| {
+        at.and_then(|i| bytes.get(i))
+            .is_none_or(|b| !b.is_ascii_digit())
+    };
+    (0..bytes.len()).any(|i| {
+        if !free(i.checked_sub(1)) {
+            return false;
+        }
+        let iso = digits(i, 4)
+            && bytes.get(i + 4) == Some(&b'-')
+            && digits(i + 5, 2)
+            && bytes.get(i + 7) == Some(&b'-')
+            && digits(i + 8, 2)
+            && free(Some(i + 10));
+        let german = (1..=2).any(|day| {
+            digits(i, day)
+                && bytes.get(i + day) == Some(&b'.')
+                && (1..=2).any(|month| {
+                    let year = i + day + 1 + month;
+                    digits(i + day + 1, month)
+                        && bytes.get(year) == Some(&b'.')
+                        && digits(year + 1, 4)
+                        && free(Some(year + 5))
+                })
+        });
+        iso || german
+    })
 }
 
 /// Name and value of a line `**Name:** value` or `**Name**: value`, also as a list item.
@@ -695,6 +780,7 @@ impl<'a> Parts<'a> {
                 entries: 0,
                 paragraphs: 0,
                 labelled: 0,
+                headings: Vec::new(),
             });
             self.groups.len() - 1
         })
@@ -748,6 +834,8 @@ pub(crate) struct RawEntry<'a> {
     /// Line of its heading.
     pub line: usize,
     pub body: Vec<BodyLine<'a>>,
+    /// Whether the heading only gathers other things, see [`HeadingOutline::collection`].
+    pub collection: bool,
 }
 
 pub(crate) struct BodyLine<'a> {
@@ -909,6 +997,7 @@ pub(crate) fn outline(
         paragraphs: Vec::new(),
         labelled: Vec::new(),
         labels: Vec::new(),
+        left_out: Vec::new(),
         csv_kind: None,
         columns: Vec::new(),
     };
@@ -974,6 +1063,15 @@ pub(crate) fn outline(
         // Paragraphs with a bold start become entries only when the author says so.
         suggestion.paragraphs = vec![false; parts.groups.len()];
         suggestion.labelled = vec![false; parts.groups.len()];
+        // A heading that only gathers other things gives no entry of its own unless the
+        // author takes it.
+        suggestion.left_out = parts
+            .groups
+            .iter()
+            .flat_map(|group| &group.headings)
+            .filter(|heading| heading.collection)
+            .map(|heading| heading.line)
+            .collect();
         let kinds = kinds_or_all(suggestion.groups.iter().copied());
         suggestion.labels = labels
             .iter()

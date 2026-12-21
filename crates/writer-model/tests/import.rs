@@ -1515,9 +1515,23 @@ fn paragraphs_with_a_bold_start_are_offered_but_not_taken_by_themselves() {
         .collect();
     assert_eq!(groups, [("Am Hafen", 2, 4), ("Nachträge", 0, 2)]);
     assert_eq!(outline.suggestion.paragraphs, [false, false]);
+    // The heading over the names only gathers them and is left out.
+    assert_eq!(outline.suggestion.left_out, [13]);
 
     let root = series();
     let found = plan(root.path(), &[minor_figures(false)]).expect("plan");
+    assert_eq!(names_and_stages(&found), [("Hein Ottsen", false)]);
+    assert!(
+        found
+            .skipped
+            .iter()
+            .any(|s| s.what == "Weitere am Kai" && s.reason.starts_with("Sammelüberschrift"))
+    );
+
+    // Taken by the author, it is an entry with the paragraphs in its text.
+    let mut source = minor_figures(false);
+    source.mapping.left_out.clear();
+    let found = plan(root.path(), &[source]).expect("plan");
     assert_eq!(
         names_and_stages(&found),
         [("Hein Ottsen", false), ("Weitere am Kai", false)]
@@ -2548,4 +2562,175 @@ fn many_paragraphs_of_few_names_cost_little() {
             >= 1499
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
+/// Notes of a harbour town with headings that only gather other things, and figures
+/// that stay figures although their headings carry years or their text is field lines.
+const GATHERED: &str = "## Figuren
+
+### Merle Fanholt (1921-2003)
+
+Lotsin im Hafen, kennt jede Sandbank.
+
+### Jakob Brandt
+
+**Beruf:** Fischer
+**Alter:** 50
+
+### Weitere am Kai
+
+**Ada** (Katze) \u{b7} **Bo**, **Cy** (Hund)
+
+### Nachträge aus dem Winter (2026-01-12)
+
+Festlegungen aus dem zweiten Band.
+
+- **Hanne Wiek**: Wirtin am Kai.
+- **Ole Sand**: Fährmann.
+
+### Erste Auftritte (12.1.2026)
+
+Erste Nennung im Manuskript.
+
+- B1K01: Merle
+- B1K02: Jakob
+
+### Hafenbuch vom 2026-02-01
+
+**Liegeplatz:** Wo ein Schiff festmacht, steht im Hafenbuch.
+
+**Lotsgeld:** Wird bei der Einfahrt fällig.
+";
+
+fn gathered(root: &Path) -> (MappedSource, Vec<(String, usize, bool)>) {
+    let path = write(root, "quellen/hafen.md", GATHERED);
+    let outline = inspect(&path, Some(3)).expect("inspect");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown");
+    };
+    let headings = markdown.groups[0]
+        .headings
+        .iter()
+        .map(|h| (h.title.clone(), h.line, h.collection))
+        .collect();
+    let mut mapping = outline.suggestion;
+    mapping.groups = vec![Some(EntryKind::Figure)];
+    (MappedSource { path, mapping }, headings)
+}
+
+#[test]
+fn headings_that_only_gather_are_left_out_and_named() {
+    let root = series();
+    let (source, headings) = gathered(root.path());
+    let collections: Vec<_> = headings
+        .iter()
+        .filter(|(_, _, c)| *c)
+        .map(|(t, _, _)| t.as_str())
+        .collect();
+    assert_eq!(
+        collections,
+        [
+            "Weitere am Kai",
+            "Nachträge aus dem Winter (2026-01-12)",
+            "Erste Auftritte (12.1.2026)",
+            "Hafenbuch vom 2026-02-01",
+        ]
+    );
+    let lines: Vec<_> = headings
+        .iter()
+        .filter(|(_, _, c)| *c)
+        .map(|(_, l, _)| *l)
+        .collect();
+    assert_eq!(source.mapping.left_out, lines);
+
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [
+            ("Merle Fanholt (1921-2003)", false),
+            ("Jakob Brandt", false)
+        ]
+    );
+    for title in &collections {
+        assert!(
+            found
+                .skipped
+                .iter()
+                .any(|s| s.what == *title && s.reason.starts_with("Sammelüberschrift")),
+            "{title}: {:?}",
+            found.skipped
+        );
+    }
+    assert_eq!(found.sources[0].left_out, 4);
+}
+
+#[test]
+fn a_heading_left_out_or_taken_back_follows_the_author() {
+    let root = series();
+    let (mut source, headings) = gathered(root.path());
+    // An ordinary heading left out by the author.
+    let jakob = headings
+        .iter()
+        .find(|h| h.0 == "Jakob Brandt")
+        .expect("Jakob")
+        .1;
+    source.mapping.left_out.push(jakob);
+    // A heading that gathers, taken back by the author.
+    let kai = headings
+        .iter()
+        .find(|h| h.0 == "Weitere am Kai")
+        .expect("Kai")
+        .1;
+    source.mapping.left_out.retain(|l| *l != kai);
+    let found = plan(root.path(), &[source.clone()]).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [
+            ("Merle Fanholt (1921-2003)", false),
+            ("Weitere am Kai", false)
+        ]
+    );
+    assert!(
+        found
+            .skipped
+            .iter()
+            .any(|s| s.what == "Jakob Brandt" && s.reason == "In der Zuordnung ausgenommen.")
+    );
+
+    // A line that is no heading of the entry level does not fit the file.
+    source.mapping.left_out.push(1);
+    assert!(matches!(
+        plan(root.path(), &[source]),
+        Err(ImportError::Mapping { .. })
+    ));
+}
+
+#[test]
+fn the_paragraphs_below_a_heading_left_out_still_become_entries() {
+    let root = series();
+    let (mut source, _) = gathered(root.path());
+    // `**Hanne Wiek**: Wirtin` begins with a label, the others with a name.
+    source.mapping.paragraphs = vec![true];
+    source.mapping.labelled = vec![true];
+    let found = plan(root.path(), &[source]).expect("plan");
+    let names: Vec<_> = names_and_stages(&found);
+    for name in ["Ada", "Bo", "Cy", "Hanne Wiek", "Ole Sand"] {
+        assert!(names.contains(&(name, true)), "{name}: {names:?}");
+    }
+    assert!(!names.iter().any(|(n, _)| n.starts_with("Nachträge")));
+    assert!(
+        found
+            .skipped
+            .iter()
+            .any(|s| s.what.starts_with("Nachträge") && s.reason.starts_with("Sammelüberschrift"))
+    );
+}
+
+#[test]
+fn a_figure_with_a_list_after_its_text_is_no_collection() {
+    let root = series();
+    let text = "## Figuren\n\n### Merle\n\nText.\n\n- **Ada** (Katze)\n- **Bo** (Hund)\n";
+    let path = write(root.path(), "quellen/merle.md", text);
+    let outline = inspect(&path, Some(3)).expect("inspect");
+    assert_eq!(outline.suggestion.left_out, Vec::<usize>::new());
 }

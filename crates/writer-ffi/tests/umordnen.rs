@@ -5,7 +5,7 @@ use std::path::Path;
 
 use writer_ffi::{
     ChapterRename, ReorderFailure, ScenePlace, load_series, move_scene, move_scene_back,
-    move_scene_to, reorder_chapters, undo_text_steps,
+    move_scene_to, reorder_chapters, reorder_chapters_back, undo_text_steps,
 };
 
 const BOOK: &str = "01-band";
@@ -55,7 +55,7 @@ fn the_outline_shows_the_new_order_of_the_chapters() {
     )
     .expect("reorder");
     assert_eq!(
-        renamed,
+        renamed.renames,
         [
             ChapterRename {
                 from: "02-weiter.md".into(),
@@ -82,6 +82,44 @@ fn the_outline_shows_the_new_order_of_the_chapters() {
             ),
         ]
     );
+}
+
+#[test]
+fn the_sources_in_the_almanac_follow_and_come_back() {
+    let dir = series();
+    let root = dir.path();
+    fs::write(
+        root.join("baende").join(BOOK).join("band.yml"),
+        "titel: Band\nband: 1\n",
+    )
+    .expect("band.yml");
+    let events = root.join("almanach/ereignisse");
+    fs::create_dir_all(&events).expect("folders");
+    let storm = "---\nname: Sturm\nquelle: [\"Band 1, Kapitel 2\"]\n---\n";
+    let fire = "---\nname: Brand\nquelle: \"Band 1,\\x20Kapitel 2\"\n---\n";
+    fs::write(events.join("sturm.md"), storm).expect("entry");
+    fs::write(events.join("brand.md"), fire).expect("entry");
+    let read = |name: &str| fs::read_to_string(events.join(name)).expect("read");
+    let done = reorder_chapters(
+        path_string(root),
+        BOOK.into(),
+        vec!["02-weiter.md".into(), "01-anfang.md".into()],
+    )
+    .expect("reorder");
+    assert_eq!(done.sources_changed, ["Sturm"]);
+    assert_eq!(done.sources_kept.len(), 1);
+    assert_eq!(done.sources_kept[0].name, "Brand");
+    assert_eq!(read("sturm.md"), storm.replace("Kapitel 2", "Kapitel 1"));
+    let back = reorder_chapters_back(
+        path_string(root),
+        BOOK.into(),
+        vec!["02-anfang.md".into(), "01-weiter.md".into()],
+        done.sources_kept,
+    )
+    .expect("back");
+    assert_eq!(back.sources_kept, []);
+    assert_eq!(read("sturm.md"), storm);
+    assert_eq!(read("brand.md"), fire);
 }
 
 #[test]

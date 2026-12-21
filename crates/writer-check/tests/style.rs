@@ -450,6 +450,68 @@ fn a_chapter_that_is_a_link_is_not_read() {
     assert_eq!(found[0].path, Path::new(CHAPTER));
 }
 
+/// A chapter that became a second name of a file outside since loading is not read by
+/// the checks (#275).
+#[cfg(unix)]
+#[test]
+fn a_chapter_that_became_a_second_name_since_loading_is_not_read() {
+    let root = series("  fuellwoerter: [quasi]\n", &[(CHAPTER, "Hier.\n")]);
+    let loaded = load_series(root.path()).expect("series");
+    let outside = tempfile::tempdir().expect("dir");
+    write(outside.path(), "privat.md", "Quasi privat.\n");
+    fs::remove_file(root.path().join(CHAPTER)).expect("remove");
+    if fs::hard_link(outside.path().join("privat.md"), root.path().join(CHAPTER)).is_err() {
+        // Another volume; nothing to test.
+        return;
+    }
+    assert_eq!(check_style(&loaded), Vec::new());
+}
+
+/// A folder on the way to the chapter that became a link since loading is not followed,
+/// whichever of `baende`, the book or `manuskript` it is.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_became_a_link_since_loading_is_not_followed() {
+    let style = "  fuellwoerter: [quasi]\n";
+    for (folder, below) in [
+        ("baende", CHAPTER.strip_prefix("baende/").expect("below")),
+        ("baende/01-erster", "manuskript/01-eins.md"),
+        ("baende/01-erster/manuskript", "01-eins.md"),
+    ] {
+        let root = series(style, &[(CHAPTER, "Hier.\n")]);
+        let loaded = load_series(root.path()).expect("series");
+        assert_eq!(check_style(&loaded), Vec::new());
+        // The same chapter outside the series, with a word the rules find.
+        let outside = tempfile::tempdir().expect("dir");
+        write(outside.path(), below, "Quasi fremd.\n");
+        fs::remove_dir_all(root.path().join(folder)).expect("remove");
+        std::os::unix::fs::symlink(outside.path(), root.path().join(folder)).expect("link");
+        assert_eq!(check_style(&loaded), Vec::new(), "{folder}");
+    }
+}
+
+/// A chapter that became a pipe since loading is passed over without waiting.
+#[cfg(unix)]
+#[test]
+fn a_chapter_that_became_a_pipe_since_loading_is_passed_over() {
+    let root = series("  fuellwoerter: [quasi]\n", &[(CHAPTER, "Quasi hier.\n")]);
+    let loaded = load_series(root.path()).expect("series");
+    fs::remove_file(root.path().join(CHAPTER)).expect("remove");
+    let made = std::process::Command::new("mkfifo")
+        .arg(root.path().join(CHAPTER))
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(check_style(&loaded));
+    });
+    let found = receive
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a pipe must not block the check");
+    assert_eq!(found, Vec::new());
+}
+
 #[test]
 fn a_chapter_that_is_gone_since_loading_gives_no_findings() {
     let root = series("  fuellwoerter: [quasi]\n", &[(CHAPTER, "Quasi hier.\n")]);
@@ -510,10 +572,13 @@ fn a_long_paragraph_of_brackets_and_comments_is_read_in_linear_time() {
         }],
         ..StyleRules::default()
     };
-    let mut text = "[^".repeat(200_000);
-    text.push_str("[[".repeat(200_000).as_str());
+    // Just below the limit on marks, above which the text is plain text without
+    // paragraphs to check.
+    let mut text = "[^".repeat(20_000);
+    text.push_str("[[".repeat(20_000).as_str());
     text.push_str(" quasi ]\n\n");
-    text.push_str(&"Wort <!-- x --> mehr.\n\n".repeat(20_000));
+    text.push_str(&"Wort <!-- x --> mehr.\n\n".repeat(1_500));
+    assert_eq!(writer_markdown::too_many_marks(&text), None);
     let started = std::time::Instant::now();
     let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
     assert_eq!(found.len(), 1);
@@ -697,4 +762,202 @@ fn many_rules_do_not_slow_down_a_chapter() {
     let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
     assert_eq!(found, Vec::new());
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
+
+/// Kind and line of each finding of `text` against `rules`.
+fn kinds(text: &str, rules: &StyleRules) -> Vec<(FindingKind, Option<usize>)> {
+    check_chapter_style(text, rules, &HashSet::new(), Path::new("k.md"))
+        .iter()
+        .map(|f| (f.kind, f.line))
+        .collect()
+}
+
+fn forbidding(forbidden: &[&str]) -> StyleRules {
+    StyleRules {
+        rules: vec![StyleRule {
+            name: "Regel".to_owned(),
+            forbidden: forbidden.iter().map(|&f| f.to_owned()).collect(),
+            hint: None,
+        }],
+        ..StyleRules::default()
+    }
+}
+
+#[test]
+fn a_dotted_capital_i_is_no_plain_i() {
+    let rules = forbidding(&["İ"]);
+    assert_eq!(kinds("Ein i und ein I.\n", &rules), []);
+    assert_eq!(
+        kinds("Das İ steht da.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+
+    let rules = forbidding(&["i"]);
+    assert_eq!(kinds("Nach İstanbul.\n", &rules), []);
+    assert_eq!(
+        kinds("Ein i.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+}
+
+#[test]
+fn a_rule_counts_its_words_like_the_check() {
+    // `İ` in lower case carries a combining mark; it stays one word in both.
+    let root = series(
+        "  regeln:\n    - name: Drei\n      verboten: [\"İ İ İ\"]\n",
+        &[(CHAPTER, "Da: İ İ İ.\n")],
+    );
+    let found = findings(root.path());
+    assert_eq!(
+        found.iter().map(|f| (f.kind, f.line)).collect::<Vec<_>>(),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+}
+
+#[test]
+fn a_decomposed_umlaut_is_the_composed_one() {
+    let composed = StyleRules {
+        fillers: vec!["für".to_owned()],
+        ..StyleRules::default()
+    };
+    assert_eq!(
+        kinds("Das ist fu\u{308}r dich.\n", &composed),
+        [(FindingKind::Filler, Some(1))]
+    );
+    let found = in_chapter("  fuellwoerter: [\"fu\\u0308r\"]\n", "Das ist für dich.\n");
+    assert_eq!(
+        short(&found),
+        [(FindingKind::Filler, Some(1), "Füllwort „für“.")]
+    );
+
+    let repetition = StyleRules {
+        repetition: Some(5),
+        ..StyleRules::default()
+    };
+    assert_eq!(
+        kinds("Das Mädchen und das Ma\u{308}dchen.\n", &repetition),
+        [(FindingKind::Repetition, Some(1))]
+    );
+    // A decomposed `ä` is one letter: `Bäume` has five.
+    assert_eq!(
+        kinds("Ba\u{308}ume und Bäume.\n", &repetition),
+        [(FindingKind::Repetition, Some(1))]
+    );
+
+    let rules = forbidding(&["schön blöd"]);
+    assert_eq!(
+        kinds("Das ist scho\u{308}n blo\u{308}d.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+}
+
+#[test]
+fn both_forms_of_sigma_are_one_letter() {
+    let rules = forbidding(&["ΟΔΟΣ ΜΟΥ"]);
+    assert_eq!(
+        kinds("Er sagte οδος μου.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+
+    let rules = forbidding(&["ΟΔΟΣ"]);
+    assert_eq!(
+        kinds("Ein ΟΔΟΣ-ΧΧ dort.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+    assert_eq!(
+        kinds("Die οδοσ und die οδος.\n", &rules),
+        [
+            (FindingKind::StyleRule, Some(1)),
+            (FindingKind::StyleRule, Some(1))
+        ]
+    );
+}
+
+#[test]
+fn a_name_written_decomposed_is_no_repetition() {
+    let root = series(
+        "  wortwiederholung: 20\n",
+        &[
+            (
+                "almanach/figuren/joerg.md",
+                "---\nname: Jörg Lauber\naliase: [\"Bru\u{308}ckner\"]\n---\n",
+            ),
+            (
+                CHAPTER,
+                "Bru\u{308}ckner ging, Bru\u{308}ckner blieb. Ma\u{308}dchen sah, Mädchen ging.\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        findings(root.path())
+            .iter()
+            .map(|f| (f.kind, f.line))
+            .collect::<Vec<_>>(),
+        [(FindingKind::Repetition, Some(1))]
+    );
+}
+
+#[test]
+fn lines_stay_right_behind_decomposed_letters() {
+    let rules = StyleRules {
+        fillers: vec!["quasi".to_owned()],
+        ..StyleRules::default()
+    };
+    let text = "Ma\u{308}dchen und Bu\u{308}cher.\n\nU\u{308}ber Nacht, quasi.\n";
+    assert_eq!(kinds(text, &rules), [(FindingKind::Filler, Some(3))]);
+}
+
+#[test]
+fn a_mark_outside_a_word_is_no_word() {
+    let rules = StyleRules {
+        sentence_words: Some(3),
+        ..StyleRules::default()
+    };
+    assert_eq!(
+        kinds("Ich \u{2764}\u{fe0f} dich \u{2764}\u{fe0f} sehr.\n", &rules),
+        []
+    );
+    assert_eq!(
+        kinds("Ich mag dich \u{2764}\u{fe0f} sehr.\n", &rules),
+        [(FindingKind::SentenceLength, Some(1))]
+    );
+}
+
+#[test]
+fn a_mark_joined_to_a_sign_does_not_shorten_a_rule() {
+    // NFC makes `<` and U+0338 one sign; the rule still needs it behind the word.
+    let rules = forbidding(&["a <\u{338}"]);
+    assert_eq!(kinds("Ein a hier.\n", &rules), []);
+    assert_eq!(
+        kinds("Hier a <\u{338} dort.\n", &rules),
+        [(FindingKind::StyleRule, Some(1))]
+    );
+}
+
+#[test]
+fn a_mark_before_a_name_does_not_change_it() {
+    let root = series(
+        "  wortwiederholung: 20\n",
+        &[
+            (
+                "almanach/figuren/lene.md",
+                "---\nname: Lene\naliase: [\"\u{2764}\u{fe0f}Lenchen\"]\n---\n",
+            ),
+            (CHAPTER, "\u{2764}\u{fe0f}Lenchen kam, Lenchen ging.\n"),
+        ],
+    );
+    assert_eq!(findings(root.path()), Vec::new());
+}
+
+#[test]
+fn a_rule_with_a_decomposed_letter_is_found_in_full() {
+    // Eight words: the decomposed `ü` does not make `fu` and `r` two of them.
+    let found = in_chapter(
+        "  regeln:\n    - name: Acht\n      verboten: [\"x x x x x x x fu\\u0308r\"]\n",
+        "Da x x x x x x x für.\n",
+    );
+    assert_eq!(
+        found.iter().map(|f| (f.kind, f.line)).collect::<Vec<_>>(),
+        [(FindingKind::StyleRule, Some(1))]
+    );
 }

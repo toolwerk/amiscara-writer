@@ -9,11 +9,13 @@
 //! `docs/...` and to issue numbers in this crate mean that repository.
 
 pub mod agents;
+pub mod dir;
 pub mod document;
 pub mod files;
 pub mod images;
 pub mod launch;
 pub mod links;
+pub mod open;
 pub mod palette;
 pub mod rename;
 pub mod settings;
@@ -21,11 +23,15 @@ pub mod snippets;
 pub mod themes;
 
 pub use agents::{AgentImport, AgentReport, check_agent_file};
+pub use dir::{DirEntryKind, EntryInfo, FolderAnchor, OpenDir, ReplaceError};
 pub use document::{DiskChange, Document, DocumentError, LineEnding, TextFormat, Watch};
 pub use files::{Cleanup, FileIndex, FileIndexError, Moved};
 pub use images::{ImageError, StoredImage, document_image, is_image, store_image, store_image_now};
 pub use launch::{LaunchError, LaunchRequest, append_text, parse_url};
 pub use links::{FolderCheck, check_document, check_folder};
+pub use open::{
+    OpenRefusal, SECOND_NAME_MESSAGE, WriteRefusal, create_folder_below, open_below, replace_below,
+};
 pub use rename::rename_exclusive;
 pub use settings::{
     AiFolder, AiRule, AiSettings, Appearance, DEFAULT_MCP_PORT, ExportFormat, ExportProfile,

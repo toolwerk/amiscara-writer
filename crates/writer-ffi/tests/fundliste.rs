@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    ReviewFailure, SeriesError, apply_finding_suggestion, review_series, set_finding_intended,
+    EntryType, FindingScope, ReviewFailure, SeriesError, apply_finding_suggestion, finding_checks,
+    load_almanac, review_series, review_series_run, set_finding_intended,
 };
 use writer_model::testdaten::reihe_pfad;
 
@@ -79,6 +80,29 @@ fn a_run_an_intended_finding_and_a_proposal() {
         age.excerpt.as_deref(),
         Some("- am 2026-03-01 | Alter | 31 | Akte")
     );
+    // The form of the entry knows the line of the finding in its section.
+    let almanac = load_almanac(path.clone()).expect("almanac");
+    let merle = almanac
+        .entries
+        .iter()
+        .find(|e| e.kind == EntryType::Figure && e.id == "merle")
+        .expect("merle");
+    let history = merle
+        .content
+        .sections
+        .iter()
+        .find(|s| s.title == "Verlauf")
+        .expect("Verlauf");
+    assert_eq!(history.text_line, age.line);
+    assert_eq!(history.text, "- am 2026-03-01 | Alter | 31 | Akte");
+    assert!(
+        merle
+            .content
+            .sections
+            .iter()
+            .filter(|s| s.title != "Verlauf")
+            .all(|s| s.text_line.is_none())
+    );
     let suggestion = age.suggestion.clone().expect("proposal");
     assert_eq!(suggestion.text, "Alter 36 statt 31 eintragen.");
 
@@ -123,4 +147,83 @@ fn an_unreadable_list_is_a_failure_with_text() {
         set_finding_intended(path, review.findings[0].mark.clone(), true).expect_err("refused");
     assert!(matches!(error, ReviewFailure::Store { .. }));
     assert!(error.to_string().contains("gewollt.yml"));
+}
+
+#[test]
+fn a_run_takes_a_scope_and_the_names_of_checks() {
+    let root = series();
+    let path = path_string(root.path());
+    let checks = finding_checks();
+    let names: Vec<_> = checks
+        .iter()
+        .map(|c| (c.id.as_str(), c.label.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("konsistenz", "Konsistenz"),
+            ("zeit", "Zeit"),
+            ("namen", "Namen"),
+            ("stil", "Stil"),
+            ("typografie", "Typografie"),
+        ]
+    );
+    let all: Vec<String> = checks.into_iter().map(|c| c.id).collect();
+    let run = |scope, checks: &[String]| {
+        review_series_run(path.clone(), scope, checks.to_vec())
+            .expect("review")
+            .findings
+    };
+    assert_eq!(
+        run(FindingScope::Series, &all),
+        review_series(path.clone()).expect("review").findings
+    );
+    let chapter = FindingScope::Chapter {
+        book_folder: "01-erster".to_owned(),
+        file: "01-ankunft.md".to_owned(),
+    };
+    let book = FindingScope::Book {
+        book_folder: "01-erster".to_owned(),
+    };
+    for scope in [chapter, book] {
+        let found = run(scope, &all);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].chapter.is_some());
+    }
+    // An unknown name is passed over, the one beside it counts.
+    write(
+        root.path(),
+        "reihe.yml",
+        "titel: Testreihe\nsprache: de\nstil:\n  fuellwoerter: [eigentlich]\ntypografie:\n  anfuehrungszeichen: deutsch\n",
+    );
+    write(
+        root.path(),
+        "baende/01-erster/manuskript/02-markt.md",
+        "# Markt\n\nEs war eigentlich leer. \"Ja.\"\n",
+    );
+    let style = run(
+        FindingScope::Series,
+        &["stil".to_owned(), "gibt-es-nicht".to_owned()],
+    );
+    let origins: Vec<_> = style.iter().map(|f| f.origin.as_str()).collect();
+    assert_eq!(origins, ["Stil"]);
+    assert!(run(FindingScope::Series, &[]).is_empty());
+    // A book or chapter renamed outside is an error, not a clean bill.
+    for scope in [
+        FindingScope::Book {
+            book_folder: "02-weg".to_owned(),
+        },
+        FindingScope::Chapter {
+            book_folder: "01-erster".to_owned(),
+            file: "09-weg.md".to_owned(),
+        },
+    ] {
+        let error = review_series_run(path.clone(), scope, all.clone()).expect_err("gone");
+        assert_eq!(error, SeriesError::ScopeGone);
+        assert!(error.to_string().contains("neu laden"));
+    }
+    assert_eq!(
+        review_series_run("/gibt/es/nicht".to_owned(), FindingScope::Series, all),
+        Err(SeriesError::NotAFolder)
+    );
 }

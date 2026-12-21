@@ -4,12 +4,11 @@
 //!
 //! The rules stay in `writer_model` (`stats`, `goal`); here the file is read, changed in
 //! the one line of the goal and saved, never over a change from outside and never
-//! through a link.
+//! through a link, also not one put in place while the goal is set.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
-use writer_core::{Document, DocumentError};
+use writer_core::{Document, DocumentError, OpenDir, OpenRefusal};
 use writer_model::{BOOK_FILE, BOOKS, GoalError, MAX_YAML_BYTES, SERIES_FILE};
 
 /// Why a goal was not set. Nothing was written then.
@@ -71,7 +70,7 @@ pub fn manuscript_word_count(text: String) -> u64 {
 #[uniffi::export]
 pub fn set_daily_word_goal(series_path: String, goal: Option<u64>) -> Result<(), GoalFailure> {
     let root = PathBuf::from(series_path);
-    set_goal(&root, &[SERIES_FILE], |text| {
+    change_file(&root, &[SERIES_FILE], |text| {
         writer_model::set_daily_word_goal(text, goal)
     })
 }
@@ -88,15 +87,11 @@ pub fn set_book_word_goal(
     book_folder: String,
     goal: Option<u64>,
 ) -> Result<(), GoalFailure> {
-    let plain = !book_folder.is_empty()
-        && book_folder != "."
-        && book_folder != ".."
-        && !book_folder.contains(['/', '\\', '\0']);
-    if !plain {
+    if !crate::is_plain_name(&book_folder) {
         return Err(GoalFailure::NoBook);
     }
     let root = PathBuf::from(series_path);
-    set_goal(&root, &[BOOKS, &book_folder, BOOK_FILE], |text| {
+    change_file(&root, &[BOOKS, &book_folder, BOOK_FILE], |text| {
         writer_model::set_book_word_goal(text, goal)
     })
 }
@@ -120,51 +115,40 @@ fn mixed_line_endings(bytes: &[u8]) -> bool {
     u8::from(both) + u8::from(feeds) + u8::from(returns) > 1
 }
 
-/// The path of the file at `parts` under `root`, if no part of it is a link and it is a
-/// plain file of at most [`MAX_YAML_BYTES`].
-fn plain_file(root: &Path, parts: &[&str], name: &str) -> Result<PathBuf, GoalFailure> {
-    let mut path = root.to_path_buf();
-    let mut last = None;
-    for part in parts {
-        path.push(part);
-        // The loader follows no link inside the series, so nothing is changed through one.
-        let metadata = fs::symlink_metadata(&path).map_err(|e| GoalFailure::Read {
-            reason: format!("„{name}“ ist nicht zu lesen ({e})."),
-        })?;
-        if metadata.file_type().is_symlink() {
-            return Err(GoalFailure::Read {
-                reason: format!("„{name}“ führt über eine Verknüpfung, Writer ändert sie nicht."),
-            });
-        }
-        last = Some(metadata);
-    }
-    // No pipe or device: reading one would never end.
-    if !last.as_ref().is_some_and(fs::Metadata::is_file) {
-        return Err(GoalFailure::Read {
-            reason: format!("„{name}“ ist keine gewöhnliche Datei."),
-        });
-    }
-    if last.is_some_and(|m| m.len() > MAX_YAML_BYTES as u64) {
-        return Err(GoalFailure::Read {
-            reason: format!("„{name}“ ist zu groß."),
-        });
-    }
-    Ok(path)
-}
-
-/// Reads the file at `parts` under `root`, applies `change` and saves the result.
-fn set_goal(
+/// Reads the YAML file at `parts` under `root`, applies `change` and saves the result:
+/// the shared way to change `reihe.yml` and `band.yml`, for the goals here and for the
+/// settings (`settings`). A refusal of `change` becomes [`GoalFailure::Refused`] with its
+/// text.
+pub(crate) fn change_file<E: std::fmt::Display>(
     root: &Path,
     parts: &[&str],
-    change: impl FnOnce(&str) -> Result<String, GoalError>,
+    change: impl FnOnce(&str) -> Result<String, E>,
 ) -> Result<(), GoalFailure> {
     let name = parts.join("/");
-    let path = plain_file(root, parts, &name)?;
+    let Some((file, way)) = parts.split_last() else {
+        return Err(GoalFailure::NoBook);
+    };
+    // The loader follows no link inside the series, so nothing is changed through one.
+    // The folder is opened once; reading and saving name the file relative to it, so a
+    // link, a pipe or a large file put in place meanwhile cannot lead the save elsewhere
+    // or make it wait.
+    let refused = |refusal: OpenRefusal| GoalFailure::Read {
+        reason: match refusal {
+            OpenRefusal::Link => {
+                format!("„{name}“ führt über eine Verknüpfung, Writer ändert sie nicht.")
+            }
+            OpenRefusal::NotPlainFile => format!("„{name}“ ist keine gewöhnliche Datei."),
+            OpenRefusal::SecondName => {
+                format!("„{name}“ hat einen zweiten Namen, Writer ändert sie nicht.")
+            }
+            OpenRefusal::TooLarge => format!("„{name}“ ist zu groß."),
+            OpenRefusal::Unreadable(e) => format!("„{name}“ ist nicht zu lesen ({e})."),
+        },
+    };
+    let dir = OpenDir::below(root, &way.iter().collect::<PathBuf>()).map_err(refused)?;
+    let bytes = dir.read(file, MAX_YAML_BYTES as u64).map_err(refused)?;
     // Saving writes every line with the one line ending of the file; with both kinds in
     // it, more than the line of the goal would change.
-    let bytes = fs::read(&path).map_err(|e| GoalFailure::Read {
-        reason: format!("„{name}“ ist nicht zu lesen ({e})."),
-    })?;
     if mixed_line_endings(&bytes) {
         return Err(GoalFailure::Refused {
             reason: format!(
@@ -172,20 +156,23 @@ fn set_goal(
             ),
         });
     }
-    let document = Document::open(&path).map_err(|e| GoalFailure::Read {
-        reason: format!("„{name}“: {e}"),
-    })?;
+    let document =
+        Document::from_bytes(dir.path().join(file), &bytes).map_err(|e| GoalFailure::Read {
+            reason: format!("„{name}“: {e}"),
+        })?;
     let text = document.text();
-    let changed = change(&text)?;
+    let changed = change(&text).map_err(|e| GoalFailure::Refused {
+        reason: e.to_string(),
+    })?;
     if changed == text {
         return Ok(());
     }
-    // Once more: a link put in place since must not lead the save elsewhere.
-    plain_file(root, parts, &name)?;
-    document.save(&changed, false).map_err(|e| match e {
-        DocumentError::ChangedOnDisk | DocumentError::Read(_) => GoalFailure::ChangedOnDisk,
-        other => GoalFailure::Write {
-            reason: other.to_string(),
-        },
-    })
+    document
+        .save_in_dir(&dir, file, &changed)
+        .map_err(|e| match e {
+            DocumentError::ChangedOnDisk | DocumentError::Read(_) => GoalFailure::ChangedOnDisk,
+            other => GoalFailure::Write {
+                reason: other.to_string(),
+            },
+        })
 }

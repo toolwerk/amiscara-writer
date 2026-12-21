@@ -9,9 +9,11 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+
+use writer_core::{OpenRefusal, open_below};
 
 use crate::book::{Book, StoryTime, read_book};
 use crate::calendar::{Anchors, Calendar, DateError, DateSpan, read_calendar};
@@ -26,8 +28,8 @@ use crate::scene::{Scene, read_scenes};
 use crate::series::{Series, read_series};
 use crate::stats::manuscript_words;
 use crate::story::story_date;
-use crate::wiki::{LinkSource, Resolution, WikiLink, links_in, resolve};
-use crate::yaml::{self, MAX_YAML_BYTES, shown};
+use crate::wiki::{LinkSource, Resolution, Resolver, WikiLink, links_in, resolve};
+use crate::yaml::{MAX_YAML_BYTES, shown};
 
 /// Larger Markdown files are not read.
 pub const MAX_MARKDOWN_BYTES: u64 = 4 * 1024 * 1024;
@@ -54,6 +56,9 @@ pub const MANUSCRIPT: &str = "manuskript";
 const CALENDAR: &str = "zeit";
 
 const LINK: &str = "Verknüpfung, Writer folgt ihr nicht.";
+const NOT_PLAIN_FILE: &str = "Keine gewöhnliche Datei, Writer liest sie nicht.";
+const SECOND_NAME: &str = "Zweiter Name einer Datei (harte Verknüpfung), Writer liest sie nicht.";
+const NOT_UTF8: &str = "Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.";
 const CALENDAR_MISSING: &str = "Die Kalenderdatei fehlt, Writer rechnet ohne Kalender.";
 const SUBFOLDER: &str = "Unterordner, sein Inhalt wird nicht geladen.";
 
@@ -135,23 +140,22 @@ pub struct Message {
 /// `path: Zeile 3, Feld `titel`: text`, without a line `path: text`.
 impl fmt::Display for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let parts: Vec<_> = self
-            .path
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect();
-        // A file name must not break the line or change the direction of the text.
-        let path: String = parts
-            .join("/")
-            .chars()
-            .map(|c| if yaml::invisible(c) { ' ' } else { c })
-            .collect();
-        write!(f, "{path}: ")?;
+        write!(f, "{}: ", printable_path(&self.path))?;
         match self.line {
             Some(line) => write_located(f, line, self.field.as_deref(), &self.message),
             None => f.write_str(&self.message),
         }
     }
+}
+
+/// `path` as shown in a message, with `/` between its parts. A file name must not break
+/// the line or change the direction of the text.
+pub(crate) fn printable_path(path: &Path) -> String {
+    let parts: Vec<_> = path
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    crate::one_line(&parts.join("/"))
 }
 
 /// Why a folder cannot be loaded as a series at all.
@@ -309,6 +313,7 @@ impl SeriesFolder {
         let anchors = self.anchors();
         let books = BookIndex::new(&self.books);
         // Most events name the same few entries; each name is resolved once.
+        let resolver = self.resolver();
         let mut known: HashMap<String, Resolution> = HashMap::new();
         let mut named = |text: &String| {
             let text = text.trim();
@@ -316,7 +321,7 @@ impl SeriesFolder {
                 text: text.to_owned(),
                 resolved: known
                     .entry(text.to_owned())
-                    .or_insert_with(|| resolve(&self.entries, text))
+                    .or_insert_with(|| resolver.resolve(text))
                     .clone(),
             })
         };
@@ -404,8 +409,15 @@ impl SeriesFolder {
             .collect()
     }
 
+    /// The entries of the series by id, name and alias, to resolve many links or names
+    /// with one pass over the entries.
+    #[must_use]
+    pub fn resolver(&self) -> Resolver<'_> {
+        Resolver::new(&self.entries)
+    }
+
     /// What a wiki-link to `target` leads to among the entries of the series; see
-    /// [`resolve`].
+    /// [`resolve`]. For more than one link use [`SeriesFolder::resolver`].
     #[must_use]
     pub fn resolve_link(&self, target: &str) -> Resolution {
         resolve(&self.entries, target)
@@ -617,16 +629,16 @@ impl Loader<'_> {
     fn text(&mut self, path: &Path, kind: Kind, limit: u64) -> Option<String> {
         // Opening a pipe would wait for someone to write into it.
         if kind != Kind::File {
-            self.error(path, "Keine gewöhnliche Datei, Writer liest sie nicht.");
+            self.error(path, NOT_PLAIN_FILE);
             return None;
         }
         let allowed = limit.min(self.budget);
-        match read_text(&self.root.join(path), allowed) {
+        match read_text(self.root, path, allowed) {
             Ok(text) => {
                 self.budget -= text.len() as u64;
                 Some(text)
             }
-            Err(Refused::TooLarge) if allowed < limit => {
+            Err(ReadRefused::TooLarge) if allowed < limit => {
                 let message = format!(
                     "Die Reihe ist zusammen größer als {}, Writer liest diese Datei nicht mehr.",
                     size(MAX_SERIES_BYTES)
@@ -634,7 +646,7 @@ impl Loader<'_> {
                 self.error(path, message);
                 None
             }
-            Err(Refused::TooLarge) => {
+            Err(ReadRefused::TooLarge) => {
                 let message = format!(
                     "Die Datei ist größer als {}, Writer liest sie nicht.",
                     size(limit)
@@ -642,11 +654,42 @@ impl Loader<'_> {
                 self.error(path, message);
                 None
             }
-            Err(Refused::Other(message)) => {
-                self.error(path, message);
+            Err(
+                refused @ (ReadRefused::Link
+                | ReadRefused::NotPlainFile
+                | ReadRefused::SecondName
+                | ReadRefused::NotUtf8),
+            ) => {
+                self.error(path, refused.message().unwrap_or(NOT_PLAIN_FILE));
+                None
+            }
+            Err(ReadRefused::Unreadable(e)) => {
+                self.error(path, format!("Die Datei ist nicht lesbar: {}.", reason(&e)));
                 None
             }
         }
+    }
+
+    /// The text of a Markdown file, at most [`MAX_MARKDOWN_BYTES`], with a hint if it
+    /// holds more line breaks and punctuation marks than [`writer_markdown::MAX_MARKS`]
+    /// (every reader then reads it as plain text) or else may give more table cells than
+    /// [`writer_markdown::MAX_TABLE_CELLS`] (every reader then reads its tables as text).
+    fn markdown(&mut self, path: &Path, kind: Kind) -> Option<String> {
+        let text = self.text(path, kind, MAX_MARKDOWN_BYTES)?;
+        if let Some(line) = writer_markdown::too_many_marks(&text) {
+            let message = format!(
+                "Die Datei hat mehr als {} Zeilenumbrüche und Satzzeichen, Writer liest sie als einfachen Text.",
+                thousands(writer_markdown::MAX_MARKS)
+            );
+            self.diagnostics(path, vec![Diagnostic::hint(line, None, None, message)]);
+        } else if let Some(line) = writer_markdown::too_many_table_cells(&text) {
+            let message = format!(
+                "Die Datei hat mehr als {} Tabellenzellen, Writer liest ihre Tabellen als Text.",
+                thousands(writer_markdown::MAX_TABLE_CELLS)
+            );
+            self.diagnostics(path, vec![Diagnostic::hint(line, None, None, message)]);
+        }
+        Some(text)
     }
 
     /// The text of a `reihe.yml` or `band.yml`. A link is an error here, because the file
@@ -717,7 +760,7 @@ impl Loader<'_> {
                 return None;
             }
         };
-        let read = read_calendar(&self.text(&path, kind, MAX_MARKDOWN_BYTES)?);
+        let read = read_calendar(&self.markdown(&path, kind)?);
         self.diagnostics(&path, read.diagnostics);
         read.value
     }
@@ -844,6 +887,7 @@ impl Loader<'_> {
         let mut links = Vec::new();
         // Most links name the same few entries; each name is resolved once.
         let mut known: HashMap<String, (Resolution, Option<String>)> = HashMap::new();
+        let resolver = Resolver::new(entries);
         for file in files {
             let FileLinks {
                 path,
@@ -857,7 +901,7 @@ impl Loader<'_> {
                 known
                     .entry(target.to_owned())
                     .or_insert_with(|| {
-                        let resolved = resolve(entries, target);
+                        let resolved = resolver.resolve(target);
                         let hint = ambiguous(target, &resolved);
                         (resolved, hint)
                     })
@@ -932,28 +976,27 @@ impl Loader<'_> {
                 );
             }
             // A chapter stays in the list even if its file is not read.
-            let (chapter, scenes, byte_order_mark, words) =
-                match self.text(&path, child.kind, MAX_MARKDOWN_BYTES) {
-                    Some(text) => {
-                        let read = read_chapter(&text);
-                        self.chapter_links.push(FileLinks {
-                            path: path.clone(),
-                            from: chapter_source(&path),
-                            found: links_in(&text),
-                            diagnostics: read.diagnostics,
-                            named: Vec::new(),
-                            notes: Vec::new(),
-                        });
-                        let mark = text.starts_with('\u{feff}');
-                        (
-                            read.value.unwrap_or_default(),
-                            read_scenes(&text),
-                            mark,
-                            manuscript_words(&text),
-                        )
-                    }
-                    None => (Chapter::default(), Vec::new(), false, 0),
-                };
+            let (chapter, scenes, byte_order_mark, words) = match self.markdown(&path, child.kind) {
+                Some(text) => {
+                    let read = read_chapter(&text);
+                    self.chapter_links.push(FileLinks {
+                        path: path.clone(),
+                        from: chapter_source(&path),
+                        found: links_in(&text),
+                        diagnostics: read.diagnostics,
+                        named: Vec::new(),
+                        notes: Vec::new(),
+                    });
+                    let mark = text.starts_with('\u{feff}');
+                    (
+                        read.value.unwrap_or_default(),
+                        read_scenes(&text),
+                        mark,
+                        manuscript_words(&text),
+                    )
+                }
+                None => (Chapter::default(), Vec::new(), false, 0),
+            };
             chapters.push(ChapterFile {
                 file: child.name,
                 chapter,
@@ -1009,7 +1052,7 @@ impl Loader<'_> {
                 let Some(id) = child.markdown_stem() else {
                     continue;
                 };
-                let Some(text) = self.text(&path, child.kind, MAX_MARKDOWN_BYTES) else {
+                let Some(text) = self.markdown(&path, child.kind) else {
                     continue;
                 };
                 let read = read_entry(kind, id, &text);
@@ -1159,47 +1202,127 @@ fn chapter_source(path: &Path) -> LinkSource {
 }
 
 /// Whether the extension of `path` is `md` in any case.
-fn is_markdown(path: &Path) -> bool {
+pub(crate) fn is_markdown(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
 }
 
 /// Why [`read_text`] gives no text.
-enum Refused {
+#[derive(Debug)]
+pub enum ReadRefused {
+    /// A part of the path is a link.
+    Link,
+    /// The path is no ordinary file, e.g. a folder or a pipe.
+    NotPlainFile,
+    /// The file has a second name (a hard link), which may lie outside the series.
+    SecondName,
     /// The file has more bytes than allowed.
     TooLarge,
-    /// Any other reason, as the message.
-    Other(String),
+    /// The file is no UTF-8.
+    NotUtf8,
+    /// The system refused, e.g. because nothing lies at the path.
+    Unreadable(io::Error),
 }
 
-/// The text of the file if it is at most `limit` bytes of UTF-8.
-fn read_text(path: &Path, limit: u64) -> Result<String, Refused> {
-    let unreadable =
-        |e: io::Error| Refused::Other(format!("Die Datei ist nicht lesbar: {}.", reason(&e)));
+impl ReadRefused {
+    /// The message for a refusal that reads the same wherever the file is read: a link,
+    /// no ordinary file, a second name, no UTF-8. `None` for a size or an error of the system, which
+    /// each reader words for its limit.
+    #[must_use]
+    pub fn message(&self) -> Option<&'static str> {
+        match self {
+            Self::Link => Some(LINK),
+            Self::NotPlainFile => Some(NOT_PLAIN_FILE),
+            Self::SecondName => Some(SECOND_NAME),
+            Self::NotUtf8 => Some(NOT_UTF8),
+            Self::TooLarge | Self::Unreadable(_) => None,
+        }
+    }
+}
+
+/// The text of the ordinary file at `relative` below `root` if it is at most `limit`
+/// bytes of UTF-8.
+///
+/// The way loading, the checks and the export read a file of a series: no link is
+/// followed on any part of `relative`, a pipe does not block, and whether it is an
+/// ordinary file is checked at the open file (see [`writer_core::open_below`]).
+///
+/// # Errors
+///
+/// The reason as [`ReadRefused`].
+pub fn read_text(root: &Path, relative: &Path, limit: u64) -> Result<String, ReadRefused> {
+    let file = open_below(root, relative).map_err(|refusal| match refusal {
+        OpenRefusal::Link => ReadRefused::Link,
+        OpenRefusal::NotPlainFile => ReadRefused::NotPlainFile,
+        OpenRefusal::SecondName => ReadRefused::SecondName,
+        OpenRefusal::TooLarge => ReadRefused::TooLarge,
+        OpenRefusal::Unreadable(e) => ReadRefused::Unreadable(e),
+    })?;
     let mut bytes = Vec::new();
     // Reads one byte more than allowed, so that the size cannot change between check and
     // read.
-    File::open(path)
-        .map_err(unreadable)?
-        .take(limit + 1)
+    file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(unreadable)?;
+        .map_err(ReadRefused::Unreadable)?;
     if bytes.len() as u64 > limit {
-        return Err(Refused::TooLarge);
+        return Err(ReadRefused::TooLarge);
     }
-    String::from_utf8(bytes).map_err(|_| {
-        Refused::Other("Die Datei ist kein gültiges UTF-8, Writer liest sie nicht.".to_owned())
-    })
+    String::from_utf8(bytes).map_err(|_| ReadRefused::NotUtf8)
+}
+
+/// A number as shown in a message, with a point between each three digits.
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A limit as shown in a message.
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     const KB: u64 = 1024;
     if bytes >= KB * KB {
         format!("{} MB", bytes / (KB * KB))
     } else {
         format!("{} KB", bytes / KB)
     }
+}
+
+/// Why [`check_writable`] refuses a folder.
+#[derive(Debug)]
+pub(crate) enum NotWritable {
+    /// No file can be created.
+    Create(io::Error),
+    /// Files can be created but not removed; the empty file `left` stays behind.
+    Remove { error: io::Error, left: String },
+}
+
+/// Checks that files can be created and removed in `folder`. Without the first a save would
+/// write into a file in place, where a failure midway cuts the text short; without the
+/// second no file can be renamed. `purpose` is a part of the name of the file tried.
+pub(crate) fn check_writable(
+    folder: &writer_core::OpenDir,
+    purpose: &str,
+) -> Result<(), NotWritable> {
+    const TRIES: u32 = 100;
+    for n in 0..TRIES {
+        let probe = format!(".{purpose}-{}-{n}.amiscara-tmp", std::process::id());
+        match folder.create_empty(&probe) {
+            Ok(()) => {
+                return folder
+                    .remove_file(&probe)
+                    .map_err(|error| NotWritable::Remove { error, left: probe });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(NotWritable::Create(e)),
+        }
+    }
+    Err(NotWritable::Create(io::ErrorKind::AlreadyExists.into()))
 }
 
 /// Whether the error says that there is nothing at the path.
@@ -2024,8 +2147,7 @@ mod tests {
             let length = usize::try_from(length).expect("length");
             format!(
                 "{start}{}",
-                "x\n"
-                    .repeat(length)
+                "x ".repeat(length)
                     .get(..length - start.len())
                     .expect("fill")
             )
@@ -2062,6 +2184,134 @@ mod tests {
             folder.messages[0].message,
             "Die Datei ist größer als 4 MB, Writer liest sie nicht."
         );
+    }
+
+    #[test]
+    fn files_with_too_many_table_cells_get_a_hint() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/band.yml", "titel: B\n");
+        write(
+            root,
+            "baende/01/manuskript/a.md",
+            "---\ntitel: A\n---\n# A\n\n|a|b|\n|-|-|\n|1|2|\n",
+        );
+        let folder = load(&dir);
+        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+
+        // A wide table with short rows: 1001 columns times 500 rows.
+        let table = format!(
+            "# A\n\n|{}\n|{}\n{}",
+            "a|".repeat(1000),
+            "-|".repeat(1000),
+            "x\n".repeat(500)
+        );
+        write(
+            root,
+            "baende/01/manuskript/a.md",
+            format!("---\ntitel: A\n---\n{table}"),
+        );
+        write(
+            root,
+            "almanach/orte/a.md",
+            format!("---\nname: N\nart: x\n---\n{table}"),
+        );
+        let folder = load(&dir);
+        assert_eq!(
+            found(&folder),
+            vec![
+                ("almanach/orte/a.md".into(), Severity::Hint, Some(8)),
+                ("baende/01/manuskript/a.md".into(), Severity::Hint, Some(7)),
+            ]
+        );
+        assert_eq!(
+            folder.messages[0].message,
+            "Die Datei hat mehr als 100.000 Tabellenzellen, Writer liest ihre Tabellen als Text."
+        );
+        assert_eq!(
+            folder.books[0].chapters[0].chapter.title.as_deref(),
+            Some("A")
+        );
+        assert_eq!(folder.entries.len(), 1);
+
+        // The calendar is read the same way.
+        write(
+            root,
+            "reihe.yml",
+            "titel: Muschelhafen\nkalender: almanach/zeit/kalender.md\n",
+        );
+        write(root, "almanach/zeit/kalender.md", &table);
+        let folder = load(&dir);
+        assert!(
+            found(&folder).contains(&("almanach/zeit/kalender.md".into(), Severity::Hint, Some(4))),
+            "{:?}",
+            folder.messages
+        );
+    }
+
+    #[test]
+    fn files_with_too_many_marks_get_a_hint_and_keep_their_front_matter() {
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/band.yml", "titel: B\n");
+        // A table over many short lines passes the limit on table cells too; only the
+        // hint on marks is given.
+        let body = format!(
+            "# A\n\n|a|b|\n|-|-|\n{}",
+            "x\n".repeat(writer_markdown::MAX_MARKS)
+        );
+        let chapter = format!("---\ntitel: A\n---\n{body}");
+        let entry = format!("---\nname: N\nart: x\n---\n{body}");
+        write(root, "baende/01/manuskript/a.md", &chapter);
+        write(root, "almanach/orte/a.md", &entry);
+        let folder = load(&dir);
+        let line = |text: &str| writer_markdown::too_many_marks(text);
+        assert_eq!(
+            found(&folder),
+            vec![
+                ("almanach/orte/a.md".into(), Severity::Hint, line(&entry)),
+                (
+                    "baende/01/manuskript/a.md".into(),
+                    Severity::Hint,
+                    line(&chapter)
+                ),
+            ]
+        );
+        assert!(line(&chapter).is_some());
+        assert_eq!(
+            folder.messages[0].message,
+            "Die Datei hat mehr als 100.000 Zeilenumbrüche und Satzzeichen, Writer liest sie als einfachen Text."
+        );
+        assert_eq!(
+            folder.books[0].chapters[0].chapter.title.as_deref(),
+            Some("A")
+        );
+        assert_eq!(folder.entries.len(), 1);
+
+        // The calendar is read the same way.
+        write(
+            root,
+            "reihe.yml",
+            "titel: Muschelhafen\nkalender: almanach/zeit/kalender.md\n",
+        );
+        let calendar = include_str!("../../../testdaten/reich/almanach/zeit/kalender.md");
+        write(root, "almanach/zeit/kalender.md", calendar);
+        let below = load(&dir).calendar;
+        assert!(below.is_some());
+        let body = format!("{calendar}\n{body}");
+        write(root, "almanach/zeit/kalender.md", &body);
+        let folder = load(&dir);
+        assert!(
+            found(&folder).contains(&(
+                "almanach/zeit/kalender.md".into(),
+                Severity::Hint,
+                line(&body)
+            )),
+            "{:?}",
+            folder.messages
+        );
+        // Its front matter counts as below the limit.
+        assert_eq!(folder.calendar, below);
     }
 
     #[test]
@@ -2247,9 +2497,10 @@ mod tests {
         assert!(!hint.contains('\u{202e}'), "{hint}");
     }
 
-    /// The Markdown parser would need many minutes for such a line.
+    /// Far above the limit on marks such a line is read as plain text, which must take no
+    /// long either.
     #[test]
-    fn a_long_line_of_links_does_not_slow_down_loading() {
+    fn a_long_line_of_links_above_the_limit_on_marks_loads_fast() {
         let dir = series();
         let line = "[[a]] ".repeat(600_000);
         write(dir.path(), "baende/01/band.yml", "titel: B\n");
@@ -2262,7 +2513,13 @@ mod tests {
         let start = std::time::Instant::now();
         let folder = load(&dir);
         assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
-        assert!(folder.messages.is_empty(), "{:?}", folder.messages);
+        // Above the limit on marks both are read as plain text.
+        assert_eq!(folder.messages.len(), 2, "{:?}", folder.messages);
+        assert!(
+            folder.messages.iter().all(|m| m.severity == Severity::Hint),
+            "{:?}",
+            folder.messages
+        );
         assert_eq!(folder.entries.len(), 1);
     }
 
@@ -2474,6 +2731,44 @@ mod tests {
         assert!(load_series(&root.join("verweis")).is_ok());
     }
 
+    /// A chapter that is a second name of a file outside the series is not read: neither
+    /// by `read_text` nor by loading, which names the reason and keeps the chapter.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_a_second_name_is_not_read() {
+        use super::{ReadRefused, SECOND_NAME, read_text};
+
+        let outside = TempDir::new().expect("temp folder");
+        let private = outside.path().join("privat.md");
+        fs::write(&private, "---\ntitel: Geheim\n---\nPrivat.\n").expect("file");
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/band.yml", "titel: Eins\n");
+        write(root, "baende/01/manuskript/01-a.md", "Text.\n");
+        let path = Path::new("baende/01/manuskript/01-a.md");
+        fs::remove_file(root.join(path)).expect("remove");
+        if fs::hard_link(&private, root.join(path)).is_err() {
+            // Another volume; nothing to test.
+            return;
+        }
+        assert!(matches!(
+            read_text(root, path, 100),
+            Err(ReadRefused::SecondName)
+        ));
+
+        let folder = load(&dir);
+        assert_eq!(found(&folder), vec![error("baende/01/manuskript/01-a.md")]);
+        assert_eq!(
+            folder.messages[0].message, SECOND_NAME,
+            "{:?}",
+            folder.messages
+        );
+        let chapters = &folder.books[0].chapters;
+        assert_eq!(chapters.len(), 1);
+        assert_eq!(chapters[0].chapter.title, None);
+        assert_eq!(chapters[0].words, 0);
+    }
+
     #[cfg(unix)]
     #[test]
     fn pipes_are_not_opened() {
@@ -2487,6 +2782,53 @@ mod tests {
         let folder = load(&dir);
         assert_eq!(found(&folder), vec![error("almanach/orte/a.md")]);
         assert!(folder.messages[0].message.starts_with("Keine gewöhnliche"));
+    }
+
+    /// What loading has seen as a file may be swapped before it is read: `read_text`
+    /// itself refuses a link or a pipe, without waiting at the pipe.
+    #[cfg(unix)]
+    #[test]
+    fn read_text_refuses_a_link_and_a_pipe_put_in_place() {
+        use std::os::unix::fs::symlink;
+
+        use super::{ReadRefused, read_text};
+
+        let outside = series();
+        write(outside.path(), "fremd.md", "Fremd.\n");
+        let dir = series();
+        let root = dir.path();
+        write(root, "baende/01/manuskript/a.md", "Text.\n");
+        let path = Path::new("baende/01/manuskript/a.md");
+        assert_eq!(read_text(root, path, 100).expect("text"), "Text.\n");
+        assert!(matches!(
+            read_text(root, path, 3),
+            Err(ReadRefused::TooLarge)
+        ));
+
+        fs::remove_file(root.join(path)).expect("remove");
+        symlink(outside.path().join("fremd.md"), root.join(path)).expect("link");
+        assert!(matches!(read_text(root, path, 100), Err(ReadRefused::Link)));
+
+        fs::remove_file(root.join(path)).expect("remove");
+        let made = std::process::Command::new("mkfifo")
+            .arg(root.join(path))
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        // Without a limit a blocking open would hang the test instead of failing it.
+        let (send, receive) = std::sync::mpsc::channel();
+        let owned = root.to_path_buf();
+        std::thread::spawn(move || {
+            let refused = matches!(
+                read_text(&owned, Path::new("baende/01/manuskript/a.md"), 100),
+                Err(ReadRefused::NotPlainFile)
+            );
+            let _ = send.send(refused);
+        });
+        let refused = receive
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("opening a pipe must not block");
+        assert!(refused);
     }
 
     #[cfg(unix)]

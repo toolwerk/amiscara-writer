@@ -28,7 +28,8 @@ final class FindingsReview {
     /// Whether the entry open in the almanac could not be saved before the
     /// last check: its findings are those of the file, not of the form.
     private(set) var unsavedEntry = false
-    /// Why the last decision was not carried out.
+    /// Why the last decision was not carried out, or why the last click on
+    /// a finding did not lead to its place.
     private(set) var actionError: String?
     /// Whether a decision that writes is under way.
     private(set) var isActing = false
@@ -39,6 +40,15 @@ final class FindingsReview {
     private(set) var decisionRevision = 0
     /// Whether the window shows the list.
     var isShown = false
+    /// The part of the series the author chose for the next run; `scope` is
+    /// what holds of it now. Kept only as long as the window is open.
+    var chosenScope: RunScope = .series
+    /// Every check of the core.
+    let allChecks: [RunCheck]
+    /// `RunCheck.id` of the checks chosen for the next run.
+    var checks: Set<String>
+    /// What the list shows the findings of, and when that run ended.
+    private(set) var lastRun: (run: FindingRun, finished: Date)?
     /// The check whose findings are shown, `nil` for all.
     var origin: String?
     /// Whether intended findings and those set aside are shown too.
@@ -52,26 +62,42 @@ final class FindingsReview {
     @ObservationIgnored private var changedDuringRun: Set<ChapterRef> = []
     /// Whether chapter files got new names since the run under way began to read.
     @ObservationIgnored private var renamedDuringRun = false
+    /// What the latest run checks; its chapter follows new file names.
+    @ObservationIgnored private var underway: FindingRun?
 
     init(path: String) {
         self.path = path
+        allChecks = findingChecks().map { RunCheck(id: $0.id, label: $0.label) }
+        checks = Set(allChecks.map(\.id))
     }
 
     var isRunning: Bool { phase == .running }
+
+    /// Whether a run can start now.
+    var canRun: Bool { !isRunning && !isActing && !checks.isEmpty }
+
+    /// The part of the series the next run is about.
+    var scope: RunScope {
+        FindingRun.valid(
+            chosenScope, bookFolders: session?.outline?.books.map(\.folder) ?? [],
+            openChapter: session?.selection?.chapter)
+    }
 
     /// The findings to show now.
     var visible: [FindingItem] {
         list.visible(origin: origin, showDone: showsDone)
     }
 
-    /// Checks the whole series. Only the result of the latest run counts;
-    /// while a decision is written, no check starts.
+    /// Runs the chosen checks on the chosen part of the series. Only the
+    /// result of the latest run counts; while a decision is written, no
+    /// check starts.
     func run() async {
-        guard !isActing else { return }
-        await check()
+        guard !isActing, !checks.isEmpty else { return }
+        await check(FindingRun(scope: scope, checks: checks))
     }
 
-    private func check() async {
+    private func check(_ wanted: FindingRun) async {
+        underway = wanted
         runs += 1
         let run = runs
         phase = .running
@@ -80,10 +106,17 @@ final class FindingsReview {
         // An entry open in the form of the almanac as well.
         let entrySaved = await session?.almanac.flush() ?? true
         let saved = await session?.flush() ?? true
+        // Overtaken while saving: `underway` and what changed belong to the newer run.
+        guard run == runs else { return }
         changedDuringRun = []
         renamedDuringRun = false
+        let current = underway ?? wanted
         let path = path
-        let result = await Task.detached { Result { try reviewSeries(path: path) } }.value
+        let scope = FindingScope(current.scope)
+        let checks = Array(current.checks)
+        let result = await Task.detached {
+            Result { try reviewSeriesRun(path: path, scope: scope, checks: checks) }
+        }.value
         guard run == runs else { return }
         // Reordering renames files: a result read meanwhile may hold old or
         // new names, and the list is told the new ones only at its end.
@@ -94,7 +127,7 @@ final class FindingsReview {
         }
         guard run == runs else { return }
         if reordered || renamedDuringRun {
-            await check()
+            await check(underway ?? current)
             return
         }
         switch result {
@@ -109,6 +142,7 @@ final class FindingsReview {
                 stale: stale)
             note = review.note
             unsavedEntry = !entrySaved
+            lastRun = (current, Date())
             if let origin, !list.origins.contains(origin) { self.origin = nil }
             phase = .done
         case .failure(let error):
@@ -124,14 +158,13 @@ final class FindingsReview {
         list.markStale(chapter)
     }
 
-    /// Chapter files of a book got new names while their text stayed.
-    func chaptersRenamed(inBook bookFolder: String, _ names: [String: String]) {
-        list.renameChapters(inBook: bookFolder, names)
-        changedDuringRun = Set(
-            changedDuringRun.map { chapter in
-                guard chapter.bookFolder == bookFolder, let file = names[chapter.file] else { return chapter }
-                return ChapterRef(bookFolder: bookFolder, file: file)
-            })
+    /// Chapters got the new names `names` while their text stayed.
+    func chaptersRenamed(_ names: ChapterNames) {
+        list.renameChapters(names)
+        chosenScope = chosenScope.renamed(names)
+        underway = underway?.renamed(names)
+        if let last = lastRun { lastRun = (last.run.renamed(names), last.finished) }
+        changedDuringRun = Set(changedDuringRun.map { $0.renamed(names) })
         // A run under way read the old names: its findings would point at other files.
         if isRunning { renamedDuringRun = true }
     }
@@ -144,21 +177,27 @@ final class FindingsReview {
         }
     }
 
-    /// Carries out the proposal of `item`, then loads and checks again.
+    /// Carries out the proposal of `item`, then loads and repeats the last run.
     func accept(_ item: FindingItem) async {
         guard let proposal = item.proposal, !isActing else { return }
         isActing = true
         defer { isActing = false }
         let path = path
         let file = item.path
-        let suggestion = FindingSuggestion(text: proposal.text, line: proposal.line, old: proposal.old, new: proposal.new)
-        let done = await act {
+        let suggestion = FindingSuggestion(
+            text: proposal.text, line: proposal.line, column: proposal.column, old: proposal.old, new: proposal.new)
+        // A proposal about a chapter is written into its file: what is typed
+        // there must be saved first, or the two would meet as a conflict.
+        let done = await act(needsChapterSaved: item.chapter != nil) {
             try applyFindingSuggestion(path: path, file: file, suggestion: suggestion)
         }
         guard done else { return }
+        // A finding shown above the form of this entry is dealt with.
+        if session?.almanac.findingMark?.path == item.path { session?.almanac.closeFindingMark() }
         // The outline shows messages about the changed file.
         await session?.reload()
-        await check()
+        // The run the finding came from, whatever is chosen by now.
+        await check(lastRun?.run ?? FindingRun(scope: scope, checks: checks))
     }
 
     /// Remembers `item` as intended in the series folder, or forgets it.
@@ -177,6 +216,12 @@ final class FindingsReview {
         decisionRevision += 1
     }
 
+    /// Says why a click on a finding did not lead to its place; `nil` once
+    /// a click led there.
+    func tell(_ text: String?) {
+        actionError = text
+    }
+
     /// Sets `item` aside as long as the window is open.
     func dismiss(_ item: FindingItem) {
         list.dismiss(item.key)
@@ -191,7 +236,9 @@ final class FindingsReview {
 
     /// Runs `work` in the background; `false` if it failed. The caller holds
     /// `isActing`, so one decision is written at a time.
-    private func act(_ work: @escaping @Sendable () throws -> Void) async -> Bool {
+    private func act(
+        needsChapterSaved: Bool = false, _ work: @escaping @Sendable () throws -> Void
+    ) async -> Bool {
         actionError = nil
         // A proposal changes a file; what is typed must be in the files first,
         // also an entry open in the form of the almanac, which the proposal may be about.
@@ -199,13 +246,27 @@ final class FindingsReview {
             actionError = String(localized: "Der Eintrag im Almanach ist nicht gesichert. Kläre das erst dort, dann lässt sich der Fund entscheiden.")
             return false
         }
-        _ = await session?.flush()
+        let saved = await session?.flush() ?? true
+        guard saved || !needsChapterSaved else {
+            actionError = String(localized: "Das offene Kapitel ist nicht gesichert. Kläre das erst dort, dann lässt sich der Vorschlag annehmen.")
+            return false
+        }
         let result = await Task.detached { Result { try work() } }.value
         if case .failure(let error) = result {
             actionError = reviewFailureText(error)
             return false
         }
         return true
+    }
+}
+
+extension FindingScope {
+    init(_ scope: RunScope) {
+        switch scope {
+        case .series: self = .series
+        case .book(let folder): self = .book(bookFolder: folder)
+        case .chapter(let chapter): self = .chapter(bookFolder: chapter.bookFolder, file: chapter.file)
+        }
     }
 }
 
@@ -224,7 +285,7 @@ extension FindingItem {
             excerpt: finding.excerpt,
             message: finding.message,
             proposal: finding.suggestion.map {
-                FindingProposal(text: $0.text, line: $0.line, old: $0.old, new: $0.new)
+                FindingProposal(text: $0.text, line: $0.line, column: $0.column, old: $0.old, new: $0.new)
             },
             intended: finding.intended)
     }

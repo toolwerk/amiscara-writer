@@ -88,7 +88,8 @@ pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
 
 /// Index of the block that starts the workshop of a chapter: the first heading of level
 /// 2 starting with "Werkstatt" or "Anmerkungen" that has a paragraph before it. The
-/// scenes end there.
+/// scenes end there. Above the limit on marks `plain_workshop_start` (`workshop.rs`) follows
+/// the same rule and must change along.
 pub(crate) fn workshop_start(blocks: &[Block]) -> Option<usize> {
     let mut seen_paragraph = false;
     for (i, block) in blocks.iter().enumerate() {
@@ -103,7 +104,17 @@ pub(crate) fn workshop_start(blocks: &[Block]) -> Option<usize> {
     None
 }
 
-fn ends_scenes(heading: &str) -> bool {
+/// Index of the block that starts the workshop of a chapter without scenes: the first
+/// heading of level 2 starting with "Werkstatt" or "Anmerkungen", also with no paragraph
+/// before it. A scene put into such a chapter comes before it.
+pub(crate) fn bare_workshop_start(blocks: &[Block]) -> Option<usize> {
+    blocks.iter().position(
+        |block| matches!(&block.kind, BlockKind::Heading { level: 2, text } if ends_scenes(text)),
+    )
+}
+
+/// Whether a heading of level 2 with this text ends the scenes.
+pub(crate) fn ends_scenes(heading: &str) -> bool {
     let text = heading.trim().to_lowercase();
     text.starts_with("werkstatt") || text.starts_with("anmerkungen")
 }

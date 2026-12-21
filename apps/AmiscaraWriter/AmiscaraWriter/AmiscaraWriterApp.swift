@@ -32,5 +32,9 @@ struct AmiscaraWriterApp: App {
             TimelineCommands()
             ReviewCommands()
         }
+        // "Einstellungen …" (⌘,) in the app menu.
+        Settings {
+            SettingsView(library: appDelegate.library)
+        }
     }
 }

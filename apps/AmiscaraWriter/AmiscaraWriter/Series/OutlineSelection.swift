@@ -8,6 +8,12 @@ import Foundation
 struct ChapterRef: Hashable, Sendable {
     let bookFolder: String
     let file: String
+
+    /// The path of the chapter file in the series folder, parts joined with
+    /// `/`, as the core names it.
+    var path: String {
+        "baende/\(bookFolder)/manuskript/\(file)"
+    }
 }
 
 /// What is chosen in the outline: a chapter and, if it has scenes, maybe
@@ -43,5 +49,44 @@ struct OutlineSelection: Hashable, Sendable {
     static func keptScene(_ scene: UInt32?, among numbers: [UInt32]) -> UInt32? {
         guard let scene, listsScenes(sceneCount: numbers.count), numbers.contains(scene) else { return nil }
         return scene
+    }
+}
+
+/// Which rows of the outline are open: the series, the books (open at
+/// first) and the chapters that list their scenes (closed at first). It
+/// belongs to the window, so it outlasts a change of the screen; it is not
+/// saved. Rows of books or chapters that are gone stay listed, unseen.
+struct OutlineExpansion: Equatable, Sendable {
+    var seriesExpanded = true
+    private(set) var collapsedBooks: Set<String> = []
+    private(set) var expandedChapters: Set<ChapterRef> = []
+
+    func isExpanded(book folder: String) -> Bool {
+        !collapsedBooks.contains(folder)
+    }
+
+    mutating func setExpanded(_ expanded: Bool, book folder: String) {
+        if expanded {
+            collapsedBooks.remove(folder)
+        } else {
+            collapsedBooks.insert(folder)
+        }
+    }
+
+    func isExpanded(chapter: ChapterRef) -> Bool {
+        expandedChapters.contains(chapter)
+    }
+
+    mutating func setExpanded(_ expanded: Bool, chapter: ChapterRef) {
+        if expanded {
+            expandedChapters.insert(chapter)
+        } else {
+            expandedChapters.remove(chapter)
+        }
+    }
+
+    /// Chapters got the new names `names`: open chapters stay open under them.
+    mutating func renamed(_ names: ChapterNames) {
+        expandedChapters = Set(expandedChapters.map { $0.renamed(names) })
     }
 }

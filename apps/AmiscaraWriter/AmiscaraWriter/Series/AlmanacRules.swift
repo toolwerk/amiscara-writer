@@ -261,3 +261,160 @@ enum AppearanceText {
         return parts.joined(separator: ", ")
     }
 }
+
+/// Where a finding in an entry of the almanac lies: the entry its file is,
+/// and the line of a section of the form it falls in.
+enum EntryFindingPlace {
+    /// The kind and file name of the entry whose file is `path` (relative to
+    /// the series folder, with `/`), if it is `almanach/<folder>/<file>` with
+    /// the folder of a kind; `nil` for every other file.
+    static func entry<Kind>(path: String, folders: [(kind: Kind, folder: String)]) -> (kind: Kind, file: String)? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "almanach", !parts[2].isEmpty,
+              let form = folders.first(where: { $0.folder == parts[1] })
+        else { return nil }
+        return (form.kind, String(parts[2]))
+    }
+
+    /// The lines of `text` as the core counts them: each ends with `\n`,
+    /// `\r\n` or `\r`; a break at the end starts no further line.
+    static func lines(of text: String) -> [Range<String.Index>] {
+        var lines: [Range<String.Index>] = []
+        var start = text.startIndex
+        var at = text.startIndex
+        while at < text.endIndex {
+            // "\r\n" is one Character in Swift.
+            let character = text[at]
+            if character == "\n" || character == "\r" || character == "\r\n" {
+                lines.append(start..<at)
+                start = text.index(after: at)
+            }
+            at = text.index(after: at)
+        }
+        if start < text.endIndex { lines.append(start..<text.endIndex) }
+        return lines
+    }
+
+    /// The section the 1-based line `fileLine` of the file falls in and the
+    /// 0-based index of that line in the text of the section. `sections`
+    /// hold the 1-based line of the first line of each text in the file
+    /// (`nil` for a section the file does not have). `nil` if the line lies
+    /// outside every section text.
+    static func section(
+        fileLine: UInt64, sections: [(title: String, textLine: UInt64?, text: String)]
+    ) -> (title: String, index: Int)? {
+        for section in sections {
+            guard let first = section.textLine, fileLine >= first else { continue }
+            let index = fileLine - first
+            if index < UInt64(lines(of: section.text).count) {
+                return (section.title, Int(index))
+            }
+        }
+        return nil
+    }
+
+    /// The range of the line `index` (0-based) in `text`, without its break.
+    static func range(ofLine index: Int, in text: String) -> Range<String.Index>? {
+        let lines = lines(of: text)
+        return lines.indices.contains(index) ? lines[index] : nil
+    }
+}
+
+/// Changes to the text of the section `Verlauf` from its table: one line is
+/// replaced, removed or added, every other line and its break stay as they
+/// are. Lines are counted as the core counts them
+/// (`EntryFindingPlace.lines(of:)`).
+enum HistoryText {
+    /// Name of the section that holds the history.
+    static let section = "Verlauf"
+
+    /// What the field of a row the table cannot split writes.
+    enum FreeLine: Equatable {
+        /// The line with its list marker.
+        case line(String)
+        /// Why nothing is written, for the author.
+        case refused(String)
+    }
+
+    /// The list line for `text`, typed in the field of a row the table
+    /// cannot split: `- ` and the trimmed text. Refused if it is empty,
+    /// holds a line break, or begins a comment or code block, which would
+    /// hide the lines below it.
+    static func freeLine(_ text: String) -> FreeLine {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty || trimmed.contains(where: \.isNewline) {
+            return .refused(String(localized: "Die Zeile darf weder leer sein noch einen Zeilenumbruch enthalten."))
+        }
+        if ["<!--", "```", "~~~"].contains(where: { trimmed.hasPrefix($0) }) {
+            return .refused(String(
+                localized: "Die Zeile darf nicht mit <!--, ``` oder ~~~ beginnen; das geht im Text des Abschnitts."))
+        }
+        return .line("- " + trimmed)
+    }
+
+    /// Whether `text` holds a line with more than blanks that is no row of
+    /// the table; `rows` are the 0-based lines of the rows.
+    static func hasFreeText(_ text: String, rows: Set<Int>) -> Bool {
+        EntryFindingPlace.lines(of: text).enumerated().contains { index, range in
+            !rows.contains(index) && !text[range].allSatisfy(\.isWhitespace)
+        }
+    }
+
+    /// The 0-based line of the line `appending(_:after:in:)` adds to `text`.
+    static func appendedIndex(after: Int?, in text: String) -> Int {
+        let count = EntryFindingPlace.lines(of: text).count
+        if let after, after >= 0, after + 1 < count { return after + 1 }
+        return count
+    }
+
+    /// `text` with the line `index` (0-based) replaced by `line`; `text`
+    /// itself if there is no such line.
+    static func replacing(line index: Int, with line: String, in text: String) -> String {
+        guard let range = EntryFindingPlace.range(ofLine: index, in: text) else { return text }
+        var new = text
+        new.replaceSubrange(range, with: line)
+        return new
+    }
+
+    /// `text` without the line `index` (0-based) and its break; `text`
+    /// itself if there is no such line.
+    static func removing(line index: Int, in text: String) -> String {
+        let lines = EntryFindingPlace.lines(of: text)
+        guard lines.indices.contains(index) else { return text }
+        var new = text
+        if index + 1 < lines.count {
+            // The line and its break, up to the start of the next line.
+            new.removeSubrange(lines[index].lowerBound..<lines[index + 1].lowerBound)
+        } else if lines[index].upperBound < text.endIndex || index == 0 {
+            // The last line with the break behind it.
+            new.removeSubrange(lines[index].lowerBound..<text.endIndex)
+        } else {
+            // The last line goes with the break before it.
+            new.removeSubrange(lines[index - 1].upperBound..<text.endIndex)
+        }
+        return new
+    }
+
+    /// `text` with `line` behind the line `after` (0-based), or at its end if
+    /// `after` is `nil` or no line of it. The new line takes the break of the
+    /// line before it.
+    static func appending(_ line: String, after: Int?, in text: String) -> String {
+        let lines = EntryFindingPlace.lines(of: text)
+        if let after, lines.indices.contains(after), after + 1 < lines.count {
+            let lineEnd = lines[after].upperBound
+            let next = lines[after + 1].lowerBound
+            let lineBreak = String(text[lineEnd..<next])
+            var new = text
+            new.insert(contentsOf: line + lineBreak, at: next)
+            return new
+        }
+        // At the end of the text.
+        guard let last = lines.last else { return text.isEmpty ? line : text + line }
+        if last.upperBound < text.endIndex {
+            // The text ends with a break.
+            let lineBreak = String(text[last.upperBound...])
+            return text + line + lineBreak
+        }
+        return text + "\n" + line
+    }
+}

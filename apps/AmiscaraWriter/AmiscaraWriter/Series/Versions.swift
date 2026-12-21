@@ -85,6 +85,80 @@ struct VersionPick: Hashable, Sendable {
     }
 }
 
+/// How a file of a comparison differs, as the core says it.
+enum VersionFileKind: Hashable, Sendable {
+    /// On both sides, with different content.
+    case changed
+    /// Only on the newer side.
+    case added
+    /// Only on the older side.
+    case removed
+}
+
+extension VersionPick {
+    /// The sides that are snapshots, the older first, each once: what
+    /// "Fassung löschen" offers.
+    var snapshotIDs: [String] {
+        var ids: [String] = []
+        for case .snapshot(let id) in [older, newer] where !ids.contains(id) {
+            ids.append(id)
+        }
+        return ids
+    }
+
+    /// The snapshot that can be restored from this comparison: only when it
+    /// is compared with the current state, so the author sees exactly what
+    /// restoring changes.
+    var restorable: String? {
+        switch (older, newer) {
+        case (.snapshot(let id), .current), (.current, .snapshot(let id)): id
+        default: nil
+        }
+    }
+
+    /// Whether the restorable snapshot holds a file that differs as `kind`
+    /// says, so the file alone can be restored. A file only on the side of
+    /// the current state is not in the snapshot.
+    func holds(_ kind: VersionFileKind) -> Bool {
+        guard restorable != nil else { return false }
+        switch kind {
+        case .changed: return true
+        case .removed: return older != .current
+        case .added: return newer != .current
+        }
+    }
+}
+
+/// What restoring writes: one file, or every file of a snapshot.
+enum RestoreTarget: Hashable, Sendable {
+    /// The file with this path in the series folder, parts joined with `/`.
+    case file(String)
+    /// Every file of a snapshot with this scope.
+    case scope(VersionScope)
+
+    /// Whether restoring may write the file of `chapter`.
+    func touches(_ chapter: ChapterRef) -> Bool {
+        switch self {
+        case .file(let path): path == chapter.path
+        case .scope(.series): true
+        case .scope(.book(let folder)): folder == chapter.bookFolder
+        case .scope(.chapter(let ref)): ref == chapter
+        }
+    }
+}
+
+/// Whether restoring has to wait for the open chapter.
+enum RestoreGate {
+    /// `true` if restoring `target` would write over the open chapter while
+    /// it has unsaved text or an open decision (`needsAttention`). Without a
+    /// known open chapter nobody can tell, so it is refused then too.
+    static func refuses(open: ChapterRef?, needsAttention: Bool, target: RestoreTarget) -> Bool {
+        guard needsAttention else { return false }
+        guard let open else { return true }
+        return target.touches(open)
+    }
+}
+
 /// Texts of the comparison that need no outline.
 enum VersionText {
     /// "<Name> · <Datum> · <Umfang>"; without a name `plain` stands for it.

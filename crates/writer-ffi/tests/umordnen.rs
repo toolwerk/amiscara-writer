@@ -4,7 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    ChapterRename, ReorderFailure, load_series, move_scene, move_scene_back, reorder_chapters,
+    ChapterRename, ReorderFailure, ScenePlace, load_series, move_chapter, move_scene,
+    move_scene_back, move_scene_to, reorder_chapters, reorder_chapters_back, undo_move_chapter,
+    undo_text_steps,
 };
 
 const BOOK: &str = "01-band";
@@ -54,7 +56,7 @@ fn the_outline_shows_the_new_order_of_the_chapters() {
     )
     .expect("reorder");
     assert_eq!(
-        renamed,
+        renamed.renames,
         [
             ChapterRename {
                 from: "02-weiter.md".into(),
@@ -81,6 +83,95 @@ fn the_outline_shows_the_new_order_of_the_chapters() {
             ),
         ]
     );
+}
+
+#[test]
+fn the_sources_in_the_almanac_follow_and_come_back() {
+    let dir = series();
+    let root = dir.path();
+    fs::write(
+        root.join("baende").join(BOOK).join("band.yml"),
+        "titel: Band\nband: 1\n",
+    )
+    .expect("band.yml");
+    let events = root.join("almanach/ereignisse");
+    fs::create_dir_all(&events).expect("folders");
+    let storm = "---\nname: Sturm\nquelle: [\"Band 1, Kapitel 2\"]\n---\n";
+    let fire = "---\nname: Brand\nquelle: \"Band 1,\\x20Kapitel 2\"\n---\n";
+    fs::write(events.join("sturm.md"), storm).expect("entry");
+    fs::write(events.join("brand.md"), fire).expect("entry");
+    let read = |name: &str| fs::read_to_string(events.join(name)).expect("read");
+    let done = reorder_chapters(
+        path_string(root),
+        BOOK.into(),
+        vec!["02-weiter.md".into(), "01-anfang.md".into()],
+    )
+    .expect("reorder");
+    assert_eq!(done.sources_changed, ["Sturm"]);
+    assert_eq!(done.sources_kept.len(), 1);
+    assert_eq!(done.sources_kept[0].name, "Brand");
+    assert_eq!(read("sturm.md"), storm.replace("Kapitel 2", "Kapitel 1"));
+    let back = reorder_chapters_back(
+        path_string(root),
+        BOOK.into(),
+        vec!["02-anfang.md".into(), "01-weiter.md".into()],
+        done.sources_kept,
+    )
+    .expect("back");
+    assert_eq!(back.sources_kept, []);
+    assert_eq!(read("sturm.md"), storm);
+    assert_eq!(read("brand.md"), fire);
+}
+
+#[test]
+fn a_chapter_goes_into_another_book_and_back() {
+    let dir = series();
+    let root = dir.path();
+    let other = root.join("baende/02-band");
+    fs::create_dir_all(other.join("manuskript")).expect("folders");
+    fs::write(other.join("band.yml"), "titel: Zwei\nband: 2\n").expect("band.yml");
+    fs::write(
+        other.join("manuskript/01-ebbe.md"),
+        "---\nkapitel: 1\n---\nEbbe.\n",
+    )
+    .expect("chapter");
+    let before = chapters(root);
+    let done = move_chapter(
+        path_string(root),
+        BOOK.into(),
+        "01-anfang.md".into(),
+        "02-band".into(),
+        vec!["01-ebbe.md".into()],
+        0,
+    )
+    .expect("move");
+    assert_eq!(done.to_file, "01-anfang.md");
+    assert_eq!(
+        done.to_renames,
+        [ChapterRename {
+            from: "01-ebbe.md".into(),
+            to: "02-ebbe.md".into()
+        }]
+    );
+    assert_eq!(
+        chapters(root),
+        [(
+            "01-weiter.md".into(),
+            Some("1".into()),
+            Some("Weiter".into())
+        )]
+    );
+    // Also after a way through the app, which only keeps the record.
+    assert_eq!(
+        undo_move_chapter(path_string(root), done.clone()),
+        Ok(vec![])
+    );
+    assert_eq!(chapters(root), before);
+    assert!(other.join("manuskript/01-ebbe.md").exists());
+    assert!(matches!(
+        undo_move_chapter(path_string(root), done),
+        Err(ReorderFailure::ChangedOnDisk { .. })
+    ));
 }
 
 #[test]
@@ -161,4 +252,48 @@ fn failures_come_with_the_text_of_the_core() {
         matches!(old_outline, ReorderFailure::ChangedOnDisk { .. }),
         "{old_outline:?}"
     );
+}
+
+#[test]
+fn a_scene_moves_into_the_next_chapter_and_back() {
+    let dir = series();
+    let root = dir.path();
+    let openings = |chapter: usize| -> Vec<String> {
+        load_series(path_string(root)).expect("load").books[0].chapters[chapter]
+            .scenes
+            .iter()
+            .map(|s| s.opening.clone())
+            .collect()
+    };
+    let place = |file: &str, scene: u32, chapter: usize| ScenePlace {
+        book_folder: BOOK.into(),
+        file: file.into(),
+        scene,
+        openings: openings(chapter),
+    };
+    let steps = move_scene_to(
+        path_string(root),
+        place("01-anfang.md", 1, 0),
+        place("02-weiter.md", 2, 1),
+    )
+    .expect("move");
+    assert_eq!(openings(0), ["Zwei."]);
+    assert_eq!(openings(1), ["Drei.", "Eins."]);
+    assert_eq!(steps.len(), 2);
+
+    // The only scene left does not leave its chapter.
+    let failure = move_scene_to(
+        path_string(root),
+        place("01-anfang.md", 1, 0),
+        place("02-weiter.md", 1, 1),
+    )
+    .expect_err("last scene");
+    assert!(
+        matches!(failure, ReorderFailure::Refused { .. }),
+        "{failure:?}"
+    );
+
+    undo_text_steps(path_string(root), steps).expect("back");
+    assert_eq!(openings(0), ["Eins.", "Zwei."]);
+    assert_eq!(openings(1), ["Drei."]);
 }

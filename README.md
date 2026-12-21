@@ -16,6 +16,8 @@ Vor jedem PR prüft `scripts/check.sh` Workflows, Format, die Proben der Prüfsk
 
 Die Swift-Anbindung der Mac-App baut `scripts/build-ffi.sh [debug|release]` aus `crates/writer-ffi` als XCFramework samt Swift-Bindings nach `apps/AmiscaraWriter/Generated/` (nicht eingecheckt). `scripts/ffi-smoke.sh` lädt danach die Testreihe aus Swift.
 
+`scripts/leistung.sh` misst, ob Writer bei einer großen Reihe flüssig bleibt: Es erzeugt eine Messreihe und vergleicht Öffnen, Blätter, Prüflauf, Schnappschuss und Tippen mit festen Grenzen. Es gehört nicht zu `scripts/check.sh`, weil Zeiten auf einem beschäftigten Rechner schwanken. Grenzen und Messwerte: [`docs/leistung.md`](docs/leistung.md).
+
 ## Mac-App
 
 Die Mac-App liegt in `apps/AmiscaraWriter/` (SwiftUI, macOS 27, Apple Silicon). Das Xcode-Projekt entsteht mit xcodegen aus `project.yml` und wird nicht eingecheckt; fehlt die Swift-Anbindung, baut xcodegen sie beim Erzeugen mit. Der Bau der App braucht Node wie die Editor-Fläche (unten): `scripts/build-editor.sh` baut die Fläche und der Bau legt sie ins App-Paket nach `Contents/Resources/Editor`.
@@ -26,7 +28,7 @@ xcodebuild -project apps/AmiscaraWriter/AmiscaraWriter.xcodeproj -scheme Amiscar
 open target/xcode/Build/Products/Debug/AmiscaraWriter.app
 ```
 
-Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffnen …" in einem eigenen Fenster und zeigt Reihe, Bände und Kapitel als Baum. Das gewählte Kapitel steht rechts in der Editor-Fläche, mit den Typografie-Regeln der Reihe; es sichert sich selbst und merkt Änderungen von außen. "Neu laden" (⌘R) liest Gliederung, Regeln, Kapitel und Almanach neu, "Sichern" (⌘S) sichert das Kapitel und das Formular des Almanachs. Kapitel lassen sich in der Gliederung innerhalb ihres Bandes und Szenen innerhalb ihres Kapitels an eine andere Stelle ziehen (oder über das Kontextmenü eine Stelle nach oben oder unten bewegen); Dateinamen und `kapitel` folgen, "Bearbeiten > Umordnen rückgängig" (⌥⌘Z) nimmt es zurück. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Umordnen". Die Adresse `amiscara-writer://open?path=<Reihenordner>` öffnet eine Reihe von außen, etwa `open "amiscara-writer://open?path=$PWD/testdaten/reich"`. Einen bekannten Ordner (unter "Zuletzt geöffnet" oder offen) öffnet sie direkt, jeden anderen erst nach einer Rückfrage; solche Ordner merkt sich die App nicht für den nächsten Start, bis man sie selbst öffnet. Der Umschalter "Schreiben | Almanach" in der Symbolleiste (⌘1, ⌘2) zeigt den Almanach: links die Einträge eines Typs mit Suche und Filter, rechts das Formular des gewählten Eintrags mit seinen Beziehungen und Auftritten; das Formular sichert ein Feld, sobald man es verlässt. Signiert wird bisher nur lokal.
+Die App öffnet einen Reihenordner (mit `reihe.yml`) über "Ablage > Reihe öffnen …" in einem eigenen Fenster und zeigt Reihe, Bände und Kapitel als Baum. Das gewählte Kapitel steht rechts in der Editor-Fläche, mit den Typografie-Regeln der Reihe; es sichert sich selbst und merkt Änderungen von außen. "Neu laden" (⌘R) liest Gliederung, Regeln, Kapitel und Almanach neu, "Sichern" (⌘S) sichert das Kapitel und das Formular des Almanachs. Kapitel lassen sich in der Gliederung an eine andere Stelle ziehen, auch in einen anderen Band, Szenen ebenso, auch in ein anderes Kapitel. Das Kontextmenü bewegt sie eine Stelle nach oben oder unten, ein Kapitel mit "In Band verschieben" auch in einen anderen Band; Dateinamen, `kapitel` und die Quellen im Almanach folgen, "Bearbeiten > Umordnen rückgängig" (⌥⌘Z) nimmt es zurück. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Umordnen". Die Adresse `amiscara-writer://open?path=<Reihenordner>` öffnet eine Reihe von außen, etwa `open "amiscara-writer://open?path=$PWD/testdaten/reich"`. Einen bekannten Ordner (unter "Zuletzt geöffnet" oder offen) öffnet sie direkt, jeden anderen erst nach einer Rückfrage; solche Ordner merkt sich die App nicht für den nächsten Start, bis man sie selbst öffnet. Der Umschalter "Schreiben | Almanach" in der Symbolleiste (⌘1, ⌘2) zeigt den Almanach: links die Einträge eines Typs mit Suche und Filter, rechts das Formular des gewählten Eintrags mit seinen Beziehungen und Auftritten; das Formular sichert ein Feld, sobald man es verlässt. "Ablage > Dateien importieren …" macht aus vorhandenen Markdown- und CSV-Dateien Einträge im Almanach: Dateien wählen, Abschnitte, Feldnamen und Spalten zuordnen, Vorschau mit Widersprüchen ansehen, dann anlegen; vorhandene Einträge bleiben unverändert ([`docs/format.md`](docs/format.md), Abschnitt "Import"). Signiert wird bisher nur lokal.
 
 Solange kein Kapitel gewählt ist, steht rechts die Reihenübersicht: die Bände als Karten mit Status, Wortzahl (mit Ziel-Umfang als Anteil), Erzählzeitraum (`erzaehlzeit` der `band.yml`, wie geschrieben) und Zahl der Kapitel, darunter die fünf zuletzt bearbeiteten Kapitel nach dem Änderungsdatum ihrer Dateien (auch ein Umordnen, ein Abgleich oder ein anderes Werkzeug, das die Datei neu schreibt, zählt deshalb als Bearbeitung), daneben der Stand des Tagesziels. Ein Klick auf eine Karte öffnet das zuletzt bearbeitete Kapitel des Bandes, ein Klick auf eine Zeile das Kapitel. Zurück führen "Übersicht" oben in der Gliederung und "Ablage > Reihenübersicht" (⌘0); das offene Kapitel wird vorher gesichert.
 
@@ -34,7 +36,9 @@ Unter dem Editor steht die Statistik: die Wörter des Kapitels und seines Bandes
 
 "Darstellung > Zeitstrahl" (⇧⌘T) zeigt die Kapitel und Ereignisse der Reihe auf Spuren je Figur und Strang, nach erzählter Zeit oder in der Erscheinungsreihenfolge; ein Klick öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Zeitstrahl".
 
-Rechts lässt sich die Fundliste einblenden (Knopf in der Symbolleiste oder "Darstellung > Fundliste ein- oder ausblenden", ⌃⌘L). "Prüfen" (⌃⌘P) prüft die ganze Reihe und zeigt jeden Fund mit Herkunft, Fundstelle und Vorschlag. "Annehmen" schreibt den Vorschlag in die Datei, "Verwerfen" blendet den Fund aus, solange das Fenster offen ist, "Gewollt" merkt ihn in `pruefung/gewollt.yml` im Reihenordner. Ein Klick auf die Fundstelle öffnet das Kapitel an der Zeile; Zeilen mit offenen Funden sind im Text markiert. Nach Änderungen am Text stimmen Zeilen und Markierungen erst nach erneutem Prüfen wieder. Regeln und Datei: [`docs/format.md`](docs/format.md), Abschnitt "Fundliste und gewollte Funde".
+"Darstellung > Figurenverlauf" (⇧⌘L) zeigt für eine Figur eine Linie durch alle Bände: ihre Auftritte als Punkte und je Band, was aus ihrem Verlauf zu Beginn des Bandes gilt und was sich im Band ändert; ein Klick auf einen Auftritt öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Figurenverlauf".
+
+Rechts lässt sich die Fundliste einblenden (Knopf in der Symbolleiste oder "Darstellung > Fundliste ein- oder ausblenden", ⌃⌘L). Oben sind Umfang (offenes Kapitel, Band oder ganze Reihe) und Prüfungen wählbar. "Prüfen" (⌃⌘P) prüft mit dieser Auswahl und zeigt jeden Fund mit Herkunft, Fundstelle und Vorschlag. "Annehmen" schreibt den Vorschlag in die Datei, "Verwerfen" blendet den Fund aus, solange das Fenster offen ist, "Gewollt" merkt ihn in `pruefung/gewollt.yml` im Reihenordner. Ein Klick auf die Fundstelle öffnet das Kapitel an der Zeile; Zeilen mit offenen Funden sind im Text markiert. Nach Änderungen am Text stimmen Zeilen und Markierungen erst nach erneutem Prüfen wieder. Regeln und Datei: [`docs/format.md`](docs/format.md), Abschnitt "Fundliste und gewollte Funde".
 
 ## Editor-Fläche
 
@@ -45,6 +49,19 @@ cd editor && npm ci && npm run build && npm test
 ```
 
 Entwickeln, Einbinden und die Brücke zur Mac-App beschreibt [`editor/README.md`](editor/README.md).
+
+## Befehl
+
+`amiscara-writer` arbeitet im Terminal und in Skripten an Reihenordnern (`crates/writer-cli`):
+
+```sh
+cargo install --path crates/writer-cli
+amiscara-writer --help
+```
+
+`amiscara-writer oeffnen <reihe>` zeigt Bände, Kapitel, Wörter und alle Meldungen einer Reihe. `amiscara-writer export manuskript <reihe> <band> <ziel.rtf>` schreibt das Manuskript eines Bandes, `amiscara-writer export ebook <reihe> <band> <ziel.epub>` ein E-Book.
+
+`amiscara-writer umwandeln <ordner>` macht aus einem vorhandenen Buch-Repo mit eigenem Aufbau einen Reihenordner. Der Befehl zeigt zuerst nur, was er ändern würde, und wandelt erst mit `--ausfuehren` um. Regeln und Exit-Codes: [`docs/format.md`](docs/format.md), Abschnitt "Befehl".
 
 ## Logo und App-Icon
 

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use writer_check::{IntendedMark, ReviewError, Suggestion};
+use writer_check::{IntendedMark, Origin, ReviewError, ReviewRun, ReviewScope, Suggestion};
 use writer_model::{BOOKS, MANUSCRIPT};
 
 use crate::SeriesError;
@@ -86,7 +86,8 @@ pub struct SeriesReview {
 /// A finding in the list.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ReviewFinding {
-    /// Name of the check the finding comes from, for the author, `Konsistenz` or `Stil`.
+    /// Name of the check the finding comes from, for the author: one of the labels of
+    /// [`finding_checks`], e.g. `Konsistenz`.
     pub origin: String,
     /// The file relative to the series folder, parts joined with `/`.
     pub path: String,
@@ -120,9 +121,12 @@ pub struct FindingSuggestion {
     pub text: String,
     /// 1-based line in the file of the finding.
     pub line: u64,
-    /// The value as it stands in the line.
+    /// 1-based column in the line at which `old` starts, counted in characters; `None`
+    /// for the age of a line of the history.
+    pub column: Option<u64>,
+    /// The text as it stands in the line.
     pub old: String,
-    /// The value Writer proposes.
+    /// The text Writer proposes.
     pub new: String,
 }
 
@@ -185,6 +189,7 @@ impl From<writer_check::ReviewFinding> for ReviewFinding {
             suggestion: found.finding.suggestion.map(|s| FindingSuggestion {
                 text: s.text(),
                 line: s.line as u64,
+                column: s.column.map(|column| column as u64),
                 old: s.old,
                 new: s.new,
             }),
@@ -201,9 +206,82 @@ impl From<writer_check::ReviewFinding> for ReviewFinding {
 /// If `path` is not a folder, cannot be read or has no `reihe.yml`.
 #[uniffi::export]
 pub fn review_series(path: String) -> Result<SeriesReview, SeriesError> {
-    let root = Path::new(&path);
+    run_on(&path, &ReviewRun::everything())
+}
+
+/// The part of the series a run is about, mirrors `writer_check::ReviewScope`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FindingScope {
+    /// Every chapter and the almanac.
+    Series,
+    /// The files of the book in `book_folder` under `baende/`.
+    Book { book_folder: String },
+    /// The chapter `file` in `manuskript/` of the book in `book_folder`.
+    Chapter { book_folder: String, file: String },
+}
+
+impl From<FindingScope> for ReviewScope {
+    fn from(scope: FindingScope) -> Self {
+        match scope {
+            FindingScope::Series => Self::Series,
+            FindingScope::Book { book_folder } => Self::Book(book_folder),
+            FindingScope::Chapter { book_folder, file } => Self::Chapter {
+                book: book_folder,
+                file,
+            },
+        }
+    }
+}
+
+/// A check the author can switch on or off for a run.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FindingCheck {
+    /// Stable name of the check, e.g. `konsistenz`.
+    pub id: String,
+    /// The name for the author, as in `ReviewFinding::origin`.
+    pub label: String,
+}
+
+/// Every check there is, in the order in which they run.
+#[uniffi::export]
+#[must_use]
+pub fn finding_checks() -> Vec<FindingCheck> {
+    Origin::ALL
+        .into_iter()
+        .map(|origin| FindingCheck {
+            id: origin.id().to_owned(),
+            label: origin.label().to_owned(),
+        })
+        .collect()
+}
+
+/// Like [`review_series`], but only with the checks named in `checks` (`FindingCheck::id`,
+/// unknown names are passed over) and only with findings in the files of `scope`.
+///
+/// # Errors
+///
+/// If `path` is not a folder, cannot be read or has no `reihe.yml`, or if the book or
+/// chapter of `scope` is not there: no findings would then say that all is well.
+#[uniffi::export]
+pub fn review_series_run(
+    path: String,
+    scope: FindingScope,
+    checks: Vec<String>,
+) -> Result<SeriesReview, SeriesError> {
+    let run = ReviewRun {
+        scope: scope.into(),
+        checks: checks.iter().filter_map(|id| Origin::from_id(id)).collect(),
+    };
+    run_on(&path, &run)
+}
+
+fn run_on(path: &str, run: &ReviewRun) -> Result<SeriesReview, SeriesError> {
+    let root = Path::new(path);
     let folder = writer_model::load_series(root)?;
-    let review = writer_check::review(root, &folder);
+    if !run.scope.is_in(&folder) {
+        return Err(SeriesError::ScopeGone);
+    }
+    let review = writer_check::review_run(root, &folder, run);
     Ok(SeriesReview {
         findings: review.findings.into_iter().map(Into::into).collect(),
         note: review.note,
@@ -231,12 +309,13 @@ pub fn set_finding_intended(
 }
 
 /// Carries out the proposal of a finding about `file` (relative to the series folder at
-/// `path`, parts joined with `/`): writes the proposed value into the line.
+/// `path`, parts joined with `/`): writes the proposed text at the one place of the line,
+/// the age of an entry or a quotation mark or dash of a chapter.
 ///
 /// # Errors
 ///
-/// If the file is no entry of the series, the line no longer holds the old value, or
-/// reading or saving fails. Nothing is written then.
+/// If the file is no entry or chapter of the series, the place no longer reads the way
+/// the proposal expects, or reading or saving fails. Nothing is written then.
 #[uniffi::export]
 pub fn apply_finding_suggestion(
     path: String,
@@ -244,8 +323,14 @@ pub fn apply_finding_suggestion(
     suggestion: FindingSuggestion,
 ) -> Result<(), ReviewFailure> {
     let line = usize::try_from(suggestion.line).map_err(|_| ReviewFailure::Changed)?;
+    let column = suggestion
+        .column
+        .map(usize::try_from)
+        .transpose()
+        .map_err(|_| ReviewFailure::Changed)?;
     let suggestion = Suggestion {
         line,
+        column,
         old: suggestion.old,
         new: suggestion.new,
     };

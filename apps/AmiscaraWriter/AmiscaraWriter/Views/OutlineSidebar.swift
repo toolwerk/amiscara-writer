@@ -1,19 +1,22 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The outline of a series as a tree: on top "Übersicht", the way back to
 /// the series overview, then the series, its books (open at
-/// first), their chapters and the scenes of chapters with more than one
+/// first), their chapters (a series without books and a book without
+/// chapters say so) and the scenes of chapters with more than one
 /// (closed at first), with stage and status in German. Chapters can be
-/// dragged to another place in their book and scenes to another place in
-/// their chapter; the context menu of a row moves it one place up or down.
+/// dragged to another place in their book or into another book (between its
+/// chapters, or on its row, at its end) and scenes to another place in
+/// their chapter or into another chapter, also of another book (dropped on
+/// the row of a chapter, at its end); the context menu of a row moves it
+/// one place up or down, that of a chapter also into another book.
+/// Which rows are open belongs to the window (`SeriesSession.outlineExpansion`),
+/// so it outlasts a change of the screen.
 /// Below, the messages of the core (`MessageFooter`).
 struct OutlineSidebar: View {
     @Bindable var session: SeriesSession
     let outline: SeriesOutline
-    @State private var seriesExpanded = true
-    @State private var collapsedBooks: Set<String> = []
-    /// Chapters whose scenes are shown; not kept.
-    @State private var expandedChapters: Set<ChapterRef> = []
 
     var body: some View {
         List(selection: $session.selection) {
@@ -27,9 +30,20 @@ struct OutlineSidebar: View {
             }
             .buttonStyle(.plain)
             .help("Reihenübersicht zeigen")
-            DisclosureGroup(isExpanded: $seriesExpanded) {
+            DisclosureGroup(isExpanded: $session.outlineExpansion.seriesExpanded) {
+                if outline.books.isEmpty {
+                    emptyRow("Noch keine Bände")
+                        .help("Bände liegen als Ordner unter baende/.")
+                }
                 ForEach(outline.books, id: \.folder) { book in
                     DisclosureGroup(isExpanded: expanded(book.folder)) {
+                        if book.chapters.isEmpty {
+                            emptyRow("Noch kein Kapitel")
+                                .help("Kapitel liegen als Markdown-Dateien im Ordner manuskript des Bandes.")
+                                .onDrop(of: [Self.chapterType], isTargeted: nil) { providers in
+                                    receiveChapter(providers, intoBook: book.folder, at: 0)
+                                }
+                        }
                         ForEach(Array(book.chapters.enumerated()), id: \.element.file) { index, chapter in
                             chapterRow(chapter, ref: ChapterRef(bookFolder: book.folder, file: chapter.file))
                                 .moveDisabled(session.isReordering)
@@ -37,13 +51,21 @@ struct OutlineSidebar: View {
                                     moveButtons(at: index, count: book.chapters.count) { destination in
                                         await session.moveChapters(in: book.folder, from: [index], to: destination)
                                     }
+                                    otherBooksMenu(for: ChapterRef(bookFolder: book.folder, file: chapter.file))
                                 }
                         }
                         .onMove { offsets, destination in
                             Task { await session.moveChapters(in: book.folder, from: Array(offsets), to: destination) }
                         }
+                        // A chapter of another book, dropped between these.
+                        .onInsert(of: [Self.chapterType]) { index, providers in
+                            _ = receiveChapter(providers, intoBook: book.folder, at: index)
+                        }
                     } label: {
                         row(book.label, detail: book.status?.label)
+                            .onDrop(of: [Self.chapterType], isTargeted: nil) { providers in
+                                receiveChapter(providers, intoBook: book.folder, at: book.chapters.count)
+                            }
                     }
                 }
             } label: {
@@ -55,12 +77,6 @@ struct OutlineSidebar: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             MessageFooter(messages: outline.messages)
         }
-        // Open chapters stay open under their new file names.
-        .onChange(of: session.renameRevision) {
-            if let renames = session.chapterRenames {
-                expandedChapters = renames.applied(to: expandedChapters)
-            }
-        }
     }
 
     @ViewBuilder private func chapterRow(_ chapter: ChapterOutline, ref: ChapterRef) -> some View {
@@ -71,6 +87,12 @@ struct OutlineSidebar: View {
                     row(scene.label, detail: nil)
                         .tag(OutlineSelection(chapter: ref, scene: scene.number))
                         .moveDisabled(session.isReordering)
+                        .itemProvider {
+                            guard !session.isReordering else { return nil }
+                            let drag = SceneDrag(
+                                series: session.path, chapter: ref, scene: scene.number, opening: scene.opening)
+                            return Self.provider(for: drag)
+                        }
                         .contextMenu {
                             moveButtons(at: index, count: chapter.scenes.count) { destination in
                                 await session.moveScene(of: ref, from: [index], to: destination)
@@ -80,13 +102,89 @@ struct OutlineSidebar: View {
                 .onMove { offsets, destination in
                     Task { await session.moveScene(of: ref, from: Array(offsets), to: destination) }
                 }
+                // A scene of another chapter, dropped between these.
+                .onInsert(of: [Self.sceneType]) { index, providers in
+                    _ = receive(providers) { (drag: SceneDrag) in
+                        Task { await session.moveScene(drag, to: ref, at: index) }
+                    }
+                }
             } label: {
-                row(chapter.label, detail: chapter.stage?.label)
-                    .tag(tag)
+                chapterLabel(chapter, ref: ref, tag: tag)
             }
         } else {
-            row(chapter.label, detail: chapter.stage?.label)
-                .tag(tag)
+            chapterLabel(chapter, ref: ref, tag: tag)
+        }
+    }
+
+    /// The books a chapter can go into, it lands at their end.
+    private func otherBooksMenu(for ref: ChapterRef) -> some View {
+        let others = outline.books.filter { $0.folder != ref.bookFolder }
+        return Menu("In Band verschieben") {
+            ForEach(others, id: \.folder) { book in
+                Button(book.label) {
+                    Task { await session.moveChapter(ref, toBook: book.folder) }
+                }
+            }
+        }
+        .disabled(others.isEmpty || session.isReordering)
+    }
+
+    /// The row of a chapter; a scene of another chapter dropped on it goes
+    /// to its end.
+    private func chapterLabel(_ chapter: ChapterOutline, ref: ChapterRef, tag: OutlineSelection) -> some View {
+        row(chapter.label, detail: chapter.stage?.label)
+            .tag(tag)
+            .itemProvider {
+                guard !session.isReordering else { return nil }
+                return Self.provider(for: ChapterDrag(series: session.path, chapter: ref, label: chapter.label))
+            }
+            .onDrop(of: [Self.sceneType], isTargeted: nil) { providers in
+                guard !session.isReordering else { return false }
+                let end = chapter.scenes.count
+                return receive(providers) { (drag: SceneDrag) in
+                    Task { await session.moveScene(drag, to: ref, at: end) }
+                }
+            }
+    }
+
+    /// The types of a dragged scene and a dragged chapter.
+    private static let sceneType = UTType(exportedAs: SceneDrag.typeIdentifier)
+    private static let chapterType = UTType(exportedAs: ChapterDrag.typeIdentifier)
+
+    /// What a row offers when it is dragged: `drag` under its own type, only
+    /// to this app, so no other program gets the text.
+    private static func provider<Drag: OutlineDrag>(for drag: Drag) -> NSItemProvider {
+        let data = drag.data
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: Drag.typeIdentifier, visibility: .ownProcess) {
+            done in
+            done(data, nil)
+            return nil
+        }
+        return provider
+    }
+
+    /// Reads a drag of the outline from `providers` and hands it to
+    /// `perform`; `false` if they carry none of this kind.
+    private func receive<Drag: OutlineDrag>(
+        _ providers: [NSItemProvider], perform: @escaping @MainActor @Sendable (Drag) -> Void
+    ) -> Bool {
+        guard let provider = providers.first,
+            provider.hasItemConformingToTypeIdentifier(Drag.typeIdentifier)
+        else { return false }
+        _ = provider.loadDataRepresentation(forTypeIdentifier: Drag.typeIdentifier) { data, _ in
+            guard let data, let drag = Drag(data: data) else { return }
+            Task { @MainActor in perform(drag) }
+        }
+        return true
+    }
+
+    /// Takes a chapter of another book dropped into the book `folder` before
+    /// its chapter at `index`.
+    private func receiveChapter(_ providers: [NSItemProvider], intoBook folder: String, at index: Int) -> Bool {
+        guard !session.isReordering else { return false }
+        return receive(providers) { (drag: ChapterDrag) in
+            Task { await session.moveChapter(drag, toBook: folder, at: index) }
         }
     }
 
@@ -109,26 +207,21 @@ struct OutlineSidebar: View {
 
     private func expanded(_ chapter: ChapterRef) -> Binding<Bool> {
         Binding(
-            get: { expandedChapters.contains(chapter) },
-            set: { isExpanded in
-                if isExpanded {
-                    expandedChapters.insert(chapter)
-                } else {
-                    expandedChapters.remove(chapter)
-                }
-            })
+            get: { session.outlineExpansion.isExpanded(chapter: chapter) },
+            set: { session.outlineExpansion.setExpanded($0, chapter: chapter) })
     }
 
     private func expanded(_ folder: String) -> Binding<Bool> {
         Binding(
-            get: { !collapsedBooks.contains(folder) },
-            set: { isExpanded in
-                if isExpanded {
-                    collapsedBooks.remove(folder)
-                } else {
-                    collapsedBooks.insert(folder)
-                }
-            })
+            get: { session.outlineExpansion.isExpanded(book: folder) },
+            set: { session.outlineExpansion.setExpanded($0, book: folder) })
+    }
+
+    /// A row that says what is missing; it cannot be chosen.
+    private func emptyRow(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .foregroundStyle(.secondary)
+            .selectionDisabled()
     }
 
     private func row(_ label: String, detail: String?) -> some View {

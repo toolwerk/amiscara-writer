@@ -19,8 +19,11 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 uniffi = "0.32.2"
 writer-check = { path = "../writer-check" }
 writer-core = { path = "../writer-core" }
+writer-export = { path = "../writer-export" }
 writer-model = { path = "../writer-model" }
 writer-versions = { path = "../writer-versions" }
 
 [dev-dependencies]
 tempfile = "3"
+# The test of the e-book reads its data about the book from the archive.
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

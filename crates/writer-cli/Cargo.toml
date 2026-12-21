@@ -10,3 +10,18 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "amiscara-writer"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+writer-core = { path = "../writer-core" }
+writer-export = { path = "../writer-export" }
+writer-model = { path = "../writer-model" }
+
+[dev-dependencies]
+tempfile = "3"
+# The test on the e-book reads its files; same version and features as in writer-export.
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -7,22 +7,30 @@
 //! `pruefung/gewollt.yml` in the series folder ([`set_intended`]), so the decision travels
 //! with the series. The mark holds kind, file, message and a fingerprint of the line: if
 //! the line changes, the finding is open again; if it only moves, it stays intended.
-//! [`apply_suggestion`] carries out the proposal of a finding. Nothing here writes unless
-//! the author asked for it. The file is described for authors in `docs/format.md`.
+//! [`apply_suggestion`] carries out the proposal of a finding: it changes the one place
+//! the proposal names and nothing if the file no longer reads the way the finding saw it.
+//! Nothing here writes unless the author asked for it. The file is described for authors in `docs/format.md`.
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Read as _};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use writer_core::{Document, DocumentError};
-use writer_model::{ALMANAC, MAX_MARKDOWN_BYTES, SeriesFolder, one_line};
+use writer_core::{WriteRefusal, create_folder_below, replace_below};
+use writer_model::text::{line_starts, lines};
+use writer_model::{
+    ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_YAML_BYTES, ReadRefused, SERIES_FILE,
+    SeriesFolder, Typography, one_line, read_series, read_text, yaml_quoted as quoted,
+};
 use yaml_rust2::parser::{Event, Parser};
 use yaml_rust2::scanner::TScalarStyle;
 
 use crate::consistency::{MAX_FINDINGS, check_consistency};
 use crate::finding::{Finding, Origin, Suggestion};
-use crate::style::check_style;
+use crate::names::check_names_in;
+use crate::style::check_style_in;
+use crate::time::check_time_in;
+use crate::typography::{check_chapter_typography, check_typography_in};
 
 /// Folder of the series that holds what the author decided about findings.
 pub const REVIEW_FOLDER: &str = "pruefung";
@@ -124,16 +132,102 @@ impl fmt::Display for ReviewError {
 
 impl std::error::Error for ReviewError {}
 
-/// The findings of every check on `folder`: consistency, then style, as long as there
-/// is room. Sorted by path, then by line, findings about a file as a whole first, those
-/// of consistency before those of style at the same place; at most [`MAX_FINDINGS`].
+/// The part of the series a run is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewScope {
+    /// Every chapter and the almanac.
+    Series,
+    /// The files of one book, given by the name of its folder under `baende/`.
+    Book(String),
+    /// One chapter: the folder of its book and its file name in `manuskript/`.
+    Chapter { book: String, file: String },
+}
+
+impl ReviewScope {
+    /// Whether `folder` has the book or the chapter of the scope.
+    #[must_use]
+    pub fn is_in(&self, folder: &SeriesFolder) -> bool {
+        let book = |name: &String| folder.books.iter().find(|book| book.folder == *name);
+        match self {
+            ReviewScope::Series => true,
+            ReviewScope::Book(name) => book(name).is_some(),
+            ReviewScope::Chapter { book: name, file } => {
+                book(name).is_some_and(|book| book.chapters.iter().any(|c| c.file == *file))
+            }
+        }
+    }
+
+    /// Whether the file at `path`, relative to the series folder, belongs to the scope.
+    #[must_use]
+    pub fn contains(&self, path: &Path) -> bool {
+        match self {
+            ReviewScope::Series => true,
+            ReviewScope::Book(book) => path.starts_with(Path::new(BOOKS).join(book)),
+            ReviewScope::Chapter { book, file } => {
+                path == Path::new(BOOKS).join(book).join(MANUSCRIPT).join(file)
+            }
+        }
+    }
+}
+
+/// What a run checks: a part of the series and the checks to run on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewRun {
+    pub scope: ReviewScope,
+    /// The checks to run; their order and repetitions do not matter. Without any there
+    /// are no findings.
+    pub checks: Vec<Origin>,
+}
+
+impl ReviewRun {
+    /// Every check on the whole series.
+    #[must_use]
+    pub fn everything() -> Self {
+        Self {
+            scope: ReviewScope::Series,
+            checks: Origin::ALL.to_vec(),
+        }
+    }
+}
+
+/// The findings of every check on `folder`: consistency, then time, then names, then style, then
+/// typography, as long as there is room. Sorted by path, then by line, findings about a file as a whole
+/// first, those of an earlier check before those of a later one at the same place; at
+/// most [`MAX_FINDINGS`].
 #[must_use]
 pub fn all_findings(folder: &SeriesFolder) -> Vec<Finding> {
-    let mut findings = check_consistency(folder);
-    findings.truncate(MAX_FINDINGS);
-    if findings.len() < MAX_FINDINGS {
+    run_findings(folder, &ReviewRun::everything())
+}
+
+/// The findings of the checks of `run` in the files of its scope, in the order and with
+/// the limit of [`all_findings`]. A finding about an entry of the almanac belongs to the
+/// whole series only; the checks still read the whole almanac.
+#[must_use]
+pub fn run_findings(folder: &SeriesFolder, run: &ReviewRun) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    // Typography last: an old text has a finding at every quotation mark, and they shall
+    // not take the room of the others.
+    for origin in Origin::ALL {
         let room = MAX_FINDINGS - findings.len();
-        findings.extend(check_style(folder).into_iter().take(room));
+        if room == 0 {
+            break;
+        }
+        if !run.checks.contains(&origin) {
+            continue;
+        }
+        let found = match origin {
+            Origin::Consistency => check_consistency(folder),
+            Origin::Time => check_time_in(folder, &run.scope),
+            Origin::Names => check_names_in(folder, &run.scope),
+            Origin::Style => check_style_in(folder, &run.scope),
+            Origin::Typography => check_typography_in(folder, &run.scope),
+        };
+        findings.extend(
+            found
+                .into_iter()
+                .filter(|finding| run.scope.contains(&finding.path))
+                .take(room),
+        );
     }
     // Stable: the order of the checks holds at the same place.
     findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
@@ -144,6 +238,12 @@ pub fn all_findings(folder: &SeriesFolder) -> Vec<Finding> {
 /// is and whether the author marked it as intended. Writes nothing.
 #[must_use]
 pub fn review(root: &Path, folder: &SeriesFolder) -> Review {
+    review_run(root, folder, &ReviewRun::everything())
+}
+
+/// Like [`review`], but only with the checks of `run` in the files of its scope.
+#[must_use]
+pub fn review_run(root: &Path, folder: &SeriesFolder, run: &ReviewRun) -> Review {
     let (intended, note) = match read_store(root) {
         Ok(marks) => (marks, None),
         Err(reason) => (
@@ -156,7 +256,7 @@ pub fn review(root: &Path, folder: &SeriesFolder) -> Review {
     let intended: std::collections::HashSet<IntendedMark> = intended.into_iter().collect();
     // The findings are sorted by path, so each file is read once.
     let mut file: Option<(PathBuf, Option<String>)> = None;
-    let findings = all_findings(folder)
+    let findings = run_findings(folder, run)
         .into_iter()
         .map(|finding| {
             let line = finding.line.and_then(|number| {
@@ -164,7 +264,8 @@ pub fn review(root: &Path, folder: &SeriesFolder) -> Review {
                     file = Some((finding.path.clone(), read_file(root, &finding.path)));
                 }
                 let text = file.as_ref().and_then(|(_, text)| text.as_deref())?;
-                lines(text).nth(number.checked_sub(1)?)
+                let line = lines(text).nth(number.checked_sub(1)?)?;
+                Some(line.trim_end_matches(['\n', '\r']))
             });
             let mark = IntendedMark {
                 kind: finding.kind.id().to_owned(),
@@ -213,21 +314,30 @@ pub fn set_intended(root: &Path, mark: &IntendedMark, intended: bool) -> Result<
 }
 
 /// Carries out the proposal `suggestion` of a finding about the file `path` (relative to
-/// the series folder `root`): replaces the age in the line of the history and saves.
-/// Everything else in the file stays, character by character.
+/// the series folder `root`) and saves. Everything else in the file stays, character by
+/// character.
+///
+/// A proposal without a column replaces the age in the line of the history of an entry.
+/// A proposal with a column replaces a quotation mark or a dash in a chapter: the file is
+/// checked again as it is now, and only if that check makes this very proposal at this
+/// very place is the one text replaced.
 ///
 /// # Errors
 ///
-/// [`ReviewError::Path`] if `path` is no entry file in `almanach/` of the series,
-/// [`ReviewError::Suggestion`] if the new value is no whole number,
-/// [`ReviewError::Changed`] if the line no longer holds the old value or the file changed
-/// while it was read, [`ReviewError::Read`] and [`ReviewError::Write`] if reading or
-/// saving fails. Nothing is written then.
+/// [`ReviewError::Path`] if `path` is no entry file in `almanach/` (or, with a column, no
+/// chapter file in the manuscript of a book) of the series, [`ReviewError::Suggestion`]
+/// if the new age is no whole number, [`ReviewError::Changed`] if the line no longer
+/// holds the old value, the check no longer makes the proposal or the file changed while
+/// it was read, [`ReviewError::Read`] and [`ReviewError::Write`] if reading or saving
+/// fails. Nothing is written then.
 pub fn apply_suggestion(
     root: &Path,
     path: &Path,
     suggestion: &Suggestion,
 ) -> Result<(), ReviewError> {
+    if suggestion.column.is_some() {
+        return apply_mark(root, path, suggestion);
+    }
     // Only a number goes into the file, never text that could add a cell or a line.
     if suggestion.new.is_empty() || !suggestion.new.chars().all(|c| c.is_ascii_digit()) {
         return Err(ReviewError::Suggestion);
@@ -236,29 +346,115 @@ pub fn apply_suggestion(
     if path.components().next() != Some(Component::Normal(ALMANAC.as_ref())) {
         return Err(ReviewError::Path);
     }
-    let file = plain_file(root, path).ok_or(ReviewError::Path)?;
     // The loader reads no larger entry, so no finding is about one.
-    if fs::metadata(&file)
-        .map_err(|e| ReviewError::Read(e.to_string()))?
-        .len()
-        > MAX_MARKDOWN_BYTES
-    {
+    let text = read_for_change(root, path, ReviewError::Path)?;
+    let starts = line_starts(&text);
+    let index = suggestion.line.checked_sub(1).ok_or(ReviewError::Changed)?;
+    let start = *starts.get(index).ok_or(ReviewError::Changed)?;
+    let next = starts.get(index + 1).copied().unwrap_or(text.len());
+    // The line break stays as it is, `\r\n`, `\n` or `\r` alone.
+    let with_break = &text[start..next];
+    let line = with_break
+        .strip_suffix("\r\n")
+        .or_else(|| with_break.strip_suffix(['\n', '\r']))
+        .unwrap_or(with_break);
+    // A byte order mark is no character of the first line.
+    let mark = if start == 0 && line.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let changed_line =
+        with_age(&line[mark..], &suggestion.old, &suggestion.new).ok_or(ReviewError::Changed)?;
+    let mut changed = String::with_capacity(text.len() + suggestion.new.len());
+    changed.push_str(&text[..start + mark]);
+    changed.push_str(&changed_line);
+    changed.push_str(&text[start + line.len()..]);
+    save_unchanged(root, path, &text, &changed)
+}
+
+/// Carries out a proposal of the check of the typography, see [`apply_suggestion`].
+fn apply_mark(root: &Path, path: &Path, suggestion: &Suggestion) -> Result<(), ReviewError> {
+    // Only chapters are checked: `baende/<book>/manuskript/<file>`.
+    let parts: Vec<Component<'_>> = path.components().collect();
+    let is_chapter = matches!(
+        parts.as_slice(),
+        [Component::Normal(books), Component::Normal(_), Component::Normal(manuscript), Component::Normal(_)]
+            if *books == BOOKS && *manuscript == MANUSCRIPT
+    );
+    if !is_chapter {
         return Err(ReviewError::Path);
     }
-    let document = Document::open(&file).map_err(|e| ReviewError::Read(e.to_string()))?;
-    let text = document.text();
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    let index = suggestion.line.checked_sub(1).ok_or(ReviewError::Changed)?;
-    let line = *lines.get(index).ok_or(ReviewError::Changed)?;
-    let changed_line =
-        with_age(line, &suggestion.old, &suggestion.new).ok_or(ReviewError::Changed)?;
-    lines[index] = &changed_line;
-    let changed = lines.join("\n");
-    document.save(&changed, false).map_err(|e| match e {
-        DocumentError::ChangedOnDisk => ReviewError::Changed,
-        DocumentError::Read(_) if !file.exists() => ReviewError::Changed,
-        other => ReviewError::Write(other.to_string()),
+    // The check reads no larger chapter, so no finding is about one.
+    let text = read_for_change(root, path, ReviewError::Path)?;
+    // Without the rules of the series there is nothing to propose.
+    let typography = series_typography(root).ok_or(ReviewError::Changed)?;
+    // What is written is what the check proposes for the text as it is now, never what
+    // the caller sent: the proposal only says which of the findings is meant.
+    let proposed = check_chapter_typography(&text, typography, path)
+        .into_iter()
+        .any(|finding| finding.suggestion.as_ref() == Some(suggestion));
+    if !proposed {
+        return Err(ReviewError::Changed);
+    }
+    let at = place(&text, suggestion).ok_or(ReviewError::Changed)?;
+    let mut changed = String::with_capacity(text.len() + suggestion.new.len());
+    changed.push_str(&text[..at]);
+    changed.push_str(&suggestion.new);
+    changed.push_str(&text[at + suggestion.old.len()..]);
+    save_unchanged(root, path, &text, &changed)
+}
+
+/// The text of the file at `path` below `root` as the checks read it: no link on the way,
+/// an ordinary file of at most [`MAX_MARKDOWN_BYTES`] bytes of UTF-8, byte for byte with
+/// its line breaks and byte order mark. `gone` is the error if nothing lies at the path.
+fn read_for_change(root: &Path, path: &Path, gone: ReviewError) -> Result<String, ReviewError> {
+    match read_text(root, path, MAX_MARKDOWN_BYTES) {
+        Ok(text) => Ok(text),
+        // No check reads such a file, so no finding is about one.
+        Err(
+            ReadRefused::Link
+            | ReadRefused::NotPlainFile
+            | ReadRefused::SecondName
+            | ReadRefused::TooLarge
+            | ReadRefused::NotUtf8,
+        ) => Err(ReviewError::Path),
+        Err(ReadRefused::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => Err(gone),
+        Err(ReadRefused::Unreadable(e)) => Err(ReviewError::Read(e.to_string())),
+    }
+}
+
+/// Writes `after` to the file at `path` below `root` if it still reads `before`, without
+/// following a link on the way, also one put there since.
+fn save_unchanged(root: &Path, path: &Path, before: &str, after: &str) -> Result<(), ReviewError> {
+    if read_for_change(root, path, ReviewError::Changed)? != before {
+        return Err(ReviewError::Changed);
+    }
+    replace_below(root, path, after.as_bytes()).map_err(|refusal| match refusal {
+        WriteRefusal::Link | WriteRefusal::NotPlainFile => ReviewError::Path,
+        WriteRefusal::Failed(e) => ReviewError::Write(e.to_string()),
     })
+}
+
+/// The byte offset in `text` at which the old text of `suggestion` stands, at its line
+/// and column; `None` if it does not stand there.
+fn place(text: &str, suggestion: &Suggestion) -> Option<usize> {
+    let starts = line_starts(text);
+    let start = match *starts.get(suggestion.line.checked_sub(1)?)? {
+        // A byte order mark is no character of the first line, as in the check.
+        0 if text.starts_with('\u{feff}') => '\u{feff}'.len_utf8(),
+        start => start,
+    };
+    let column = suggestion.column?.checked_sub(1)?;
+    let (offset, _) = text[start..].char_indices().nth(column)?;
+    let at = start + offset;
+    (!suggestion.old.is_empty() && text[at..].starts_with(suggestion.old.as_str())).then_some(at)
+}
+
+/// The typography of the series at `root`; `None` if its `reihe.yml` cannot be read.
+fn series_typography(root: &Path) -> Option<Typography> {
+    let text = read_text(root, Path::new(SERIES_FILE), MAX_YAML_BYTES as u64).ok()?;
+    Some(read_series(&text).value?.typography)
 }
 
 /// `line` of a history with the age `old` replaced by `new`: `- am <Datum> | Alter |
@@ -289,59 +485,10 @@ fn with_age(line: &str, old: &str, new: &str) -> Option<String> {
     Some(changed.join("|"))
 }
 
-/// The file at `path` below `root` if it is a plain file inside the series: only normal
-/// parts, no link on the way, no folder, pipe or device.
-fn plain_file(root: &Path, path: &Path) -> Option<PathBuf> {
-    let mut file = root.to_path_buf();
-    let mut parts = 0;
-    for part in path.components() {
-        let Component::Normal(part) = part else {
-            return None;
-        };
-        file.push(part);
-        parts += 1;
-        if fs::symlink_metadata(&file).ok()?.file_type().is_symlink() {
-            return None;
-        }
-    }
-    (parts > 0 && fs::symlink_metadata(&file).ok()?.is_file()).then_some(file)
-}
-
 /// The text of the file at `path` below `root`, the way the loader reads files: no link,
 /// at most [`MAX_MARKDOWN_BYTES`], UTF-8. `None` otherwise.
 fn read_file(root: &Path, path: &Path) -> Option<String> {
-    let file = plain_file(root, path)?;
-    String::from_utf8(read_limited(&file, MAX_MARKDOWN_BYTES).ok()??).ok()
-}
-
-/// The bytes of the file at `path`; `None` if it holds more than `max` bytes. Never
-/// reads more than that, also if the file grew since it was looked at.
-fn read_limited(path: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(max.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    Ok((bytes.len() as u64 <= max).then_some(bytes))
-}
-
-/// The lines of `text` without their line breaks (`\n`, `\r\n` or `\r`), counted the way
-/// the loader counts them.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = Some(text);
-    std::iter::from_fn(move || {
-        let text = rest?;
-        match text.find(['\n', '\r']) {
-            Some(i) => {
-                let skip = if text[i..].starts_with("\r\n") { 2 } else { 1 };
-                rest = Some(&text[i + skip..]);
-                Some(&text[..i])
-            }
-            None => {
-                rest = None;
-                Some(text)
-            }
-        }
-    })
+    read_text(root, path, MAX_MARKDOWN_BYTES).ok()
 }
 
 /// `line` for the list: on one line, without blanks at its edges, cut after
@@ -375,44 +522,44 @@ fn slashed(path: &Path) -> String {
         .join("/")
 }
 
-/// What lies at `path`, without following a link; `None` if nothing does.
-fn probe(path: &Path) -> Result<Option<fs::Metadata>, String> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => Ok(Some(meta)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
 /// The intended findings of the series at `root`; empty without the file. The error is
 /// the reason in German.
 fn read_store(root: &Path) -> Result<Vec<IntendedMark>, String> {
-    let folder = root.join(REVIEW_FOLDER);
-    match probe(&folder)? {
-        None => return Ok(Vec::new()),
-        Some(meta) if meta.file_type().is_symlink() => {
-            return Err(format!("`{REVIEW_FOLDER}` ist eine Verknüpfung."));
+    let path = Path::new(REVIEW_FOLDER).join(INTENDED_FILE);
+    // Kind and size are checked at the open file, so nothing can be swapped in between.
+    let text = match read_text(root, &path, MAX_INTENDED_BYTES) {
+        Ok(text) => text,
+        Err(ReadRefused::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
         }
-        Some(meta) if !meta.is_dir() => {
-            return Err(format!("`{REVIEW_FOLDER}` ist kein Ordner."));
+        // Only which of the two is meant is looked up afterwards, for the message.
+        Err(ReadRefused::Link) => {
+            return Err(if is_link(&root.join(REVIEW_FOLDER)) {
+                format!("`{REVIEW_FOLDER}` ist eine Verknüpfung.")
+            } else {
+                "Die Datei ist eine Verknüpfung.".to_owned()
+            });
         }
-        Some(_) => {}
-    }
-    let file = folder.join(INTENDED_FILE);
-    match probe(&file)? {
-        None => return Ok(Vec::new()),
-        Some(meta) if meta.file_type().is_symlink() => {
-            return Err("Die Datei ist eine Verknüpfung.".to_owned());
+        Err(ReadRefused::NotPlainFile) => {
+            return Err(if root.join(REVIEW_FOLDER).is_dir() {
+                "Sie ist keine Datei.".to_owned()
+            } else {
+                format!("`{REVIEW_FOLDER}` ist kein Ordner.")
+            });
         }
-        Some(meta) if !meta.is_file() => return Err("Sie ist keine Datei.".to_owned()),
-        Some(meta) if meta.len() > MAX_INTENDED_BYTES => return Err(too_large()),
-        Some(_) => {}
-    }
-    let bytes = read_limited(&file, MAX_INTENDED_BYTES)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(too_large)?;
-    let text = String::from_utf8(bytes).map_err(|_| "Die Datei ist kein UTF-8.".to_owned())?;
+        Err(ReadRefused::SecondName) => {
+            return Err("Die Datei hat einen zweiten Namen (eine harte Verknüpfung).".to_owned());
+        }
+        Err(ReadRefused::TooLarge) => return Err(too_large()),
+        Err(ReadRefused::NotUtf8) => return Err("Die Datei ist kein UTF-8.".to_owned()),
+        Err(ReadRefused::Unreadable(e)) => return Err(e.to_string()),
+    };
     parse_store(&text)
+}
+
+/// Whether a link lies at `path`.
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 fn too_large() -> String {
@@ -520,22 +667,6 @@ fn is_null(value: &str) -> bool {
 /// Writes the intended findings `marks` of the series at `root`, through a file beside
 /// the target that takes its place, so that a reader never sees half a list.
 fn write_store(root: &Path, marks: &[IntendedMark]) -> Result<(), ReviewError> {
-    let write = |e: io::Error| ReviewError::Write(e.to_string());
-    let folder = root.join(REVIEW_FOLDER);
-    match fs::create_dir(&folder) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(write(e)),
-    }
-    // `read_store` refused links just before; a link put in place since then must not
-    // lead the list out of the series either.
-    for path in [folder.clone(), folder.join(INTENDED_FILE)] {
-        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(ReviewError::Store(
-                "Eine Verknüpfung liegt im Weg.".to_owned(),
-            ));
-        }
-    }
     let mut text = String::from(
         "# Funde, die als gewollt markiert sind. Writer pflegt diese Liste und schreibt sie neu,\n# eigene Kommentare bleiben dabei nicht erhalten.\n",
     );
@@ -557,49 +688,25 @@ fn write_store(root: &Path, marks: &[IntendedMark]) -> Result<(), ReviewError> {
     if text.len() as u64 > MAX_INTENDED_BYTES {
         return Err(ReviewError::Full);
     }
-    let temporary = folder.join(format!(".{INTENDED_FILE}.{}.tmp", std::process::id()));
-    // A leftover of an earlier run, or a link put there, is not written through.
-    let _ = fs::remove_file(&temporary);
-    let result = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .and_then(|mut file| {
-            io::Write::write_all(&mut file, text.as_bytes())?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&temporary, folder.join(INTENDED_FILE)));
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result.map_err(write)
-}
-
-/// `text` as a YAML scalar in double quotes.
-fn quoted(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            // Control characters, line separators and the byte order mark.
-            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{feff}') => {
-                let code = c as u32;
-                if code <= 0xffff {
-                    out.push_str(&format!("\\u{code:04x}"));
-                } else {
-                    out.push_str(&format!("\\U{code:08x}"));
-                }
-            }
-            c => out.push(c),
+    let refused = |refusal: WriteRefusal| match refusal {
+        WriteRefusal::Link => ReviewError::Store("Eine Verknüpfung liegt im Weg.".to_owned()),
+        WriteRefusal::NotPlainFile => ReviewError::Store("Sie ist keine Datei.".to_owned()),
+        WriteRefusal::Failed(e) => ReviewError::Write(e.to_string()),
+    };
+    // Folder by folder from the series, never through a link, also one put in place
+    // after `read_store` looked.
+    create_folder_below(root, Path::new(REVIEW_FOLDER)).map_err(|refusal| match refusal {
+        WriteRefusal::NotPlainFile => {
+            ReviewError::Store(format!("`{REVIEW_FOLDER}` ist kein Ordner."))
         }
-    }
-    out.push('"');
-    out
+        other => refused(other),
+    })?;
+    replace_below(
+        root,
+        &Path::new(REVIEW_FOLDER).join(INTENDED_FILE),
+        text.as_bytes(),
+    )
+    .map_err(refused)
 }
 
 #[cfg(test)]
@@ -629,13 +736,6 @@ mod tests {
     }
 
     #[test]
-    fn counts_lines_like_the_loader() {
-        let found: Vec<&str> = lines("a\nb\r\nc\rd").collect();
-        assert_eq!(found, ["a", "b", "c", "d"]);
-        assert_eq!(lines("a\n").collect::<Vec<_>>(), ["a", ""]);
-    }
-
-    #[test]
     fn cuts_long_lines() {
         assert_eq!(excerpt("  kurz\u{7} \n"), "kurz");
         let long = "ä".repeat(200);
@@ -653,17 +753,23 @@ mod tests {
 
     #[test]
     fn quotes_for_yaml() {
-        let text = "a \"b\" \\ c\nd\u{2028}e: #";
-        let yaml = format!(
-            "- art: {0}\n  datei: {0}\n  fund: {0}\n  stelle: {0}\n",
-            quoted(text)
-        );
-        let read = parse_store(&yaml).expect("yaml");
-        assert_eq!(read.len(), 1);
-        for value in [&read[0].kind, &read[0].path, &read[0].message] {
-            assert_eq!(value, text);
+        let flag = "\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}";
+        for text in [
+            "a \"b\" \\ c\nd\u{2028}e: #".to_owned(),
+            // Escapes above U+FFFF, `\r`, and emoji that keep their selector and tags.
+            format!("x\u{e0041}\u{1d173}\r\t\u{200b} \u{2764}\u{fe0f} 1\u{fe0f}\u{20e3} {flag}"),
+        ] {
+            let yaml = format!(
+                "- art: {0}\n  datei: {0}\n  fund: {0}\n  stelle: {0}\n",
+                quoted(&text)
+            );
+            let read = parse_store(&yaml).expect("yaml");
+            assert_eq!(read.len(), 1);
+            for value in [&read[0].kind, &read[0].path, &read[0].message] {
+                assert_eq!(value, &text, "{yaml}");
+            }
+            assert_eq!(read[0].place.as_deref(), Some(text.as_str()));
         }
-        assert_eq!(read[0].place.as_deref(), Some(text));
     }
 
     #[test]
@@ -717,17 +823,5 @@ mod tests {
         assert!(parse_store(&deep).is_err());
         let deep = format!("- art: {}x\n", "- ".repeat(30_000));
         assert!(parse_store(&deep).is_err());
-    }
-
-    #[test]
-    fn reads_no_more_than_the_limit() {
-        let dir = tempfile::tempdir().expect("dir");
-        let file = dir.path().join("a");
-        fs::write(&file, b"12345").expect("write");
-        assert_eq!(
-            read_limited(&file, 5).expect("read"),
-            Some(b"12345".to_vec())
-        );
-        assert_eq!(read_limited(&file, 4).expect("read"), None);
     }
 }

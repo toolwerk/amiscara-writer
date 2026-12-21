@@ -1,9 +1,9 @@
 // Probelauf der Swift-Anbindung: lädt die Testreihe, deren Pfad das erste
 // Argument ist, und prüft Gliederung (samt Erzählzeit und letzter Änderung), Typografie und Fehler, dazu Sichern,
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele,
-// das Umordnen von Kapiteln und Szenen, den Zeitstrahl und den Almanach (Formulare,
-// Beziehungen, Auftritte, Eintrag anlegen und ändern) und die Fundliste mit
-// "gewollt" und Annehmen. Aufruf über
+// das Umordnen von Kapiteln und Szenen, den Zeitstrahl, den Figurenverlauf und den Almanach (Formulare,
+// Beziehungen, Auftritte, Eintrag anlegen und ändern), den Import einer Tabelle,
+// die Fundliste mit "gewollt" und Annehmen und den Export. Aufruf über
 // scripts/ffi-smoke.sh.
 import Foundation
 
@@ -147,6 +147,27 @@ do {
     } catch VersionFailure.Invalid(let message) {
         guard !message.isEmpty else { fail("leere Meldung beim Vergleich ohne Fassung") }
     }
+    // Wiederherstellen hält den Stand davor fest, Löschen nimmt nur die Fassung.
+    let restored = try restoreSnapshot(
+        seriesPath: temp.path, id: snapshot.id, file: "baende/01/manuskript/01-kapitel.md")
+    guard restored.restored == 1, restored.left == 0, let backup = restored.backup,
+        backup.name == "Vor Wiederherstellung",
+        try Data(contentsOf: chapterFile) == Data(contentsOf: copy)
+    else { fail("Wiederherstellen der Kapiteldatei weicht ab") }
+    let held = temp.appendingPathComponent("fassungen/\(backup.id)/baende/01/manuskript/01-kapitel.md")
+    guard try Data(contentsOf: held) == Data("Danach\n".utf8) else {
+        fail("Der Stand vor dem Wiederherstellen ist nicht festgehalten")
+    }
+    try deleteSnapshot(seriesPath: temp.path, id: backup.id)
+    guard try listSnapshots(seriesPath: temp.path) == [snapshot],
+        FileManager.default.fileExists(atPath: chapterFile.path)
+    else { fail("Löschen einer Fassung weicht ab") }
+    do {
+        try deleteSnapshot(seriesPath: temp.path, id: "..")
+        fail("Ein Ordner außerhalb von fassungen ließ sich als Fassung löschen")
+    } catch VersionFailure.Missing(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim Löschen ohne Fassung") }
+    }
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Fassungen: unerwarteter Fehler \(error)")
@@ -175,6 +196,29 @@ do {
     guard try String(contentsOf: temp.appendingPathComponent("reihe.yml"), encoding: .utf8) == "titel: Reihe\n" else {
         fail("geleertes Tagesziel hinterlässt etwas in der reihe.yml")
     }
+    // Einstellungen der Reihe: Typografie und Kalenderdatei in der reihe.yml.
+    try setSeriesTypography(seriesPath: temp.path, quotes: .french, dash: nil)
+    try setSeriesTypography(seriesPath: temp.path, quotes: nil, dash: .emDash)
+    try setSeriesCalendar(seriesPath: temp.path, path: "almanach/zeit/kalender.md")
+    let set = try loadSeries(path: temp.path)
+    guard set.typography == SeriesTypography(quotes: .french, dash: .emDash),
+          set.calendar == "almanach/zeit/kalender.md"
+    else {
+        fail("Einstellungen der Reihe nach dem Setzen nicht gelesen")
+    }
+    do {
+        try setSeriesCalendar(seriesPath: temp.path, path: "../kalender.md")
+        fail("Kalender außerhalb des Reihenordners gesetzt")
+    } catch SettingFailure.Refused(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei fremdem Kalender") }
+    }
+    try setSeriesTypography(seriesPath: temp.path, quotes: .off, dash: .off)
+    try setSeriesCalendar(seriesPath: temp.path, path: nil)
+    guard try String(contentsOf: temp.appendingPathComponent("reihe.yml"), encoding: .utf8)
+        == "titel: Reihe\ntypografie:\n  anfuehrungszeichen: aus\n  gedankenstrich: aus\n"
+    else {
+        fail("zurückgesetzte Einstellungen hinterlassen etwas anderes in der reihe.yml")
+    }
     do {
         try setBookWordGoal(seriesPath: temp.path, bookFolder: "../01", goal: 5)
         fail("Ziel für einen Ordner außerhalb von baende gesetzt")
@@ -196,7 +240,7 @@ do {
     try Data(secondText.utf8).write(to: second)
     let renamed = try reorderChapters(
         seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])
-    guard Set(renamed) == [
+    guard Set(renamed.renames) == [
         ChapterRename(from: "02-kapitel.md", to: "01-kapitel.md"),
         ChapterRename(from: "01-kapitel.md", to: "02-kapitel.md"),
     ],
@@ -227,11 +271,22 @@ do {
     }
     _ = try moveSceneBack(
         seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2, expectedText: moved)
-    _ = try reorderChapters(
-        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])
+    _ = try reorderChaptersBack(
+        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"], kept: renamed.sourcesKept)
     guard try String(contentsOf: first, encoding: .utf8) == firstText,
         try String(contentsOf: second, encoding: .utf8) == secondText
     else { fail("Zurücknehmen stellt die Kapitel nicht wieder her") }
+    let other = temp.appending(path: "baende/02/manuskript")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    let intoOther = try moveChapter(
+        seriesPath: temp.path, fromBook: "01", file: "01-kapitel.md", toBook: "02", seen: [], at: 0)
+    guard intoOther.toFile == "01-kapitel.md", intoOther.fromFiles == ["01-kapitel.md"],
+        try String(contentsOf: other.appending(path: "01-kapitel.md"), encoding: .utf8) == firstText
+    else { fail("Kapitel in anderem Band weicht ab: \(intoOther)") }
+    guard try undoMoveChapter(seriesPath: temp.path, done: intoOther).isEmpty,
+        try String(contentsOf: first, encoding: .utf8) == firstText,
+        try String(contentsOf: second, encoding: .utf8) == secondText
+    else { fail("Zurücknehmen bringt das Kapitel nicht in seinen Band zurück") }
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Umordnen: unerwarteter Fehler \(error)")
@@ -324,6 +379,32 @@ do {
     } catch ReviewFailure.Changed(let message) {
         guard !message.isEmpty else { fail("leere Meldung bei geänderter Stelle") }
     }
+
+    // Typografie: Fund mit Spalte, Annehmen ersetzt genau das eine Zeichen.
+    let typed = temp.appendingPathComponent("typografie")
+    let chapter = typed.appendingPathComponent("baende/01-erster/manuskript/01-eins.md")
+    try FileManager.default.createDirectory(
+        at: chapter.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("titel: Probe\ntypografie:\n  anfuehrungszeichen: deutsch\n  gedankenstrich: halbgeviert\n".utf8)
+        .write(to: typed.appendingPathComponent("reihe.yml"))
+    try Data("band: 1\ntitel: Erster\n".utf8)
+        .write(to: typed.appendingPathComponent("baende/01-erster/band.yml"))
+    try Data("Sie kam - sp\u{e4}t und \u{201E}blieb\u{201C}.\n".utf8).write(to: chapter)
+    let marks = try reviewSeries(path: typed.path).findings
+    guard marks.count == 1, let mark = marks.first, mark.origin == "Typografie", mark.line == 1,
+        mark.chapter?.file == "01-eins.md", let proposal = mark.suggestion,
+        proposal.column == 9, proposal.old == "-", proposal.new == "\u{2013}"
+    else { fail("Typografie-Fund weicht ab: \(marks)") }
+    try applyFindingSuggestion(path: typed.path, file: mark.path, suggestion: proposal)
+    guard try String(contentsOf: chapter, encoding: .utf8) == "Sie kam \u{2013} sp\u{e4}t und \u{201E}blieb\u{201C}.\n",
+        try reviewSeries(path: typed.path).findings.isEmpty
+    else { fail("Annehmen hat den Strich nicht ersetzt") }
+    do {
+        try applyFindingSuggestion(path: typed.path, file: mark.path, suggestion: proposal)
+        fail("Annehmen eines Strichs ging zweimal durch")
+    } catch ReviewFailure.Changed(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei geänderter Stelle") }
+    }
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Fundliste: unerwarteter Fehler \(error)")
@@ -361,6 +442,135 @@ do {
     guard !message.isEmpty else { fail("leere Meldung beim Zeitstrahl eines fehlenden Ordners") }
 } catch {
     fail("Zeitstrahl: unerwarteter Fehler \(error)")
+}
+
+// Figurenverlauf: die Figuren zur Wahl und für eine ihre Bände, Auftritte und den Stand je Band.
+do {
+    let courses = try loadFigureCourse(path: seriesPath, figure: "bernadette")
+    guard courses.figures.count == 8, courses.figures.first(where: { $0.id == "bernadette" })?.appearances == 3 else {
+        fail("Figurenverlauf: Figuren weichen ab: \(courses.figures)")
+    }
+    guard let bernadette = courses.course, bernadette.id == "bernadette",
+        bernadette.books.map(\.label) == ["Band 1", "Band 2", "Band 7"], bernadette.lines.count == 6
+    else { fail("Figurenverlauf: Bernadette weicht ab: \(String(describing: courses.course))") }
+    let lines = bernadette.lines
+    guard bernadette.books.allSatisfy({ book in
+        book.states.allSatisfy { Int($0.line) < lines.count && Int($0.named) < lines.count }
+            && book.within.allSatisfy { Int($0) < lines.count }
+    }) else { fail("Figurenverlauf: ein Verweis führt zu keiner Zeile") }
+    let first = bernadette.books[0]
+    guard first.appearances.map(\.name) == ["Prolog", "Platzhalter A", "Platzhalter B"],
+        first.appearances.allSatisfy({ $0.kind == .chapter && $0.bookFolder == first.folder && $0.chapterFile != nil }),
+        first.stateKnown, !first.dateText.isEmpty,
+        first.states.map({ lines[Int($0.named)].statement }) == ["geboren", "Beruf"],
+        first.states.allSatisfy({ $0.certain && !$0.changed }),
+        first.within.map({ lines[Int($0)].kind }) == [.at, .at], first.within.map({ lines[Int($0)].value }) == ["35", "31"]
+    else { fail("Figurenverlauf: Band 1 weicht ab: \(first)") }
+    guard bernadette.books[1].appearances.isEmpty,
+        bernadette.books[1].states.contains(where: { lines[Int($0.named)].statement == "Beruf" && $0.changed && lines[Int($0.line)].line > 0 })
+    else { fail("Figurenverlauf: Band 2 weicht ab: \(bernadette.books[1])") }
+
+    // Ohne Wahl zeigt der Kern die erste Figur mit Auftritt.
+    guard let adalbert = try loadFigureCourse(path: seriesPath, figure: nil).course, adalbert.id == "adalbert",
+        adalbert.elsewhere.map(\.name) == ["Aktenfurt-Untersuchungskommission"],
+        adalbert.elsewhere[0].kind == .event, adalbert.elsewhere[0].bookFolder == nil
+    else { fail("Figurenverlauf: Ereignis ohne Band weicht ab") }
+} catch {
+    fail("Figurenverlauf nicht geladen: \(error)")
+}
+do {
+    _ = try loadFigureCourse(path: seriesPath + "/fehlt", figure: nil)
+    fail("Figurenverlauf eines fehlenden Ordners geladen")
+} catch SeriesError.NotAFolder(let message) {
+    guard !message.isEmpty else { fail("leere Meldung beim Figurenverlauf eines fehlenden Ordners") }
+} catch {
+    fail("Figurenverlauf: unerwarteter Fehler \(error)")
+}
+
+// Import: was das Blatt anbieten darf, kommt aus dem Kern.
+let targets = importTargets()
+guard targets.maxSources == 20, targets.kinds.map(\.kind) == forms.map(\.kind),
+    let figureTargets = targets.kinds.first, figureTargets.folder == "figuren",
+    figureTargets.fields.contains(where: { $0.key == "aliase" }),
+    !figureTargets.fields.contains(where: { $0.key == "name" || $0.key == "stand" }),
+    figureTargets.sections == ["Aussehen", "Stimme", "Eigenarten"],
+    !targets.kinds.contains(where: { $0.sections.contains("Verlauf") })
+else { fail("Import: Ziele weichen ab: \(targets)") }
+
+// Import: eine Tabelle ansehen, zuordnen, planen und anlegen; ein anderer Plan wird abgelehnt.
+let importRoot = FileManager.default.temporaryDirectory.appendingPathComponent("writer-ffi-import-\(UUID().uuidString)")
+do {
+    try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: true)
+    try Data("titel: Probe\n".utf8).write(to: importRoot.appendingPathComponent("reihe.yml"))
+    let table = importRoot.appendingPathComponent("orte.csv")
+    try Data("Name;Art;Notiz\nAlte Mole;Hafen;Am Wasser.\n".utf8).write(to: table)
+    let inspected = try importInspect(path: table.path, entryLevel: nil)
+    guard case .csv(let delimiter, let columns, let rows) = inspected.content, delimiter == ";", columns.count == 3, rows == 1
+    else { fail("Import: Tabelle weicht ab: \(inspected.content)") }
+    var mapping = inspected.suggestion
+    guard mapping.csvKind == .place, mapping.columns == [.name, .field(key: "art"), .skip] else {
+        fail("Import: Vorschlag weicht ab: \(mapping)")
+    }
+    mapping.columns[2] = .prose
+    let sources = [ImportSource(path: table.path, mapping: mapping)]
+    let preview = try importPlan(seriesPath: importRoot.path, sources: sources)
+    guard preview.entries.map(\.id) == ["alte-mole"], preview.entries[0].exists == false, preview.conflicts.isEmpty else {
+        fail("Import: Vorschau weicht ab: \(preview)")
+    }
+    do {
+        _ = try importApply(seriesPath: importRoot.path, sources: sources, fingerprint: "anders")
+        fail("Import mit anderem Plan ging durch")
+    } catch ImportFailure.Changed(let message) {
+        guard !message.isEmpty else { fail("leere Meldung beim geänderten Plan") }
+    }
+    let result = try importApply(seriesPath: importRoot.path, sources: sources, fingerprint: preview.fingerprint)
+    guard result.created == ["almanach/orte/alte-mole.md"], result.failure == nil else {
+        fail("Import: Ergebnis weicht ab: \(result)")
+    }
+    guard try loadAlmanac(path: importRoot.path).entries.map(\.stage) == ["importiert"] else {
+        fail("importierter Eintrag fehlt im Almanach")
+    }
+    do {
+        _ = try importInspect(path: importRoot.appendingPathComponent("fehlt.md").path, entryLevel: nil)
+        fail("fehlende Datei gelesen")
+    } catch ImportFailure.Source(let message) {
+        guard !message.isEmpty else { fail("leere Meldung bei fehlender Datei") }
+    }
+} catch {
+    try? FileManager.default.removeItem(at: importRoot)
+    fail("Import: unerwarteter Fehler \(error)")
+}
+try? FileManager.default.removeItem(at: importRoot)
+
+// Export: Manuskript eines Bands in beiden Layouts und eines Kapitels, E-Book eines Bands;
+// eine Meldung des Kerns kommt als Text, eine Datei gibt es dann nicht.
+do {
+    let normPage = try exportManuscript(
+        seriesPath: seriesPath, bookFolder: "01-steuerpruefung", chapterFile: nil, layout: .normPage, author: "Ada")
+    let standard = try exportManuscript(
+        seriesPath: seriesPath, bookFolder: "01-steuerpruefung", chapterFile: nil, layout: .standard, author: nil)
+    guard normPage.fileName == "01-steuerpruefung.rtf", standard.fileName == normPage.fileName,
+        normPage.bytes.starts(with: Data("{\\rtf1".utf8)), standard.bytes.starts(with: Data("{\\rtf1".utf8)),
+        normPage.bytes != standard.bytes
+    else { fail("Export: Manuskript des Bands weicht ab") }
+    let chapter = try exportManuscript(
+        seriesPath: seriesPath, bookFolder: "01-steuerpruefung", chapterFile: "01-kapitel.md", layout: .normPage,
+        author: nil)
+    guard chapter.fileName == "01-steuerpruefung-01-kapitel.rtf" else {
+        fail("Export: Name des Kapitel-Manuskripts weicht ab: \(chapter.fileName)")
+    }
+    let ebook = try exportEbook(seriesPath: seriesPath, bookFolder: "01-steuerpruefung", author: "Ada")
+    guard ebook.fileName == "01-steuerpruefung.epub", ebook.bytes.starts(with: Data("PK".utf8)) else {
+        fail("Export: E-Book weicht ab: \(ebook.fileName)")
+    }
+    do {
+        _ = try exportEbook(seriesPath: seriesPath, bookFolder: "99-fehlt", author: nil)
+        fail("Export: unbekannter Band exportiert")
+    } catch ExportFailure.Refused(let message) {
+        guard message.contains("keinen Band") else { fail("Export: Meldung weicht ab: \(message)") }
+    }
+} catch {
+    fail("Export: unerwarteter Fehler \(error)")
 }
 
 let chapters = outline.books.reduce(0) { $0 + $1.chapters.count }

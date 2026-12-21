@@ -8,7 +8,7 @@ use comrak::nodes::NodeValue;
 use comrak::options::{BrokenLinkCallback, BrokenLinkReference};
 use comrak::{Arena, ResolvedReference, parse_document};
 
-use crate::parse::options;
+use crate::parse::{options_for, too_many_marks};
 
 /// Collects the labels of references without a definition.
 #[derive(Default)]
@@ -30,19 +30,20 @@ impl BrokenLinkCallback for Missing {
 
 /// The labels, as written, of the references in `text` (`[text][label]`, `[label][]`,
 /// `[label]`) that `text` itself does not define, in their order and each once. Also
-/// text in brackets that only might be a reference counts. Footnotes do not count. Never
-/// fails.
+/// text in brackets that only might be a reference counts. Footnotes do not count. None
+/// above [`crate::MAX_MARKS`], where the text is plain text. Never fails.
 #[must_use]
 pub fn unresolved_labels(text: &str) -> Vec<String> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if !body.contains('[') {
+    // Above the limit the text is plain text, without references.
+    if !body.contains('[') || too_many_marks(body).is_some() {
         return Vec::new();
     }
     let missing = Arc::new(Missing::default());
-    let mut o = options();
+    let trimmed = crate::parse::trim_closing_line(body);
+    let mut o = options_for(&trimmed);
     o.parse.broken_link_callback = Some(missing.clone());
     let arena = Arena::new();
-    let trimmed = crate::parse::trim_closing_line(body);
     parse_document(&arena, &trimmed, &o);
     let labels = missing
         .labels
@@ -60,11 +61,12 @@ pub fn unresolved_labels(text: &str) -> Vec<String> {
 /// `\n` for line breaks in label and title and `\` before `&`, `<`, `>` and `"`.
 /// The parser decides what a definition is, so a definition on several lines, in a quote
 /// or list counts, and text that only looks like one does not; of several definitions
-/// of a label the first counts. A label without a definition is left out. Never fails.
+/// of a label the first counts. A label without a definition is left out. None above
+/// [`crate::MAX_MARKS`], where the text is plain text. Never fails.
 #[must_use]
 pub fn reference_definitions(text: &str, labels: &[String]) -> Vec<String> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if labels.is_empty() {
+    if labels.is_empty() || too_many_marks(body).is_some() {
         return Vec::new();
     }
     // Each label as a reference of its own in front of the text: definitions count for
@@ -81,7 +83,7 @@ pub fn reference_definitions(text: &str, labels: &[String]) -> Vec<String> {
         probe.push_str("]\n\n");
     }
     probe.push_str(body);
-    let mut o = options();
+    let mut o = options_for(&probe);
     o.extension.front_matter_delimiter = None;
     let arena = Arena::new();
     let root = parse_document(&arena, &probe, &o);

@@ -14,7 +14,7 @@ final class WritingLogStore {
     private let log = Logger(subsystem: "net.staude.amiscara.writer", category: "stats")
 
     /// `~/Library/Application Support/AmiscaraWriter/schreibverlauf.json`.
-    static var defaultFile: URL? {
+    nonisolated static var defaultFile: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("AmiscaraWriter", isDirectory: true)
             .appendingPathComponent("schreibverlauf.json")
@@ -71,7 +71,9 @@ final class WritingLogStore {
     }
 
     /// The folder a path leads to, so a link to a series counts as the series.
-    private static func key(_ path: String) -> String {
+    /// The folder a path leads to, so a link to a series counts as the
+    /// series; also the key of the copies for recovery (`Recovery.swift`).
+    nonisolated static func key(_ path: String) -> String {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
     }
 

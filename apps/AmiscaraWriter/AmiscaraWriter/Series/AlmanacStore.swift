@@ -1,6 +1,17 @@
 import Foundation
 import Observation
 
+/// A finding of the checks in an entry, shown above its form.
+struct EntryFindingMark: Equatable {
+    let ref: EntryRef
+    /// The file of the finding, relative to the series folder.
+    let path: String
+    /// 1-based line in the file of the entry.
+    let line: UInt64?
+    let message: String
+    let excerpt: String?
+}
+
 /// The almanac of one series window: the entries from the core, what the
 /// list shows of them, the chosen entry and the text of its form.
 ///
@@ -9,6 +20,10 @@ import Observation
 /// or screen, with "Sichern", and before the window closes or the app quits.
 /// If the core refuses a change or the file changed from outside, nothing
 /// is written, the input stays in the form and `problem` says why.
+///
+/// Saving the form and loading the almanac run one after the other in one
+/// queue, in the order they are asked for, so the file of the entry is never
+/// written and read at the same time.
 @MainActor
 @Observable
 final class AlmanacStore {
@@ -36,14 +51,24 @@ final class AlmanacStore {
     /// Counts every change written to the folder, so the window knows when
     /// its outline is older than the almanac.
     private(set) var writes = 0
+    /// The finding the form shows above its fields; it goes with another entry.
+    private(set) var findingMark: EntryFindingMark?
+    /// Counts every finding shown, so the form marks its line once each time.
+    private(set) var markRevision = 0
+    /// The last `markRevision` the form dealt with; kept here, so a form
+    /// built anew after a change of screen does not mark the line again.
+    private(set) var handledMarkRevision = 0
+    /// Per section of the form the 1-based line in the file of its first
+    /// text line, as the file was last read.
+    private var sectionLines: [String: UInt64] = [:]
 
     /// The form as the file holds it.
     @ObservationIgnored private var baseline: EntryDraft?
     @ObservationIgnored private var document: EntryDocument?
     /// Set once the screen was shown: only then the almanac is loaded.
     @ObservationIgnored private var wanted = false
-    @ObservationIgnored private var runningFlush: Task<Bool, Never>?
-    @ObservationIgnored private var runningLoad: Task<Void, Never>?
+    /// Saving and loading, one at a time.
+    @ObservationIgnored private let fileWork = SerialWork()
     @ObservationIgnored private var openRequest = 0
 
     init(path: String) {
@@ -160,6 +185,46 @@ final class AlmanacStore {
         show(ref)
     }
 
+    /// Shows the entry of `mark` with the finding above its form, also if it
+    /// is chosen already.
+    func open(_ mark: EntryFindingMark) async {
+        guard entry(mark.ref) != nil else { return }
+        if mark.ref != selection {
+            guard await savedForChoice() else { return }
+        }
+        findingMark = mark
+        markRevision += 1
+        if mark.ref != selection { show(mark.ref) }
+    }
+
+    /// Takes the finding away from the form.
+    func closeFindingMark() {
+        findingMark = nil
+    }
+
+    /// The form dealt with the finding of `revision`: its line is marked, or
+    /// it will not be.
+    func handledMark(_ revision: Int) {
+        handledMarkRevision = revision
+    }
+
+    /// The finding shown for the chosen entry.
+    var shownFindingMark: EntryFindingMark? {
+        guard let findingMark, findingMark.ref == selection else { return nil }
+        return findingMark
+    }
+
+    /// The section and 0-based line in its text where the shown finding lies;
+    /// `nil` if it lies outside every section, or while the form holds input
+    /// the file does not, since its lines may no longer be those of the file.
+    var findingSectionLine: (title: String, index: Int)? {
+        guard let mark = shownFindingMark, let line = mark.line, let draft, !hasUnsavedInput,
+              let form = form(of: mark.ref.kind)
+        else { return nil }
+        let sections = form.sections.map { (title: $0, textLine: sectionLines[$0], text: draft[.section($0)]) }
+        return EntryFindingPlace.section(fileLine: line, sections: sections)
+    }
+
     private func show(_ ref: EntryRef) {
         if kind != ref.kind {
             kind = ref.kind
@@ -200,8 +265,10 @@ final class AlmanacStore {
     /// Makes `new` the chosen entry and reads its file. The form must be saved before.
     private func select(_ new: EntryRef?) {
         openRequest += 1
+        if findingMark?.ref != new { findingMark = nil }
         selection = new
         document = nil
+        sectionLines = [:]
         draft = nil
         baseline = nil
         problem = nil
@@ -227,7 +294,7 @@ final class AlmanacStore {
         switch result {
         case .success((let document, let content?)):
             self.document = document
-            take(Self.draft(of: content, form: form))
+            take(content, form: form)
         case .success((_, nil)):
             document = nil
             problem = String(localized: "Die Datei ist kein lesbarer Eintrag mehr. Writer ändert sie nicht.")
@@ -237,7 +304,14 @@ final class AlmanacStore {
         }
     }
 
-    /// The file holds `new` now.
+    /// The file holds `content` now.
+    private func take(_ content: EntryContent, form: EntryForm) {
+        sectionLines = Dictionary(
+            content.sections.compactMap { section in section.textLine.map { (section.title, $0) } },
+            uniquingKeysWith: { first, _ in first })
+        take(Self.draft(of: content, form: form))
+    }
+
     private func take(_ new: EntryDraft) {
         if var typed = draft, let old = baseline {
             typed.rebase(from: old, onto: new)
@@ -277,15 +351,7 @@ final class AlmanacStore {
     /// everything typed.
     @discardableResult
     func flush() async -> Bool {
-        while let running = runningFlush { _ = await running.value }
-        // The task clears the field itself, so nobody waits on a finished one.
-        let task = Task {
-            let saved = await self.flushNow()
-            self.runningFlush = nil
-            return saved
-        }
-        runningFlush = task
-        return await task.value
+        await fileWork.run { await self.flushNow() }
     }
 
     private func flushNow() async -> Bool {
@@ -294,12 +360,11 @@ final class AlmanacStore {
             if document != nil { problem = nil }
             return true
         }
-        // A load from outside finishes first, so it never reads the file
-        // while this writes it.
-        while let running = runningLoad { await running.value }
+        // Runs in the queue: no load reads the file while this writes it,
+        // and loads from here go straight, not through the queue.
         if document == nil, selection != nil {
             // The file could not be read before; it may be back by now.
-            await reload(reopen: true)
+            await reloadNow(reopen: true)
         }
         guard let typed = draft, let old = baseline else { return true }
         let changes = typed.changes(against: old)
@@ -340,22 +405,22 @@ final class AlmanacStore {
         writes += 1
         guard request == openRequest else { return false }
         // Also after a failure: the changes before it are in the file.
-        if let content { take(Self.draft(of: content, form: form)) }
+        if let content { take(content, form: form) }
         guard let failure else {
             problem = nil
-            await reload(reopen: false)
+            await reloadNow(reopen: false)
             return !hasUnsavedInput
         }
         if case EntryFailure.ChangedOnDisk = failure {
             // Read the version from outside; the input stays for another try.
-            await reload(reopen: true)
+            await reloadNow(reopen: true)
             if problem == nil {
                 problem = String(
                     localized: "Die Datei wurde außerhalb geändert. Writer hat sie neu gelesen und nichts überschrieben; deine Eingabe steht noch im Formular und ist nicht gesichert.")
             }
         } else {
             // The changes before the refused one are in the file: show them.
-            await reload(reopen: false)
+            await reloadNow(reopen: false)
             problem = entryFailureText(failure)
         }
         return false
@@ -368,25 +433,19 @@ final class AlmanacStore {
     /// the app comes to the front.
     func refresh() async {
         guard wanted else { return }
-        // Never read the file of the entry while the form writes it.
-        while let running = runningFlush { _ = await running.value }
-        await reload(reopen: !hasUnsavedInput)
+        // Whether the file is read again is decided when the load starts:
+        // input typed while it waited stays in the form.
+        await fileWork.run { await self.reloadNow(reopen: !self.hasUnsavedInput) }
+    }
+
+    /// Loads the almanac in the queue, after the saves and loads asked for before.
+    private func reload(reopen: Bool) async {
+        await fileWork.run { await self.reloadNow(reopen: reopen) }
     }
 
     /// Loads the almanac in the background. With `reopen` the file of the
     /// chosen entry is read again too; places of the form with open input
-    /// keep it.
-    private func reload(reopen: Bool) async {
-        while let running = runningLoad { await running.value }
-        // The task clears the field itself, so nobody waits on a finished one.
-        let task = Task {
-            await self.reloadNow(reopen: reopen)
-            self.runningLoad = nil
-        }
-        runningLoad = task
-        await task.value
-    }
-
+    /// keep it. Only from work in the queue.
     private func reloadNow(reopen: Bool) async {
         isLoading = true
         defer { isLoading = false }

@@ -7,26 +7,36 @@
 //! of `writer_core::Document` (conflict copies, keeping or taking a version). `versions`
 //! passes on snapshots and named versions of `writer_versions`, `reorder` the reordering
 //! of chapters and scenes of `writer_model::reorder`, `timeline` the timeline of
-//! `writer_model::timeline`. `almanac` passes on the forms of the entries, the entries
+//! `writer_model::timeline`, `course` the course of a figure through the books of
+//! `writer_model::course`. `almanac` passes on the forms of the entries, the entries
 //! with their relations and appearances, and the file of an entry open for the changes
-//! of its form. `review` passes on the list of findings of `writer-check` and what
-//! the author decides about a finding.
+//! of its form. `import` passes on the import of Markdown and CSV files into the almanac
+//! of `writer_model::import` and what the import sheet may offer as targets. `export` passes
+//! on the manuscript (RTF) and the e-book (EPUB) of `writer_export`. `review` passes on the list of findings of `writer-check`
+//! and what the author decides about a finding. `settings` passes on the settings a
+//! series keeps in its `reihe.yml` (typography, calendar file).
 
 use std::path::Path;
 use std::time::SystemTime;
 
 mod almanac;
 mod chapter;
+mod course;
+mod export;
 mod goals;
+mod import;
 mod reorder;
 mod review;
+mod settings;
 mod timeline;
 mod versions;
 
 pub use almanac::{
     Almanac, AlmanacEntry, EntryAppearance, EntryContent, EntryDocument, EntryFailure,
-    EntryFieldValue, EntryForm, EntryFormField, EntryRef, EntryRelation, EntrySectionText,
-    EntryType, FieldNeed, FieldType, FormValue, RelationDirection, entry_forms, load_almanac,
+    EntryFieldValue, EntryForm, EntryFormField, EntryHistoryKind, EntryHistoryParts,
+    EntryHistoryRow, EntryRef, EntryRelation, EntrySectionText, EntryType, FieldNeed, FieldType,
+    FormValue, HistoryLineFailure, RelationDirection, entry_forms, history_line, history_rows,
+    load_almanac,
 };
 
 pub use chapter::{
@@ -34,16 +44,35 @@ pub use chapter::{
 };
 pub use versions::{
     SnapshotInfo, SnapshotScope, VersionChangeKind, VersionComparison, VersionDiffLine,
-    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionSide,
-    compare_versions, create_snapshot, diff_version_file, list_snapshots,
+    VersionFailure, VersionFileChange, VersionLineKind, VersionLinePart, VersionRestored,
+    VersionSide, compare_versions, create_snapshot, delete_snapshot, diff_version_file,
+    list_snapshots, restore_snapshot,
 };
 
-pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
-pub use reorder::{ChapterRename, ReorderFailure, move_scene, move_scene_back, reorder_chapters};
-pub use review::{
-    FindingChapter, FindingMark, FindingSuggestion, ReviewFailure, ReviewFinding, SeriesReview,
-    apply_finding_suggestion, review_series, set_finding_intended,
+pub use course::{
+    CourseAppearance, CourseBook, CourseFigure, CourseLine, CourseLineKind, CourseState,
+    FigureCourse, FigureCourses, load_figure_course,
 };
+pub use export::{ExportFailure, ExportedFile, ManuscriptLayout, export_ebook, export_manuscript};
+pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};
+pub use import::{
+    ImportColumn, ImportColumnTarget, ImportConflict, ImportContent, ImportEntry, ImportFailure,
+    ImportGroup, ImportKindTargets, ImportLabel, ImportLabelMapping, ImportLabelPart,
+    ImportMapping, ImportOpenLink, ImportOutline, ImportPreview, ImportResult, ImportSkipped,
+    ImportSource, ImportSourceSummary, ImportTarget, ImportTargetField, ImportTargets,
+    import_apply, import_inspect, import_plan, import_targets,
+};
+pub use reorder::{
+    ChapterMove, ChapterRename, ChapterReorder, KeptSource, NumberChange, ReorderFailure,
+    ScenePlace, TextStep, move_chapter, move_scene, move_scene_back, move_scene_to,
+    reorder_chapters, reorder_chapters_back, undo_move_chapter, undo_text_steps,
+};
+pub use review::{
+    FindingChapter, FindingCheck, FindingMark, FindingScope, FindingSuggestion, ReviewFailure,
+    ReviewFinding, SeriesReview, apply_finding_suggestion, finding_checks, review_series,
+    review_series_run, set_finding_intended,
+};
+pub use settings::{SettingFailure, set_series_calendar, set_series_typography};
 pub use timeline::{
     SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,
     TimelineTrackKind, load_timeline,
@@ -51,7 +80,14 @@ pub use timeline::{
 
 uniffi::setup_scaffolding!();
 
-/// Why a folder cannot be loaded as a series, mirrors `writer_model::LoadError`.
+/// Whether `name`, as the app passes it, is the plain name of a file or folder: one part
+/// of a path, not empty, neither `.` nor `..`, without a separator of any system.
+fn is_plain_name(name: &str) -> bool {
+    Path::new(name).file_name().is_some_and(|n| n == name) && !name.contains(['/', '\\', '\0'])
+}
+
+/// Why a folder cannot be loaded as a series, mirrors `writer_model::LoadError`, or why a
+/// part of it cannot be checked.
 ///
 /// Flat: in Swift every case carries `message`, the German text of the core
 /// (`Display`), ready to show to the author.
@@ -64,21 +100,20 @@ pub enum SeriesError {
     NoSeriesFile,
     /// The folder cannot be read.
     Read { reason: String },
-}
-
-impl SeriesError {
-    fn to_core(&self) -> writer_model::LoadError {
-        match self {
-            Self::NotAFolder => writer_model::LoadError::NotAFolder,
-            Self::NoSeriesFile => writer_model::LoadError::NoSeriesFile,
-            Self::Read { reason } => writer_model::LoadError::Read(reason.clone()),
-        }
-    }
+    /// The book or chapter to check is not in the folder (any more).
+    ScopeGone,
 }
 
 impl std::fmt::Display for SeriesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.to_core().fmt(f)
+        match self {
+            Self::NotAFolder => writer_model::LoadError::NotAFolder.fmt(f),
+            Self::NoSeriesFile => writer_model::LoadError::NoSeriesFile.fmt(f),
+            Self::Read { reason } => writer_model::LoadError::Read(reason.clone()).fmt(f),
+            Self::ScopeGone => f.write_str(
+                "Den gewählten Band oder das gewählte Kapitel gibt es im Reihenordner nicht mehr. Bitte die Reihe neu laden und erneut prüfen.",
+            ),
+        }
     }
 }
 
@@ -103,6 +138,12 @@ pub struct SeriesOutline {
     pub typography: SeriesTypography,
     /// `tagesziel_woerter` from `reihe.yml`.
     pub daily_word_goal: Option<u64>,
+    /// `kalender` from `reihe.yml`: path of the calendar file relative to the series
+    /// folder; `None` means the Gregorian calendar.
+    pub calendar: Option<String>,
+    /// Whether `reihe.yml` has an error about `kalender`, e.g. a path out of the series
+    /// folder. With it `calendar` is `None` though the field is there.
+    pub calendar_refused: bool,
     /// The books under `baende/`, in the order of their folder names.
     pub books: Vec<BookOutline>,
     /// Every message about the folder, in the order of the core.
@@ -297,7 +338,17 @@ impl From<writer_model::SeriesFolder> for SeriesOutline {
             .map(|series| series.typography)
             .unwrap_or_default()
             .into();
+        let calendar_refused = folder.messages.iter().any(|m| {
+            m.path == Path::new(writer_model::SERIES_FILE)
+                && m.severity == writer_model::Severity::Error
+                && m.field.as_deref() == Some(writer_model::CALENDAR_KEY)
+        });
         Self {
+            calendar_refused,
+            calendar: folder
+                .series
+                .as_ref()
+                .and_then(|series| series.calendar.clone()),
             daily_word_goal: folder
                 .series
                 .as_ref()
@@ -409,4 +460,21 @@ pub fn load_series(path: String) -> Result<SeriesOutline, SeriesError> {
         }
     }
     Ok(outline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plain_name;
+
+    #[test]
+    fn a_plain_name_is_one_part_of_a_path() {
+        for name in ["01-band", "mole.md", ".versteckt", "Übergabe am Kai", "..."] {
+            assert!(is_plain_name(name), "{name}");
+        }
+        for name in [
+            "", ".", "..", "/", "a/b", "a/", "/a", "a/.", "../a", "a\\b", "a\0",
+        ] {
+            assert!(!is_plain_name(name), "{name:?}");
+        }
+    }
 }

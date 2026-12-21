@@ -4,19 +4,18 @@
 //! [`export_chapter`] read the chapters of a loaded series folder for it. They follow no
 //! link, read only regular files, none above `MAX_MARKDOWN_BYTES` and no more than
 //! `MAX_SERIES_BYTES` for a book, and write nothing. If a chapter cannot be read there is
-//! no manuscript at all, so that nobody passes on one with a gap.
+//! no manuscript at all, so that nobody passes on one with a gap. The e-book
+//! ([`crate::epub`]) reads a book the same way and reports the same errors.
 
 use std::fmt;
-use std::fs::{self, File};
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use writer_model::{
-    BOOKS, BookFolder, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, SeriesFolder,
-    manuscript_text, one_line, read_chapter,
+    BOOKS, BookFolder, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, ReadRefused, SeriesFolder,
+    manuscript_text, one_line, read_chapter, read_text,
 };
 
-use crate::prose::{Block, Prose, read_prose};
+use crate::prose::{Block, Prose, plain_prose, read_prose};
 use crate::rtf::{Layout, Writer};
 
 /// What the caller chooses for a manuscript.
@@ -77,6 +76,10 @@ pub enum ExportError {
     TooLarge { book: String },
     /// A chapter cannot be read; `path` is relative to the series folder.
     Read { path: PathBuf, reason: String },
+    /// The file of the book would be larger than Writer makes one.
+    OutputTooLarge { book: String },
+    /// The file of the book cannot be put together.
+    Write { book: String },
 }
 
 impl fmt::Display for ExportError {
@@ -119,13 +122,23 @@ impl fmt::Display for ExportError {
             ),
             Self::TooLarge { book } => write!(
                 f,
-                "Die Kapitel im Band `{}` sind zusammen zu groß, Writer liest sie nicht. Das \
-                 Manuskript wurde nicht erzeugt.",
+                "Die Kapitel im Band `{}` sind zusammen zu groß, Writer liest sie nicht. Es \
+                 wurde nichts exportiert.",
+                one_line(book)
+            ),
+            Self::OutputTooLarge { book } => write!(
+                f,
+                "Die Datei zum Band `{}` würde zu groß. Es wurde nichts exportiert.",
+                one_line(book)
+            ),
+            Self::Write { book } => write!(
+                f,
+                "Die Datei zum Band `{}` ließ sich nicht schreiben. Es wurde nichts exportiert.",
                 one_line(book)
             ),
             Self::Read { path, reason } => write!(
                 f,
-                "{}: {} Das Manuskript wurde nicht erzeugt.",
+                "{}: {} Es wurde nichts exportiert.",
                 one_line(&path.to_string_lossy()),
                 reason
             ),
@@ -144,9 +157,17 @@ pub fn render(document: &Document, options: &ManuscriptOptions) -> String {
     write(document, &chapters, options)
 }
 
-/// The manuscript text of `chapter` as prose.
+/// The manuscript text of `chapter` as prose. A chapter file above
+/// [`writer_markdown::MAX_MARKS`] is plain text as a whole, also if its manuscript text
+/// alone would be below: its footnote and reference definitions in the workshop are gone
+/// with the workshop, so its references stay as written.
 fn prose(chapter: &ChapterText) -> Prose {
-    read_prose(&manuscript_text(&chapter.markdown))
+    let manuscript = manuscript_text(&chapter.markdown);
+    if writer_markdown::too_many_marks(&chapter.markdown).is_some() {
+        plain_prose(&manuscript)
+    } else {
+        read_prose(&manuscript)
+    }
 }
 
 /// [`render`] with the prose of the chapters of `document`, in their order.
@@ -164,11 +185,9 @@ fn write(document: &Document, chapters: &[Prose], options: &ManuscriptOptions) -
         writer.title_page(&lines);
     }
     for (chapter, prose) in document.chapters.iter().zip(chapters) {
-        let has_heading = matches!(prose.blocks.first(), Some(Block::Heading { level: 1, .. }));
-        let title = chapter.title.as_deref().filter(|_| !has_heading);
-        if prose.blocks.is_empty() && title.is_none() {
+        let Some(title) = chapter_start(chapter.title.as_deref(), prose) else {
             continue;
-        }
+        };
         writer.start_page();
         if let Some(title) = title {
             writer.chapter_heading(title);
@@ -180,6 +199,27 @@ fn write(document: &Document, chapters: &[Prose], options: &ManuscriptOptions) -
         None => document.title.clone(),
     };
     writer.finish(&header, document.title_page)
+}
+
+/// How a chapter starts in every export: `None` if it is left out, because it has no
+/// manuscript text and no title, else `Some` with the `titel` to stand above its text as
+/// its heading. That is only a `titel` that shows text, and only if the text does not
+/// start with a heading of the first level of its own.
+pub(crate) fn chapter_start<'a>(title: Option<&'a str>, prose: &Prose) -> Option<Option<&'a str>> {
+    let has_heading = matches!(prose.blocks.first(), Some(Block::Heading { level: 1, .. }));
+    let above = title.filter(|t| !has_heading && shows_text(t));
+    if prose.blocks.is_empty() && above.is_none() {
+        return None;
+    }
+    Some(above)
+}
+
+/// Whether `text` has a character a reader sees: one that is not blank, not invisible and
+/// not a control character.
+fn shows_text(text: &str) -> bool {
+    one_line(text)
+        .chars()
+        .any(|c| !c.is_whitespace() && crate::xhtml::allowed(c))
 }
 
 /// The manuscript of the book in the folder `book` of `series`: a title page, then all
@@ -204,6 +244,49 @@ fn book_within(
     options: &ManuscriptOptions,
     budget: u64,
 ) -> Result<Manuscript, ExportError> {
+    let loaded = load_book(series, book, budget)?;
+    let document = Document {
+        title: loaded.title,
+        subtitle: loaded.subtitle,
+        title_page: true,
+        chapters: loaded.chapters,
+    };
+    Ok(Manuscript {
+        file_name: format!("{}.rtf", loaded.folder),
+        rtf: write(&document, &loaded.texts, options),
+    })
+}
+
+/// A book read for an export: what every format makes its file of.
+pub(crate) struct LoadedBook {
+    /// The name of its folder under `baende/`, as the loaded series has it.
+    pub folder: String,
+    /// The title of the book, without `band.yml` the name of its folder.
+    pub title: String,
+    /// The title of the series, if `reihe.yml` can be loaded.
+    pub series: Option<String>,
+    /// The number of the book as written in `band.yml`.
+    pub number: Option<String>,
+    /// The series and the number of the book in one line, as far as they are known.
+    pub subtitle: Option<String>,
+    /// The chapters in the order of their file names.
+    pub chapters: Vec<ChapterText>,
+    /// The manuscript text of each chapter as prose, in the same order.
+    pub texts: Vec<Prose>,
+}
+
+/// Reads the chapters of the book in the folder `book` of `series`, no more than `budget`
+/// bytes in all.
+///
+/// # Errors
+///
+/// If there is no such book, it has no chapters, none of them has manuscript text, one
+/// of them cannot be read or they are larger than `budget` in all.
+pub(crate) fn load_book(
+    series: &SeriesFolder,
+    book: &str,
+    budget: u64,
+) -> Result<LoadedBook, ExportError> {
     let folder = find_book(series, book)?;
     if folder.chapters.is_empty() {
         return Err(ExportError::NoChapters {
@@ -234,21 +317,20 @@ fn book_within(
         None => (folder.folder.clone(), None),
     };
     let series_title = series.series.as_ref().map(|s| s.title.clone());
-    let subtitle = match (series_title, number) {
+    let subtitle = match (&series_title, &number) {
         (Some(series), Some(number)) => Some(format!("{series}, Band {number}")),
-        (Some(series), None) => Some(series),
+        (Some(series), None) => Some(series.clone()),
         (None, Some(number)) => Some(format!("Band {number}")),
         (None, None) => None,
     };
-    let document = Document {
+    Ok(LoadedBook {
+        folder: folder.folder.clone(),
         title,
+        series: series_title,
+        number,
         subtitle,
-        title_page: true,
         chapters,
-    };
-    Ok(Manuscript {
-        file_name: format!("{}.rtf", folder.folder),
-        rtf: write(&document, &texts, options),
+        texts,
     })
 }
 
@@ -315,33 +397,14 @@ fn read(series: &SeriesFolder, folder: &str, file: &str) -> Result<ChapterText, 
         path: relative.clone(),
         reason: reason.to_owned(),
     };
-    // No part of the path below the series folder may be a link, and the chapter must be
-    // a regular file: opening a pipe would wait for someone to write into it.
-    let mut path = series.root.clone();
-    let mut regular = false;
-    for part in &relative {
-        path.push(part);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(refused("Verknüpfung, Writer folgt ihr nicht."));
-            }
-            Ok(meta) => regular = meta.file_type().is_file(),
-            Err(_) => return Err(refused("Die Datei ist nicht lesbar.")),
-        }
-    }
-    if !regular {
-        return Err(refused("Keine gewöhnliche Datei, Writer liest sie nicht."));
-    }
-    let mut bytes = Vec::new();
-    // One byte more than allowed, so that the size cannot change between check and read.
-    File::open(&path)
-        .and_then(|f| f.take(MAX_MARKDOWN_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|_| refused("Die Datei ist nicht lesbar."))?;
-    if bytes.len() as u64 > MAX_MARKDOWN_BYTES {
-        return Err(refused("Die Datei ist zu groß, Writer liest sie nicht."));
-    }
-    let markdown = String::from_utf8(bytes)
-        .map_err(|_| refused("Die Datei ist kein gültiges UTF-8, Writer liest sie nicht."))?;
+    // Read the way loading reads (`read_text`): no link on any part of the path, only an
+    // ordinary file, checked at the open file, and no waiting at a pipe. Link, no ordinary
+    // file and no UTF-8 are worded as loading words them.
+    let markdown = read_text(&series.root, &relative, MAX_MARKDOWN_BYTES).map_err(|e| match e {
+        ReadRefused::TooLarge => refused("Die Datei ist zu groß, Writer liest sie nicht."),
+        ReadRefused::Unreadable(_) => refused("Die Datei ist nicht lesbar."),
+        other => refused(other.message().unwrap_or("Die Datei ist nicht lesbar.")),
+    })?;
     let title = read_chapter(&markdown).value.and_then(|c| c.title);
     Ok(ChapterText { title, markdown })
 }
@@ -374,8 +437,8 @@ mod tests {
         );
         assert_eq!(
             e.to_string(),
-            "Die Kapitel im Band `b` sind zusammen zu groß, Writer liest sie nicht. Das \
-             Manuskript wurde nicht erzeugt."
+            "Die Kapitel im Band `b` sind zusammen zu groß, Writer liest sie nicht. Es \
+             wurde nichts exportiert."
         );
     }
 }

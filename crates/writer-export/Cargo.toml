@@ -15,8 +15,17 @@ workspace = true
 # Same version and features as in writer-markdown: the export walks the tree that crate
 # parses with.
 comrak = { version = "0.59.0", default-features = false, features = ["attributes"] }
+# The identifier of an e-book is a hash of what names the book.
+sha2 = "0.11"
 writer-markdown = { path = "../writer-markdown" }
 writer-model = { path = "../writer-model" }
+# The archive of an e-book. Only Deflate, without the formats and the encryption an
+# e-book does not use.
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+# Limits the memory of the test on table cells.
+cap = "0.1.2"
+# The tests read the XML files of an e-book with it.
+roxmltree = "0.21"
 tempfile = "3"

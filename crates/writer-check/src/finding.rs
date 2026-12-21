@@ -13,6 +13,17 @@ pub enum FindingKind {
     /// A figure appears before its birth or after its death, or its dates of birth and
     /// death do not fit.
     Lifetime,
+    /// A chapter plays before the chapter that comes earlier in its book.
+    Chronology,
+    /// A chapter plays outside the story time of its book.
+    StoryFrame,
+    /// A jump in time told at the start of a chapter does not fit the days since the
+    /// chapter before.
+    TimeJump,
+    /// A word of the text is almost a name of the almanac.
+    NameVariant,
+    /// A wiki-link leads to no entry but almost names one.
+    LinkVariant,
     /// A word stands again within the distance the style rules allow.
     Repetition,
     /// A filler word of the style rules.
@@ -23,6 +34,10 @@ pub enum FindingKind {
     DialogueShare,
     /// A text that a rule of the author forbids.
     StyleRule,
+    /// A quotation mark that is not the one the series writes at this place.
+    Quotes,
+    /// A dash, or a hyphen written for one, that is not the dash of the series.
+    Dash,
 }
 
 impl FindingKind {
@@ -32,11 +47,18 @@ impl FindingKind {
         match self {
             FindingKind::Age => "alter",
             FindingKind::Lifetime => "lebenszeit",
+            FindingKind::Chronology => "chronologie",
+            FindingKind::StoryFrame => "erzaehlzeit",
+            FindingKind::TimeJump => "zeitsprung",
+            FindingKind::NameVariant => "schreibweise",
+            FindingKind::LinkVariant => "verweis",
             FindingKind::Repetition => "wortwiederholung",
             FindingKind::Filler => "fuellwort",
             FindingKind::SentenceLength => "satzlaenge",
             FindingKind::DialogueShare => "dialogquote",
             FindingKind::StyleRule => "stilregel",
+            FindingKind::Quotes => "anfuehrungszeichen",
+            FindingKind::Dash => "gedankenstrich",
         }
     }
 
@@ -45,11 +67,16 @@ impl FindingKind {
     pub fn origin(self) -> Origin {
         match self {
             FindingKind::Age | FindingKind::Lifetime => Origin::Consistency,
+            FindingKind::Chronology | FindingKind::StoryFrame | FindingKind::TimeJump => {
+                Origin::Time
+            }
+            FindingKind::NameVariant | FindingKind::LinkVariant => Origin::Names,
             FindingKind::Repetition
             | FindingKind::Filler
             | FindingKind::SentenceLength
             | FindingKind::DialogueShare
             | FindingKind::StyleRule => Origin::Style,
+            FindingKind::Quotes | FindingKind::Dash => Origin::Typography,
         }
     }
 }
@@ -59,17 +86,41 @@ impl FindingKind {
 pub enum Origin {
     /// Ages and lifetimes, see [`crate::consistency`].
     Consistency,
+    /// The order of the story times and the time between them, see [`crate::time`].
+    Time,
+    /// Spellings close to the names of the almanac, see [`crate::names`].
+    Names,
     /// The style rules of the series, see [`crate::style`].
     Style,
+    /// The quotation marks and the dash of the series, see [`crate::typography`].
+    Typography,
 }
 
 impl Origin {
+    /// Every check, in the order in which they run and share the room in the list.
+    pub const ALL: [Origin; 5] = [
+        Origin::Consistency,
+        Origin::Time,
+        Origin::Names,
+        Origin::Style,
+        Origin::Typography,
+    ];
+
+    /// The check with the stable name `id` ([`Origin::id`]).
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Origin> {
+        Self::ALL.into_iter().find(|origin| origin.id() == id)
+    }
+
     /// Stable name of the origin.
     #[must_use]
     pub fn id(self) -> &'static str {
         match self {
             Origin::Consistency => "konsistenz",
+            Origin::Time => "zeit",
+            Origin::Names => "namen",
             Origin::Style => "stil",
+            Origin::Typography => "typografie",
         }
     }
 
@@ -78,23 +129,32 @@ impl Origin {
     pub fn label(self) -> &'static str {
         match self {
             Origin::Consistency => "Konsistenz",
+            Origin::Time => "Zeit",
+            Origin::Names => "Namen",
             Origin::Style => "Stil",
+            Origin::Typography => "Typografie",
         }
     }
 }
 
-/// What Writer proposes to settle a finding: a new value for a line of the history.
+/// What Writer proposes to settle a finding: a new text for one place of a line.
 ///
-/// The line is `- am <Datum> | Aussage | Wert | Quelle`; the proposal replaces the value
-/// `old` in line `line` of the file of the finding with `new` and leaves everything else.
-/// [`crate::review::apply_suggestion`] does that, only on the wish of the author.
+/// Without `column` the place is the age of a line of the history,
+/// `- am <Datum> | Aussage | Wert | Quelle`: the proposal replaces the value `old` in line
+/// `line` of the file of the finding with `new`. With `column` it is the text `old` that
+/// starts at that column of line `line` of a chapter, a quotation mark or a dash. Either
+/// way everything else stays. [`crate::review::apply_suggestion`] carries the proposal
+/// out, only on the wish of the author.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Suggestion {
     /// 1-based line in the file of the finding.
     pub line: usize,
-    /// The value as it stands in the line.
+    /// 1-based column in the line at which `old` starts, counted in characters; `None`
+    /// for the age of a line of the history.
+    pub column: Option<usize>,
+    /// The text as it stands in the line.
     pub old: String,
-    /// The value Writer proposes.
+    /// The text Writer proposes.
     pub new: String,
 }
 
@@ -102,7 +162,10 @@ impl Suggestion {
     /// The proposal in German for the author.
     #[must_use]
     pub fn text(&self) -> String {
-        format!("Alter {} statt {} eintragen.", self.new, self.old)
+        match self.column {
+            None => format!("Alter {} statt {} eintragen.", self.new, self.old),
+            Some(_) => format!("{} statt {} schreiben.", self.new, self.old),
+        }
     }
 }
 
@@ -158,12 +221,31 @@ mod tests {
         assert_eq!(FindingKind::StyleRule.id(), "stilregel");
         assert_eq!(FindingKind::Age.origin().label(), "Konsistenz");
         assert_eq!(Origin::Consistency.id(), "konsistenz");
-        let suggestion = Suggestion {
+        let mut suggestion = Suggestion {
             line: 3,
+            column: None,
             old: "31".to_owned(),
             new: "35".to_owned(),
         };
         assert_eq!(suggestion.text(), "Alter 35 statt 31 eintragen.");
+        suggestion.column = Some(7);
+        assert_eq!(suggestion.text(), "35 statt 31 schreiben.");
+        assert_eq!(FindingKind::Quotes.id(), "anfuehrungszeichen");
+        assert_eq!(FindingKind::Dash.id(), "gedankenstrich");
+        assert_eq!(FindingKind::Dash.origin(), Origin::Typography);
+        assert_eq!(Origin::Typography.id(), "typografie");
+        assert_eq!(Origin::Typography.label(), "Typografie");
+        assert_eq!(FindingKind::Chronology.id(), "chronologie");
+        assert_eq!(FindingKind::StoryFrame.id(), "erzaehlzeit");
+        assert_eq!(FindingKind::TimeJump.id(), "zeitsprung");
+        assert_eq!(FindingKind::TimeJump.origin(), Origin::Time);
+        assert_eq!(Origin::from_id("zeit"), Some(Origin::Time));
+        assert_eq!(Origin::Time.label(), "Zeit");
+        assert_eq!(FindingKind::NameVariant.id(), "schreibweise");
+        assert_eq!(FindingKind::LinkVariant.id(), "verweis");
+        assert_eq!(FindingKind::LinkVariant.origin(), Origin::Names);
+        assert_eq!(Origin::from_id("namen"), Some(Origin::Names));
+        assert_eq!(Origin::Names.label(), "Namen");
         assert_eq!(FindingKind::Filler.origin(), Origin::Style);
         assert_eq!(Origin::Style.id(), "stil");
         assert_eq!(Origin::Style.label(), "Stil");

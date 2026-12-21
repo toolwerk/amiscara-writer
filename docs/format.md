@@ -56,6 +56,20 @@ Ohne Meldung übergeht Writer:
 
 Verknüpfungen (symbolischen Links) innerhalb des Reihenordners folgt Writer nicht, er meldet sie an den Stellen, die er sonst lesen würde. Der Reihenordner selbst darf eine Verknüpfung sein.
 
+Beim Lesen einer Datei der Reihe (Laden, Prüfungen, Liste der gewollten Funde, Export) öffnet Writer auf Mac und Linux jeden Ordner auf dem Weg und die Datei selbst Schritt für Schritt vom Reihenordner aus, folgt dabei keiner Verknüpfung und prüft an der schon geöffneten Datei, ob sie eine gewöhnliche Datei ist. Tauscht jemand mit Schreibrecht im Reihenordner (etwa in einem geteilten Ordner) eine Datei oder einen Ordner während des Ladens gegen eine Verknüpfung oder eine Pipe, liest Writer sie nicht und wartet auch nicht an der Pipe. Auf anderen Systemen fehlen die nötigen Systemaufrufe; dort prüft Writer jeden Teil des Wegs unmittelbar vor dem Öffnen, ein Tausch genau dazwischen fällt dann nicht auf.
+
+Eine Datei der Reihe mit einem zweiten Namen (einer harten Verknüpfung) liest Writer nicht: Der andere Name kann außerhalb der Reihe liegen, etwa bei einer privaten Datei, die jemand mit Schreibrecht im Reihenordner an die Stelle eines Kapitels gesetzt hat. Das gilt überall, wo Writer eine Datei der Reihe liest: beim Laden, im Editor, bei den Prüfungen und der Fundliste, beim Umordnen, bei Fassungen und beim Export. Writer prüft die Zahl der Namen an der schon geöffneten Datei und meldet "Zweiter Name einer Datei (harte Verknüpfung), Writer liest sie nicht." bzw. im Editor "Die Datei hat einen zweiten Namen (eine harte Verknüpfung), Writer liest sie nicht." Wer eine Datei absichtlich unter zwei Namen führt, etwa in zwei Reihen, legt stattdessen eine Kopie ab. Sichern bleibt möglich: Writer ersetzt die Datei wie unten beschrieben durch eine neue und trennt damit nur den Namen in der Reihe ab, die andere Datei bleibt unverändert. Die Prüfung gibt es auf dem Mac, unter Linux und anderen Unix-Systemen, unter Windows nicht.
+
+Beim Schreiben aus der Fundliste (Vorschlag annehmen, Fund als gewollt merken) geht Writer genauso vor: Er öffnet die Ordner auf dem Weg vom Reihenordner aus, ohne einer Verknüpfung zu folgen. Beim Annehmen eines Vorschlags prüft er den Text, wie er gerade ist, ändert nur die eine Stelle und schreibt nur, wenn die Datei unmittelbar vor dem Schreiben noch so lautet; Zeilenenden und Byte-Order-Mark bleiben Byte für Byte erhalten. Die Liste der gewollten Funde schreibt Writer jedes Mal ganz neu. Wie er eine Datei dabei ersetzt, steht weiter unten bei "Ersetzt Writer eine vorhandene Datei". Liegt an der Stelle der Datei oder eines Ordners eine Verknüpfung, eine Pipe oder ein Ordner, schreibt Writer nichts. Auf anderen Systemen prüft Writer auch hier jeden Teil unmittelbar vor dem Schreiben; ein Tausch genau dazwischen fällt dort nicht auf.
+
+Fassungen (anlegen, auflisten, vergleichen, wiederherstellen, löschen, siehe "Fassungen") und Konfliktkopien in `werkstatt/konflikte` eines Bandes erreicht Writer auf dieselbe Weise: Er öffnet den Reihenordner bzw. den Ordner des Bandes einmal und öffnet und legt von dort jeden Ordner und jede Datei an, ohne einer Verknüpfung zu folgen; Art und Größe einer Datei prüft er an der schon geöffneten Datei. Tauscht ein anderes Programm währenddessen einen Ordner gegen eine Verknüpfung, schreibt Writer weiter in den Ordner, den er geöffnet hat, und nichts landet außerhalb. Auf anderen Systemen prüft er jeden Teil unmittelbar vor dem Zugriff.
+
+Das Kapitel im Editor hält Writer genauso: Beim Öffnen öffnet er den Ordner des Kapitels einmal und liest, sichert und legt die Kapiteldatei danach nur noch in diesem Ordner an, auch beim Neuladen, bei "Meine Fassung behalten" und beim Wiederanlegen einer verschwundenen Datei. Den Ordner des Bandes hält er dabei mit offen und legt Konfliktkopien des offenen Kapitels nur dort an, solange der Band noch an seinem Platz liegt; ist er verschoben, etwa in den Papierkorb, oder gegen eine Verknüpfung getauscht, legt Writer keine Kopie an und sagt das. Ist der Ordner des Kapitels oder ein Ordner darüber inzwischen verschoben, umbenannt oder gegen eine Verknüpfung getauscht, auch gegen eine, die zurück zu ihm führt, gilt das Kapitel als verschwunden, und Writer schreibt das Kapitel nicht an den neuen Ort. "Fassung von außen übernehmen" legt erst dann eine Kopie des Editortexts an, wenn sich die Datei lesen lässt. Liegt an der Stelle der Kapiteldatei eine Verknüpfung, eine Pipe, eine Datei mit einem zweiten Namen oder etwas anderes als eine gewöhnliche Datei, gilt das als Änderung von außen; Writer liest und schreibt nicht hindurch und bleibt nicht hängen. "Meine Fassung behalten" und "Fassung von außen übernehmen" legen dann keine Konfliktkopie an und nennen den Grund, so landet der Inhalt einer fremden Datei nie in `werkstatt/konflikte`. Eine Kapiteldatei über 4 MB öffnet der Editor nicht und liest sie auch später nicht ein.
+
+Einen Almanach-Eintrag im Formular sichert Writer über seinen Pfad. Liegt dort inzwischen eine Verknüpfung, schreibt Writer nichts, auch nicht in ihr Ziel, und meldet "Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein." Das prüft der Kern bei jedem Sichern über einen Pfad selbst, auf Mac und Linux noch einmal beim Schreiben im geöffneten Ordner. Ein Tausch des Ordners selbst fällt dabei noch nicht auf (#278).
+
+Ersetzt Writer eine vorhandene Datei, beim Sichern im Editor, beim Schreiben aus der Fundliste, beim Umordnen und beim Wiederherstellen einer Fassung, geht er immer gleich vor (das Umordnen prüft vorher zusätzlich, ob es im Ordner Dateien anlegen darf, siehe "Umordnen"): Der neue Inhalt kommt in eine Hilfsdatei `.<dateiname>.<zufall>.amiscara-tmp` daneben, die dann an die Stelle der Datei tritt. Rechte ohne Setuid-, Setgid- und Sticky-Bit, Gruppe und erweiterte Attribute bleiben, eine neue Datei bekommt die Rechte `rw-r--r--`, eine schreibgeschützte Datei bleibt unverändert, und darf Writer im Ordner keine Datei anlegen, schreibt er direkt in die Datei, außer sie hat noch einen zweiten Namen (eine harte Verknüpfung), der außerhalb liegen kann; dann schreibt er nichts.
+
 ### Reihenfolge
 
 Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge ihrer Dateinamen. Einträge stehen nach Typ in der Reihenfolge der Tabelle unter "Typen und ihre Felder", je Typ nach Dateinamen. Es ist dieselbe Reihenfolge wie im Dateibaum: Ziffern im Namen zählen als Zahl (`2-ankunft` vor `10-abschied`), Groß- und Kleinschreibung spielt keine Rolle (`anhang` vor `Prolog`). Alles andere wird Zeichen für Zeichen nach dem Zeichencode verglichen. Verglichen wird der ganze Name samt Endung, deshalb steht `kapitel-2.md` vor `kapitel.md`. Sind zwei Namen so gleich, entscheidet die Schreibweise: `01` steht vor `1`, `Anhang` vor `anhang`.
@@ -70,8 +84,14 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Front Matter eines Kalenders | 64 KB | Fehler, Writer rechnet ohne Kalender |
 | Alle Dateien einer Reihe zusammen | 256 MB | Fehler an jeder Datei, die nicht mehr in den Rest passt; alles andere bleibt geladen |
 | Zeilen mit `- ` oder `* ` im Verlauf eines Eintrags | 1000 | Hinweis, Writer liest die übrigen nicht |
+| Tabellenzellen in einem Markdown-Text | 100.000 | Writer liest die Tabellen dieses Texts als gewöhnlichen Text; beim Laden der Reihe ein Hinweis an der Datei |
+| Zeilenumbrüche und ASCII-Satzzeichen in einem Markdown-Text, zusammen | 100.000 | Writer liest den Text als einfachen Text; beim Laden der Reihe ein Hinweis an der Datei |
 
 Ein KB sind 1024 Byte.
+
+Die Tabellenzellen zählt Writer vor jedem Lesen nach oben geschätzt: Jede Zeile, die die Trennzeile einer Tabelle sein kann (nur `|`, `-`, `:` und Leerraum samt vertikalem Tabulator und Seitenvorschub, mit mindestens einem `-`, aber nicht nur `-` und Leerzeichen, wie die Linie unter einer Überschrift), zählt so viele Spalten, wie sie `|` hat, plus eins, mal ihre Zeilen bis zur nächsten Leerzeile plus zwei. Eine Leerzeile in einem Zitat (nur `>`) zählt als Leerzeile. Die Grenze gilt für jeden Text, den Writer liest, auch im Editor, in den Prüfungen und im Export; der Manuskripttext eines Kapitels ohne Werkstatt zählt dort für sich. Der Hinweis nennt die Zeile der Trennzeile, mit der die Zählung die Grenze überschreitet. Breite Tabellen mit vielen kurzen Zeilen kosten sonst beim Lesen ein Vielfaches ihrer Größe an Arbeitsspeicher.
+
+Ebenso zählt Writer vor jedem Lesen die Zeilenumbrüche (`\n`, `\r\n` oder ein einzelnes `\r`, je einer) und die ASCII-Satzzeichen eines Texts, also alle Zeichen wie `*`, `_`, `-`, `#`, `[`, `>`, `|`, `.`, `,` und `!`; dazu zählt jedes `w` direkt hinter einem `w`, denn dort könnte eine Adresse mit `www.` beginnen. Alles, was Markdown auszeichnet, beginnt mit einer Zeile oder einem dieser Zeichen, und jedes davon kann beim Lesen einige hundert Byte Arbeitsspeicher kosten: 4 MB kurzer Zeilen oder eine Zeile aus `*a* *a* ...` bänden sonst über 1 GB. Bis zur Grenze bindet das Lesen eines Texts höchstens rund 75 MB; gewöhnlicher Text hat etwa ein solches Zeichen je 16 Byte und erreicht die Grenze erst bei rund 1,6 MB. Über der Grenze liest der Kern den Text als einfachen Text, auch für Gliederung, Prüfungen und Export (die Editor-Fläche zeigt weiter Überschriften und Auszeichnung, denn sie liest mit eigenem Parser): Das Front Matter bleibt gültig, aber der Text hat keine Überschriften, Szenen, Links, Fußnoten, Tabellen oder Kommentare, die Prüfungen von Stil und Text finden darin keine Absätze und melden nichts, das Formatieren ändert ihn nicht, und beim Umbenennen eines Eintrags bleiben die Links darin unverändert. Der Manuskripttext eines Kapitels lässt auch dann Kommentare `<!-- -->` und die Werkstatt weg: Ein Kommentar reicht vom `<!--` bis zum nächsten `-->` oder bis zum Ende des Manuskripts vor der Werkstatt, wo immer er steht, auch in Code und mitten im Satz. Die Werkstatt beginnt an derselben Überschrift wie unter der Grenze (Ebene 2, der sichtbare Text beginnt mit "Werkstatt" oder "Anmerkungen", davor steht ein Absatz), `## Zurück in die Werkstatt` beginnt also keine; Writer liest das Kapitel dafür stückweise als Markdown. Abweichungen gibt es nur in zwei seltenen Fällen: Steht am Anfang der Überschrift ein Verweis oder eine Fußnote (`## [Werkstatt]`), zählt der Text dahinter, auch wenn die Definition fehlt. Und einen einzelnen Absatz, eine Liste, Fußnote oder Tabelle mit mehr als 20.000 Zeilenumbrüchen und Satzzeichen liest Writer nicht als Ganzes: Ein solcher Absatz, der mit einem der beiden Wörter beginnt, gilt als Überschrift der Werkstatt, und die Zeilen direkt hinter einem Stück davon liest Writer als neuen Block, sodass die Werkstatt dort an einer anderen Stelle beginnen kann. Ebenso bleibt in einem Eintrag verborgen, was zwischen `<!--` und `-->` steht, etwa ein auskommentierter Verlauf; Codeblöcke sucht Writer dort nicht. Der Export setzt den übrigen Text als einen einzigen Absatz, die Zeilen getrennt durch Leerzeichen, auch wenn der Manuskripttext allein unter der Grenze läge: Fußnoten und Verweise, deren Definitionen in der Werkstatt stehen, bleiben dann so stehen, wie sie geschrieben sind. Der Hinweis nennt die Zeile des Zeichens, mit dem die Zählung die Grenze überschreitet; über dieser Grenze entfällt der Hinweis zu den Tabellenzellen.
 
 ## Meldungen
 
@@ -103,7 +123,9 @@ Hinweise sind:
 - ein Abschnitt eines Eintrags, der doppelt steht (der zweite bleibt im Freitext),
 - ein zweites YAML-Dokument hinter einer Zeile `---` ("Nur das erste YAML-Dokument wird gelesen, der Rest nach `---` nicht."),
 - eine Zeile im Verlauf, die Writer nicht lesen kann oder die einer früheren widerspricht (siehe "Verlauf"),
-- bei Ereignissen ein Datum, Name oder eine Quelle, mit denen Writer nichts anfangen kann (siehe "Ereignisse").
+- bei Ereignissen ein Datum, Name oder eine Quelle, mit denen Writer nichts anfangen kann (siehe "Ereignisse"),
+- eine Markdown-Datei mit mehr als 100.000 Tabellenzellen ("Die Datei hat mehr als 100.000 Tabellenzellen, Writer liest ihre Tabellen als Text.", siehe "Größengrenzen"),
+- eine Markdown-Datei mit mehr als 100.000 Zeilenumbrüchen und Satzzeichen ("Die Datei hat mehr als 100.000 Zeilenumbrüche und Satzzeichen, Writer liest sie als einfachen Text.", siehe "Größengrenzen").
 
 Eine Zahl in einem Textfeld gilt als Text, so wie sie geschrieben ist (`kapitel: 9.5`). Wo eine Liste erwartet wird, darf auch ein einzelner Text stehen. Wahrheitswerte sind nur `true` und `false`.
 
@@ -140,6 +162,7 @@ Fehler beim Laden sind außerdem:
 | "Der Ordner ist nicht lesbar: ..." | Ein Ordner im Reihenordner lässt sich nicht öffnen. |
 | "Nicht lesbar: ..." | Writer kann nicht feststellen, was an diesem Pfad liegt. |
 | "Keine gewöhnliche Datei, Writer liest sie nicht." | An der Stelle liegt etwas anderes als eine Datei, etwa eine Pipe, oder statt `band.yml` ein Ordner. |
+| "Zweiter Name einer Datei (harte Verknüpfung), Writer liest sie nicht." | Die Datei hat noch einen zweiten Namen, der außerhalb der Reihe liegen kann (siehe "Was Writer lädt"). Ein Kapitel bleibt dann in der Gliederung, ohne Angaben aus dem Front Matter. |
 | "Verknüpfung, Writer folgt ihr nicht." | Nur bei `reihe.yml`, `band.yml` und der Kalenderdatei ein Fehler, weil die Angaben dann fehlen; bei der Kalenderdatei auch, wenn ein Ordner auf dem Weg zu ihr eine Verknüpfung ist. |
 | "Ein anderer Eintrag hat denselben Dateinamen ohne Endung, die Datei wird nicht geladen." | Zwei Einträge eines Typs unterscheiden sich nur in der Schreibweise der Endung, zum Beispiel `mole.md` und `mole.MD`. Es gilt die erste in der Reihenfolge, hier `mole.MD`. |
 
@@ -187,6 +210,14 @@ tagesziel_woerter: 1000
 | `anfuehrungszeichen` | `deutsch` („…“ und ‚…‘), `franzoesisch` (»…« und ›…‹), `schweizerisch` («…» und ‹…›), `aus` | `aus` |
 | `gedankenstrich` | `halbgeviert` (Halbgeviertstrich), `geviert` (Geviertstrich), `aus` | `aus` |
 
+Beim Tippen wandelt die Schreibfläche nach diesen Regeln um. Was schon im Text steht, bleibt dabei, wie es ist; die Prüfung der Typografie meldet es (siehe "Typografie prüfen").
+
+### Einstellungen in Writer
+
+Typografie und Kalenderdatei gehören zur Reihe und stehen deshalb in der `reihe.yml`. Beide lassen sich in den Einstellungen von Writer setzen (Reiter "Typografie" und "Kalender", für eine offene Reihe). Writer ändert dabei nur die Zeilen der betroffenen Felder: Er ersetzt den Wert, ein Kommentar dahinter bleibt stehen. Fehlt `typografie`, hängt er den Block am Ende der Datei an; eine Regel, die fehlt und `aus` sein soll, schreibt er nicht. Die Kalenderdatei wählt man im Reihenordner; "Gregorianisch rechnen" entfernt die Zeile `kalender`, auch eine, die nicht gilt (der Reiter zeigt das an). Einen Pfad, den `kalender` nicht annimmt (außerhalb des Reihenordners, mit `:`, `\`, unsichtbaren Zeichen, mit `~` oder einem Leerzeichen am Anfang oder einem Leerzeichen am Ende), lehnt Writer ab und nennt den Grund. Steht ein Feld doppelt in der Datei, ist `typografie` in geschweiften Klammern geschrieben, reicht ein Wert über mehrere Zeilen, hat die Datei gemischte Zeilenenden oder fehlt ihr der Titel, ändert Writer nichts und meldet das; der Wert lässt sich dann von Hand eintragen.
+
+Alle anderen Einstellungen gelten für den Rechner und liegen in den Voreinstellungen der App, nie im Reihenordner: die Schreibmodi (Fokus, Schreibmaschine), die Liste der bekannten Reihenordner und ob Writer beim Start die zuletzt offenen Reihen wieder öffnet.
+
 ### Stilregeln
 
 `stil` ist das Regelwerk der Reihe für die Stilprüfung (siehe "Stil prüfen"). Jede Regel ist aus, solange sie nicht gesetzt ist.
@@ -210,7 +241,7 @@ stil:
 | Feld | Inhalt | Grenzen |
 |---|---|---|
 | `wortwiederholung` | Abstand in Wörtern: Steht dasselbe Wort innerhalb dieses Abstands noch einmal, ist das ein Fund | 1 bis 1000; `0` heißt aus |
-| `fuellwoerter` | Liste einzelner Wörter aus Buchstaben und Ziffern, Groß- und Kleinschreibung egal. Der Eintrag `standard` steht für die mitgelieferte deutsche Liste | höchstens 500 Wörter, die mitgelieferten eingerechnet |
+| `fuellwoerter` | Liste einzelner Wörter (siehe "Stil prüfen", "Wort"), Groß- und Kleinschreibung egal. Der Eintrag `standard` steht für die mitgelieferte deutsche Liste | höchstens 500 Wörter, die mitgelieferten eingerechnet |
 | `satzlaenge` | Höchstzahl der Wörter eines Satzes | 1 bis 1000; `0` heißt aus |
 | `dialogquote` | `min` und `max`: Anteil der Wörter in Anführungszeichen je Kapitel in Prozent. Eines der beiden genügt | je 0 bis 100, `min` nicht über `max` |
 | `regeln` | Eigene Regeln, jede mit `name` (Pflicht), `verboten` (Pflicht, ein Text oder eine Liste) und `hinweis` (frei, steht im Fund) | höchstens 20 Regeln, je Regel 10 Einträge in `verboten`, je Eintrag 100 Zeichen und 8 Wörter |
@@ -219,7 +250,7 @@ stil:
 - Ein Eintrag in `fuellwoerter`, der kein einzelnes Wort ist (etwa `ein bisschen`), zählt nicht und ergibt einen Hinweis. Mehrere Wörter und Zeichen gehören in eine Regel.
 - Eine Regel ohne `name` oder ohne Eintrag in `verboten` ist ein Fehler, Writer wendet sie nicht an. Leere Einträge und doppelte fallen weg, ein Eintrag mit mehr als 100 Zeichen, mit mehr als 8 Wörtern oder mit Steuerzeichen wie Tabulator oder Zeilenumbruch zählt nicht und ergibt einen Hinweis.
 - `verboten` steht wie geschrieben, Leerzeichen am Rand zählen mit. Zeichen, die sich schlecht tippen lassen, schreibt man in doppelten Anführungszeichen mit ihrem Code: `"\u2014"` ist der Geviertstrich, `"\u2013"` der Halbgeviertstrich.
-- Die Stilregeln hängen nicht an `typografie`: Die Typografie ersetzt beim Tippen, die Stilregeln melden, was im Text steht.
+- Die Stilregeln hängen nicht an `typografie`: Eine eigene Regel meldet, was in `verboten` steht, was auch immer `typografie` sagt. Zeichen, die nicht zu `typografie` passen, meldet die Prüfung der Typografie von selbst.
 
 Die mitgelieferte Liste der Füllwörter: eigentlich, irgendwie, irgendwo, sozusagen, quasi, gewissermaßen, ziemlich, einigermaßen, durchaus, regelrecht, geradezu, förmlich, letztlich, letztendlich, schlichtweg, nämlich, übrigens, überhaupt, bekanntlich, offenbar, offensichtlich, selbstverständlich, natürlich, sicherlich, wohl, halt, einfach, wirklich, tatsächlich, relativ, vergleichsweise, ungefähr, womöglich, grundsätzlich.
 
@@ -268,7 +299,7 @@ erzaehlzeit:
 | `pov` | Erzählperspektive, Text |
 | `erzaehlzeit` | `beginn` und `ende` als Datum im Kalender der Reihe |
 
-Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und werden ohne Meldung übergangen. Der Stand heißt `stand` und nicht `status`, damit ein vorhandenes `status` nicht anders gelesen wird. Angaben je Szene folgen mit den Szenen.
+Alle anderen Felder (`tags`, `date`, `status` und eigene) bleiben erhalten und werden ohne Meldung übergangen. Der Stand heißt `stand` und nicht `status`, damit ein vorhandenes `status` nicht anders gelesen wird. Angaben je Szene sind vorgemerkt, siehe "Szenen".
 
 ### Szenen
 
@@ -294,9 +325,20 @@ Die zweite Szene beginnt hier.
 - Die Werkstatt (siehe "Werkstatt und Kommentare") beendet die Szenen des Kapitels. Was danach folgt, ist keine Szene.
 - Szenen werden ab 1 gezählt. Die Gliederung zeigt eine Szene mit Nummer und ihren ersten Worten (höchstens etwa 60 Zeichen) unter dem Kapitel, aber nur bei Kapiteln mit mehr als einer Szene. Ein Klick setzt den Cursor an den Anfang ihres ersten Absatzes.
 
+**Angaben je Szene (vorgemerkt, #287).** Angaben wie Perspektive und Ort einer Szene stehen als eine Kommentarzeile direkt am Anfang der Szene:
+
+```markdown
+---
+
+<!-- perspektive: Bernadette; ort: Hafen -->
+Am Kai war es still.
+```
+
+Die Zeile wandert beim Umordnen mit ihrer Szene mit und geht wie jeder Kommentar nie in den Export. Eine Liste im Front Matter des Kapitels wurde verworfen, weil Writer sie bei jedem Umordnen umschreiben müsste. Bis zur Umsetzung ist die Zeile für Writer ein gewöhnlicher Kommentar.
+
 ### Umordnen
 
-In der Gliederung lassen sich Kapitel innerhalb ihres Bandes und Szenen innerhalb ihres Kapitels an eine andere Stelle ziehen. Writer ändert dabei so wenig wie möglich.
+In der Gliederung lassen sich Kapitel innerhalb ihres Bandes an eine andere Stelle und in einen anderen Band ziehen, Szenen innerhalb ihres Kapitels und in ein anderes Kapitel, auch eines anderen Bandes. Writer ändert dabei so wenig wie möglich.
 
 **Kapitel.** Die Nummern am Anfang der Dateinamen bleiben an ihrem Platz, der Rest der Namen wandert mit den Kapiteln:
 
@@ -311,13 +353,47 @@ vorher             "Abschied" vor "Ankunft" gezogen
 - Eine Nummer ist die Ziffernfolge am Anfang des Dateinamens, so wie sie geschrieben ist (`01`, `1`, `010`). Ein Kapitel ohne Nummer am Anfang lässt sich nicht verschieben, und kein anderes über es hinweg; es bleibt aber an seinem Platz, wenn sich davor oder dahinter etwas ändert.
 - Im Front Matter ändert Writer nur das Feld `kapitel`, und nur dort, wo eine ganze Zahl steht: Diese Zahlen bleiben in ihrer Folge und gehen in der neuen Reihenfolge an die Kapitel, die eine solche Zahl hatten. Werte wie `Prolog` oder `9.5` und Kapitel ohne das Feld bleiben, wie sie sind. Writer ersetzt nur die Ziffern in der einen Zeile; Anführungszeichen, Leerzeichen und ein Kommentar dahinter bleiben stehen.
 - Steht `kapitel` doppelt oder reicht sein Wert über mehrere Zeilen, tragen zwei Kapitel dieselbe Nummer im Dateinamen oder liegt am neuen Namen schon etwas anderes, ordnet Writer nichts um und sagt warum.
-- Quellen wie `Band 1, Kapitel 3` (siehe "Ereignisse") finden ihr Kapitel über `kapitel`. Nach dem Umordnen führen sie zu dem Kapitel, das die Nummer jetzt trägt; Writer schreibt Quellen nicht um.
+- Quellen im Almanach wie `Band 1, Kapitel 3` oder `Band 1, 3` (siehe "Ereignisse") finden ihr Kapitel über `kapitel`. Ändert sich diese Zahl, zieht Writer die Quelle mit, in Einträgen jeder Art: Aus `Band 1, Kapitel 3` wird `Band 1, Kapitel 1`, wenn das Kapitel jetzt die 1 trägt. Writer ändert nur das Feld `quelle` und darin nur die Ziffern des Kapitels; freier Text, `Band 1, Prolog`, Quellen anderer Bände, der Verlauf und der Text des Eintrags bleiben, wie sie sind.
+- Was Writer nicht sicher anpassen kann, lässt er stehen, ordnet trotzdem um und nennt die Einträge danach: eine Quelle in ungewöhnlicher Schreibweise (etwa mit `\x20` statt eines Leerzeichens oder über mehrere Zeilen), einen Eintrag, den Writer wegen eines Fehlers nicht liest, und eine Quelle, deren Zahl danach zu einem anderen Kapitel führt, weil zwei Kapitel dieselbe tragen. Dateien im Almanach, die Writer gar nicht erst öffnet (Verknüpfungen, Dateien mit einem zweiten Namen oder über 4 MB), nennt er dabei nicht; darauf weist er beim Laden hin.
+
+**Kapitel in einen anderen Band.** Ein Kapitel lässt sich zwischen die Kapitel eines anderen Bandes ziehen oder auf die Zeile des Bandes, dann steht es an seinem Ende. Im Kontextmenü eines Kapitels bringt "In Band verschieben" es ebenfalls ans Ende des gewählten Bandes. In beiden Bänden gelten die Regeln von oben:
+
+```
+vorher                      "Abschied" vor "Sturm" gezogen
+01-erster-band/             01-erster-band/
+  00-prolog.md                00-prolog.md
+  01-ankunft.md               01-ankunft.md
+  02-abschied.md              02-flutmarke.md
+  03-flutmarke.md
+02-zweiter-band/            02-zweiter-band/
+  01-ebbe.md                  01-ebbe.md
+  02-sturm.md                 02-abschied.md
+                              03-sturm.md
+```
+
+- Im alten Band rücken die Kapitel dahinter nach, die Nummern der Dateinamen bleiben an ihren Plätzen, und die letzte wird frei. Im neuen Band kommt die Nummer nach der letzten dazu, geschrieben wie diese (`02` ergibt `03`, `9` ergibt `10`). In einem Band ohne Kapitel behält das Kapitel seinen Dateinamen.
+- Kapitel ohne Nummer am Anfang des Dateinamens schränken das Verschieben ein: Ist das letzte Kapitel des neuen Bandes ein solches (etwa `anhang.md`), gibt es keine Nummer nach der letzten, und steht im alten Band eines hinter dem Kapitel, kann es nicht nachrücken. Writer verschiebt dann nichts und nennt die Datei. Ein Kapitel ohne Nummer lässt sich nur in einen Band ohne Kapitel verschieben.
+- Trägt das Kapitel in `kapitel` eine ganze Zahl, fällt im alten Band die höchste weg, und im neuen kommt die nächste nach der höchsten dazu. Steht dort noch keine ganze Zahl, behält das Kapitel seine. Werte wie `Prolog` wandern unverändert mit, und die Zahlen beider Bände bleiben dann, wie sie sind.
+- Liegt im neuen Band am neuen Namen schon etwas anderes, auch nur mit anderer Groß- und Kleinschreibung auf einem Laufwerk, das sie nicht unterscheidet, verschiebt Writer nichts und nennt den Namen. Das gilt auch, wenn der neue Band nicht mehr die Kapitel hat, die die Gliederung zeigt; Writer lädt sie dann neu.
+- Quellen im Almanach folgen mit Band und Kapitel: Aus `Band 1, Kapitel 2` wird `Band 2, Kapitel 2`, aus `Band 1, Prolog` wird `Band 2, Prolog`. Hat der neue Band kein Feld `band`, gibt es keine Quelle, die zum Kapitel führt; Writer lässt sie stehen und nennt die Einträge.
+- Ein als gewollt gemerkter Fund hängt am Dateinamen und erscheint für ein verschobenes Kapitel wieder als offen (siehe "Fundliste und gewollte Funde").
 
 **Szenen.** Die Texte der Szenen tauschen in der Kapiteldatei die Plätze. Zeigt die Gliederung nicht mehr die Szenen, die in der Datei stehen, etwa weil seit dem Laden eine dazukam, verschiebt Writer nichts und lädt die Gliederung neu. Was vor dem ersten Absatz des Kapitels steht (Titel, Untertitel, Motto), die Trennlinien, Teile ohne eigenen Absatz und die Werkstatt bleiben an ihrer Stelle. Fußnoten, die in einer Szene stehen, wandern mit ihr. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste des Kapitels werden: Ihr Anfang zählte dort zum Kopf des Kapitels.
 
-**Sicherheit.** Writer plant das Umordnen ganz, bevor er etwas schreibt, und folgt dabei keiner Verknüpfung. Eine Datei, die sich inzwischen von außen geändert hat, überschreibt er nicht, und beim Umbenennen ersetzt er keine vorhandene Datei. Auf Laufwerken, die das nicht in einem Schritt können (etwa Netzlaufwerke über SMB oder exFAT), prüft er den Namen unmittelbar davor; legt genau dazwischen ein anderes Programm dort eine Datei an, wird sie ersetzt. Lassen sich im Ordner `manuskript` keine Dateien anlegen, ordnet Writer nichts um. Scheitert ein Schritt, nimmt er die Schritte davor zurück. Bricht der Rechner mittendrin ab, liegt jede Datei mit ihrem ganzen Text unter ihrem alten oder ihrem neuen Namen. Tauschen zwei Kapitel ihre Namen (`01-kapitel.md` und `02-kapitel.md`), trägt eines dazwischen kurz einen Namen mit `.umordnen.md` am Ende; eine solche Datei bleibt ein Kapitel in der Gliederung und lässt sich von Hand zurückbenennen. Wie bei jedem Sichern bekommt eine Datei mit gemischten Zeilenenden dabei einheitliche; das betrifft nur Kapitel, deren `kapitel` sich ändert, und das Kapitel einer verschobenen Szene.
+**Szenen in ein anderes Kapitel.** Eine Szene lässt sich zwischen die Szenen eines anderen Kapitels ziehen oder auf die Zeile eines Kapitels, dann steht sie an seinem Ende (vor der Werkstatt). Writer schreibt dabei beide Kapiteldateien und nimmt nur den Text der Szene mit:
 
-**Rückgängig.** "Umordnen rückgängig" im Menü Bearbeiten (⌥⌘Z) nimmt die Schritte einzeln zurück, den neuesten zuerst, höchstens die letzten 50 und nur, bis das Fenster geschlossen wird. Dieselbe Reihenfolge wie vorher ergibt dieselben Dateinamen, dieselben Werte von `kapitel` und denselben Text, Zeichen für Zeichen; nur einheitlich gewordene Zeilenenden bleiben. Hat sich das Kapitel einer verschobenen Szene seitdem geändert oder ist seine Datei nicht mehr da, lässt sich dieser Schritt nicht mehr zurücknehmen; Writer sagt das, und der nächste Aufruf nimmt den Schritt davor.
+- Im alten Kapitel fällt mit der Szene eine Trennlinie weg, die davor, bei der ersten Szene die danach. Im neuen Kapitel kommt eine dazu, geschrieben wie die erste Trennlinie, die das Kapitel schon hat, sonst `---`. Kopf, Werkstatt und die übrigen Trennlinien beider Kapitel bleiben, wie sie sind.
+- Die einzige Szene eines Kapitels lässt sich nicht hinausziehen; ein Kapitel ohne Szene entsteht so nie.
+- Fußnoten, die in der Szene stehen, wandern mit. Eine Fußnote, die außerhalb der Szene steht (etwa gesammelt am Ende des Kapitels) und nur von dieser Szene benutzt wird, wandert ebenfalls mit und steht danach am Ende der Szene. Benutzt noch anderer Text des alten Kapitels eine Fußnote der Szene, verschiebt Writer nichts und nennt die Fußnote. Steht in der Szene die Fußnote eines anderen Teils des Kapitels, die sie selbst nicht benutzt (etwa am Kapitelende gesammelt, also in der letzten Szene), bleibt sie im alten Kapitel. Am Ende des neuen Kapitels kommt die Szene vor die dort gesammelten Fußnoten. Eine Fußnote, auf die nichts verweist, bleibt im alten Kapitel. Zeigte ein Verweis danach auf eine andere Fußnote oder auf keine, verschiebt Writer nichts.
+- Trägt eine Fußnote der Szene einen Namen, den das neue Kapitel schon verwendet (`[^1]` in beiden), bekommt sie in der verschobenen Szene einen freien Namen: eine Zahl die nächste nach der größten verwendeten, ein anderer Name den Zusatz `-2`, `-3` und so weiter.
+- Was künftig zu einer Szene gehören soll (etwa Anmerkungen je Szene), muss innerhalb ihres Textes stehen, damit es mitwandert.
+- Writer sichert zuerst das neue Kapitel, dann das alte. Scheitert das zweite, schreibt er das erste zurück. Bricht der Rechner dazwischen ab, steht die Szene höchstens in beiden Kapiteln, nie in keinem. Zeigt die Gliederung in einem der beiden Kapitel nicht mehr die Szenen, die in der Datei stehen, verschiebt Writer nichts. Danach wählt die Gliederung die Szene in ihrem neuen Kapitel.
+
+**Sicherheit.** Writer plant das Umordnen ganz, bevor er etwas schreibt, und folgt dabei keiner Verknüpfung. Den Ordner `manuskript` jedes beteiligten Bandes öffnet er dafür einmal und liest, schreibt und benennt danach nur noch in dem geöffneten Ordner; tauscht ein anderes Programm währenddessen einen Ordner oder eine Datei gegen eine Verknüpfung, eine Pipe oder eine sehr große Datei, schreibt Writer auf dem Mac und unter Linux nicht an einen anderen Ort und bleibt nicht hängen. Eine Datei, die sich inzwischen von außen geändert hat, überschreibt er nicht; eine Lücke bleibt: Schreibt ein anderes Programm genau zwischen Writers Vergleich und dem Ersetzen in eine Kapiteldatei, geht diese fremde Änderung verloren. Beim Umbenennen ersetzt er keine vorhandene Datei. Auf Laufwerken, die das nicht in einem Schritt können (etwa Netzlaufwerke über SMB oder exFAT), prüft er den Namen unmittelbar davor; legt genau dazwischen ein anderes Programm dort eine Datei an, wird sie ersetzt. Lassen sich im Ordner `manuskript` oder im Ordner eines Eintrags, dessen Quelle sich ändert, keine Dateien anlegen, ordnet Writer nichts um. Vor dem Umordnen von Kapiteln sichert er auch ein offenes Formular des Almanachs; geht das nicht, ordnet er nicht um. Scheitert ein Schritt, nimmt er die Schritte davor zurück. Bricht der Rechner mittendrin ab, liegt jede Datei mit ihrem ganzen Text unter ihrem alten oder ihrem neuen Namen; Writer schreibt erst die Einträge im Almanach, dann die Kapitel, deshalb können Quellen dann schon die neue Zahl nennen und die Kapitel noch die alte tragen. Ein Kapitel auf dem Weg in einen anderen Band liegt dabei immer in genau einem der beiden Ordner; Writer macht im neuen Band erst Platz, verschiebt dann das Kapitel und lässt zuletzt den alten Band nachrücken. Tauschen zwei Kapitel ihre Namen (`01-kapitel.md` und `02-kapitel.md`), trägt eines dazwischen kurz einen Namen mit `.umordnen.md` am Ende; eine solche Datei bleibt ein Kapitel in der Gliederung und lässt sich von Hand zurückbenennen. Wie bei jedem Sichern bekommt eine Datei mit gemischten Zeilenenden dabei einheitliche; das betrifft nur Kapitel, deren `kapitel` sich ändert, Einträge, deren Quelle sich ändert, und das Kapitel einer verschobenen Szene. Das Tagesziel in `reihe.yml` und den Ziel-Umfang in `band.yml` sichert Writer auf demselben Weg.
+
+**Rückgängig.** "Umordnen rückgängig" im Menü Bearbeiten (⌥⌘Z) nimmt die Schritte einzeln zurück, den neuesten zuerst, höchstens die letzten 50 und nur, bis das Fenster geschlossen wird. Dieselbe Reihenfolge wie vorher ergibt dieselben Dateinamen, dieselben Werte von `kapitel`, dieselben Quellen im Almanach und denselben Text, Zeichen für Zeichen; Quellen, die Writer beim Umordnen nicht anpassen konnte, lässt er auch dabei stehen; nur einheitlich gewordene Zeilenenden bleiben. Ein Kapitel, das in einen anderen Band gewandert ist, bekommt wie alle Kapitel der beiden Bände genau den Dateinamen und den Wert von `kapitel` zurück, den es vorher hatte, auch bei Lücken in den Nummern; was seitdem im Text dazukam, bleibt. Eine Quelle, die vorher zu keinem Kapitel führte und erst durch das Verschieben eines gefunden hat (etwa `Band 2, Kapitel 3`, solange Band 2 zwei Kapitel hatte), lässt Writer dabei stehen. Hat einer der beiden Bände seitdem andere Kapitel oder trägt ein Kapitel, dessen `kapitel` sich beim Verschieben geändert hat, inzwischen einen anderen Wert, lässt sich der Schritt nicht mehr zurücknehmen; dann fallen auch die älteren Schritte in diesen Bänden weg, weil ihre Dateinamen jetzt andere Kapitel meinen. Eine Szene, die in ein anderes Kapitel gewandert ist, nimmt Writer zurück, indem er beide Dateien wieder genau so schreibt wie vorher, zuerst das alte Kapitel, dann das neue. Hat sich das Kapitel einer verschobenen Szene seitdem geändert (bei einer Szene in einem anderen Kapitel: eines der beiden) oder ist seine Datei nicht mehr da, lässt sich dieser Schritt nicht mehr zurücknehmen und Writer schreibt nichts; Writer sagt das, und der nächste Aufruf nimmt den Schritt davor.
+
+**Änderungsdatum (vorgemerkt, #289).** Umordnen soll nicht als Bearbeitung zählen: Kapiteldateien, die Writer dabei nur umnummeriert, behalten dann ihr Änderungsdatum, damit die Reihenübersicht unter den zuletzt bearbeiteten Kapiteln die zeigt, an denen geschrieben wurde. Der Nachteil: Programme, die nur nach dem Datum abgleichen, könnten eine solche Änderung übersehen. Bis zur Umsetzung bekommt jede neu geschriebene Datei ein neues Datum.
 
 ### Werkstatt und Kommentare
 
@@ -336,26 +412,34 @@ Diese Passage kürzen?
 ```
 
 - Die Werkstatt beginnt genau dort, wo die Szenen enden: bei der ersten Überschrift der zweiten Ebene, die mit `Werkstatt` oder `Anmerkungen` beginnt (groß oder klein, auch kursiv oder mit Zusatz wie `## Werkstatt-Anmerkungen (intern)`), wenn vorher schon ein Absatz Fließtext steht. Sie reicht bis zum Dateiende. Vor dem ersten Absatz beginnt eine solche Überschrift keine Werkstatt, ebenso wenig in Zitaten, Listen, Code oder Kommentaren.
-- Ein Kommentar ist `<!-- ... -->`, als eigener Block, der mit `<!--` beginnt, oder mitten im Satz. In anderem HTML, etwa zwischen `<div>` und `</div>`, bleibt er Teil dieses HTML. Er reicht bis einschließlich zum nächsten `-->`; Text dahinter auf derselben Zeile ist wieder Manuskript. In Code bleibt `<!--` Text.
-- Fehlt bei einem Kommentar auf eigenen Zeilen das `-->`, reicht er bis zum Ende seines Blocks: bis zum Dateiende oder, in einem Listenpunkt oder Zitat, bis zu dessen Ende. Alles darin, auch Überschriften, ist Kommentar. Mitten im Satz ohne `-->` ist `<!--` dagegen Text.
+- Ein Kommentar ist `<!-- ... -->`, als eigener Block, der mit `<!--` beginnt, oder mitten im Satz. In anderem HTML, etwa zwischen `<div>` und `</div>`, bleibt er Teil dieses HTML. Er reicht bis einschließlich zum nächsten `-->`; Text dahinter auf derselben Zeile ist wieder Manuskript. In Code bleibt `<!--` Text. Für Kapitel über der Grenze für Zeilenumbrüche und Satzzeichen gelten einfachere Regeln, siehe Abschnitt "Größengrenzen".
+- Fehlt bei einem Kommentar auf eigenen Zeilen das `-->`, reicht er bis zum Ende seines Blocks: bis zum Dateiende oder, in einem Listenpunkt, Zitat oder einer Fußnote, bis zu dessen oder deren Ende. Alles darin, auch Überschriften, ist Kommentar. Mitten im Satz ohne `-->` ist `<!--` dagegen Text.
+- Beginnt hinter dem `-->` eines Kommentars auf eigenen Zeilen auf derselben Zeile ein weiterer Kommentar, reicht er bis zu seinem eigenen `-->`, auch auf späteren Zeilen. In einer Fußnote endet er spätestens am Ende dieser Fußnote oder vor einer Fußnote, die in ihr steht: Ein `-->` in der nächsten Fußnote bleibt Text, denn jede Fußnote wird für sich behalten oder weggelassen.
+- Kommentare gelten auch in einer Fußnote, auf die nichts verweist, und mehrere Kommentare direkt hintereinander mitten im Satz sind je einer.
 - Der Editor zeigt die Werkstatt ab ihrer Überschrift zurückgenommen, mit einer Linie links der Spalte, Kommentare gedämpft. Beides bleibt bearbeitbar.
 - Export und Statistik nehmen nur den Manuskripttext: das Kapitel ohne Front Matter, Werkstatt und Kommentare. Alles andere bleibt Zeichen für Zeichen gleich, bis auf die Zeilen der Kommentare (nächster Punkt).
 - Beim Herausschneiden eines Kommentars bleibt der Rest so stehen, dass Markdown ihn liest wie im Kapitel: Absätze, Überschriften, Trenner und Listen bleiben, was sie waren. Dafür gilt für die Zeile des Kommentars:
-  - Ein Kommentar auf eigenen Zeilen hinterlässt eine Leerzeile, denn er trennt den Absatz davor vom Text danach. Nur wenn direkt ein Listenpunkt folgt, fallen seine Zeilen ganz weg, damit die Liste eng bleibt: am Ende eines Listenpunkts vor dem nächsten oder vor einer Liste im selben Listenpunkt. Steht er in einem Listenpunkt zwischen zwei Absätzen, bleibt die Leerzeile, und die Liste bekommt Abstände.
+  - Ein Kommentar auf eigenen Zeilen hinterlässt eine Leerzeile, denn er trennt den Absatz davor vom Text danach. Nur wenn direkt ein Listenpunkt folgt, fallen seine Zeilen ganz weg, damit die Liste eng bleibt: am Ende eines Listenpunkts vor dem nächsten oder vor einer Liste im selben Listenpunkt. Steht er in einem Listenpunkt zwischen zwei Absätzen, bleibt die Leerzeile, und die Liste bekommt Abstände. Für Listen gelten dazu die Regeln unter "Listen an ihren Rändern" weiter unten.
   - Text, der hinter dem `-->` eines solchen Kommentars auf derselben Zeile steht, wird ein eigener Block: Vor ihm steht eine Leerzeile, wenn im selben Zitat oder Listenpunkt schon etwas vor dem Kommentar steht, und hinter ihm ebenfalls, außer es folgt direkt ein Listenpunkt. Aus `Letzter Satz.`, `<!-- x --> y` und `---` auf drei Zeilen werden so zwei Absätze und ein Szenentrenner, keine Überschrift.
   - Füllt ein Kommentar mitten in einem Absatz seine Zeilen allein, etwa eingerückt auf einer Folgezeile, fallen diese Zeilen samt Zeilenumbruch weg. Eine leere Zeile würde den Absatz teilen.
   - Steht ein Kommentar mitten im Absatz am Zeilenende, fallen auch die Leerzeichen vor ihm weg. Zwei Leerzeichen am Zeilenende wären sonst ein harter Zeilenumbruch.
   - Sonst fallen nur die Zeichen des Kommentars weg.
-  - Der Rest einer Zeile bleibt Text, wenn er im Kapitel Text war. Sähe er nach dem Schnitt wie der Anfang einer Überschrift, eines Trenners, einer Liste, eines Zitats oder eines Code-Blocks aus, setzt Writer im Manuskripttext einen Rückstrich davor: Aus `--- <!-- x -->` wird `\---`, aus `#<!-- x --> Titel` wird `\# Titel`, aus `1986<!-- x -->. Jahr` wird `1986\. Jahr`. Markdown liest das Zeichen dann als Text, in Druck und Export steht der Rückstrich nicht. Das gilt auch für Text hinter dem `-->` eines Kommentars auf eigenen Zeilen: Aus `<!-- x --> # Titel` wird ein Absatz `# Titel`, keine Überschrift.
+  - Der Rest einer Zeile bleibt Text, wenn er im Kapitel Text war. Sähe er nach dem Schnitt wie der Anfang einer Überschrift, eines Trenners, einer Liste, eines Zitats oder eines Code-Blocks aus, setzt Writer im Manuskripttext einen Rückstrich davor: Aus `--- <!-- x -->` wird `\---`, aus `#<!-- x --> Titel` wird `\# Titel`, aus `1986<!-- x -->. Jahr` wird `1986\. Jahr`. Markdown liest das Zeichen dann als Text, in Druck und Export steht der Rückstrich nicht. Das gilt auch für Text hinter dem `-->` eines Kommentars auf eigenen Zeilen: Aus `<!-- x --> # Titel` wird ein Absatz `# Titel`, keine Überschrift. Ebenso für Text hinter dem `-->` eines Kommentars, der auf der Schlusszeile eines Kommentars auf eigenen Zeilen beginnt und auf einer späteren Zeile endet: Er bleibt ein eigener Absatz wie im Kapitel, getrennt vom Rest der ersten Zeile, ohne die Leerzeichen davor, und sähe er wie der Anfang eines Blocks aus (auch eines HTML-Blocks oder Kommentars), steht ein Rückstrich davor. Aus `<!-- a --> 1986 <!-- b`, `c -->. Jahr` werden die Absätze `1986` und `. Jahr`, keine nummerierte Liste. Steht hinter dem `-->` nichts mehr, wird die nächste Zeile des Absatzes seine erste: Aus `<!-- x --><!-- a`, `b -->`, `---` wird `\---`, ein Absatz statt einer Überschrift oder eines Trenners.
   - Eine Zeile `--- <!-- Szenenwechsel -->` ist deshalb kein Szenentrenner, weder im Kapitel noch im Manuskripttext. Soll an einem Trenner eine Notiz stehen, gehört der Kommentar auf eine eigene Zeile.
   - Steht auf einer eingerückten Folgezeile eines Absatzes ein `>` als Text vor dem Kommentar, bleibt es stehen.
+  - Listen an ihren Rändern bleiben, was sie im Kapitel waren, soweit Markdown das ohne den Kommentar schreiben kann:
+    - Ein Kommentar, der zwischen zwei Listenpunkten nicht in den ersten Punkt eingerückt ist, trennt zwei Listen, auch in einem Zitat oder Listenpunkt. Im Manuskripttext schreibt Writer die zweite Liste mit dem anderen Listenzeichen, denn nur so liest Markdown zwei Listen: Aus `- a`, `<!-- x -->`, `- b` wird `- a`, Leerzeile, `* b`; aus `1. a`, `<!-- x -->`, `1. b` wird `1. a`, Leerzeile, `1) b`. Beide Listen bleiben eng, und eine nummerierte Liste beginnt wieder bei ihrer eigenen Zahl. Stehen die beiden Listen in einem Listenpunkt, fällt auch die Leerzeile weg (`  1. a`, `  1) b`), damit die Liste dieses Punkts keine Abstände bekommt; nur eine zweite Liste, die weiter eingerückt ist als die erste, behält sie. Im Druck sieht man das Listenzeichen nicht. Unterscheiden sich die Listen ohnehin (`-` und `*`, Punkte und Nummern), bleibt alles stehen. Folgt direkt hinter der zweiten Liste schon eine mit dem anderen Zeichen (`1.` und `1)`), bleibt nur die Leerzeile, und die beiden ersten werden eine Liste mit Abständen. Ein Listenzeichen, das einen Punkt zum Trenner machte (aus `- **` würde `* **`), kommt nicht in Frage; dann nimmt Writer das nächste freie.
+    - Steht am Ende eines Listenpunkts einer inneren Liste eine Leerzeile vor dem Kommentar und folgt ein Punkt der äußeren Liste (`  - b`, Leerzeile, `    <!-- x -->`, `- c`), fällt die Leerzeile mit dem Kommentar weg. Beide Listen sind dann eng: Die innere hatte ihre Abstände nur durch den Kommentar, die äußere bekommt keine. Folgt ein Punkt derselben Liste, bleibt die Leerzeile, und die Liste behält ihre Abstände.
+    - Beginnt ein Listenpunkt mit einem Kommentar und folgt darin ein Absatz (`- <!-- x -->`, Leerzeile, `  text`), rückt der Absatz an das Listenzeichen: `- text`. Er bleibt so im Listenpunkt. Sähe er dort wie ein Trenner oder ein Aufgabenkästchen aus (`--`, `[ ] t`), setzt Writer einen Rückstrich davor: `- \--`, `- \[ ] t`. Abstände, die die Liste nur durch die Leerzeile hinter dem Kommentar hatte, entfallen.
+    - Bleibt vom ersten Punkt einer Liste direkt unter einem Absatz nur das Listenzeichen (`Eins`, darunter `- <!-- x -->`), setzt Writer eine Leerzeile davor. Sonst würde das Zeichen den Absatz zur Überschrift unterstreichen oder keine Liste mehr beginnen. Steht die Liste in einem Listenpunkt, bekommt dessen Liste dadurch Abstände.
+    - Mehrere Kommentare auf eigenen Zeilen direkt hintereinander, auch mit Leerzeilen dazwischen, gelten bei diesen Regeln wie einer. Steht zwischen ihnen eine Fußnote oder ein Linkziel (`[name]: adresse`), endet die Reihe dort, und die Definition bleibt stehen. Ebenso rückt ein Absatz nicht an das Listenzeichen, wenn vor ihm eine solche Definition steht.
 - Fußnoten (`[^1]: …`) und Linkziele (`[name]: adresse`), die in der Werkstatt oder dahinter stehen, aber im Text davor benutzt werden, bleiben Teil des Manuskripttexts; ebenso, was eine so behaltene Fußnote benutzt. Sie folgen an seinem Ende: Fußnoten wie geschrieben, ohne Kommentare, Linkziele neu geschrieben als `[name]: <adresse> "Titel"`. Als Linkziel zählt nur, was Markdown als solches liest, nicht etwa eine Zeile `[name]: …` mitten in einem Absatz oder in Code. Steht ein Linkziel schon vor der Werkstatt, gilt dieses. Was nur die Werkstatt benutzt, fällt weg.
 
 ### Manuskript-Export
 
 Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines einzelnen Kapitels als bearbeitbare Textdatei (RTF). Hinein geht nur der Manuskripttext (siehe "Werkstatt und Kommentare"): kein Front Matter, keine Werkstatt, keine Kommentare.
 
-- Ein Band enthält ein Titelblatt (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`. Jedes Kapitel beginnt auf einer neuen Seite; je nach Programm steht über seiner Überschrift eine Leerzeile mehr. Ein einzelnes Kapitel hat kein Titelblatt. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt im Band; hat es einen `titel`, steht er allein auf seiner Seite.
+- Ein Band enthält ein Titelblatt (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`. Jedes Kapitel beginnt auf einer neuen Seite; je nach Programm steht über seiner Überschrift eine Leerzeile mehr. Ein einzelnes Kapitel hat kein Titelblatt. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt im Band; hat es einen `titel`, steht er allein auf seiner Seite. Ein `titel`, der keinen Text zeigt (nur Leer- oder Steuerzeichen), zählt dabei und als Überschrift nicht.
 - Beginnt ein Kapitel nicht mit einer Überschrift der ersten Ebene, steht sein `titel` aus dem Front Matter als Überschrift darüber.
 - Es gibt zwei Layouts, beide auf A4 in dicktengleicher Schrift mit 12 Punkt, linksbündig und ohne Silbentrennung:
   - **Normseite**: 30 Zeilen zu höchstens 60 Zeichen je Seite, anderthalbzeilig. Szenenwechsel als zentriertes `***`.
@@ -367,13 +451,36 @@ Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines e
 - Lässt sich ein Kapitel nicht lesen, entsteht kein Manuskript, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn das Kapitel oder alle Kapitel des Bands keinen Manuskripttext haben oder die Kapitel eines Bands zusammen größer als 256 MB sind.
 - Die Datei braucht eine Textverarbeitung, die Fußnoten und Seitenränder aus RTF liest. Ein Programm, das nur einen Teil von RTF liest, zeigt den Text, aber unter Umständen keine Fußnoten und keine Kopfzeile.
 
-Bis der Befehl `amiscara-writer` und die App den Export anbieten, erzeugt ein Probeaufruf im Repository die Datei:
+In der App exportiert "Ablage > Exportieren …" das Manuskript: Band wählen, Ziel "Manuskript (RTF)", für das gewählte Kapitel auf Wunsch nur dieses, Layout und Name des Autors. Den Namen behält die App auf dem Mac für den nächsten Export. Writer sichert vorher das offene Kapitel, erzeugt die Datei und fragt erst dann nach dem Speicherort, vorgeschlagen ist der Name des Bandordners, bei einem Kapitel dazu der Name seiner Datei. Eine Meldung steht im Blatt, eine Datei entsteht dann nicht.
+
+Ohne App schreibt der Befehl die Datei (siehe "Befehl"):
 
 ```bash
-cargo run -p writer-export --example manuskript -- <reihe> <band> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>] <ziel.rtf>
+amiscara-writer export manuskript <reihe> <band> <ziel.rtf> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>]
 ```
 
-`<band>` ist der Name des Ordners unter `baende/`, `<datei>` der Dateiname des Kapitels. Ohne `--layout` gilt `normseite`.
+### E-Book-Export
+
+Zum Lesen und Weitergeben schreibt Writer einen Band als E-Book (EPUB 3). Hinein geht wie beim Manuskript nur der Manuskripttext (siehe "Werkstatt und Kommentare"): kein Front Matter, keine Werkstatt, keine Kommentare.
+
+- Das E-Book enthält eine Titelseite (Titel des Bands, darunter Titel der Reihe mit Bandnummer und, falls angegeben, der Name des Autors) und danach alle Kapitel in der Reihenfolge ihrer Dateinamen, unabhängig vom `stand`, jedes in einer eigenen Datei. Ein Kapitel ohne Manuskripttext und ohne `titel` fehlt; hat es einen `titel`, steht er allein in seinem Kapitel. Ein `titel`, der keinen Text zeigt, zählt dabei und als Überschrift nicht, wie im Manuskript. Ein E-Book eines einzelnen Kapitels gibt es nicht.
+- Beginnt ein Kapitel nicht mit einer Überschrift der ersten Ebene, steht sein `titel` aus dem Front Matter als Überschrift darüber.
+- Das Inhaltsverzeichnis hat einen Eintrag je Kapitel: den Text der Überschrift der ersten Ebene, mit der das Kapitel beginnt, sonst seinen `titel`, sonst "Kapitel" mit seiner laufenden Nummer im E-Book. Eine Überschrift weiter unten im Kapitel zählt dafür nicht, ebenso wenig eine, die keinen Text zeigt. Ein Eintrag ist höchstens 200 Zeichen lang. Zwischenüberschriften stehen nicht im Verzeichnis. Für ältere Lesegeräte liegt das Verzeichnis zusätzlich in der Form von EPUB 2 bei.
+- Fußnoten stehen am Ende ihres Kapitels und werden in jedem Kapitel ab 1 gezählt. Die Zahl im Text führt zur Fußnote, die Zahl an der Fußnote zurück. Wie im Manuskript steht jede Fußnote an der ersten Stelle, die auf sie verweist; weitere Verweise auf dieselbe Fußnote und eine Fußnote in einer Fußnote entfallen.
+- Kursiv, fett und durchgestrichen bleiben erhalten. Ein Szenenwechsel ist ein zentriertes `* * *`. Zitate, Listen, Code und Tabellen bleiben, was sie sind; die erste Zeile einer Tabelle ist ihr Kopf. Verweise `[[Name]]` und Links erscheinen als ihr Text, Bilder, Einbettungen und HTML entfallen. Ein Titelbild hat das E-Book nicht.
+- Der Text steht im E-Book, wie er in der Datei steht. Die Regeln unter `typografie` wirken beim Tippen, nicht beim Export. Steuerzeichen, die ein E-Book nicht enthalten darf, fallen weg.
+- Über das Buch sagt das E-Book: Titel des Bands, Sprache der Reihe (`sprache`; ist sie keine Sprachangabe aus Buchstaben, Ziffern und Bindestrichen, gilt `de`), den Autor, falls angegeben, die Reihe und, wenn `band` eine Zahl ist, die Nummer in der Reihe. Der Name des Autors steht nicht in der Reihe, er wird beim Export angegeben.
+- Die Kennung des E-Books ergibt sich aus dem Titel der Reihe und dem Ordner des Bands. Sie bleibt bei jedem Export desselben Bands gleich, damit ein Leseprogramm einen neuen Export als neue Fassung desselben Buchs erkennt. Wer die Reihe oder den Ordner umbenennt, bekommt eine neue Kennung. Als Änderungsdatum trägt das E-Book den Zeitpunkt des Exports.
+- Die Dateien im E-Book heißen `chapter-001.xhtml`, `chapter-002.xhtml` und so weiter. Namen von Kapiteldateien und Ordnern der Reihe stehen nicht im E-Book.
+- Lässt sich ein Kapitel nicht lesen, entsteht kein E-Book, sondern eine Meldung mit der Datei und dem Grund. Ebenso, wenn alle Kapitel des Bands keinen Manuskripttext haben, die Kapitel zusammen größer als 256 MB sind oder die Dateien des E-Books zusammen größer als 512 MB würden.
+
+In der App exportiert "Ablage > Exportieren …" mit dem Ziel "E-Book (EPUB)" den gewählten Band, mit dem Namen des Autors wie beim Manuskript; vorgeschlagen ist der Name des Bandordners.
+
+Ohne App schreibt der Befehl die Datei (siehe "Befehl"):
+
+```bash
+amiscara-writer export ebook <reihe> <band> <ziel.epub> [--autor <name>]
+```
 
 ### Wortzahl und Ziele
 
@@ -387,6 +494,8 @@ Writer zählt die Wörter des Manuskripttexts, also ohne Front Matter, Werkstatt
 Der Ziel-Umfang eines Bandes steht als `ziel_woerter` in seiner `band.yml`, das Tagesziel als `tagesziel_woerter` in der `reihe.yml`. Beide lassen sich in Writer einstellen. Writer ändert dabei nur die eine Zeile des Felds: Er ersetzt die Zahl, hängt die Zeile am Ende der Datei an, wenn sie fehlt, und entfernt sie, wenn das Ziel geleert wird. Ein Kommentar hinter der Zahl bleibt stehen. Steht das Feld doppelt in der Datei, reicht sein Wert über mehrere Zeilen, ist die Datei als eine Tabelle in geschweiften Klammern geschrieben oder hat sie gemischte Zeilenenden, ändert Writer nichts und meldet das; der Wert lässt sich dann von Hand eintragen.
 
 Wie viele Wörter in einer Sitzung und an einem Tag dazugekommen sind, merkt sich Writer auf dem Rechner und nicht im Reihenordner.
+
+Vorgemerkt (#288): Der Verlauf kommt in den Reihenordner, je Gerät in eine eigene Datei, und Writer zählt die Dateien beim Anzeigen zusammen. So wandert er mit der Reihe, ohne dass sich zwei Geräte beim Abgleich überschreiben. Der bisherige Verlauf auf dem Rechner wird übernommen.
 
 ## Almanach-Einträge
 
@@ -418,6 +527,8 @@ Merle hütet das Leuchtfeuer.
 | `typ` | nein | Typ des Eintrags; muss zum Ordner passen, sonst Fehler |
 
 Andere Felder bleiben erhalten und werden ohne Meldung übergangen.
+
+Vorgemerkt (#290): Writer schreibt zusätzlich das Feld `aliases` mit dem Namen und den anderen Namen des Eintrags, damit auch andere Markdown-Programme Verweise per Name auflösen (siehe "Verweise"). Dateinamen und vorhandene Links bleiben, wie sie sind.
 
 ### Typen und ihre Felder
 
@@ -498,6 +609,8 @@ Im Abschnitt `Verlauf` hält eine Zeile fest, was ab wann gilt:
 - `am` hält eine Angabe zu einem Zeitpunkt fest, etwa ein Alter. Sie zählt nicht zum Stand und hat kein `bis`.
 - Was nicht mit `- ` oder `* ` beginnt, ist Freitext und bleibt ohne Meldung stehen, zum Beispiel ein Satz oder eine nummerierte Liste. Ebenso zählen Zeilen in einem auskommentierten Block und in einem Codeblock nicht; es gilt dieselbe Regel wie für Überschriften (siehe "Prosa und Abschnitte"). Ein Kommentar hinter einer Verlauf-Zeile gehört zu ihrem letzten Teil.
 
+Das Formular des Almanachs zeigt die Zeilen mit `- ` oder `* ` als Tabelle mit Datum, Aussage, Wert und Quelle; ob ein Datum zum Kalender passt, meldet dort die Prüfung, nicht die Tabelle. Eine Zeile, deren Teile sich nicht trennen lassen, steht mit Warnzeichen und ganzem Text darin. Angelegt und geändert wird eine Zeile in den Feldern unter der Tabelle. Writer schreibt dabei nur diese Zeile, in der Form `- ab <Datum> bis <Datum> | Aussage | Wert | Quelle`: Ein leeres `bis` und eine leere Quelle fallen weg, nach `am` steht nie ein `bis`. Ein Teil mit `|` oder Zeilenumbruch und ein Datum mit ` bis ` lassen sich in den Feldern nicht übernehmen. Bei einer Zeile, deren Teile sich nicht trennen lassen, gibt es ein Feld für die ganze Zeile; es darf nicht leer sein und nicht mit `<!--`, drei Backticks oder `~~~` beginnen, weil das die folgenden Zeilen verbergen würde. Eine neue Zeile kommt hinter die letzte Zeile der Tabelle; endet der Abschnitt ohne Tabellenzeile in einem offenen Kommentar oder Codeblock, schreibt Writer sie nicht und verweist auf den Text des Abschnitts. Freitext und alle übrigen Zeilen bleiben unverändert und sind unter der Tabelle als Text des Abschnitts zu bearbeiten.
+
 Aus den Zeilen mit `ab` nennt Writer den Stand eines Eintrags zu einem Datum oder zu `Band <n>`, dem Beginn der Erzählzeit des Bandes: je Aussage den Wert, der dann gilt. Ist ein Datum ungenau, etwa `2024-07` oder `um 1984`, und fällt der gefragte Zeitpunkt in diese Unschärfe, heißt der Wert "unsicher". Hat der jüngste Wert dann vielleicht noch nicht begonnen, nennt Writer auch den vorigen, beide als unsicher. Zwei Daten mit demselben `Band <n>` gelten als derselbe Zeitpunkt.
 
 Hinweise zum Verlauf meldet Writer beim Laden mit Datei und Zeile, ohne Kalender gar nicht:
@@ -538,7 +651,7 @@ Das Wasser steht bis zur zweiten Stufe.
 | `Band 2, Kapitel 1` | dem Kapitel mit `kapitel: 1` in diesem Band |
 | `Band 1, Prolog` | dem Kapitel mit `kapitel: Prolog`, Groß- und Kleinschreibung egal |
 
-Eine Quelle in der Liste steht in Anführungszeichen, wenn sie ein Komma enthält. Jede andere Schreibweise, etwa `Hafenbuch, Blatt 3`, bleibt freier Text. Ein Band ohne `band` in seiner `band.yml` ist so nicht zu finden.
+Eine Quelle in der Liste steht in Anführungszeichen, wenn sie ein Komma enthält. Jede andere Schreibweise, etwa `Hafenbuch, Blatt 3`, bleibt freier Text. Beim Umordnen von Kapiteln zieht Writer die Zahl des Kapitels in der Quelle mit, beim Verschieben in einen anderen Band auch die des Bandes (siehe "Umordnen"). Ein Band ohne `band` in seiner `band.yml` ist so nicht zu finden.
 
 Hinweise zu Ereignissen meldet Writer beim Laden mit Datei und Feld, ohne Zeile. Das Ereignis lädt trotzdem. Ohne Kalender prüft Writer `datum` und `ende` nicht.
 
@@ -569,6 +682,18 @@ Eine `quelle`, die nur einen Band nennt, legt kein Kapitel auf eine Spur. Ein me
 
 **Erscheinungsreihenfolge.** Jedes Kapitel hat einen Platz, in der Reihenfolge der Bände und Kapitel der Gliederung. Ein Ereignis steht beim Kapitel seiner ersten `quelle`, die zu einem Kapitel führt; nennt keine ein Kapitel, beim ersten Kapitel des Bandes der ersten `quelle`, die zu einem Band mit Kapiteln führt. Ein Band ohne Kapitel hat keinen Platz. Ein Ereignis ohne Quelle mit Platz steht nicht auf dieser Achse, und ein Klick darauf führt nirgends hin; springen kann die App nur zu einem Kapitel.
 
+### Figurenverlauf
+
+Der Figurenverlauf zeigt für eine Figur eine Linie durch alle Bände der Reihe: in welchen Kapiteln sie auftritt und was in jedem Band für sie gilt. Er liest nur und ändert nichts. In der Mac-App öffnet ihn "Darstellung > Figurenverlauf" (⇧⌘L); links stehen alle Figuren des Almanachs, auch solche ohne Auftritt. Gezeigt wird zuerst die erste Figur mit einem Auftritt; Writer liest immer nur den Verlauf der gewählten Figur. Ein Klick auf einen Auftritt öffnet das Kapitel.
+
+**Auftritte.** Ein Auftritt ist, was im Zeitstrahl auf der Spur der Figur liegt (siehe "Zeitstrahl"): ein Kapitel über `pov`, einen Verweis `[[Name]]` oder die `quelle` der Figur, ein Ereignis über `beteiligte`. Namen, die ohne Verweis im Text stehen, zählen noch nicht. Die Bände stehen in der Reihenfolge der Gliederung, die Auftritte eines Bandes in der Reihenfolge seiner Kapitel. Ein Ereignis steht in dem Band, den seine Quelle nennt, hinter dem Kapitel, das es erzählt; nennt die Quelle nur den Band, hinter dem ersten Kapitel. Ein Ereignis, dessen Quellen keinen Band der Reihe nennen, steht unter "Ohne Band".
+
+**Stand je Band.** Unter jedem Band steht, was zu seinem Beginn für die Figur gilt: der Stand zum Datum `Band <n>` nach den Zeilen `ab` im Verlauf der Figur (siehe "Verlauf"). Ein Band ohne `band` rechnet mit seiner ganzen `erzaehlzeit`. Haben zwei Bände dieselbe Nummer, meint `Band <n>` wie überall den ersten; der zweite rechnet wie ein Band ohne `band`. Ein Stand, der nicht sicher gilt, ist gekennzeichnet, etwa wenn eine Zeile im selben Monat beginnt wie der Band. "Wechsel" steht an einem Stand, den der Band davor so nicht hatte, weil die Aussage dort fehlte oder einen anderen Wert trug; verglichen wird mit dem letzten Band davor, für den Writer einen Stand kennt.
+
+Unter "Im Band" stehen die Zeilen `ab` und `am`, deren Datum ganz in der `erzaehlzeit` des Bandes liegt und die nicht schon zum Stand zu Beginn gehören. Ein Datum `Band <n>` oder `Ende Band <n>` gehört nur zu diesem Band, auch wenn ein anderer Band zur selben Zeit spielt. Überschneiden sich die Erzählzeiten zweier Bände, steht eine Zeile mit einem Datum im Kalender bei beiden. Zeilen, deren Datum in keinen Band fällt, zeigt der Figurenverlauf nur über den Stand, den sie bewirken.
+
+Ohne lesbaren Kalender und für einen Band ohne lesbare `erzaehlzeit` kennt Writer keinen Stand; die Auftritte bleiben.
+
 ### Konsistenz prüfen
 
 Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihrem Verlauf, mit den Kapiteln und mit den Ereignissen. Sie ändert nichts und liefert Funde mit Datei und, wo es eine gibt, Zeile. Ohne lesbaren Kalender liefert sie keine Funde.
@@ -577,6 +702,7 @@ Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihre
 - **Altersangaben.** Geprüft werden die Zeilen `am <Datum> | Alter | <Zahl>` im Verlauf, Groß- und Kleinschreibung von `Alter` egal. Ein Wert, der keine ganze Zahl ist, bleibt ohne Fund. Mit `geburt` muss das Alter zur Geburt passen. Ohne `geburt` vergleicht Writer die Altersangaben untereinander: Lassen sie keine gemeinsame Geburt zu, gibt es einen Fund je Figur an der ersten Altersangabe, der alle beteiligten Zeilen nennt. Welche Angabe falsch ist, entscheidet der Autor.
 - **Vorkommen in Kapiteln.** Als Vorkommen einer Figur zählt ein Verweis `[[Name]]` im Kapitel (siehe "Verweise"), auch in einem Werkstatt-Abschnitt. Namen ohne Verweis prüft Writer noch nicht. Je Kapitel und Figur gibt es höchstens einen Fund, an der Zeile des ersten Verweises.
 - **Datum eines Kapitels.** Es ist die `erzaehlzeit` des Kapitels von `beginn` bis `ende`; fehlt eins, gilt das andere allein. Hat das Kapitel keine `erzaehlzeit`, gilt die des Bandes. Ist sie nicht lesbar oder fehlt sie ganz, prüft Writer das Kapitel nicht; das Laden meldet unlesbare Daten. Nicht lesbar ist eine `erzaehlzeit` auch dann, wenn nur eine der beiden Angaben nicht lesbar ist, wenn `erzaehlzeit` ein einzelner Wert oder eine Liste ist, wenn ein YAML-Fehler in ihrer Zeile das Front Matter unlesbar macht, wenn das Ende vor dem Beginn liegt oder wenn ein Band auf `Band <n>` verweist.
+- **Merkmale im Text.** Merkmale wie Beruf oder Haarfarbe vergleicht Writer nicht mit dem Text der Kapitel. Eine Schreibweise, um sie im Text zu markieren, gibt es bewusst nicht (#163).
 - **Ereignisse.** Eine Figur in `beteiligte` muss während ihres Lebens am Ereignis teilnehmen, von `datum` bis `ende`. Ein Ereignis ohne lesbares `datum` prüft Writer nicht.
 
 | Fund | Art | Ursache |
@@ -592,17 +718,37 @@ Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihre
 
 Die Art eines Funds bleibt gleich, auch wenn sich sein Text ändert. Die Hinweise beim Laden, etwa "Widerspruch" im Verlauf, bleiben daneben bestehen. Namen und Daten stehen im Fund wie in den Meldungen beim Laden: Steuerzeichen und Zeilenumbrüche werden zu Leerzeichen, nach 40 Zeichen ist gekürzt. Nach 1000 Funden hört die Prüfung auf.
 
+### Zeit prüfen
+
+Die Prüfung der Zeit vergleicht die `erzaehlzeit` der Kapitel mit der des Bandes, mit der des vorigen Kapitels und mit einem Zeitsprung am Anfang des Textes. Sie ändert nichts und liefert Funde in derselben Form wie die Prüfung der Konsistenz. Ohne lesbaren Kalender liefert sie keine Funde.
+
+- **Nur sichere Widersprüche.** Überschneiden sich zwei ungenaue Daten auch nur an einem Tag, gibt es keinen Fund: Nach einem Kapitel vom 20. Mai darf eines mit `2026-05` stehen. Hat der Band nur `beginn` oder nur `ende`, ist die andere Seite offen. Zwei Daten mit demselben `Band <n>` gelten als derselbe Zeitpunkt.
+- **Welche Kapitel zählen.** Nur Kapitel mit eigener, lesbarer `erzaehlzeit` (siehe "Konsistenz prüfen", "Datum eines Kapitels"); die des Bandes springt hier nicht ein. Ein Kapitel ohne sie prüft Writer nicht, und für die Reihenfolge zählt dann das letzte Kapitel davor, das eine hat.
+- **Nur innerhalb eines Bandes.** Bände vergleicht Writer nicht miteinander: Eine Vorgeschichte darf später erscheinen. Szenen haben noch kein eigenes Datum und bleiben außen vor.
+- **Rückblenden.** Ein Kapitel, das absichtlich vor dem vorigen spielt, merkt der Autor in der Fundliste als "Gewollt".
+- **Zeitsprung.** Er zählt nur ganz am Anfang des ersten Absatzes im Fließtext (siehe "Stil prüfen", "Was geprüft wird") und nur in der Form `<Anzahl> <Einheit> später` oder `<Anzahl> <Einheit> danach`, Groß- und Kleinschreibung egal, etwa "Zehn Monate später". Die Anzahl ist eine Zahl von 1 bis 999 in Ziffern oder eines der Wörter ein, eine, einen, zwei bis zwölf, zwanzig, dreißig (auch dreissig) und hundert; die Einheit ist Tag, Woche, Monat oder Jahr, auch in der Mehrzahl. Hervorhebung davor stört nicht, ein Anführungszeichen schon: Das ist Rede. Folgt "als" ("Zwei Tage später als geplant"), ist es kein Zeitsprung.
+- **Spielraum.** Verglichen wird mit dem Abstand in Tagen zum Kapitel unmittelbar davor; hat dieses keine lesbare `erzaehlzeit`, prüft Writer den Zeitsprung nicht. Eine Einheit mehr oder weniger ist erlaubt: "Drei Tage später" passt zu 2 bis 4 Tagen, "Zehn Monate später" zu neun bis elf Monaten. Wie lang Wochen, Monate und Jahre sind, sagt der Kalender der Reihe; bei verschieden langen Monaten und Jahren gilt nach unten die kürzeste, nach oben die längste Dauer, dazu bei Monaten nach oben die Zusatz- und Schalttage, die dazwischen liegen können. Ohne Woche im Kalender rechnet Writer mit sieben Tagen. Spielt das Kapitel sicher vor dem vorigen, gibt es nur den Fund zur Reihenfolge.
+
+| Fund | Art | Ursache |
+|---|---|---|
+| "Das Kapitel spielt vor dem vorigen Kapitel 01-ankunft.md (2026-05-20)." | `chronologie` | Die `erzaehlzeit` endet sicher vor der des letzten Kapitels davor, das eine hat. Der Fund nennt keine Zeile. |
+| "Das Kapitel spielt außerhalb der Erzählzeit des Bandes (2026-01 bis 2027-12)." | `erzaehlzeit` | Die `erzaehlzeit` des Kapitels liegt ganz vor oder ganz nach der des Bandes. Der Fund nennt keine Zeile. |
+| "Der Text sagt „Zehn Monate später“, zwischen dem vorigen Kapitel und diesem liegen 61 Tage." | `zeitsprung` | Der Zeitsprung passt auch mit Spielraum nicht zum Abstand der Daten. |
+
+Die Funde stehen nach Datei und Zeile, die ohne Zeile zuerst. Mehr als 1000 liefert die Prüfung nicht.
+
 ### Stil prüfen
 
 Die Stilprüfung wendet die Stilregeln aus `reihe.yml` (siehe "Stilregeln") auf die Kapitel an. Sie läuft ohne KI, ändert nichts und liefert Funde mit Datei und Zeile, in derselben Form wie die Prüfung der Konsistenz. Ohne Stilregeln und ohne lesbare `reihe.yml` liefert sie keine Funde.
 
 - **Was geprüft wird.** Nur der Fließtext: die Absätze eines Kapitels bis zur Werkstatt. Front Matter, Überschriften, Zitate, Listen, Tabellen, Code, Kommentare, Fußnotentexte und die Werkstatt prüft Writer nicht. Im Absatz zählen nicht mit: Code in Backticks, das Ziel eines Links (`[Text](ziel)`), HTML-Tags, eingebettete Dateien (`![[bild.png]]`) und Fußnotenmarken wie `[^1]`. Bei einem Verweis mit Anzeigetext (`[[Ziel|Text]]`) zählt nur der Anzeigetext. Code, Linkziel, Tag und Verweis erkennt Writer nur, wenn sie nach höchstens 200 Byte enden.
-- **Wort.** Eine Folge aus Buchstaben und Ziffern. Ein Bindestrich oder Apostroph zwischen zwei Buchstaben gehört dazu (`Robben-Volk` ist ein Wort), ebenso Punkt oder Komma zwischen zwei Ziffern (`2,5`).
+- **Wort.** Eine Folge aus Buchstaben, Ziffern und Kombinationszeichen, die mit einem Buchstaben oder einer Ziffer beginnt. Ein Kombinationszeichen gehört zu dem Wort, in dem es steht, und ist allein kein Wort (etwa hinter einem Emoji): Ein Umlaut, der als Buchstabe plus Pünktchen gespeichert ist (`u` und U+0308), zerreißt das Wort nicht. Ein Bindestrich oder Apostroph zwischen zwei Buchstaben gehört dazu (`Robben-Volk` ist ein Wort), ebenso Punkt oder Komma zwischen zwei Ziffern (`2,5`). Regelwerk und Prüfung zählen die Wörter eines Eintrags auf dieselbe Weise.
+- **Vergleich.** Writer vergleicht Wörter aus Text, Füllwörtern, eigenen Regeln und Namen in zusammengesetzter Form (Unicode NFC) und ohne Rücksicht auf Groß- und Kleinschreibung: `für` mit zusammengesetztem `ü` und `für` aus `u` plus Pünktchen sind dasselbe Wort. Die Kleinschreibung folgt keiner Sprache: Ein Eintrag `İ` (großes I mit Punkt) findet nur `İ`, nicht jedes `i`, und ein Eintrag `i` findet nicht den Anfang von `İstanbul`. Das griechische Sigma gilt in beiden Formen (`σ` und `ς`) als derselbe Buchstabe. Angeglichen wird nur für den Vergleich; die Dateien ändert Writer nicht, und die Funde stehen an der Zeile des Texts, wie er geschrieben ist.
 - **Wortwiederholung.** Verglichen wird die Wortform ohne Rücksicht auf Groß- und Kleinschreibung, ab fünf Buchstaben und über Absätze hinweg im selben Kapitel. Gebeugte Formen gelten als verschiedene Wörter (`Haus` und `Häuser`). Die Wörter aus `name` und `aliase` der Almanach-Einträge sind keine Wiederholung, auch nicht mit angehängtem `s`. Der Fund steht an der Wiederholung und nennt Abstand und Zeile des Vorkommens davor.
 - **Füllwörter.** Jedes Vorkommen ist ein Fund.
 - **Satzlänge.** Ein Satz endet an `.`, `!`, `?` oder `…` vor einem Leerraum, auch wenn schließende Anführungszeichen oder Klammern dazwischen stehen, und am Ende des Absatzes. Wörtliche Rede mit Begleitsatz (`„Komm!“, rief sie.`) ist ein Satz. Eine Abkürzung oder Ordnungszahl mit Punkt vor einem Leerraum (`z. B.`, `am 3. Mai`) beendet für Writer den Satz; Sätze werden dadurch nur kürzer gezählt, nie länger. Der Fund steht an der Zeile, in der der Satz beginnt.
 - **Dialogquote.** Als Dialog zählen die Wörter zwischen „ und “, » und «, « und », “ und ” und zwischen zwei geraden `"`. Einfache Anführungszeichen zählen nicht. Ein Zeichen öffnet nur am Wortanfang, also nach Leerraum, Klammer, Strich oder Hervorhebung und nicht vor Leerraum: Das Zollzeichen in `15"` öffnet nichts, und Anführungszeichen mit Abstand zum Wort (`« Text »`) zählen nicht als Dialog. Fehlt das schließende Zeichen, endet der Dialog mit dem Absatz. Geht eine Rede über mehrere Absätze, zählt ein Absatz nur, wenn er selbst mit einem öffnenden Zeichen beginnt. Die Quote wird je Kapitel auf ganze Prozent gerundet; ein Kapitel ohne Fließtext ergibt keinen Fund. Der Fund nennt keine Zeile.
-- **Eigene Regeln.** Jedes Vorkommen eines Eintrags aus `verboten` ist ein Fund. Beginnt und endet der Eintrag mit einem Buchstaben oder einer Ziffer, sucht Writer ihn ohne Rücksicht auf Groß- und Kleinschreibung und nur als ganzes Wort oder ganze Wortfolge: `plötzlich` findet `Plötzlich` und `halb-plötzlich`, nicht `urplötzlich`. Ganzes Wort heißt hier: zwischen Zeichen, die weder Buchstabe noch Ziffer sind; der Eintrag `2` trifft deshalb auch in `2,5`. Bei einer Wortfolge muss zwischen den Wörtern stehen, was im Eintrag steht. Leerraum jeder Länge gilt dabei als ein Leerzeichen, auch ein Zeilenumbruch im Absatz, und die Zeichen einer Hervorhebung (`*`, `_`) und die eckigen Klammern eines Verweises zählen nicht: `auf einmal` findet auch `auf *einmal*` und `auf [[einmal]]`, nicht `auf, einmal`. Über einen Kommentar, Code, ein Verweisziel oder eine Absatzgrenze hinweg findet Writer keine Wortfolge. Nennt eine Regel denselben Eintrag in mehreren Schreibweisen (`Halt`, `halt`), gibt es je Stelle einen Fund. Jeder andere Eintrag, etwa ein Strich oder `...`, wird überall gefunden, genau wie geschrieben. Muster mit Platzhaltern gibt es nicht.
+- **Eigene Regeln.** Jedes Vorkommen eines Eintrags aus `verboten` ist ein Fund. Beginnt und endet der Eintrag mit einem Wort (siehe "Wort"; ein Kombinationszeichen, das in keinem Wort steht, zählt nicht), sucht Writer ihn wie unter "Vergleich" beschrieben und nur als ganzes Wort oder ganze Wortfolge: `plötzlich` findet `Plötzlich` und `halb-plötzlich`, nicht `urplötzlich`. Ganzes Wort heißt hier: zwischen Zeichen, die nicht zu einem Wort gehören (siehe "Wort"), auch einem Kombinationszeichen, das in keinem Wort steht; der Eintrag `2` trifft deshalb auch in `2,5`. Bei einer Wortfolge muss zwischen den Wörtern stehen, was im Eintrag steht. Leerraum jeder Länge gilt dabei als ein Leerzeichen, auch ein Zeilenumbruch im Absatz, und die Zeichen einer Hervorhebung (`*`, `_`) und die eckigen Klammern eines Verweises zählen nicht: `auf einmal` findet auch `auf *einmal*` und `auf [[einmal]]`, nicht `auf, einmal`. Über einen Kommentar, Code, ein Verweisziel oder eine Absatzgrenze hinweg findet Writer keine Wortfolge. Nennt eine Regel denselben Eintrag in mehreren Schreibweisen (`Halt`, `halt`), gibt es je Stelle einen Fund. Jeder andere Eintrag, etwa ein Strich oder `...`, wird überall gefunden, genau wie geschrieben, ohne Angleichung an Form oder Groß- und Kleinschreibung. Muster mit Platzhaltern gibt es nicht.
 
 | Fund | Art | Ursache |
 |---|---|---|
@@ -614,13 +760,59 @@ Die Stilprüfung wendet die Stilregeln aus `reihe.yml` (siehe "Stilregeln") auf 
 
 Die Funde stehen nach Datei und Zeile, der Fund zum ganzen Kapitel zuerst. Namen und Texte stehen im Fund wie in den Meldungen beim Laden. Nach 1000 Funden hört die Prüfung auf und liest nicht weiter; im Kapitel, in dem das geschieht, können deshalb Funde zu Zeichen wie Strichen aus früheren Zeilen und der Fund zur Dialogquote fehlen. Ein Kapitel, das Writer beim Laden nicht lesen konnte, prüft sie nicht; das Laden hat es gemeldet.
 
+### Namen prüfen
+
+Die Prüfung der Namen findet Schreibweisen, die einem Namen aus dem Almanach fast gleichen: Wörter im Text und Verweise, die zu keinem Eintrag führen. Sie kennt nur `name` und `aliase` der Einträge, bei Verweisen auch die Kennung. Sie läuft ohne KI, ändert nichts und liefert Funde ohne Vorschlag, in derselben Form wie die anderen Prüfungen. Einen Namen, der im Almanach ganz fehlt, findet sie nicht.
+
+- **Welche Wörter zählen.** Derselbe Fließtext wie in der Stilprüfung (siehe "Stil prüfen", "Was geprüft wird"), nur Wörter mit großem Anfangsbuchstaben. Verglichen wird mit jedem einzelnen Wort eines Namens oder Alias, das groß beginnt und 5 bis 60 Zeichen hat; "von" in "Bernadette von Aktenberg" zählt nicht. Anders als in der Stilprüfung trennen Bindestrich und Apostroph die Wörter: "Anna-Lena" sind zwei. Ein Verweis ohne Anzeigetext ergibt hier keinen Fund, für ihn gilt der Punkt "Verweise"; ein richtiger Name darin zählt aber mit, wenn Writer die Häufigkeit bestimmt.
+- **Fast gleich** heißt: Genau ein Buchstabe fehlt, ist zu viel oder anders, oder zwei benachbarte sind vertauscht; der erste Buchstabe stimmt. Groß- und Kleinschreibung ist egal.
+- **Was als Name gilt.** Ein Wort, das selbst in einem Namen oder Alias steht, ist kein Fund, auch wenn es einem anderen Namen gleicht. Dasselbe gilt für gebeugte Formen: mit den Endungen `s`, `es`, `n`, `en` und `ns` dahinter ("Bernadettes"), außer bei Figuren auch mit `e` ("Formulare"). Ein Beiwort im Namen darf die Endung wechseln (`e`, `en`, `er`, `es`, `em`): "Goldenen" gilt als "Goldener Hirsch". Als Beiwort zählt ein Wort hinter "der", "die", "das", "den", "dem" oder "des" ("Fafnir der Unversicherte") und, außer bei Figuren, jedes vor einem großgeschriebenen Wort ("Gasthaus zur alten Post"). Das gilt auch für kürzere Wörter als 5 Zeichen, und steht ein Wort in mehreren Einträgen, genügt es, wenn einer die Form zulässt. Ein Tippfehler, der so aussieht, fällt nicht auf.
+- **Nur seltenere Wörter.** Ein Fund entsteht nur, wenn das Wort in der ganzen Reihe seltener vorkommt als der Name; die gebeugten Formen zählen für den Namen mit, kleingeschriebene Wörter nicht: "große" sagt nichts über "Große Halle". Steht der Name nirgends im Text, gibt es keinen Fund. Gezählt wird immer die ganze Reihe, auch wenn der Lauf nur ein Kapitel oder einen Band prüft.
+- **Ein Fund je Kapitel und Schreibweise**, an der ersten Stelle. Passen mehrere Namen, nennt der Fund von denen, die häufiger vorkommen als das Wort, den ersten im Almanach.
+- **Verweise.** Geprüft werden die Verweise in Kapiteln und Einträgen, zu denen es keinen Eintrag gibt, ohne die mit einem Pfad (`[[figuren/konrad]]`) und ohne die auf eine Kapiteldatei der Reihe. Der ganze Name im Verweis darf von einem Namen, einem Alias oder einer Kennung in einem Zeichen abweichen, ab 8 Zeichen in zwei; unter 3 und über 60 Zeichen vergleicht Writer nicht. Der nächste Name gewinnt, bei Gleichstand der erste im Almanach. Jede Stelle ist ein eigener Fund.
+
+| Fund | Art | Ursache |
+|---|---|---|
+| "„Bernadete“ ist fast ein Name aus dem Almanach: Bernadette von Aktenberg (figuren/bernadette)." | `schreibweise` | Das Wort weicht in einem Buchstaben von einem Wort des Namens oder eines Alias ab und kommt seltener vor. |
+| "Der Verweis „Bernadete“ führt zu keinem Eintrag. Ähnlich heißt Bernadette von Aktenberg (figuren/bernadette)." | `verweis` | Zum Verweis gibt es keinen Eintrag, aber einen mit fast gleichem Namen, Alias oder fast gleicher Kennung. |
+
+Heißt etwas wirklich so, hilft "Gewollt" oder ein eigener Eintrag oder Alias im Almanach. Die Funde stehen nach Datei und Zeile; mehr als 1000 liefert die Prüfung nicht. Bei sehr großen Reihen begrenzt Writer den Aufwand: Es vergleicht Wörter mit den ersten 20 000 Namenswörtern und Verweise mit den ersten 200 000 Namen, kennt höchstens 200 000 Wörter aus Namen, merkt sich höchstens 100 000 ähnliche Schreibweisen und hört nach sehr vielen Vergleichen auf.
+
+### Typografie prüfen
+
+Die Prüfung der Typografie meldet Anführungszeichen und Striche, die nicht zu `typografie` in `reihe.yml` passen, etwa in Text, der vor der Einstellung entstand oder von woanders kommt. Sie läuft ohne KI, ändert nichts und liefert Funde mit Datei, Zeile und Spalte. Ein Feld, das auf `aus` steht oder fehlt, prüft sie nicht; ohne lesbare `reihe.yml` liefert sie keine Funde.
+
+- **Was geprüft wird.** Derselbe Fließtext wie in der Stilprüfung, mit denselben Grenzen (siehe "Stil prüfen", "Was geprüft wird"). Anders als dort bleibt ein Verweis ohne Anzeigetext (`[[Ziel]]`, `[[Ziel#Abschnitt]]`) ganz außen vor, wenn er in seinem Absatz nach höchstens 200 Byte endet: Ein anderes Zeichen darin ließe ihn zu keinem Eintrag mehr führen. Der sichtbare Text eines Links und der Anzeigetext eines Verweises zählen mit. Ein Zeichen hinter einem Rückstrich (`\"`, `\-`) bleibt außen vor; zwei Rückstriche hintereinander sind ein geschriebener Rückstrich und nehmen nichts aus.
+- **Jede Stelle ein Fund.** Der Fund nennt die Spalte: die Stelle des Zeichens in seiner Zeile, in Zeichen gezählt ab 1. Mehrere Funde in einer Zeile stehen in der Reihenfolge ihrer Spalten. Ein Byte-Order-Mark am Anfang der Datei zählt nicht als Zeichen.
+- **Doppelte Anführungszeichen.** Geprüft werden `"`, „, “, ”, » und «. Ob ein Zeichen öffnet oder schließt, liest Writer an seiner Stellung ab: Es öffnet am Wortanfang, also am Anfang des Absatzes, nach Leerraum, nach `(`, `[`, `{`, `/`, nach einem Strich, nach einem öffnenden Anführungszeichen oder direkt hinter Code, einem Linkziel, einem HTML-Tag oder einem Kommentar, wenn danach kein Leerraum und keines der Satzzeichen `,` `.` `;` `:` `!` `?` `…` `)` `]` `}` folgt. Hinter einem Buchstaben, einer Ziffer oder einem anderen Zeichen schließt es, ebenso direkt hinter Code, Linkziel, Tag oder Kommentar, wenn Leerraum oder eines dieser Satzzeichen folgt. Die Zeichen einer Hervorhebung (`*`, `_`) zählen dabei nicht. Steht an der Stelle nicht das Zeichen der Reihe, ist das ein Fund mit Vorschlag. So wird in einer Reihe mit `deutsch` aus `"Komm"` der Vorschlag „ für das erste und “ für das zweite Zeichen, und in einer Reihe mit `franzoesisch` fällt auch die umgekehrte Richtung `«Komm»` auf.
+- **Unklare Stellung.** Steht ein Zeichen dort, wo es öffnen könnte (etwa nach Leerraum, Klammer oder Strich), folgt aber Leerraum, eines der Satzzeichen oder das Ende des Absatzes, kann Writer nicht sagen, ob es öffnet oder schließt: `Er sagte " und schwieg`, `"Aber -" rief er`. Gehört es zu den Zeichen der Reihe, gibt es keinen Fund (`« Komm »` bei `schweizerisch`); sonst gibt es einen Fund ohne Vorschlag.
+- **Zoll.** Ein gerades `"` direkt hinter einer Ziffer ist kein Fund, solange im Absatz keine Rede offen ist (`15"`).
+- **Einfache Anführungszeichen.** Für ‚, ‘, › und ‹ gilt dasselbe mit den einfachen Zeichen der Reihe. Ein gerades `'` am Wortanfang bekommt den Vorschlag für das öffnende Zeichen, am Wortende das schließende, wenn im Absatz eine einfache Rede offen ist. Am Wortende hinter einem Satzzeichen ohne offene einfache Rede gibt es einen Fund ohne Vorschlag.
+- **Apostroph.** Ein gerades `'` zwischen zwei Buchstaben oder hinter einem Buchstaben ohne offene einfache Rede ist ein Apostroph und bekommt den Vorschlag ’ (`geht's`, `Hans' Haus`), ebenso ein `'` vor einem Wort, dem der Anfang fehlt: `'s`, `'n`, `'ne`, `'nen`, `'nem`, `'ner`, `'nes`, `'rum`, `'ran`, `'rauf`, `'raus`, `'rein`, `'runter`, `'rüber`. Ist eine einfache Rede offen, liest Writer ein `'` am Wortende als ihr Ende, auch hinter einem Namen auf s; welches Zeichen stimmt, entscheidet der Autor beim Annehmen. Der Apostroph ’ selbst ist kein Fund, außer er steht am Wortende, während eine einfache Rede offen ist, und nicht hinter s, ß, x oder z (dort ist er der Apostroph eines Genitivs, `‚Hans’ Haus‘`). Ein `'` in einer Adresse (`https://…`, `www.…`, `mailto:…`) oder in einer Zeichenfolge ohne Leerraum von mehr als 200 Byte bleibt außen vor.
+- **Bindestrich als Gedankenstrich.** Ein einzelner Bindestrich mit Leerzeichen davor und Leerraum oder Zeilenende dahinter (`kam - spät`) und ein doppelter Bindestrich (`--`) bekommen den Vorschlag für den Strich der Reihe. Am Anfang einer Zeile ist ein Bindestrich kein Fund, drei und mehr Bindestriche in Folge auch nicht, ebenso wenig der Bindestrich in `Ein- und Ausgang` oder vor einer Zahl (`-5`). Ein `--` in einer Adresse bleibt außen vor.
+- **Der andere Gedankenstrich.** Bei `halbgeviert` ist jeder Geviertstrich ein Fund, außer in einer Adresse; einen Vorschlag gibt es nur, wenn auf beiden Seiten Leerraum oder der Rand des Absatzes steht, denn ohne Leerraum entscheidet der Autor, ob welcher hingehört. Bei `geviert` ist ein Halbgeviertstrich nur zwischen Leerraum ein Fund; ohne Leerraum ist er ein Bis-Strich (`10–12`) und bleibt.
+
+| Fund | Art | Ursache |
+|---|---|---|
+| "Spalte 1: Anführungszeichen " statt „." | `anfuehrungszeichen` | An der Stelle steht nicht das Zeichen der Reihe. Der Vorschlag ist das Zeichen der Reihe. |
+| "Spalte 10: Anführungszeichen " passt nicht zur Einstellung der Reihe." | `anfuehrungszeichen` | Das Zeichen gehört nicht zur Reihe, und seine Stellung ist unklar, oder ein gerades `'` steht hinter einem Satzzeichen, ohne dass eine einfache Rede offen ist. Kein Vorschlag. |
+| "Spalte 8: Gerader Apostroph ' statt ’." | `anfuehrungszeichen` | Ein gerader Apostroph. |
+| "Spalte 9: - statt Gedankenstrich –." (ebenso `--` und der andere Gedankenstrich) | `gedankenstrich` | Ein Bindestrich steht für einen Gedankenstrich, oder es steht der Strich, den die Reihe nicht schreibt. |
+| "Spalte 21: Strich … passt nicht zur Einstellung der Reihe." | `gedankenstrich` | Ein Geviertstrich ohne Leerraum in einer Reihe mit `halbgeviert`. Kein Vorschlag. |
+
+Die Funde stehen nach Datei, Zeile und Spalte. Nach 1000 Funden hört die Prüfung auf und liest nicht weiter. In der Fundliste stehen die Funde der Typografie hinter denen der anderen Prüfungen und teilen sich mit ihnen die Grenze von 1000: Ein alter Text kann mehr Stellen haben, als die Liste zeigt; sind Funde angenommen, rücken beim nächsten Lauf weitere nach.
+
 ### Fundliste und gewollte Funde
 
-Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung: "Konsistenz" oder "Stil"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
+Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung: "Konsistenz", "Zeit", "Namen", "Stil" oder "Typografie"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
 
-- **Annehmen** übernimmt den Vorschlag in die Datei. Einen Vorschlag hat bisher nur die Altersangabe, die nicht zur Geburt passt, und nur, wenn Writer genau ein Alter errechnet: Annehmen ersetzt dann die Zahl in der Zeile `am <Datum> | Alter | <Zahl>` des Verlaufs. Alles andere in der Datei bleibt Zeichen für Zeichen gleich. Steht in der Zeile inzwischen etwas anderes, schreibt Writer nichts und bittet, neu zu prüfen.
+- **Annehmen** übernimmt den Vorschlag in die Datei. Einen Vorschlag haben zwei Arten von Funden. Die Altersangabe, die nicht zur Geburt passt, hat einen, wenn Writer genau ein Alter errechnet: Annehmen ersetzt dann die Zahl in der Zeile `am <Datum> | Alter | <Zahl>` des Verlaufs. Ein Fund der Typografie hat einen, wenn die Stellung des Zeichens klar ist: Annehmen ersetzt dann genau dieses eine Zeichen (bei `--` die beiden Bindestriche) durch das Zeichen der Reihe; andere Funde derselben Zeile bleiben offen, es gibt kein Annehmen für mehrere Stellen auf einmal. Alles andere in der Datei bleibt Zeichen für Zeichen gleich; nur eine Datei, die verschiedene Zeilenenden mischt, schreibt Writer dabei wie bei jedem Sichern einheitlich mit dem häufigsten. Steht in der Zeile inzwischen etwas anderes, schreibt Writer nichts und bittet, neu zu prüfen. Bei der Typografie prüft Writer das Kapitel dafür unmittelbar vor dem Schreiben neu und ersetzt nur, wenn die Prüfung denselben Vorschlag an derselben Zeile und Spalte noch einmal ergibt; das gilt auch, wenn sich inzwischen `typografie` in `reihe.yml` geändert hat. Ein offenes Kapitel sichert die App vorher; gelingt das nicht, schreibt sie nichts.
 - **Verwerfen** blendet den Fund aus, solange das Fenster der Reihe offen ist. Writer merkt sich dabei nichts.
 - **Gewollt** merkt sich Writer in der Reihe: Der Fund gilt bei jeder weiteren Prüfung als erledigt, auch auf einem anderen Gerät.
+
+Oben in der Fundliste wählt der Autor, was der nächste Lauf prüft: den Umfang (das offene Kapitel, einen Band oder die ganze Reihe) und die einzelnen Prüfungen. "Offenes Kapitel" folgt dem Kapitel, das gerade offen ist; ist keines mehr offen, gilt wieder die ganze Reihe. Bei Kapitel und Band zeigt die Liste nur Funde in deren Dateien; Funde in Almanach-Einträgen erscheinen nur bei der ganzen Reihe, auch wenn die Prüfungen den ganzen Almanach lesen. Ein neuer Lauf ersetzt die ganze Liste, Gewolltes bleibt gemerkt. Die Zeile "Letzter Lauf" nennt Umfang, Prüfungen und Uhrzeit des Laufs, dessen Funde die Liste zeigt; nach dem Annehmen eines Vorschlags wiederholt Writer genau diesen Lauf. Die Auswahl gilt, solange das Fenster der Reihe offen ist, und wird nicht in der Reihe gespeichert.
+
+Ein Klick auf die Fundstelle führt zur Stelle: Ein Fund in einem Kapitel öffnet das Kapitel an seiner Zeile, ein Fund in einem Eintrag des Almanachs (eine Datei `almanach/<ordner>/<datei>.md` im Ordner einer Eintragsart) öffnet den Eintrag im Almanach-Bildschirm. Über seinem Formular steht dann der Fund mit Zeile und Meldung, bis der Autor ihn schließt, einen anderen Eintrag wählt oder den Vorschlag annimmt. Liegt die Zeile im Text eines Abschnitts wie `Verlauf`, ist sie dort markiert; liegt sie anderswo, etwa im Front Matter, oder steht im Formular noch ungesicherte Eingabe, markiert Writer keine Zeile. Für alle anderen Dateien zeigt "Datei zeigen" die Datei im Finder.
 
 Gewollte Funde stehen in `pruefung/gewollt.yml` im Reihenordner. Writer legt Ordner und Datei mit dem ersten gewollten Fund an und schreibt die Datei bei jeder Änderung neu; eigene Kommentare darin bleiben nicht erhalten. Beim Laden der Reihe übergeht Writer den Ordner.
 
@@ -655,9 +847,9 @@ Writer sucht den Eintrag in dieser Reihenfolge und nimmt die erste Stufe, die et
 
 Groß- und Kleinschreibung spielen keine Rolle, ein `.md` am Ende auch nicht. Umlaute gelten als gleich, egal wie sie gespeichert sind.
 
-Führt ein Verweis zu genau einem Eintrag, zählt er dort als Rückverweis: Zu jedem Eintrag kennt Writer die Kapitel und Einträge, die auf ihn verweisen, mit Zeile. Ein Eintrag, der auf sich selbst verweist, ist nicht sein eigener Rückverweis. Passen in der ersten Stufe mit Treffern mehrere Einträge, zum Beispiel zwei Einträge mit demselben Namen in `figuren/` und `lexikon/`, meldet Writer einen Hinweis mit Zeile und zählt den Verweis bei keinem; ein Pfad wie `[[figuren/konrad]]` macht ihn eindeutig. Ein Verweis, zu dem es keinen Eintrag gibt, etwa auf ein Kapitel oder eine Notiz, bleibt ohne Meldung offen.
+Führt ein Verweis zu genau einem Eintrag, zählt er dort als Rückverweis: Zu jedem Eintrag kennt Writer die Kapitel und Einträge, die auf ihn verweisen, mit Zeile. Ein Eintrag, der auf sich selbst verweist, ist nicht sein eigener Rückverweis. Passen in der ersten Stufe mit Treffern mehrere Einträge, zum Beispiel zwei Einträge mit demselben Namen in `figuren/` und `lexikon/`, meldet Writer einen Hinweis mit Zeile und zählt den Verweis bei keinem; ein Pfad wie `[[figuren/konrad]]` macht ihn eindeutig. Ein Verweis, zu dem es keinen Eintrag gibt, etwa auf ein Kapitel oder eine Notiz, bleibt ohne Meldung offen; nur wenn er einem Namen aus dem Almanach fast gleicht, nennt ihn die Prüfung der Namen (siehe "Namen prüfen").
 
-Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme, die Wiki-Links über den Dateinamen auflösen, finden nur Verweise per Pfad oder Kennung, nicht per Name oder Alias. Wer die Dateien auch dort lesen will, schreibt die Kennung und setzt den Namen als Anzeigetext: `[[figuren/bernadette|Bernadette]]` oder `[[bernadette|Bernadette von Aktenberg]]`.
+Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme, die Wiki-Links über den Dateinamen auflösen, finden nur Verweise per Pfad oder Kennung, nicht per Name oder Alias. Wer die Dateien auch dort lesen will, schreibt die Kennung und setzt den Namen als Anzeigetext: `[[figuren/bernadette|Bernadette]]` oder `[[bernadette|Bernadette von Aktenberg]]`. Vorgemerkt (#290) ist das Feld `aliases`, über das solche Programme auch Verweise per Name finden (siehe "Felder aller Typen").
 
 ### Einträge anlegen und ändern
 
@@ -845,6 +1037,178 @@ dateien: 3
 
 Writer liest aus `fassung.yml` nur diese einfache Form: je Zeile `feld: wert`, der Wert ohne oder in Anführungszeichen. Leere Zeilen und Zeilen, die mit `#` beginnen, sind erlaubt, ebenso ein Kommentar mit Leerzeichen und `#` hinter einem Wert, unbekannte Felder übergeht Writer. Listen, verschachtelte Angaben und mehrzeilige Werte liest er nicht.
 
-Ein Ordner unter `fassungen/` ohne lesbare `fassung.yml` gilt nicht als Fassung, Writer übergeht ihn. Liegt auf dem Weg zu einer Datei eine Verknüpfung, im Reihenordner oder in einer Fassung, gilt die Datei als nicht vorhanden. Ist `fassungen` eine Verknüpfung, legt Writer dort nichts ab und liest dort nichts.
+Ein Ordner unter `fassungen/` ohne lesbare `fassung.yml` gilt nicht als Fassung, Writer übergeht ihn. Liegt auf dem Weg zu einer Datei eine Verknüpfung, im Reihenordner oder in einer Fassung, gilt die Datei als nicht vorhanden. Ist `fassungen` eine Verknüpfung, legt Writer dort nichts ab und liest dort nichts. Wie Writer die Ordner dabei öffnet, steht am Anfang dieser Beschreibung, bei den Verknüpfungen.
+
+Einen Schnappschuss schreibt Writer erst vollständig in den Ordner `fassungen/.neu-<ordnername>` und benennt ihn am Ende um; erst dann steht er in der Liste. Bricht Writer dabei oder beim Löschen einer Fassung (`.weg-<ordnername>`, siehe unten) ab, kann ein solcher Ordner liegen bleiben. Beim nächsten Schnappschuss entfernt Writer Ordner `.neu-…` und `.weg-…` direkt unter `fassungen/`, wenn sie und alles darin seit 24 Stunden unverändert sind. Jüngere lässt er liegen, weil ein anderes Gerät dort noch schreiben kann, dessen Stand der Sync erst später bringt. Verknüpfungen und Dateien mit diesen Namen fasst er nicht an. Scheitert das Aufräumen, entsteht der Schnappschuss trotzdem. Scheitert der erste Schnappschuss einer Reihe, bleibt kein leerer Ordner `fassungen/` zurück.
 
 Der Vergleich ("Ablage > Fassungen vergleichen …") stellt zwei Fassungen oder eine Fassung und den aktuellen Stand gegenüber. Verglichen wird der Umfang, den beide Seiten gemeinsam haben: ein Kapitel gegen seinen Band ergibt nur dieses Kapitel. Haben zwei Fassungen keinen gemeinsamen Umfang, zum Beispiel zwei verschiedene Bände, gibt es nichts zu vergleichen.
+
+### Wiederherstellen und Löschen
+
+Im Blatt "Fassungen vergleichen" lässt sich eine Fassung zurückholen, wenn sie mit dem aktuellen Stand verglichen wird: eine einzelne Datei oder alle Dateien der Fassung. Writer fragt vorher nach und geht dann so vor:
+
+- Zuerst hält er den aktuellen Stand in einem Schnappschuss mit dem Namen "Vor Wiederherstellung" fest: bei einer Kapiteldatei das Kapitel, bei einer anderen Datei eines Bandes den Band, sonst den Umfang der Fassung. Gelingt das nicht, schreibt er nichts.
+- Dann schreibt er die Dateien der Fassung an ihren Platz im Reihenordner. Dateien, die schon den Inhalt der Fassung haben, fasst er nicht an; sind alle gleich, entsteht auch kein Schnappschuss.
+- Er löscht dabei keine Datei. Was es im Reihenordner gibt und in der Fassung nicht, bleibt liegen. Wurden Kapitel seit der Fassung umbenannt oder umgeordnet, liegen danach die alten neben den neuen Dateien.
+- Liegt am Ziel oder auf dem Weg dorthin eine Verknüpfung, schreibt er nichts.
+- Hat das offene Kapitel ungesicherten Text oder wartet es auf eine Entscheidung (Konflikt, fehlende Datei), überschreibt Writer es nicht und sagt das.
+
+Jede Datei ersetzt Writer so, wie es im Abschnitt zu Verknüpfungen unter "Ersetzt Writer eine vorhandene Datei" steht. Eine schreibgeschützte Datei überschreibt er nicht; das Wiederherstellen bricht dort mit einer Meldung ab. Bricht er mittendrin ab, kann eine Hilfsdatei liegen bleiben; sie zählt nicht als Kapitel. Eine Datei `.<dateiname>.wiederherstellen` von einer älteren Version von Writer entfernt er beim nächsten Wiederherstellen.
+
+Löschen entfernt nach Rückfrage den Ordner der Fassung endgültig, nicht in den Papierkorb. Writer löscht nur einen Ordner direkt unter `fassungen/`, den er als Fassung liest, folgt dabei keiner Verknüpfung und fasst außerhalb von `fassungen/` nichts an. Der Ordner heißt währenddessen `.weg-<ordnername>`.
+
+## Import
+
+"Ablage > Dateien importieren …" macht aus vorhandenen Markdown- und CSV-Dateien Einträge im Almanach. Der Assistent hat drei Schritte: Dateien wählen, zuordnen, Vorschau. Erst der Knopf am Ende der Vorschau schreibt, und er legt nur neue Dateien an. Die gewählten Dateien werden nur gelesen.
+
+### Was Writer liest
+
+| Datei | Einträge | Angaben |
+|---|---|---|
+| Markdown (jede Endung außer `.csv`) | Überschriften einer Ebene, die Ebene wählt man je Datei (Vorschlag: die mit den meisten Überschriften) | Zeilen der Form `**Name:** Wert` oder `**Name**: Wert`, auch als Listenpunkt |
+| CSV (`.csv`) | jede Zeile unter der Kopfzeile | die Spalten |
+
+- Ein Abschnitt ist die nächste Überschrift einer höheren Ebene über einem Eintrag. Je Abschnitt wählt man den Typ seiner Einträge oder "nicht übernehmen".
+- Absätze und Listenpunkte, die mit einem fett gesetzten Namen beginnen (`**Ada** (Katze)`, `- **Jule Marten** verkauft Krabben`), kann man je Abschnitt als eigene Einträge wählen ("Absätze mit fettem Anfang als Einträge"). Der Schalter steht nur bei Abschnitten, die solche Absätze haben, ist anfangs aus und braucht einen Typ. Ein Abschnitt, der nur solche Absätze und keine Überschrift der Eintragsebene hat, steht deshalb auch in der Zuordnung. Gezählt werden Absätze, die frei im Abschnitt stehen, und Absätze im Text seiner Einträge; dort bleibt ein Absatz, der mit einer Beschriftung `**Name:**`, `**Name**:` oder `**Name** (…):` beginnt, Teil des Eintrags, auch wenn Text folgt oder der Wert erst in der nächsten Zeile steht, solange der Schalter für beschriftete Absätze (unten) aus ist. Ein Absatz endet an einer Leerzeile, an einem neuen Listenpunkt und an einer Überschrift; die Überschrift gehört nicht zum Absatz.
+- Für beschriftete Absätze im Text eines Eintrags (`**Name:** Wert`, `**Name**:` oder `**Name** (…):`, auch Feldzeilen) gibt es je Abschnitt einen zweiten Schalter ("Beschriftete Absätze als Einträge"), der ebenso anfangs aus ist, einen Typ braucht und nur bei Abschnitten mit solchen Absätzen steht. Er ist eigens da, weil sich ein Feld einer Figur (`**Beruf:** Lotsin`) und ein Nachtrag (`**Hafenbuch:** Das Verzeichnis …`) an der Schreibweise allein nicht unterscheiden lassen: Der Autor entscheidet es je Abschnitt, und Felder von Figuren bleiben sonst unberührt. Ist er an, wird jeder solche Absatz ein Eintrag mit dem ganzen Absatz als Freitext, auch wenn darin weitere fette Wörter stehen. Er endet auch vor der nächsten Zeile, die mit einer Beschriftung beginnt. Eine Beschriftung ohne Text in derselben oder der nächsten Zeile, etwa vor einer Liste, bleibt beim Eintrag. Hat sie Text, gehört nur ihr Absatz zum neuen Eintrag: Eine Liste oder ein Codeblock darunter bleibt beim bisherigen. Eine Beschriftung, der in der Zuordnung ein Feld oder ein Abschnitt des Formulars zugeordnet ist, bleibt bei ihrem Eintrag; die Zahl am Schalter zählt sie mit und heißt deshalb "bis zu".
+- Ein Absatz, der über den ersten Schalter gewählt ist, kann mehrere Einträge nennen: Ein fetter Name am Anfang, nach `·` oder nach einem Komma, das auf einen fetten Namen mit höchstens einer Klammer folgt (`**Ada** (Katze) · **Bo**, **Cy** (Hund)`), beginnt einen neuen Eintrag. Jeder bekommt seinen Teil des Absatzes wortgleich als Freitext, ohne das Trennzeichen dahinter und ohne das Zeichen des Listenpunkts. Der Name ist der fette Text ohne Doppelpunkt am Ende.
+- Besteht der Text einer Überschrift der Eintragsebene nur aus Absätzen, die über einen der beiden Schalter gewählt sind, wird die Überschrift selbst kein Eintrag.
+- Eine Feldzeile zählt nur, wenn ihr Wert mit der Zeile endet. Folgt direkt darunter weiterer Text, bleibt sie Freitext.
+- Aus der Überschrift eines Eintrags lassen sich zwei Teile in ein Feld legen: der Zusatz nach ` - ` und die Klammer am Ende. Ohne Zuordnung bleiben sie im Namen; sind beide demselben Feld zugeordnet, füllt der Zusatz das Feld und die Klammer bleibt im Namen.
+- Front Matter am Anfang einer Markdown-Datei überspringt Writer. Überschriften in Code-Blöcken und Kommentaren zählen nicht.
+- CSV: Trennzeichen ist Komma, Semikolon oder Tabulator, je nachdem, was in der Kopfzeile am häufigsten steht. Zellen in Anführungszeichen dürfen das Trennzeichen und Zeilenumbrüche enthalten, `""` steht für ein Anführungszeichen. Genau eine Spalte ist der Name, alle Zeilen einer Datei haben denselben Typ.
+
+### Zuordnung
+
+| Ziel | Wirkung |
+|---|---|
+| Feld | Der Wert kommt ins Feld des Formulars, bei Listen (`aliase`, `beteiligte`) an Komma und Semikolon getrennt. Zur Wahl stehen die Felder der gewählten Typen außer `name`, `stand` und `typ_pruefen`. |
+| Abschnitt | Der Wert kommt in den Abschnitt (`Aussehen`, `Stimme`, `Eigenarten`). `Verlauf` steht nicht zur Wahl, seine Zeilen haben eine eigene Form. |
+| Freitext | Die Zeile bleibt wortgleich im Text des Eintrags; eine CSV-Zelle wird zum Absatz, der mit dem Spaltennamen beginnt. |
+| nicht übernehmen | Der Abschnitt oder die Spalte entfällt. |
+
+Hat der Typ eines Eintrags das gewählte Feld nicht, ist das Feld schon belegt, ist der Wert länger als 1000 Zeichen oder lehnt das Feld ihn ab, bleibt er im Freitext. Bleibt ein zugeordneter Wert im Freitext, obwohl der Typ das Feld hat, steht das in der Vorschau als Hinweis am Eintrag (höchstens 20 Hinweise je Eintrag). Jeder neue Eintrag bekommt `stand: importiert`, ein Eintrag aus einem Absatz mit fettem Anfang, auch einem beschrifteten, `stand: entwurf` und dazu einen Hinweis in der Vorschau (nennt eine andere Datei ihn mit eigener Überschrift, gilt `importiert`), und als `kategorie` die Überschrift seines Abschnitts, wenn keine Zeile die Kategorie nennt. Die Kategorie zählt wie ein Feld: Steht derselbe Eintrag in zwei Dateien unter verschiedenen Abschnitten oder hat der vorhandene Eintrag eine andere Kategorie, ist das ein Widerspruch.
+
+### Vorschau
+
+Die Vorschau nennt je Datei, wie viele Einträge sie enthält und was aus ihnen wird, und führt fünf Listen:
+
+- **Neu**: Einträge, die angelegt werden, jeder mit dem ganzen Text seiner Datei.
+- **Schon vorhanden**: Im Almanach gibt es eine Datei mit diesem Namen. Sie bleibt, wie sie ist.
+- **Widersprüche**: Zwei Stellen nennen für dasselbe Feld Verschiedenes. Es bleibt der Wert des Almanachs, sonst der Wert der zuerst gewählten Datei. Beide Werte stehen mit Datei und Zeile da.
+- **Nicht übernommen**: Einträge aus Abschnitten ohne Typ, Zeilen ohne Namen, Text unter keiner Überschrift der Eintragsebene (Absätze mit fettem Anfang nur, solange sie nicht als Einträge gewählt sind), eine Überschrift, die nur über gewählten Absätzen mit fettem Anfang steht, ein Name, der im selben Typ zweimal in einer Datei steht, und Einträge, deren Text Writer als Abschnitt des Formulars lesen würde.
+- **Verweise ohne Ziel**: Verweise `[[Name]]` im Text der neuen Einträge, die nach dem Import zu keinem Eintrag des Almanachs führen oder zu mehreren passen (siehe "Verweise"), mit Datei und Zeile der Fundstelle und dem Eintrag, der sie enthält. Gesucht wird unter den Einträgen, die die Reihe schon hat, und denen, die der Import anlegt. Solche Verweise bleiben im Text, wie sie sind, auch einer auf eine Notiz außerhalb des Imports oder auf eine der gewählten Dateien; sie halten den Import nicht auf. Verweise in Einträgen, die schon im Almanach stehen, prüft der Import nicht, er ändert diese Einträge ja nicht.
+
+Nennen mehrere Dateien denselben Eintrag (gleicher Typ, gleicher Dateiname), führt Writer sie zusammen: Leere Felder werden gefüllt, Text kommt nur dazu, wenn er noch nicht dasteht. Als schon vorhanden gilt ein Text, der einem ganzen Absatz oder Abschnitt gleicht oder mit mindestens vier Wörtern Wort für Wort in einem steht; ein kurzer Wert wie `alt` kommt deshalb immer dazu. Bringt eine Datei nichts, was die Dateien vor ihr oder der Almanach nicht schon enthalten, nennt die Vorschau sie eine Kopie ("nichts Neues"). Eine Datei, aus der etwas nicht übernommen wird oder die einen Widerspruch bringt, ist keine Kopie, auch nicht beim zweiten Import derselben Dateien.
+
+Nennt ein Verweis genau die ganze Überschrift eines importierten Eintrags, dessen Name kürzer ist als die Überschrift (der Zusatz nach dem Strich oder die Klammer ging in ein Feld), schreibt der Import ihn auf den neuen Namen um: aus `[[Merle Fanholt - Lotsin]]` wird `[[Merle Fanholt]]`. Groß- und Kleinschreibung zählen dabei nicht. Passt der neue Name zu mehreren Einträgen, steht der Pfad da (`[[figuren/merle-fanholt]]`). Abschnitt hinter `#` und Anzeigetext hinter `|` bleiben. Am Eintrag steht dazu ein Hinweis in der Vorschau. Nennen zwei Überschriften mit verschiedenen Einträgen denselben Wortlaut, schreibt der Import keinen dieser Verweise um. Andere Schreibweisen oder Wortformen errät er nicht.
+
+"Bericht kopieren" legt die Zahlen und Listen als Text in die Zwischenablage. Writer schreibt keinen Bericht in den Reihenordner.
+
+### Grenzen und Sicherheit
+
+- Je Datei höchstens 4 MB, nur UTF-8. Je Import höchstens 20 Dateien und 5000 Einträge (Überschriften der Eintragsebene zählen auch in Abschnitten ohne Typ, Absätze mit fettem Anfang und beschriftete Absätze nur, wenn sie als Einträge gewählt sind), je Markdown-Datei höchstens 200 000 Zeilen und 500 Abschnitte, je CSV-Datei höchstens 10 000 Zeilen und 200 Spalten; ein Spaltenkopf wird nach 80 Zeichen abgeschnitten. Die Listen der Widersprüche, des nicht Übernommenen und der Verweise ohne Ziel zeigen je höchstens 2000 Zeilen und nennen die Gesamtzahl.
+- Zwei Dateien mit demselben Namen nimmt ein Import nicht zusammen an, weil die Vorschau Fundstellen mit dem Dateinamen nennt.
+- Ein Feldname mit Steuerzeichen oder Zeichen, die die Schreibrichtung ändern, gilt nicht als Feldzeile.
+- Verknüpfungen folgt Writer nicht: Eine gewählte Datei, die eine Verknüpfung ist, lehnt er ab, und in einen Ordner `almanach` oder einen Typ-Ordner, der eine Verknüpfung ist, schreibt er nicht. Gegen ein Programm, das im selben Augenblick Ordner gegen Verknüpfungen tauscht, ist das kein Schutz.
+- Ändert sich zwischen Vorschau und Anlegen eine gewählte Datei oder der Almanach, schreibt Writer nichts und verlangt eine neue Vorschau.
+- Jede Datei entsteht ganz oder gar nicht: Writer schreibt sie zuerst unter einem Hilfsnamen (`.<dateiname>.<prozessnummer>-<versuch>.import`, zum Beispiel `.merle.4711-0.import`) und gibt ihr dann in einem Schritt ihren Namen. Bricht der Import ab, sind die schon angelegten Einträge vollständig; ein neuer Import führt sie als "schon vorhanden". Wird Writer mitten im Schreiben beendet, kann eine Hilfsdatei liegen bleiben; Writer liest sie nicht, man kann sie löschen. Nur auf Datenträgern ohne harte Verknüpfungen (zum Beispiel exFAT) legt Writer die Datei direkt an; dort kann ein Absturz im Augenblick des Schreibens eine unvollständige Datei hinterlassen.
+- Wiki-Links in den Texten bleiben, wie sie sind, außer einem Verweis auf die ganze Überschrift eines Eintrags mit gekürztem Namen (siehe "Vorschau").
+
+## Befehl
+
+Der Befehl `amiscara-writer` arbeitet im Terminal und in Skripten an Reihenordnern. Er liegt im Repository und wird mit `cargo install --path crates/writer-cli` installiert. `amiscara-writer --help` nennt die Unterbefehle, `amiscara-writer <befehl> --help` ihre Angaben.
+
+Ergebnisse stehen auf der Standardausgabe, Probleme und Fehler auf der Fehlerausgabe. Der Exit-Code ist für alle Unterbefehle gleich:
+
+| Exit-Code | Bedeutung |
+|---|---|
+| 0 | Alles in Ordnung |
+| 1 | Die Dateien haben ein Problem oder etwas ist gescheitert, die Meldungen nennen es |
+| 2 | Falscher Aufruf: unbekannter Befehl, unbekannte oder fehlende Angabe |
+
+### Reihe öffnen
+
+`amiscara-writer oeffnen <reihe>` lädt einen Reihenordner, zeigt seinen Zustand und ändert nichts:
+
+```
+$ amiscara-writer oeffnen .
+Die Küste
+band-1  Flut  12 Kapitel  48210 Wörter
+band-2  Ebbe  3 Kapitel  9120 Wörter
+baende/band-2/band.yml:3:9: Hinweis: Unbekannter Wert `offen`, bekannt sind `idee`, `planung`, `in-schreibung`, `rohfassung`, `ueberarbeitung`, `abgeschlossen`. Der Wert bleibt so erhalten. (Feld `status`)
+0 Fehler, 1 Hinweise
+```
+
+- Zuerst steht der Titel der Reihe; er fehlt, wenn `reihe.yml` nicht lesbar ist.
+- Je Band folgt eine Zeile: Name des Ordners, Titel, Zahl der Kapitel und der Wörter (siehe "Wortzahl und Ziele"), getrennt durch zwei Leerzeichen. Ein Band ohne lesbare `band.yml` heißt `(ohne Titel)`.
+- Dann folgt je Meldung eine Zeile `<pfad>:<zeile>:<spalte>: Fehler|Hinweis: <text>`, dahinter das Feld in Klammern, wenn der Text es nicht schon nennt. Was eine Meldung nicht kennt (Zeile, Spalte, Feld), fehlt. Die Meldungen sind die aus "Meldungen beim Laden des Reihenordners".
+- Meldungen gehören hier zum Ergebnis und stehen auf der Standardausgabe. Der Exit-Code ist 1, sobald die Reihe einen Fehler hat; Hinweise allein ergeben 0. So prüft ein Skript, ob die Reihe ohne Fehler lädt. Eine Datei, die Writer übergeht (zum Beispiel eine Verknüpfung an der Stelle eines Kapitels), ist nur ein Hinweis.
+
+### Exportieren
+
+`amiscara-writer export manuskript` und `amiscara-writer export ebook` schreiben dieselben Dateien wie die App (siehe "Manuskript-Export" und "E-Book-Export"):
+
+| Angabe | Bedeutung |
+|---|---|
+| `<reihe>` | Reihenordner |
+| `<band>` | Name des Bandordners unter `baende/` |
+| `<ziel>` | Datei, die entsteht, mit der Endung `.rtf` beim Manuskript und `.epub` beim E-Book |
+| `--autor <name>` | Name des Autors, sonst steht keiner darin |
+| `--kapitel <datei>` | nur beim Manuskript: allein das Kapitel mit diesem Dateinamen |
+| `--layout <layout>` | nur beim Manuskript: `normseite` oder `standard`, sonst `normseite` |
+
+- Eine vorhandene Datei am Ziel wird ersetzt. Damit eine vertauschte Angabe kein Kapitel überschreibt, ist ein Ziel mit anderer Endung ein falscher Aufruf. Liegt am Ziel eine Verknüpfung oder ein Ordner, schreibt der Befehl nicht.
+- Lässt sich die Reihe nicht laden oder der Band nicht exportieren, endet der Befehl mit Exit-Code 1, und am Ziel ändert sich nichts. Nur wenn sich im Zielordner keine Dateien anlegen lassen, schreibt der Befehl direkt in eine vorhandene Datei; scheitert das mittendrin, ist sie unvollständig.
+- Meldungen, nach denen etwas im Export fehlen kann, stehen auf der Fehlerausgabe, in der Form wie bei `oeffnen`: Fehler in `reihe.yml` und im Band (ohne lesbare `band.yml` steht der Name des Ordners als Titel) und Dateien und Ordner des Bandes, die Writer übergeht. Die Datei entsteht trotzdem, der Exit-Code bleibt 0; scheitert der Export, stehen sie vor dem Grund. Alle Meldungen zeigt `oeffnen`.
+
+### Buch-Repo umwandeln
+
+`amiscara-writer umwandeln <ordner>` macht aus einem vorhandenen Buch-Repo mit eigenem Aufbau einen Reihenordner, an Ort und Stelle. Ohne `--ausfuehren` zeigt der Befehl nur, was er ändern würde:
+
+```
+$ amiscara-writer umwandeln . --titel "Die Küste"
+buecher/band-1/manuskript/03-flut.md: Kopfdaten in Anführungszeichen setzen (`hinweis`)
+buecher/band-1/buch.yml: umbenennen in `band.yml`
+buecher/band-2/buch.yml: umbenennen in `band.yml`
+reihe.yml: anlegen mit dem Titel "Die Küste"
+buecher/: umbenennen in `baende/`
+Hinweis: Regeln in der `.gitignore`, Skripte und Doku mit den alten Namen ändert der Befehl nicht. Vor dem nächsten `git add` anpassen, sonst nimmt Git bisher ausgeschlossene Dateien auf.
+Vorschau, nichts geändert. Mit --ausfuehren umwandeln.
+```
+
+| Angabe | Bedeutung |
+|---|---|
+| `--titel <titel>` | Titel der Reihe für die neue `reihe.yml`; nötig, solange diese Datei fehlt |
+| `--baende-ordner <name>` | Ordner mit den Bänden, sonst `buecher` |
+| `--band-datei <name>` | Datei mit den Angaben eines Bandes, sonst `buch.yml` |
+| `--ausfuehren` | führt die Änderungen aus |
+
+Was sich ändert:
+
+1. **Kopfdaten.** Nur in Kapiteln (`*.md` direkt in `manuskript/`), deren Front Matter Writer nicht lesen kann, setzt der Befehl die störenden Werte in Anführungszeichen: Werte ohne Anführungszeichen auf einer Zeile, die einen Doppelpunkt mit Leerzeichen enthalten, auf einen Doppelpunkt enden oder mit `%`, `@` oder `` ` `` beginnen. Aus `hinweis: Rahmen: Merle erzählt` wird `hinweis: "Rahmen: Merle erzählt"`. Feldnamen und Inhalte bleiben, auch eigene Felder.
+2. **Banddateien** heißen danach `band.yml`, ihr Inhalt bleibt.
+3. **`reihe.yml`** entsteht mit dem Titel. Eine vorhandene bleibt, wie sie ist.
+4. **Der Ordner mit den Bänden** heißt danach `baende/`.
+
+Der Text der Kapitel ändert sich nicht, jedes Byte hinter dem Front Matter bleibt. Andere Dateien fasst der Befehl nicht an: Skripte, eine `.gitignore` oder Doku, die die alten Namen nennen, muss man selbst anpassen. Daran erinnern Vorschau und Umwandlung mit einem Hinweis, denn eine Regel der `.gitignore` für den alten Ordner greift danach nicht mehr, und das nächste `git add` nähme bisher ausgeschlossene Dateien auf.
+
+Gibt es ein Problem, ändert der Befehl nichts, nennt jedes Problem und endet mit Exit-Code 1:
+
+- Kopfdaten eines Kapitels, eine Banddatei oder eine vorhandene `reihe.yml` haben einen Fehler, den Anführungszeichen nicht beheben, zum Beispiel eine Liste, wo ein Text stehen muss (mit Zeile, "Bitte von Hand ändern."),
+- hinter einem störenden Wert steht ` #` (`titel: Ort: Zimmer #3`): Ob dort ein Kommentar beginnt, weiß nur der Autor,
+- die störenden Kopfdaten sind vielleicht Text: Beginnt ein Kapitel mit einer Trennlinie `---`, liest Writer bis zur nächsten alles als Kopfdaten. Steht dort kein Feld eines Kapitels (`titel`, `kapitel`, `stand`, `pov`, `erzaehlzeit`, `buch`, `status`, `date`, `tags`, `typ`, `wortzahl`) oder enthält der Name des störenden Feldes ein Leerzeichen, ändert der Befehl nichts,
+- ein Kapitel, dessen Kopfdaten sich ändern müssen, oder eine Banddatei ist schreibgeschützt,
+- ein Band hat ein `manuskript/`, aber keine Banddatei,
+- `baende/` und der alte Ordner oder `band.yml` und die alte Banddatei liegen nebeneinander,
+- es gibt weder `baende/` noch den alten Ordner, der alte Ordner enthält keinen Band oder ist versteckt (`.git`),
+- `reihe.yml` fehlt und `--titel` auch,
+- ein Name unterscheidet sich nur in der Groß- und Kleinschreibung oder in der Speicherform der Umlaute, zum Beispiel `Baende/`,
+- eine Verknüpfung liegt an einer Stelle, die der Befehl liest oder ändert; er folgt ihr nicht,
+- ein Kapitel ist größer als 4 MB, kein gültiges UTF-8 oder hat einen zweiten Namen (harte Verknüpfung).
+
+Ein Unterordner ohne Banddatei und ohne `manuskript/` hält nichts auf. Die Vorschau nennt ihn als Hinweis, weil Writer ihn danach als Band ohne Angaben zeigt und einen Fehler meldet.
+
+Nach dem Ausführen lädt der Befehl die Reihe, nennt jeden Fehler (siehe "Meldungen beim Laden des Reihenordners") und die Zahl der Bände, Fehler und Hinweise. Bleibt ein Fehler, ist der Exit-Code 1, die Umwandlung ist trotzdem geschehen.
+
+Scheitert ein Schritt, bleiben die Schritte davor erledigt, und ein neuer Aufruf macht danach weiter. Einen Rückweg hat der Befehl nicht: Vorher den Stand sichern, in einem Git-Repo also alles committen. Ein zweiter Lauf über eine umgewandelte Reihe meldet "Nichts umzuwandeln."

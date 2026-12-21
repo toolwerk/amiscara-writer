@@ -4,16 +4,21 @@
 //! the numbers at the start of the names on in the new order and leaves the rest of every
 //! name alone (`03-abschied.md` becomes `02-abschied.md`). The whole numbers in the field
 //! `kapitel` of the front matter are handed on the same way; other values (`Prolog`,
-//! `9.5`) and chapters without the field stay. Moving a scene makes the texts of the
+//! `9.5`) and chapters without the field stay. Sources in the almanac that name a chapter
+//! by such a number get its new one (module `sources`). A chapter can also go into another
+//! book (module `across`). Moving a scene makes the texts of the
 //! scenes change places in the chapter file; its head, the breaks and the workshop stay.
 //! Both ways are their own reverse: the old order gives back the old names, numbers and
 //! text byte by byte (but for mixed line endings, see below).
 //!
-//! Nothing is written before the whole change is planned and checked. Writing goes
-//! through [`writer_core::Document`] and [`writer_core::rename_exclusive`]: a file changed
-//! from outside is never overwritten, no link is followed, and no file is replaced by a
-//! rename (where the file system cannot rename exclusively, e.g. SMB or exFAT, the name
-//! is checked right before, see `rename_exclusive`). A folder in which no files can be
+//! Nothing is written before the whole change is planned and checked. The folder
+//! `manuskript` is opened once without following a link ([`writer_core::OpenDir`]), and
+//! every read, save and rename after that names its file relative to that open folder:
+//! another program that swaps a folder or a file for a link, a pipe or a very large file
+//! meanwhile cannot lead Writer elsewhere or make it wait. A file changed from outside is
+//! never overwritten, no link is followed, and no file is replaced by a rename (where the
+//! file system cannot rename exclusively, e.g. SMB or exFAT, the name is checked right
+//! before, see [`writer_core::OpenDir::rename_exclusive`]). A folder in which no files can be
 //! created is refused before anything is written, so every save replaces its file whole.
 //! If a step fails, the steps before it are taken back. If the machine stops in
 //! the middle, every file lies under its old name, its new name or, for names that swap,
@@ -21,18 +26,32 @@
 //! `Document`, a file that mixes line endings gets the most frequent one in every line.
 
 use std::fmt;
-use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::rc::Rc;
 
-use writer_core::{Document, DocumentError, rename_exclusive};
+use writer_core::{DirEntryKind, Document, DocumentError, OpenDir, OpenRefusal};
 
 use crate::chapter::read_chapter;
-use crate::folder::{BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, natural};
+use crate::folder::{BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, NotWritable, check_writable, natural};
 use crate::goal::{after_key, split_comment};
 use crate::scene::{read_scenes, scene_bodies};
 use crate::stats::manuscript_words;
 use crate::yaml;
+
+mod across;
+mod sources;
+mod transfer;
+
+pub use across::{
+    ChapterMove, NumberChange, move_chapter, move_chapter_with, undo_move_chapter,
+    undo_move_chapter_with,
+};
+pub use sources::KeptSource;
+use sources::{BookNumbers, plan_sources};
+pub use transfer::{
+    SceneAt, TextStep, move_scene_out, move_scene_to, move_scene_to_with, take_back_texts,
+};
 
 /// Key of the chapter number in the front matter.
 const NUMBER_KEY: &str = "kapitel";
@@ -56,14 +75,22 @@ pub enum ReorderError {
     Taken(String),
     /// The field `kapitel` of the file is written in a way Writer does not change.
     Number(String),
-    /// The scenes of the chapter would not stay the same when moved.
+    /// The scenes of the chapter would not stay the same when moved, or a footnote would
+    /// point elsewhere.
     Scenes,
+    /// The scene is the only one of its chapter and cannot leave it.
+    LastScene,
+    /// The footnote with this name belongs to the scene and to other text of the chapter.
+    Footnote(String),
     /// A link lies on the way to the file; the name says where.
     Link(String),
     /// The book or its folder `manuskript` is missing, or a name is no plain name.
     NoBook,
     /// The file was changed from outside meanwhile.
     ChangedOnDisk(String),
+    /// The entry of the almanac at this path was changed from outside meanwhile; the next
+    /// try reads it anew.
+    EntryChanged(String),
     Read(String),
     Write(String),
     /// A step failed and the steps before it could not all be taken back; `files` names
@@ -96,7 +123,14 @@ impl fmt::Display for ReorderError {
                 "Das Feld `kapitel` in „{file}“ ist so geschrieben, dass Writer es nicht ändert. Nichts wurde geändert."
             ),
             Self::Scenes => f.write_str(
-                "Die Szenen dieses Kapitels lassen sich so nicht umstellen. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste des Kapitels werden. Nichts wurde geändert.",
+                "Die Szenen lassen sich so nicht umstellen, ohne dass sich der Text ändert. Eine Szene, die mit einer Überschrift, einem Zitat oder einer Liste beginnt, kann nicht die erste eines Kapitels werden, und eine Fußnote muss danach auf denselben Text zeigen wie vorher. Nichts wurde geändert.",
+            ),
+            Self::LastScene => f.write_str(
+                "Die einzige Szene eines Kapitels lässt sich nicht in ein anderes verschieben, sonst bliebe ein Kapitel ohne Szene. Nichts wurde geändert.",
+            ),
+            Self::Footnote(label) => write!(
+                f,
+                "Die Fußnote „[^{label}]“ gehört zu dieser Szene und zu anderem Text des Kapitels, sie kann nicht mitwandern. Nichts wurde geändert."
             ),
             Self::Link(name) => write!(
                 f,
@@ -105,7 +139,7 @@ impl fmt::Display for ReorderError {
             Self::NoBook => {
                 f.write_str("Der Band oder sein Ordner „manuskript“ ist nicht da.")
             }
-            Self::ChangedOnDisk(file) => write!(
+            Self::ChangedOnDisk(file) | Self::EntryChanged(file) => write!(
                 f,
                 "„{file}“ wurde inzwischen von außen geändert, Writer hat nichts umgeordnet. Bitte noch einmal versuchen."
             ),
@@ -113,7 +147,7 @@ impl fmt::Display for ReorderError {
             Self::Write(reason) => write!(f, "Nichts wurde umgeordnet: {reason}"),
             Self::Partial { reason, files } => write!(
                 f,
-                "Das Umordnen ist abgebrochen ({reason}) und ließ sich nicht ganz zurücknehmen. Kein Text ist verloren, bitte diese Dateien im Ordner „manuskript“ prüfen: {}.",
+                "Das Umordnen ist abgebrochen ({reason}) und ließ sich nicht ganz zurücknehmen. Kein Text ist verloren, bitte diese Dateien prüfen: {}.",
                 files.join(", ")
             ),
         }
@@ -150,8 +184,21 @@ pub fn plan_names(
     if a != b || a.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(ReorderError::Changed);
     }
+    let names = names_at_places(current, order)?;
+    check_order(&names)?;
+    Ok(order
+        .iter()
+        .zip(names)
+        .filter(|(old, new)| *old != new)
+        .map(|(old, new)| (old.clone(), new))
+        .collect())
+}
+
+/// The names of the chapters `order` when they stand at the places of the names `places`:
+/// the number of the place with the rest of the name.
+fn names_at_places(places: &[String], order: &[String]) -> Result<Vec<String>, ReorderError> {
     let mut names = Vec::with_capacity(order.len());
-    for (place, moved) in current.iter().zip(order) {
+    for (place, moved) in places.iter().zip(order) {
         if place == moved {
             names.push(moved.clone());
             continue;
@@ -160,6 +207,11 @@ pub fn plan_names(
         let (_, rest) = numbered(moved).ok_or_else(|| ReorderError::NoNumber(moved.clone()))?;
         names.push(format!("{number}{rest}"));
     }
+    Ok(names)
+}
+
+/// Checks that chapters named `names` stand in this order.
+fn check_order(names: &[String]) -> Result<(), ReorderError> {
     // Also where the file system ignores case, no two chapters may share a name.
     let mut folded: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
     folded.sort();
@@ -167,15 +219,21 @@ pub fn plan_names(
     let in_order = names
         .windows(2)
         .all(|pair| natural(&pair[0], &pair[1]).is_lt());
-    if !distinct || !in_order {
-        return Err(ReorderError::Ambiguous);
+    if distinct && in_order {
+        Ok(())
+    } else {
+        Err(ReorderError::Ambiguous)
     }
-    Ok(order
-        .iter()
-        .zip(names)
-        .filter(|(old, new)| *old != new)
-        .map(|(old, new)| (old.clone(), new))
-        .collect())
+}
+
+/// The number after `digits`, at least as wide.
+fn next_number(digits: &str) -> String {
+    let kept = digits.trim_end_matches('9');
+    let zeros = "0".repeat(digits.len() - kept.len());
+    match kept.as_bytes().last() {
+        Some(last) => format!("{}{}{zeros}", &kept[..kept.len() - 1], char::from(last + 1)),
+        None => format!("1{zeros}"),
+    }
 }
 
 fn is_whole_number(value: &str) -> bool {
@@ -319,142 +377,190 @@ fn is_plain_name(name: &str) -> bool {
         && !name.contains(['/', '\\', '\0'])
 }
 
-/// The folder `manuskript` of the book, if no part of the way to it below `root` is a link.
-fn manuscript_folder(root: &Path, book_folder: &str) -> Result<PathBuf, ReorderError> {
+/// The folder `manuskript` of the book, opened without following a link on the way to it
+/// below `root`.
+fn manuscript_folder(root: &Path, book_folder: &str) -> Result<OpenDir, ReorderError> {
     if !is_plain_name(book_folder) {
         return Err(ReorderError::NoBook);
     }
-    let mut path = root.to_path_buf();
-    for part in [BOOKS, book_folder, MANUSCRIPT] {
-        path.push(part);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(ReorderError::Link(part.to_owned()));
-            }
-            Ok(meta) if meta.is_dir() => {}
-            _ => return Err(ReorderError::NoBook),
-        }
+    below(root, &[BOOKS, book_folder, MANUSCRIPT])
+}
+
+/// The folder at `parts` below `root`, opened without following a link on the way.
+fn below(root: &Path, parts: &[&str]) -> Result<OpenDir, ReorderError> {
+    let mut dir = OpenDir::below(root, Path::new("")).map_err(|_| ReorderError::NoBook)?;
+    for &part in parts {
+        dir = dir.folder(part).map_err(|refusal| match refusal {
+            OpenRefusal::Link => ReorderError::Link(part.to_owned()),
+            _ => ReorderError::NoBook,
+        })?;
     }
-    Ok(path)
+    Ok(dir)
+}
+
+/// What lies at `name` in `manuscript`; `None` for nothing or what cannot be asked.
+fn kind(manuscript: &OpenDir, name: &str) -> Option<DirEntryKind> {
+    manuscript.kind(name).ok().flatten()
+}
+
+/// Whether a file named `name` is a chapter for the loader.
+fn is_chapter_name(name: &str) -> bool {
+    let markdown = name
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"));
+    markdown && !name.starts_with('.')
 }
 
 /// The names of the chapters in `manuscript` the way the loader lists them: no names with
 /// a dot at the start, no links, no folders, extension `md` in any case, in the order of
 /// [`natural`].
-fn chapter_names(manuscript: &Path) -> Result<Vec<String>, ReorderError> {
-    let unreadable = |e: io::Error| {
-        ReorderError::Read(format!("Der Ordner „manuskript“ ist nicht lesbar ({e})."))
-    };
-    let mut names = Vec::new();
-    for item in fs::read_dir(manuscript).map_err(unreadable)? {
-        let item = item.map_err(unreadable)?;
-        let kind = item.file_type().map_err(unreadable)?;
-        if kind.is_symlink() || kind.is_dir() {
-            continue;
-        }
-        let Ok(name) = item.file_name().into_string() else {
-            continue;
-        };
-        let markdown = name
-            .rsplit_once('.')
-            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"));
-        if markdown && !name.starts_with('.') {
-            names.push(name);
-        }
-    }
+fn chapter_names(manuscript: &OpenDir) -> Result<Vec<String>, ReorderError> {
+    let mut names: Vec<String> = manuscript
+        .entries()
+        .map_err(|e| {
+            ReorderError::Read(format!("Der Ordner „manuskript“ ist nicht lesbar ({e})."))
+        })?
+        .into_iter()
+        .filter(|(_, kind)| !matches!(kind, DirEntryKind::Link | DirEntryKind::Folder))
+        .map(|(name, _)| name)
+        .filter(|name| is_chapter_name(name))
+        .collect();
     names.sort_by(|a, b| natural(a, b));
     Ok(names)
 }
 
-/// Opens the chapter `name` in `manuscript` if it is a plain file of at most
-/// [`MAX_MARKDOWN_BYTES`]; never through a link.
-fn open_chapter(manuscript: &Path, name: &str) -> Result<Document, ReorderError> {
-    let path = manuscript.join(name);
-    let meta = fs::symlink_metadata(&path)
-        .map_err(|e| ReorderError::Read(format!("„{name}“ ist nicht zu lesen ({e}).")))?;
-    if meta.file_type().is_symlink() {
-        return Err(ReorderError::Link(name.to_owned()));
-    }
-    // No pipe or device: reading one would never end.
-    if !meta.is_file() {
-        return Err(ReorderError::Read(format!(
-            "„{name}“ ist keine gewöhnliche Datei."
-        )));
-    }
-    if meta.len() > MAX_MARKDOWN_BYTES {
-        return Err(ReorderError::Read(format!(
-            "„{name}“ ist größer als {} MB.",
-            MAX_MARKDOWN_BYTES / 1024 / 1024
-        )));
-    }
-    Document::open(&path).map_err(|e| ReorderError::Read(format!("„{name}“: {e}")))
+/// Opens the chapter `name` in `manuscript`, see [`open_file`].
+fn open_chapter(manuscript: &OpenDir, name: &str) -> Result<Document, ReorderError> {
+    open_file(manuscript, name, name)
 }
 
-/// Saves `text` to the chapter `name`, never over a change from outside or through a link
-/// put in place since it was opened.
+/// Opens the file `name` in `dir` if it is a plain file of at most
+/// [`MAX_MARKDOWN_BYTES`]; never through a link, and a pipe does not block. Messages call
+/// it `label`.
+fn open_file(dir: &OpenDir, name: &str, label: &str) -> Result<Document, ReorderError> {
+    let bytes = dir
+        .read(name, MAX_MARKDOWN_BYTES)
+        .map_err(|refusal| match refusal {
+            OpenRefusal::Link => ReorderError::Link(label.to_owned()),
+            OpenRefusal::NotPlainFile => {
+                ReorderError::Read(format!("„{label}“ ist keine gewöhnliche Datei."))
+            }
+            OpenRefusal::SecondName => ReorderError::Read(format!(
+                "„{label}“ hat einen zweiten Namen (harte Verknüpfung), Writer liest die Datei nicht."
+            )),
+            OpenRefusal::TooLarge => ReorderError::Read(format!(
+                "„{label}“ ist größer als {} MB.",
+                MAX_MARKDOWN_BYTES / 1024 / 1024
+            )),
+            OpenRefusal::Unreadable(e) => {
+                ReorderError::Read(format!("„{label}“ ist nicht zu lesen ({e})."))
+            }
+        })?;
+    Document::from_bytes(dir.path().join(name), &bytes)
+        .map_err(|e| ReorderError::Read(format!("„{label}“: {e}")))
+}
+
+/// Saves `text` to the chapter `name`, see [`save_file`].
 fn save_chapter(
-    manuscript: &Path,
+    manuscript: &OpenDir,
     name: &str,
     document: &Document,
     text: &str,
 ) -> Result<(), ReorderError> {
-    if fs::symlink_metadata(manuscript.join(name)).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(ReorderError::Link(name.to_owned()));
+    save_file(manuscript, name, name, document, text)
+}
+
+/// Saves `text` to the file `name` in `dir`, never over a change from outside or through a
+/// link put in place since it was opened. Messages call the file `label`.
+fn save_file(
+    dir: &OpenDir,
+    name: &str,
+    label: &str,
+    document: &Document,
+    text: &str,
+) -> Result<(), ReorderError> {
+    // Only for the message: the save itself follows no link.
+    if kind(dir, name) == Some(DirEntryKind::Link) {
+        return Err(ReorderError::Link(label.to_owned()));
     }
-    document.save(text, false).map_err(|e| match e {
+    document.save_in_dir(dir, name, text).map_err(|e| match e {
         DocumentError::ChangedOnDisk | DocumentError::Read(_) => {
-            ReorderError::ChangedOnDisk(name.to_owned())
+            ReorderError::ChangedOnDisk(label.to_owned())
         }
-        other => ReorderError::Write(format!("„{name}“: {other}")),
+        other => ReorderError::Write(format!("„{label}“: {other}")),
     })
 }
 
-/// Checks that files can be created in `manuscript`. Without that right a save would
-/// write into the file in place, where a failure midway cuts the text short, and no file
-/// could be renamed anyway. Nothing of the series is changed.
-fn check_folder_writable(manuscript: &Path) -> Result<(), ReorderError> {
-    let denied = |e: io::Error| {
-        ReorderError::Write(format!(
-            "Im Ordner „manuskript“ lassen sich keine Dateien anlegen ({e})."
-        ))
-    };
-    for n in 0..MAX_WAITING {
-        let probe = manuscript.join(format!(
-            ".{WAITING}-{}-{n}.amiscara-tmp",
-            std::process::id()
-        ));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&probe)
-        {
-            Ok(_) => {
-                // Where files can be made but not removed, none can be renamed either.
-                return fs::remove_file(&probe).map_err(|e| {
-                    ReorderError::Write(format!(
-                        "Im Ordner „manuskript“ lassen sich keine Dateien entfernen ({e}). Dort liegt jetzt die leere Datei „{}“, sie kann gelöscht werden.",
-                        probe.file_name().unwrap_or_default().to_string_lossy()
-                    ))
-                });
+/// Checks that files can be created and removed in `dir`. Nothing of the series is changed.
+fn check_folder_writable(dir: &OpenDir) -> Result<(), ReorderError> {
+    let folder = dir
+        .path()
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    check_writable(dir, WAITING).map_err(|e| {
+        ReorderError::Write(match e {
+            NotWritable::Create(e) => {
+                format!("Im Ordner „{folder}“ lassen sich keine Dateien anlegen ({e}).")
             }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(denied(e)),
-        }
-    }
-    Err(denied(io::ErrorKind::AlreadyExists.into()))
+            NotWritable::Remove { error, left } => format!(
+                "Im Ordner „{folder}“ lassen sich keine Dateien entfernen ({error}). Dort liegt jetzt die leere Datei „{left}“, sie kann gelöscht werden."
+            ),
+        })
+    })
 }
 
-/// A chapter whose `kapitel` changes: the open file, its text before and after.
-struct Renumbered {
+/// Where [`reorder_chapters_with`] and [`move_scene_with`] stand when they call back, for
+/// tests that change the folder in between.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// The chapters are listed, none is read yet.
+    Listed,
+    /// Everything is planned and read, nothing written yet.
+    Planned,
+    /// The numbers are saved, nothing renamed yet (when reordering chapters), or the
+    /// chapter the scene comes to is saved, the one it leaves not yet (when moving a scene
+    /// into another chapter).
+    Saved,
+}
+
+/// A file whose text changes: open in its folder, its text before and after.
+struct FileChange {
+    dir: Rc<OpenDir>,
     name: String,
+    /// What messages call it: the name of a chapter, the path of an entry.
+    label: String,
+    /// Whether it is an entry of the almanac.
+    entry: bool,
     document: Document,
     before: String,
     after: String,
 }
 
+impl FileChange {
+    fn save(&self, text: &str) -> Result<(), ReorderError> {
+        save_file(&self.dir, &self.name, &self.label, &self.document, text).map_err(|e| match e {
+            ReorderError::ChangedOnDisk(label) if self.entry => ReorderError::EntryChanged(label),
+            other => other,
+        })
+    }
+}
+
+/// What [`reorder_chapters`] changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reordered {
+    /// The files renamed, as old and new name.
+    pub renames: Vec<(String, String)>,
+    /// The names of the entries of the almanac whose sources got new numbers.
+    pub sources_changed: Vec<String>,
+    /// The sources that no longer name their chapter, as Writer could not change them.
+    pub sources_kept: Vec<KeptSource>,
+}
+
 /// Puts the chapters of the book `book_folder` of the series at `root` into `order` (the
-/// file names of all its chapters). Returns the files renamed, as old and new name; empty
-/// if `order` is the order they stand in, then nothing is written.
+/// file names of all its chapters). The sources in the almanac that name a chapter by a
+/// number it loses follow, or are in [`Reordered::sources_kept`]. If `order` is the order
+/// they stand in, nothing is written and the result is empty.
 ///
 /// # Errors
 ///
@@ -463,52 +569,56 @@ pub fn reorder_chapters(
     root: &Path,
     book_folder: &str,
     order: &[String],
-) -> Result<Vec<(String, String)>, ReorderError> {
-    let manuscript = manuscript_folder(root, book_folder)?;
+) -> Result<Reordered, ReorderError> {
+    reorder_chapters_with(root, book_folder, order, &[], &mut |_| {})
+}
+
+/// Takes a [`reorder_chapters`] back: as that, with the order from before in the names
+/// the chapters have now. `kept` are the [`Reordered::sources_kept`] of the change taken
+/// back; they stay as they are.
+///
+/// # Errors
+///
+/// As [`reorder_chapters`].
+pub fn reorder_chapters_back(
+    root: &Path,
+    book_folder: &str,
+    order: &[String],
+    kept: &[KeptSource],
+) -> Result<Reordered, ReorderError> {
+    reorder_chapters_with(root, book_folder, order, kept, &mut |_| {})
+}
+
+/// [`reorder_chapters_back`], calling `between` at every [`Stage`]; for tests.
+///
+/// # Errors
+///
+/// As [`reorder_chapters`].
+#[doc(hidden)]
+pub fn reorder_chapters_with(
+    root: &Path,
+    book_folder: &str,
+    order: &[String],
+    kept: &[KeptSource],
+    between: &mut dyn FnMut(Stage),
+) -> Result<Reordered, ReorderError> {
+    let manuscript = Rc::new(manuscript_folder(root, book_folder)?);
     let current = chapter_names(&manuscript)?;
+    between(Stage::Listed);
     let renames = plan_names(&current, order)?;
     if current == order {
-        return Ok(Vec::new());
+        return Ok(Reordered::default());
     }
-    // A name that gets free is one a chapter moves away from.
-    let leaves = |name: &str| {
-        renames
-            .iter()
-            .any(|(old, _)| old.to_lowercase() == name.to_lowercase())
-    };
-    for (old, new) in &renames {
-        match fs::symlink_metadata(manuscript.join(old)) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(ReorderError::Link(old.clone()));
-            }
-            Ok(meta) if meta.is_file() => {}
-            _ => return Err(ReorderError::Changed),
-        }
-        if !leaves(new) && fs::symlink_metadata(manuscript.join(new)).is_ok() {
-            return Err(ReorderError::Taken(new.clone()));
-        }
-    }
+    check_new_names(&manuscript, &renames, None, None)?;
 
-    // The numbers of all chapters; a file that cannot be read has none, as in the outline.
-    let documents: Vec<Option<Document>> = current
-        .iter()
-        .map(|name| open_chapter(&manuscript, name).ok())
-        .collect();
-    let numbers: Vec<Option<String>> = documents
-        .iter()
-        .map(|document| {
-            let text = document.as_ref()?.text();
-            read_chapter(&text).value?.number
-        })
-        .collect();
+    let (mut documents, numbers) = read_numbers(&manuscript, &current);
     let places: Vec<usize> = order
         .iter()
         .filter_map(|name| current.iter().position(|c| c == name))
         .collect();
     let wanted = renumber(&numbers, &places);
-    let mut documents: Vec<Option<Document>> = documents;
-    let mut renumbered = Vec::new();
-    for (&old, value) in places.iter().zip(wanted) {
+    let mut chapters = Vec::new();
+    for (&old, value) in places.iter().zip(&wanted) {
         let Some(value) = value else { continue };
         if numbers[old].as_deref() == Some(value.as_str()) {
             continue;
@@ -517,41 +627,146 @@ pub fn reorder_chapters(
         let Some(document) = documents[old].take() else {
             continue;
         };
-        let before = document.text();
-        let after = set_chapter_number(&before, &value)
-            .ok_or_else(|| ReorderError::Number(name.clone()))?;
-        renumbered.push(Renumbered {
-            name: name.clone(),
+        chapters.push(renumbered(
+            &manuscript,
+            name,
+            name.clone(),
             document,
-            before,
-            after,
-        });
+            value,
+        )?);
     }
 
-    check_folder_writable(&manuscript)?;
-    let mut saved: Vec<&Renumbered> = Vec::new();
-    for chapter in &renumbered {
-        if let Err(e) = save_chapter(
-            &manuscript,
-            &chapter.name,
-            &chapter.document,
-            &chapter.after,
-        ) {
+    let numbers = BookNumbers {
+        folder: book_folder,
+        before: numbers
+            .iter()
+            .map(Option::as_deref)
+            .zip(current.iter().map(String::as_str))
+            .collect(),
+        after: wanted
+            .iter()
+            .map(Option::as_deref)
+            .zip(places.iter().map(|&old| current[old].as_str()))
+            .collect(),
+    };
+    let sources = plan_sources(root, &[numbers], kept)?;
+
+    between(Stage::Planned);
+    check_change_folders(&[&manuscript], &sources.changes)?;
+    // The entries first: each has its new text whole or its old one at any moment.
+    let mut saved: Vec<&FileChange> = Vec::new();
+    for change in sources.changes.iter().chain(&chapters) {
+        if let Err(e) = change.save(&change.after) {
             return Err(take_back(&manuscript, e, &saved, &[]));
         }
-        saved.push(chapter);
+        saved.push(change);
     }
+    between(Stage::Saved);
     let mut done: Vec<(String, String)> = Vec::new();
     if let Err(e) = rename_all(&manuscript, &renames, &mut done) {
         return Err(take_back(&manuscript, e, &saved, &done));
     }
-    Ok(renames)
+    Ok(Reordered {
+        renames,
+        sources_changed: sources.changed,
+        sources_kept: sources.kept,
+    })
+}
+
+/// Checks that every file of `renames` lies in `manuscript` and that nothing lies at a new
+/// name but a file that moves away: one of `renames` or `leaving`. `coming` is the name of
+/// a file from elsewhere.
+fn check_new_names(
+    manuscript: &OpenDir,
+    renames: &[(String, String)],
+    leaving: Option<&str>,
+    coming: Option<&str>,
+) -> Result<(), ReorderError> {
+    let leaves = |name: &str| {
+        renames
+            .iter()
+            .map(|(old, _)| old.as_str())
+            .chain(leaving)
+            .any(|old| old.to_lowercase() == name.to_lowercase())
+    };
+    for old in renames.iter().map(|(old, _)| old.as_str()).chain(leaving) {
+        match kind(manuscript, old) {
+            Some(DirEntryKind::Link) => return Err(ReorderError::Link(old.to_owned())),
+            Some(DirEntryKind::File) => {}
+            _ => return Err(ReorderError::Changed),
+        }
+    }
+    for new in renames.iter().map(|(_, new)| new.as_str()).chain(coming) {
+        if !leaves(new) && kind(manuscript, new).is_some() {
+            return Err(ReorderError::Taken(new.to_owned()));
+        }
+    }
+    Ok(())
+}
+
+/// The chapters `names` in `manuscript` with the values of `kapitel`; a file that cannot
+/// be read has none, as in the outline.
+fn read_numbers(
+    manuscript: &OpenDir,
+    names: &[String],
+) -> (Vec<Option<Document>>, Vec<Option<String>>) {
+    names
+        .iter()
+        .map(|name| {
+            let document = open_chapter(manuscript, name).ok();
+            let number = document
+                .as_ref()
+                .and_then(|document| read_chapter(&document.text()).value?.number);
+            (document, number)
+        })
+        .unzip()
+}
+
+/// The change that gives the chapter `name` the number `value`.
+fn renumbered(
+    manuscript: &Rc<OpenDir>,
+    name: &str,
+    label: String,
+    document: Document,
+    value: &str,
+) -> Result<FileChange, ReorderError> {
+    let before = document.text();
+    let after =
+        set_chapter_number(&before, value).ok_or_else(|| ReorderError::Number(label.clone()))?;
+    Ok(FileChange {
+        dir: Rc::clone(manuscript),
+        name: name.to_owned(),
+        label,
+        entry: false,
+        document,
+        before,
+        after,
+    })
+}
+
+/// Checks that files can be created in the folders `manuscripts` and those of `entries`.
+fn check_change_folders(
+    manuscripts: &[&Rc<OpenDir>],
+    entries: &[FileChange],
+) -> Result<(), ReorderError> {
+    let mut checked: Vec<&Rc<OpenDir>> = Vec::new();
+    for dir in manuscripts
+        .iter()
+        .copied()
+        .chain(entries.iter().map(|entry| &entry.dir))
+    {
+        if !checked.iter().any(|done| Rc::ptr_eq(done, dir)) {
+            check_folder_writable(dir)?;
+            checked.push(dir);
+        }
+    }
+    Ok(())
 }
 
 /// Renames every pair of `renames` in `manuscript` and notes each step in `done`. A name
 /// still held by a file that moves on later is waited for under a name of its own.
 fn rename_all(
-    manuscript: &Path,
+    manuscript: &OpenDir,
     renames: &[(String, String)],
     done: &mut Vec<(String, String)>,
 ) -> Result<(), ReorderError> {
@@ -577,8 +792,8 @@ fn rename_all(
     Ok(())
 }
 
-fn rename_step(manuscript: &Path, from: &str, to: &str) -> Result<(), ReorderError> {
-    rename_exclusive(&manuscript.join(from), &manuscript.join(to)).map_err(|e| {
+fn rename_step(manuscript: &OpenDir, from: &str, to: &str) -> Result<(), ReorderError> {
+    manuscript.rename_exclusive(from, to).map_err(|e| {
         if e.kind() == io::ErrorKind::AlreadyExists {
             ReorderError::Taken(to.to_owned())
         } else {
@@ -589,7 +804,7 @@ fn rename_step(manuscript: &Path, from: &str, to: &str) -> Result<(), ReorderErr
 
 /// Renames `from` to a free name made of `target` and [`WAITING`], which stays a chapter
 /// in the outline. Returns that name.
-fn step_aside(manuscript: &Path, from: &str, target: &str) -> Result<String, ReorderError> {
+fn step_aside(manuscript: &OpenDir, from: &str, target: &str) -> Result<String, ReorderError> {
     let (stem, extension) = target.rsplit_once('.').unwrap_or((target, "md"));
     for n in 1..=MAX_WAITING {
         let name = if n == 1 {
@@ -606,36 +821,51 @@ fn step_aside(manuscript: &Path, from: &str, target: &str) -> Result<String, Reo
     Err(ReorderError::Taken(format!("{stem}.{WAITING}.{extension}")))
 }
 
-/// Takes back the renames `done` and the front matter `saved`, last step first. Returns
-/// `cause` if everything is as before, else [`ReorderError::Partial`].
+/// A file that was renamed: its folder and name before and since.
+struct Step {
+    from: (Rc<OpenDir>, String),
+    to: (Rc<OpenDir>, String),
+    /// What messages call it since.
+    label: String,
+}
+
+/// [`take_back_steps`] for the renames `done` within `manuscript`.
 fn take_back(
-    manuscript: &Path,
+    manuscript: &Rc<OpenDir>,
     cause: ReorderError,
-    saved: &[&Renumbered],
+    saved: &[&FileChange],
     done: &[(String, String)],
 ) -> ReorderError {
+    let steps: Vec<Step> = done
+        .iter()
+        .map(|(from, to)| Step {
+            from: (Rc::clone(manuscript), from.clone()),
+            to: (Rc::clone(manuscript), to.clone()),
+            label: to.clone(),
+        })
+        .collect();
+    take_back_steps(cause, saved, &steps)
+}
+
+/// Takes back the renames `done` and the texts `saved`, last step first. Returns
+/// `cause` if everything is as before, else [`ReorderError::Partial`].
+fn take_back_steps(cause: ReorderError, saved: &[&FileChange], done: &[Step]) -> ReorderError {
     let mut left = Vec::new();
-    for (from, to) in done.iter().rev() {
-        if rename_exclusive(&manuscript.join(to), &manuscript.join(from)).is_err() {
-            left.push(to.clone());
+    for step in done.iter().rev() {
+        let ((from_dir, from), (to_dir, to)) = (&step.from, &step.to);
+        if to_dir.rename_exclusive_into(to, from_dir, from).is_err() {
+            left.push(step.label.clone());
         }
     }
     // A file left under another name is not written to: its old name may hold another one.
     if left.is_empty() {
-        for chapter in saved.iter().rev() {
-            if save_chapter(
-                manuscript,
-                &chapter.name,
-                &chapter.document,
-                &chapter.before,
-            )
-            .is_err()
-            {
-                left.push(chapter.name.clone());
+        for change in saved.iter().rev() {
+            if change.save(&change.before).is_err() {
+                left.push(change.label.clone());
             }
         }
     } else {
-        left.extend(saved.iter().map(|chapter| chapter.name.clone()));
+        left.extend(saved.iter().map(|change| change.label.clone()));
     }
     if left.is_empty() {
         cause
@@ -679,49 +909,77 @@ pub fn move_scene(
     to: u32,
     expected: ExpectedChapter<'_>,
 ) -> Result<String, ReorderError> {
+    move_scene_with(root, book_folder, file, (from, to), expected, &mut |_| {})
+}
+
+/// [`move_scene`], calling `between` at [`Stage::Listed`] and [`Stage::Planned`]; for
+/// tests.
+///
+/// # Errors
+///
+/// As [`move_scene`].
+#[doc(hidden)]
+pub fn move_scene_with(
+    root: &Path,
+    book_folder: &str,
+    file: &str,
+    (from, to): (u32, u32),
+    expected: ExpectedChapter<'_>,
+    between: &mut dyn FnMut(Stage),
+) -> Result<String, ReorderError> {
     let manuscript = manuscript_folder(root, book_folder)?;
-    if !is_plain_name(file) {
-        return Err(ReorderError::NoBook);
-    }
-    // Only what the outline lists as a chapter, no other file of the folder.
-    if !chapter_names(&manuscript)?.iter().any(|name| name == file) {
-        return Err(
-            if fs::symlink_metadata(manuscript.join(file)).is_ok_and(|m| m.file_type().is_symlink())
-            {
-                ReorderError::Link(file.to_owned())
-            } else {
-                ReorderError::Changed
-            },
-        );
-    }
+    listed(&manuscript, file)?;
+    between(Stage::Listed);
     let document = open_chapter(&manuscript, file)?;
     let text = document.text();
-    let as_expected = match expected {
-        ExpectedChapter::Text(expected) => expected == text,
-        ExpectedChapter::Openings(expected) => read_scenes(&text)
-            .iter()
-            .map(|scene| &scene.opening_text)
-            .eq(expected),
-    };
-    if !as_expected {
+    if !holds(&text, expected) {
         return Err(ReorderError::Changed);
     }
     let moved = move_scene_in(&text, from, to)?;
     if moved != text {
+        between(Stage::Planned);
         check_folder_writable(&manuscript)?;
         save_chapter(&manuscript, file, &document, &moved)?;
     }
     Ok(moved)
 }
 
+/// Checks that `file` is a chapter the outline lists in `manuscript`, no other file of
+/// the folder.
+fn listed(manuscript: &OpenDir, file: &str) -> Result<(), ReorderError> {
+    if !is_plain_name(file) {
+        return Err(ReorderError::NoBook);
+    }
+    if chapter_names(manuscript)?.iter().any(|name| name == file) {
+        Ok(())
+    } else if kind(manuscript, file) == Some(DirEntryKind::Link) {
+        Err(ReorderError::Link(file.to_owned()))
+    } else {
+        Err(ReorderError::Changed)
+    }
+}
+
+/// Whether the chapter `text` holds what `expected` says.
+fn holds(text: &str, expected: ExpectedChapter<'_>) -> bool {
+    match expected {
+        ExpectedChapter::Text(expected) => expected == text,
+        ExpectedChapter::Openings(expected) => read_scenes(text)
+            .iter()
+            .map(|scene| &scene.opening_text)
+            .eq(expected),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
+    use std::rc::Rc;
 
-    use writer_core::Document;
+    use writer_core::{Document, OpenDir};
 
     use super::{
-        Renumbered, ReorderError, move_scene_in, plan_names, rename_all, renumber, save_chapter,
+        FileChange, ReorderError, move_scene_in, plan_names, rename_all, renumber, save_chapter,
         set_chapter_number, take_back,
     };
 
@@ -988,8 +1246,12 @@ mod tests {
         let before = document.text();
         let after = set_chapter_number(&before, "2").expect("number");
         document.save(&after, false).expect("save");
-        let chapter = Renumbered {
+        let open = Rc::new(OpenDir::below(folder, Path::new("")).expect("open"));
+        let chapter = FileChange {
+            dir: Rc::clone(&open),
             name: "01-a.md".into(),
+            label: "01-a.md".into(),
+            entry: false,
             document,
             before,
             after,
@@ -997,11 +1259,11 @@ mod tests {
 
         let renames = pairs(&[("01-a.md", "02-a.md"), ("02-b.md", "01-b.md")]);
         let mut done = Vec::new();
-        let cause = rename_all(folder, &renames, &mut done).expect_err("the name is taken");
+        let cause = rename_all(&open, &renames, &mut done).expect_err("the name is taken");
         assert_eq!(cause, ReorderError::Taken("01-b.md".into()));
         assert_eq!(done, pairs(&[("01-a.md", "02-a.md")]));
 
-        assert_eq!(take_back(folder, cause.clone(), &[&chapter], &done), cause);
+        assert_eq!(take_back(&open, cause.clone(), &[&chapter], &done), cause);
         let read = |name: &str| fs::read_to_string(folder.join(name)).expect("read");
         assert_eq!(read("01-a.md"), "---\nkapitel: 1\n---\nA.\n");
         assert_eq!(read("02-b.md"), "B.\n");
@@ -1014,7 +1276,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let folder = dir.path();
         let texts = ["---\nkapitel: 1\n---\nA.\n", "---\nkapitel: 2\n---\nB.\n"];
-        let chapters: Vec<Renumbered> = ["01-a.md", "02-b.md"]
+        let open = Rc::new(OpenDir::below(folder, Path::new("")).expect("open"));
+        let chapters: Vec<FileChange> = ["01-a.md", "02-b.md"]
             .iter()
             .zip(texts)
             .zip(["2", "1"])
@@ -1023,8 +1286,11 @@ mod tests {
                 let document = Document::open(folder.join(name)).expect("open");
                 let before = document.text();
                 let after = set_chapter_number(&before, number).expect("number");
-                Renumbered {
+                FileChange {
+                    dir: Rc::clone(&open),
                     name: (*name).to_owned(),
+                    label: (*name).to_owned(),
+                    entry: false,
                     document,
                     before,
                     after,
@@ -1032,16 +1298,13 @@ mod tests {
             })
             .collect();
         // Planned, the first number saved; then the second file changes from outside.
-        save_chapter(folder, "01-a.md", &chapters[0].document, &chapters[0].after).expect("save");
+        save_chapter(&open, "01-a.md", &chapters[0].document, &chapters[0].after).expect("save");
         fs::write(folder.join("02-b.md"), "Von außen.\n").expect("write");
-        let cause = save_chapter(folder, "02-b.md", &chapters[1].document, &chapters[1].after)
+        let cause = save_chapter(&open, "02-b.md", &chapters[1].document, &chapters[1].after)
             .expect_err("changed from outside");
         assert_eq!(cause, ReorderError::ChangedOnDisk("02-b.md".into()));
 
-        assert_eq!(
-            take_back(folder, cause.clone(), &[&chapters[0]], &[]),
-            cause
-        );
+        assert_eq!(take_back(&open, cause.clone(), &[&chapters[0]], &[]), cause);
         let read = |name: &str| fs::read_to_string(folder.join(name)).expect("read");
         assert_eq!(read("01-a.md"), texts[0]);
         assert_eq!(read("02-b.md"), "Von außen.\n");
@@ -1055,7 +1318,8 @@ mod tests {
         // The old name is taken meanwhile, so the file stays under its new one.
         fs::write(folder.join("01-a.md"), "Fremd.\n").expect("write");
         let done = pairs(&[("01-a.md", "02-a.md")]);
-        let error = take_back(folder, ReorderError::Write("voll".into()), &[], &done);
+        let open = Rc::new(OpenDir::below(folder, Path::new("")).expect("open"));
+        let error = take_back(&open, ReorderError::Write("voll".into()), &[], &done);
         assert_eq!(
             error,
             ReorderError::Partial {
@@ -1083,7 +1347,8 @@ mod tests {
         fs::write(folder.join("02-k.umordnen.md"), "Rest.\n").expect("write");
         let renames = pairs(&[("01-k.md", "02-k.md"), ("02-k.md", "01-k.md")]);
         let mut done = Vec::new();
-        rename_all(folder, &renames, &mut done).expect("rename");
+        let open = OpenDir::below(folder, Path::new("")).expect("open");
+        rename_all(&open, &renames, &mut done).expect("rename");
         assert_eq!(
             done,
             pairs(&[

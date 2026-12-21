@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -19,6 +19,9 @@ use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+
+use crate::dir::{DirEntryKind, FolderAnchor, OpenDir, ReplaceError, is_link};
+use crate::open::{OpenRefusal, WriteRefusal};
 
 /// Error while opening, saving or watching a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,7 +113,13 @@ pub enum DiskChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fingerprint {
     Missing,
-    Present { len: u64, hash: u64 },
+    Present {
+        len: u64,
+        hash: u64,
+    },
+    /// A link, a pipe, something else than a file or a file above the limit lies there
+    /// (only for a document in an open folder).
+    Refused,
 }
 
 impl Fingerprint {
@@ -121,15 +130,61 @@ impl Fingerprint {
         }
     }
 
-    /// Reads the file at `path`; a missing file is [`Fingerprint::Missing`].
-    fn read(path: &Path) -> Result<Self, DocumentError> {
-        match fs::read(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::Missing),
-            Err(e) => Err(DocumentError::Read(e.to_string())),
-            Ok(bytes) => Ok(Self::of(&bytes)),
+    fn of_disk(disk: &Disk) -> Self {
+        match disk {
+            Disk::Missing => Self::Missing,
+            Disk::Bytes(bytes) => Self::of(bytes),
+            Disk::Refused(_) => Self::Refused,
         }
     }
 }
+
+/// What lies at the place of the file.
+enum Disk {
+    Missing,
+    Bytes(Vec<u8>),
+    /// Only for a document in an open folder; see [`Fingerprint::Refused`].
+    Refused(OpenRefusal),
+}
+
+/// Where a document opened with [`Document::open_in`] lies: the file `name` in the folder
+/// `dir`, opened once, read up to `limit` bytes.
+#[derive(Debug)]
+struct Place {
+    dir: OpenDir,
+    name: String,
+    limit: u64,
+    /// Where the path of the folder led when it was first opened.
+    anchor: FolderAnchor,
+}
+
+/// The message for a file that cannot be read in an open folder.
+fn refused_text(refusal: &OpenRefusal, limit: u64) -> String {
+    match refusal {
+        OpenRefusal::Link => "Die Datei ist eine Verknüpfung, Writer folgt ihr nicht.".to_owned(),
+        OpenRefusal::NotPlainFile => "Die Datei ist keine gewöhnliche Datei.".to_owned(),
+        OpenRefusal::SecondName => crate::open::SECOND_NAME_MESSAGE.to_owned(),
+        OpenRefusal::TooLarge => format!(
+            "Die Datei ist größer als {}, Writer öffnet sie nicht.",
+            shown_size(limit)
+        ),
+        OpenRefusal::Unreadable(e) => e.to_string(),
+    }
+}
+
+/// A size as shown in a message, in MB or KB.
+fn shown_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    if bytes >= KB * KB {
+        format!("{} MB", bytes / (KB * KB))
+    } else {
+        format!("{} KB", bytes / KB)
+    }
+}
+
+const FOLDER_GONE: &str = "Der Ordner der Datei ist nicht mehr der, in dem sie geöffnet wurde (verschoben, ersetzt oder neu angelegt); Writer schreibt nicht an den neuen Ort.";
+const FILE_GONE: &str = "Die Datei ist nicht mehr da.";
+const NO_SAVE_THROUGH_LINK: &str = "Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein.";
 
 fn hash(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -147,12 +202,63 @@ struct Inner {
     disk: Fingerprint,
     /// The state last reported by the watcher, so it is reported once.
     reported: Option<Fingerprint>,
+    /// Set for a document opened with [`Document::open_in`]: every access goes through
+    /// the folder opened then, never through the path.
+    place: Option<Place>,
 }
 
 impl Inner {
+    /// Whether the path of the document still leads to the folder opened with it. Opens
+    /// the folder at the path only to compare; nothing is read or written through it.
+    fn same_folder(place: &Place, path: &Path) -> Result<bool, DocumentError> {
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        place
+            .dir
+            .is_still_at(folder, &place.anchor)
+            .map_err(|e| DocumentError::Read(e.to_string()))
+    }
+
+    /// What lies at the place of the file now. In an open folder a folder moved away
+    /// counts as a missing file, and nothing waits at a pipe or reads past the limit.
+    fn read_disk(&self) -> Result<Disk, DocumentError> {
+        let Some(place) = &self.place else {
+            return match fs::read(&self.path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Disk::Missing),
+                Err(e) => Err(DocumentError::Read(e.to_string())),
+                Ok(bytes) => Ok(Disk::Bytes(bytes)),
+            };
+        };
+        if !Self::same_folder(place, &self.path)? {
+            return Ok(Disk::Missing);
+        }
+        match place.dir.read(&place.name, place.limit) {
+            Ok(bytes) => Ok(Disk::Bytes(bytes)),
+            Err(OpenRefusal::Unreadable(e)) if e.kind() == io::ErrorKind::NotFound => {
+                Ok(Disk::Missing)
+            }
+            Err(OpenRefusal::Unreadable(e)) => Err(DocumentError::Read(e.to_string())),
+            Err(refusal) => Ok(Disk::Refused(refusal)),
+        }
+    }
+
+    /// The bytes of the file now, for reading its text.
+    fn read_bytes(&self) -> Result<Vec<u8>, DocumentError> {
+        match self.read_disk()? {
+            Disk::Bytes(bytes) => Ok(bytes),
+            Disk::Missing => Err(DocumentError::Read(FILE_GONE.to_owned())),
+            Disk::Refused(refusal) => Err(DocumentError::Read(refused_text(
+                &refusal,
+                self.place.as_ref().map_or(0, |p| p.limit),
+            ))),
+        }
+    }
+
     /// Compares the file with `disk`.
     fn check_disk(&mut self) -> Result<Option<(DiskChange, Fingerprint)>, DocumentError> {
-        let current = Fingerprint::read(&self.path)?;
+        let current = Fingerprint::of_disk(&self.read_disk()?);
         let change = if current == self.disk {
             None
         } else if current == Fingerprint::Missing {
@@ -195,15 +301,152 @@ impl Document {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, DocumentError> {
         let path = path.as_ref().to_path_buf();
         let (text, format, disk) = read(&path)?;
-        Ok(Self {
+        Ok(Self::with(path, text, format, disk))
+    }
+
+    /// Reads the file `name` of the open folder `dir`, at most `limit` bytes, and keeps
+    /// the folder: every later access (save, reload, check, watch) reaches the file
+    /// through it, follows no link at the file, waits at no pipe and reads no more than
+    /// `limit`. A link on the way that comes after opening is never followed; if the path
+    /// no longer leads to this folder (moved, renamed, swapped), the file counts as gone.
+    /// The path of the document is the path of `dir` with `name`.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Read`] for a link, no ordinary file, a file above `limit` or a
+    /// failed read, [`DocumentError::NotText`] as with [`Document::open`].
+    pub fn open_in(dir: OpenDir, name: &str, limit: u64) -> Result<Self, DocumentError> {
+        let bytes = dir
+            .read(name, limit)
+            .map_err(|refusal| DocumentError::Read(refused_text(&refusal, limit)))?;
+        let (text, format) = decode(&bytes)?;
+        let document = Self::with(dir.path().join(name), text, format, Fingerprint::of(&bytes));
+        let anchor = FolderAnchor::of(dir.path());
+        document.lock().place = Some(Place {
+            dir,
+            name: name.to_owned(),
+            limit,
+            anchor,
+        });
+        Ok(document)
+    }
+
+    /// A second, separate document of the same file, read anew: in the same open folder
+    /// for a document of [`Document::open_in`], else by path.
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::open_in`] or [`Document::open`].
+    pub fn open_again(&self) -> Result<Self, DocumentError> {
+        let inner = self.lock();
+        match &inner.place {
+            Some(place) => {
+                if !Inner::same_folder(place, &inner.path)? {
+                    return Err(DocumentError::Read(FOLDER_GONE.to_owned()));
+                }
+                let dir = place
+                    .dir
+                    .try_clone()
+                    .map_err(|e| DocumentError::Read(e.to_string()))?;
+                let (name, limit, anchor) = (place.name.clone(), place.limit, place.anchor.clone());
+                drop(inner);
+                // The copy keeps where the folder led at first: a move right now does
+                // not become the new place.
+                let again = Self::open_in(dir, &name, limit)?;
+                if let Some(place) = &mut again.lock().place {
+                    place.anchor = anchor;
+                }
+                Ok(again)
+            }
+            None => {
+                let path = inner.path.clone();
+                drop(inner);
+                Self::open(path)
+            }
+        }
+    }
+
+    /// Creates the file of this document again, empty, after it was gone; what lies there
+    /// meanwhile stays untouched. Text and format of the document stay.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Exists`] if something lies there again,
+    /// [`DocumentError::Write`] if the folder is gone or the file cannot be created.
+    pub fn create_again(&self) -> Result<(), DocumentError> {
+        let inner = self.lock();
+        let made = match &inner.place {
+            Some(place) => {
+                if !Inner::same_folder(place, &inner.path)? {
+                    return Err(DocumentError::Write(FOLDER_GONE.to_owned()));
+                }
+                place.dir.create_empty(&place.name)
+            }
+            None => fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&inner.path)
+                .map(drop),
+        };
+        match made {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(DocumentError::Exists),
+            Err(e) => Err(DocumentError::Write(e.to_string())),
+        }
+    }
+
+    /// Removes the file of this document if it is an empty ordinary file, e.g. after
+    /// [`Document::create_again`] when saving failed. Anything else stays; errors are
+    /// ignored.
+    pub fn remove_if_empty(&self) {
+        let inner = self.lock();
+        match &inner.place {
+            Some(place) => {
+                let empty = place
+                    .dir
+                    .info(&place.name)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|info| info.kind == DirEntryKind::File && info.len == 0);
+                if empty && Inner::same_folder(place, &inner.path).unwrap_or(false) {
+                    let _ = place.dir.remove_file(&place.name);
+                }
+            }
+            None => {
+                if fs::symlink_metadata(&inner.path).is_ok_and(|m| m.is_file() && m.len() == 0) {
+                    let _ = fs::remove_file(&inner.path);
+                }
+            }
+        }
+    }
+
+    /// A document of the file at `path` whose bytes were read already, e.g. with
+    /// [`OpenDir::read`]; detects encoding and line ending as [`Document::open`].
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::NotText`] if `bytes` are no text in a known encoding.
+    pub fn from_bytes(path: impl AsRef<Path>, bytes: &[u8]) -> Result<Self, DocumentError> {
+        let (text, format) = decode(bytes)?;
+        Ok(Self::with(
+            path.as_ref().to_path_buf(),
+            text,
+            format,
+            Fingerprint::of(bytes),
+        ))
+    }
+
+    fn with(path: PathBuf, text: String, format: TextFormat, disk: Fingerprint) -> Self {
+        Self {
             inner: Arc::new(Mutex::new(Inner {
                 path,
                 text,
                 format,
                 disk,
                 reported: None,
+                place: None,
             })),
-        })
+        }
     }
 
     /// Creates the file at `path` empty (UTF-8 without byte order mark,
@@ -238,6 +481,7 @@ impl Document {
                 },
                 disk: Fingerprint::of(&[]),
                 reported: None,
+                place: None,
             })),
         })
     }
@@ -266,14 +510,16 @@ impl Document {
 
     /// Writes `text` in the format of the file and keeps it as the current
     /// text. Without `overwrite`, a file changed from outside since it was
-    /// last read or saved is left alone.
+    /// last read or saved is left alone. A symbolic link at the path is never
+    /// followed, also if the document was opened through it.
     ///
     /// # Errors
     ///
     /// [`DocumentError::ChangedOnDisk`] without `overwrite` if the file
     /// changed, [`DocumentError::Unencodable`] if the encoding lacks a
-    /// character, [`DocumentError::Write`] if writing fails. The file and
-    /// the document stay unchanged then.
+    /// character, [`DocumentError::Write`] if writing fails or a link lies at
+    /// the path (in an open folder without `overwrite` that counts as a
+    /// change). The file and the document stay unchanged then.
     pub fn save(&self, text: &str, overwrite: bool) -> Result<(), DocumentError> {
         self.save_in(text, overwrite, None)
     }
@@ -295,8 +541,15 @@ impl Document {
         encoding: Option<&'static Encoding>,
     ) -> Result<(), DocumentError> {
         let mut inner = self.lock();
-        if !overwrite && inner.check_disk()?.is_some() {
-            return Err(DocumentError::ChangedOnDisk);
+        if inner.place.is_none() {
+            // Before the comparison, which reads through the link: the author learns the
+            // reason, not only that something changed.
+            if is_link(&inner.path) {
+                return Err(DocumentError::Write(NO_SAVE_THROUGH_LINK.to_owned()));
+            }
+            if !overwrite && inner.check_disk()?.is_some() {
+                return Err(DocumentError::ChangedOnDisk);
+            }
         }
         let mut format = inner.format;
         if let Some(encoding) = encoding {
@@ -305,9 +558,61 @@ impl Document {
         }
         let text = normalize(text);
         let bytes = encode(&text, format)?;
-        write_atomic(&inner.path, &bytes)?;
+        match &inner.place {
+            Some(place) => {
+                if !Inner::same_folder(place, &inner.path)? {
+                    return Err(if overwrite {
+                        DocumentError::Write(FOLDER_GONE.to_owned())
+                    } else {
+                        DocumentError::ChangedOnDisk
+                    });
+                }
+                if overwrite {
+                    place
+                        .dir
+                        .write(&place.name, &bytes)
+                        .map_err(|refusal| write_error(&refusal))?;
+                } else if inner.disk == Fingerprint::Missing {
+                    // Known as gone: the file is created anew, a file back meanwhile
+                    // stays untouched.
+                    place
+                        .dir
+                        .create_file(&place.name, &bytes)
+                        .map_err(|e| match e.kind() {
+                            io::ErrorKind::AlreadyExists => DocumentError::ChangedOnDisk,
+                            _ => DocumentError::Write(e.to_string()),
+                        })?;
+                } else {
+                    replace_unchanged(&place.dir, &place.name, &bytes, inner.disk)?;
+                }
+            }
+            None => write_atomic(&inner.path, &bytes)?,
+        }
         inner.disk = Fingerprint::of(&bytes);
         inner.format = format;
+        inner.text = text.into_owned();
+        inner.reported = None;
+        Ok(())
+    }
+
+    /// Like [`Document::save`] without `overwrite`, but writes to the file `name` of the
+    /// open folder `dir` (see [`OpenDir::replace`]): no link is followed, neither on the
+    /// way nor at the file, and a pipe put there does not block. The path of the
+    /// document stays.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::ChangedOnDisk`] if the file changed or is gone, a link or no
+    /// ordinary file now, [`DocumentError::Write`] if it is write-protected, else as
+    /// [`Document::save`]. The file and the document stay
+    /// unchanged then.
+    pub fn save_in_dir(&self, dir: &OpenDir, name: &str, text: &str) -> Result<(), DocumentError> {
+        let mut inner = self.lock();
+        let format = inner.format;
+        let text = normalize(text);
+        let bytes = encode(&text, format)?;
+        replace_unchanged(dir, name, &bytes, inner.disk)?;
+        inner.disk = Fingerprint::of(&bytes);
         inner.text = text.into_owned();
         inner.reported = None;
         Ok(())
@@ -320,7 +625,9 @@ impl Document {
     /// Like [`Document::open`]; the document keeps its state then.
     pub fn reload(&self) -> Result<(), DocumentError> {
         let mut inner = self.lock();
-        let (text, format, disk) = read(&inner.path)?;
+        let bytes = inner.read_bytes()?;
+        let (text, format) = decode(&bytes)?;
+        let disk = Fingerprint::of(&bytes);
         inner.text = text;
         inner.format = format;
         inner.disk = disk;
@@ -341,7 +648,7 @@ impl Document {
         // one written meanwhile: that one still has to be reported.
         inner.disk = match inner.reported.take() {
             Some(reported) => reported,
-            None => Fingerprint::read(&inner.path)?,
+            None => Fingerprint::of_disk(&inner.read_disk()?),
         };
         Ok(())
     }
@@ -349,7 +656,8 @@ impl Document {
     /// Moves the document to `new_path` after its file was renamed or
     /// moved there: the state on disk is taken from the file at the new
     /// path, text and format stay. A running [`Watch`] keeps watching the
-    /// old path and has to be started anew.
+    /// old path and has to be started anew. A document of [`Document::open_in`] gives
+    /// up its open folder and works by path from then on.
     ///
     /// # Errors
     ///
@@ -362,6 +670,7 @@ impl Document {
         inner.path = new_path;
         inner.disk = Fingerprint::of(&bytes);
         inner.reported = None;
+        inner.place = None;
         Ok(())
     }
 
@@ -392,8 +701,13 @@ impl Document {
     ) -> Result<Watch, DocumentError> {
         let path = self.path();
         // FSEvents reports resolved paths (/private/var for /var): watch the
-        // folder of the resolved target and compare by file name.
-        let target = fs::canonicalize(&path).unwrap_or(path);
+        // folder of the resolved target and compare by file name. In an open folder the
+        // file is never a link: its own name in the folder at the path.
+        let target = match &self.lock().place {
+            Some(place) => fs::canonicalize(place.dir.path())
+                .map_or_else(|_| path.clone(), |folder| folder.join(&place.name)),
+            None => fs::canonicalize(&path).unwrap_or(path),
+        };
         let name = target
             .file_name()
             .map(std::ffi::OsStr::to_os_string)
@@ -448,6 +762,32 @@ impl Document {
 
 fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
     inner.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Replaces the file `name` of `dir` with `bytes` if it still holds the state `disk`.
+fn replace_unchanged(
+    dir: &OpenDir,
+    name: &str,
+    bytes: &[u8],
+    disk: Fingerprint,
+) -> Result<(), DocumentError> {
+    let limit = match disk {
+        Fingerprint::Present { len, .. } => len,
+        Fingerprint::Missing | Fingerprint::Refused => 0,
+    };
+    dir.replace(name, bytes, limit, |current| {
+        Fingerprint::of(current) == disk
+    })
+    .map_err(|e| match e {
+        // E.g. write protection; not a change of the file.
+        ReplaceError::Refused(OpenRefusal::Unreadable(e))
+            if e.kind() != io::ErrorKind::NotFound =>
+        {
+            DocumentError::Write(e.to_string())
+        }
+        ReplaceError::Changed | ReplaceError::Refused(_) => DocumentError::ChangedOnDisk,
+        ReplaceError::Write(e) => DocumentError::Write(e.to_string()),
+    })
 }
 
 /// Text of the file at `path` as [`Document::text`] gives it (decoded,
@@ -598,99 +938,44 @@ fn encode(text: &str, format: TextFormat) -> Result<Vec<u8>, DocumentError> {
     Ok(bytes)
 }
 
-/// The file a save writes to: the target of a symbolic link (also of one
-/// whose target is gone, so the link stays), otherwise `path`.
-fn resolve(path: &Path) -> PathBuf {
-    if let Ok(target) = fs::canonicalize(path) {
-        return target;
-    }
-    let mut current = path.to_path_buf();
-    // Follow a chain of links by hand, with a limit against loops.
-    for _ in 0..32 {
-        let is_link = fs::symlink_metadata(&current).is_ok_and(|m| m.file_type().is_symlink());
-        if !is_link {
-            break;
-        }
-        let Ok(link) = fs::read_link(&current) else {
-            break;
-        };
-        current = match current.parent() {
-            Some(parent) => parent.join(link),
-            None => link,
-        };
-    }
-    current
+/// The error of a save for what [`OpenDir::write`] refused.
+fn write_error(refusal: &WriteRefusal) -> DocumentError {
+    DocumentError::Write(match refusal {
+        WriteRefusal::Link => NO_SAVE_THROUGH_LINK.to_owned(),
+        WriteRefusal::NotPlainFile => "Die Datei ist keine gewöhnliche Datei.".to_owned(),
+        WriteRefusal::Failed(e) => e.to_string(),
+    })
 }
 
-/// Replaces the file at `path` with `bytes` through a temporary file in
-/// the same folder. A symbolic link stays and its target is replaced.
+/// Replaces the file at `path` with `bytes` through a temporary file in the same folder; a
+/// symbolic link at `path` is refused. On macOS and Linux the folder is opened once and the
+/// file written there with [`OpenDir::write`]; elsewhere the same rules apply by path.
+/// Rights lose setuid, setgid and sticky bit.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
-    let write_error = |e: io::Error| DocumentError::Write(e.to_string());
-    let target = resolve(path);
-    let existing = fs::metadata(&target).ok();
-    if existing.is_some() {
-        // Respect a write-protected file: replacing it would bypass that.
-        fs::OpenOptions::new()
-            .append(true)
-            .open(&target)
-            .map_err(write_error)?;
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    {
+        let failed = |reason: String| DocumentError::Write(reason);
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| failed("Der Dateiname ist kein gültiger Text.".to_owned()))?;
+        let dir = OpenDir::below(folder, Path::new("")).map_err(|refusal| match refusal {
+            OpenRefusal::Unreadable(e) => failed(e.to_string()),
+            _ => failed("Der Ordner der Datei ist kein Ordner.".to_owned()),
+        })?;
+        dir.write(name, bytes)
+            .map_err(|refusal| write_error(&refusal))
     }
-    let dir = match target.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temp = tempfile::Builder::new()
-        .prefix(&format!(".{name}."))
-        .suffix(".amiscara-tmp")
-        .tempfile_in(dir);
-    let mut temp = match temp {
-        Ok(temp) => temp,
-        // No right to create files in the folder: write in place. Not
-        // atomic, a failure midway (disk full) can cut the file short.
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            return fs::write(&target, bytes).map_err(write_error);
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+    {
+        if is_link(path) {
+            return Err(write_error(&WriteRefusal::Link));
         }
-        Err(e) => return Err(write_error(e)),
-    };
-    temp.write_all(bytes).map_err(write_error)?;
-    temp.as_file().sync_all().map_err(write_error)?;
-    if let Some(metadata) = &existing {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
-            // Keep group and owner where allowed (owner only works as root);
-            // before the mode, since chown may clear setuid bits.
-            let _ = std::os::unix::fs::chown(temp.path(), None, Some(metadata.gid()));
-            let _ = std::os::unix::fs::chown(temp.path(), Some(metadata.uid()), None);
-        }
-        fs::set_permissions(temp.path(), metadata.permissions()).map_err(write_error)?;
-        #[cfg(unix)]
-        copy_xattrs(&target, temp.path());
-    } else {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            // tempfile creates 0o600; a new file gets the usual rights.
-            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o644))
-                .map_err(write_error)?;
-        }
-    }
-    temp.persist(&target).map_err(|e| write_error(e.error))?;
-    Ok(())
-}
-
-/// Copies extended attributes (Finder tags, ...); failures are ignored.
-#[cfg(unix)]
-fn copy_xattrs(from: &Path, to: &Path) {
-    let Ok(names) = xattr::list(from) else { return };
-    for name in names {
-        if let Ok(Some(value)) = xattr::get(from, &name) {
-            let _ = xattr::set(to, &name, &value);
-        }
+        crate::dir::put_by_path(path, bytes).map_err(|e| DocumentError::Write(e.to_string()))
     }
 }
 
@@ -968,10 +1253,42 @@ mod tests {
         assert_eq!(doc.text(), "alt");
     }
 
+    #[test]
+    fn save_in_dir_writes_by_name_in_the_format_of_the_file() {
+        let dir = TempDir::new("save-in-dir");
+        let bytes = b"\xEF\xBB\xBFeins\r\nzwei\r\n";
+        dir.file("a.md", bytes);
+        let open = crate::OpenDir::below(&dir.0, Path::new("")).expect("open");
+        let read = open.read("a.md", 100).expect("read");
+        let doc = Document::from_bytes(dir.0.join("a.md"), &read).expect("doc");
+        assert_eq!(doc.text(), "eins\nzwei\n");
+        doc.save_in_dir(&open, "a.md", "eins\ndrei\n")
+            .expect("save");
+        assert_eq!(
+            fs::read(dir.0.join("a.md")).expect("read"),
+            b"\xEF\xBB\xBFeins\r\ndrei\r\n"
+        );
+        assert_eq!(doc.text(), "eins\ndrei\n");
+        assert!(leftovers(&dir.0).is_empty());
+
+        // A change from outside, also one that makes the file larger, is not overwritten.
+        fs::write(dir.0.join("a.md"), "von außen, länger als vorher\n").expect("write");
+        assert_eq!(
+            doc.save_in_dir(&open, "a.md", "mein\n"),
+            Err(DocumentError::ChangedOnDisk)
+        );
+        fs::remove_file(dir.0.join("a.md")).expect("remove");
+        assert_eq!(
+            doc.save_in_dir(&open, "a.md", "mein\n"),
+            Err(DocumentError::ChangedOnDisk)
+        );
+        assert!(!dir.0.join("a.md").exists());
+    }
+
     #[cfg(unix)]
     #[test]
-    fn save_keeps_permissions_and_symlink() {
-        use std::os::unix::fs::{PermissionsExt as _, symlink};
+    fn save_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
 
         let dir = TempDir::new("permissions");
         let path = dir.file("notiz.md", b"alt\n");
@@ -980,41 +1297,84 @@ mod tests {
         doc.save("neu\n", false).expect("save");
         let mode = fs::metadata(&path).expect("meta").permissions().mode();
         assert_eq!(mode & 0o777, 0o640);
-
-        let link = dir.0.join("link.md");
-        symlink(&path, &link).expect("symlink");
-        let linked = Document::open(&link).expect("open link");
-        linked.save("über den Link\n", false).expect("save link");
-        assert!(
-            fs::symlink_metadata(&link)
-                .expect("meta")
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(fs::read_to_string(&path).expect("read"), "über den Link\n");
         assert!(leftovers(&dir.0).is_empty());
     }
 
     #[cfg(unix)]
     #[test]
-    fn link_with_missing_target_stays_a_link() {
+    fn save_drops_setuid_setgid_and_sticky_bit() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = TempDir::new("setuid");
+        let path = dir.file("notiz.md", b"alt\n");
+        if !crate::dir::mark_special(&path) {
+            // The system refused the bits; nothing to test.
+            return;
+        }
+        let doc = Document::open(&path).expect("open");
+        doc.save("neu\n", false).expect("save");
+        let mode = fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o7777, 0o640);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_refuses_a_link_put_in_place_of_the_file() {
         use std::os::unix::fs::symlink;
 
-        let dir = TempDir::new("dangling");
+        // The target reads like the file, differs from it or is missing.
+        for target in [Some("alt\n"), Some("fremd\n"), None] {
+            let dir = TempDir::new("link-instead");
+            let outside = TempDir::new("link-target");
+            let path = dir.file("notiz.md", b"alt\n");
+            let away = outside.0.join("privat.md");
+            let doc = Document::open(&path).expect("open");
+            if let Some(text) = target {
+                fs::write(&away, text).expect("write");
+            }
+            fs::remove_file(&path).expect("remove");
+            symlink(&away, &path).expect("symlink");
+
+            let refused = Err(DocumentError::Write(super::NO_SAVE_THROUGH_LINK.to_owned()));
+            for overwrite in [false, true] {
+                assert_eq!(doc.save("neu\n", overwrite), refused, "{target:?}");
+                assert_eq!(doc.save_as_utf8("neu\n", overwrite), refused, "{target:?}");
+            }
+            // Also right after the state on disk was taken as known.
+            doc.acknowledge_disk().expect("acknowledge");
+            assert_eq!(doc.save("neu\n", false), refused, "{target:?}");
+            // The way behind the first check refuses the link as well.
+            assert_eq!(super::write_atomic(&path, b"neu\n"), refused, "{target:?}");
+
+            assert_eq!(fs::read_to_string(&away).ok().as_deref(), target);
+            assert!(super::is_link(&path));
+            assert_eq!(doc.text(), "alt\n");
+            assert!(leftovers(&dir.0).is_empty() && leftovers(&outside.0).is_empty());
+
+            // With an ordinary file back in place it saves again.
+            fs::remove_file(&path).expect("remove link");
+            fs::write(&path, "alt\n").expect("write");
+            doc.save("neu\n", true).expect("save");
+            assert_eq!(fs::read(&path).expect("read"), b"neu\n");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_document_opened_through_a_link_is_read_but_not_saved() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new("open-link");
         let path = dir.file("ziel.md", b"alt\n");
         let link = dir.0.join("link.md");
         symlink("ziel.md", &link).expect("symlink");
         let doc = Document::open(&link).expect("open link");
-        fs::remove_file(&path).expect("remove target");
-        doc.acknowledge_disk().expect("acknowledge");
-        doc.save("neu\n", false).expect("save");
-        assert!(
-            fs::symlink_metadata(&link)
-                .expect("meta")
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(fs::read(&path).expect("read"), b"neu\n");
+        assert_eq!(doc.text(), "alt\n");
+        assert!(matches!(
+            doc.save("neu\n", true),
+            Err(DocumentError::Write(_))
+        ));
+        assert_eq!(fs::read(&path).expect("read"), b"alt\n");
     }
 
     #[cfg(unix)]
@@ -1043,6 +1403,17 @@ mod tests {
         let doc = Document::open(&path).expect("open");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).expect("chmod");
         let err = doc.save("neu\n", false).expect_err("must fail");
+        assert!(matches!(err, DocumentError::Write(_)), "{err:?}");
+        assert_eq!(fs::read(&path).expect("read"), b"alt\n");
+
+        // Also through an open folder: no change from outside, but a refusal to write.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+        let open = crate::OpenDir::below(&dir.0, Path::new("")).expect("open");
+        let doc = Document::open(&path).expect("open");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).expect("chmod");
+        let err = doc
+            .save_in_dir(&open, "notiz.md", "neu\n")
+            .expect_err("must fail");
         assert!(matches!(err, DocumentError::Write(_)), "{err:?}");
         assert_eq!(fs::read(&path).expect("read"), b"alt\n");
     }
@@ -1227,5 +1598,264 @@ mod tests {
             "Das Zeichen „😀“ gibt es in der Kodierung windows-1252 nicht."
         );
         assert!(DocumentError::ChangedOnDisk.to_string().contains("außen"));
+    }
+
+    /// A document of [`Document::open_in`] whose file or folder is swapped after opening
+    /// (#251). Only in temporary folders.
+    #[cfg(unix)]
+    mod in_open_folder {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        use std::path::Path;
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::Duration;
+
+        use super::super::{DiskChange, Document, DocumentError};
+        use crate::dir::OpenDir;
+
+        const LIMIT: u64 = 1024;
+
+        /// A folder `manuskript` with `01.md` and a folder `fremd` outside with `01.md`.
+        fn setup() -> (tempfile::TempDir, tempfile::TempDir) {
+            let dir = tempfile::tempdir().expect("tempdir");
+            fs::create_dir(dir.path().join("manuskript")).expect("folder");
+            fs::write(dir.path().join("manuskript/01.md"), "Eins.\n").expect("file");
+            let outside = tempfile::tempdir().expect("tempdir");
+            fs::write(outside.path().join("01.md"), "Fremd.\n").expect("file");
+            (dir, outside)
+        }
+
+        fn open(root: &Path) -> Document {
+            let dir = OpenDir::below(root, Path::new("manuskript")).expect("folder");
+            Document::open_in(dir, "01.md", LIMIT).expect("open")
+        }
+
+        fn is_write(result: Result<(), DocumentError>) -> bool {
+            matches!(result, Err(DocumentError::Write(_)))
+        }
+
+        #[test]
+        fn works_like_a_document_by_path() {
+            let (dir, _) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            assert_eq!(doc.path(), file);
+            assert_eq!(doc.text(), "Eins.\n");
+            doc.save("Zwei.\n", false).expect("save");
+            assert_eq!(fs::read_to_string(&file).expect("read"), "Zwei.\n");
+            fs::write(&file, "Drei.\n").expect("outside");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+            assert_eq!(
+                doc.save("Vier.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            doc.reload().expect("reload");
+            assert_eq!(doc.text(), "Drei.\n");
+            let again = doc.open_again().expect("again");
+            assert_eq!(again.text(), "Drei.\n");
+            fs::remove_file(&file).expect("remove");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            doc.create_again().expect("create");
+            assert_eq!(doc.create_again(), Err(DocumentError::Exists));
+            doc.save("Fünf.\n", true).expect("save");
+            assert_eq!(fs::read_to_string(&file).expect("read"), "Fünf.\n");
+            // Known as gone: saving creates the file, unless one is back meanwhile.
+            fs::remove_file(&file).expect("remove");
+            doc.acknowledge_disk().expect("acknowledge");
+            doc.save("Sechs.\n", false).expect("save");
+            assert_eq!(fs::read_to_string(&file).expect("read"), "Sechs.\n");
+            fs::remove_file(&file).expect("remove");
+            doc.acknowledge_disk().expect("acknowledge");
+            fs::write(&file, "Zurück.\n").expect("back");
+            assert_eq!(
+                doc.save("Sieben.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            assert_eq!(fs::read_to_string(&file).expect("read"), "Zurück.\n");
+        }
+
+        #[test]
+        fn a_link_put_at_the_file_is_neither_read_nor_written() {
+            let (dir, outside) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            fs::remove_file(&file).expect("remove");
+            symlink(outside.path().join("01.md"), &file).expect("link");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+            assert!(matches!(doc.reload(), Err(DocumentError::Read(_))));
+            assert!(matches!(doc.open_again(), Err(DocumentError::Read(_))));
+            assert_eq!(
+                doc.save("Mein.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            assert!(is_write(doc.save("Mein.\n", true)));
+            assert_eq!(doc.create_again(), Err(DocumentError::Exists));
+            doc.remove_if_empty();
+            assert_eq!(
+                fs::read_to_string(outside.path().join("01.md")).expect("read"),
+                "Fremd.\n"
+            );
+            assert!(fs::symlink_metadata(&file).expect("link").is_symlink());
+            assert_eq!(doc.text(), "Eins.\n");
+        }
+
+        #[test]
+        fn a_folder_swapped_for_a_link_counts_as_gone() {
+            let (dir, outside) = setup();
+            let doc = open(dir.path());
+            fs::rename(dir.path().join("manuskript"), dir.path().join("alt")).expect("move");
+            symlink(outside.path(), dir.path().join("manuskript")).expect("link");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            assert!(matches!(doc.reload(), Err(DocumentError::Read(_))));
+            assert!(matches!(doc.open_again(), Err(DocumentError::Read(_))));
+            assert_eq!(
+                doc.save("Mein.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            assert!(is_write(doc.save("Mein.\n", true)));
+            assert!(is_write(doc.create_again()));
+            assert_eq!(
+                fs::read_to_string(outside.path().join("01.md")).expect("read"),
+                "Fremd.\n"
+            );
+            assert_eq!(
+                fs::read_to_string(dir.path().join("alt/01.md")).expect("read"),
+                "Eins.\n"
+            );
+            assert_eq!(fs::read_dir(outside.path()).expect("list").count(), 1);
+        }
+
+        #[test]
+        fn a_moved_folder_counts_as_gone() {
+            let (dir, _) = setup();
+            let doc = open(dir.path());
+            fs::rename(dir.path().join("manuskript"), dir.path().join("alt")).expect("move");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            fs::rename(dir.path().join("alt"), dir.path().join("manuskript")).expect("back");
+            assert_eq!(doc.check_disk(), Ok(None));
+            // Moved with a link left behind that leads to it: still gone.
+            fs::rename(dir.path().join("manuskript"), dir.path().join("alt")).expect("move");
+            std::os::unix::fs::symlink(dir.path().join("alt"), dir.path().join("manuskript"))
+                .expect("link");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            assert!(doc.save("Mein.\n", true).is_err());
+            assert_eq!(
+                fs::read_to_string(dir.path().join("alt/01.md")).expect("moved"),
+                "Eins.\n"
+            );
+        }
+
+        #[test]
+        fn a_folder_above_moved_behind_a_link_counts_as_gone() {
+            let (dir, _) = setup();
+            let band = dir.path().join("band");
+            fs::create_dir(&band).expect("band");
+            fs::rename(dir.path().join("manuskript"), band.join("manuskript")).expect("in band");
+            let doc = Document::open_in(
+                OpenDir::below(&band, Path::new("manuskript")).expect("folder"),
+                "01.md",
+                LIMIT,
+            )
+            .expect("open");
+            let away = dir.path().join("weg");
+            fs::rename(&band, &away).expect("move");
+            symlink(&away, &band).expect("link");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Removed)));
+            assert!(doc.save("Mein.\n", true).is_err());
+            assert_eq!(
+                fs::read_to_string(away.join("manuskript/01.md")).expect("moved"),
+                "Eins.\n"
+            );
+        }
+
+        #[test]
+        fn watching_a_pipe_put_at_the_file_blocks_nothing() {
+            let (dir, _) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            let (tx, rx) = mpsc::channel();
+            let _watch = doc
+                .watch(move |change| {
+                    let _ = tx.send(change);
+                })
+                .expect("watch");
+            thread::sleep(Duration::from_millis(300));
+            fs::remove_file(&file).expect("remove");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&file)
+                .status()
+                .expect("mkfifo");
+            assert!(made.success());
+            // Removed may come first; the pipe is reported as a change in time.
+            let mut seen = Vec::new();
+            while let Ok(change) = rx.recv_timeout(Duration::from_secs(5)) {
+                seen.push(change);
+                if change == DiskChange::Modified {
+                    break;
+                }
+            }
+            assert_eq!(seen.last(), Some(&DiskChange::Modified));
+        }
+
+        #[test]
+        fn a_pipe_put_at_the_file_blocks_nothing() {
+            let (dir, _) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            fs::remove_file(&file).expect("remove");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&file)
+                .status()
+                .expect("mkfifo");
+            assert!(made.success());
+            let (send, receive) = mpsc::channel();
+            thread::spawn(move || {
+                let results = (
+                    doc.check_disk(),
+                    matches!(doc.reload(), Err(DocumentError::Read(_))),
+                    doc.save("Mein.\n", false),
+                    matches!(doc.save("Mein.\n", true), Err(DocumentError::Write(_))),
+                    matches!(doc.open_again(), Err(DocumentError::Read(_))),
+                );
+                let _ = send.send(results);
+            });
+            let results = receive
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a pipe must not block");
+            assert_eq!(
+                results,
+                (
+                    Ok(Some(DiskChange::Modified)),
+                    true,
+                    Err(DocumentError::ChangedOnDisk),
+                    true,
+                    true
+                )
+            );
+        }
+
+        #[test]
+        fn a_file_above_the_limit_is_not_read() {
+            let (dir, _) = setup();
+            let file = dir.path().join("manuskript/01.md");
+            let doc = open(dir.path());
+            fs::write(&file, vec![b'x'; 2 * LIMIT as usize]).expect("large");
+            assert_eq!(doc.check_disk(), Ok(Some(DiskChange::Modified)));
+            match doc.reload() {
+                Err(DocumentError::Read(reason)) => assert!(reason.contains("1 KB"), "{reason}"),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(
+                doc.save("Mein.\n", false),
+                Err(DocumentError::ChangedOnDisk)
+            );
+            assert_eq!(fs::metadata(&file).expect("meta").len(), 2 * LIMIT);
+            let folder = OpenDir::below(dir.path(), Path::new("manuskript")).expect("folder");
+            assert!(matches!(
+                Document::open_in(folder, "01.md", LIMIT),
+                Err(DocumentError::Read(_))
+            ));
+        }
     }
 }

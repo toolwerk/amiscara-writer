@@ -708,6 +708,12 @@ impl Calendar {
         self.year_days + i64::from(self.is_leap_year(year))
     }
 
+    /// The section that gets the leap day; `None` without a leap rule.
+    #[must_use]
+    pub fn leap_section(&self) -> Option<&Section> {
+        self.sections.get(self.leap.as_ref()?.section)
+    }
+
     /// Days of `section` in `year`.
     fn section_length(&self, year: i64, section: usize) -> u32 {
         let base = self.sections.get(section).map_or(0, |s| s.days);
@@ -853,6 +859,13 @@ impl Calendar {
         }
         let index = self.weekday_index(week, number);
         week.days.get(index).map(|w| w.name.as_str())
+    }
+
+    /// The number of days of a week; `None` without a week.
+    #[must_use]
+    pub fn week_length(&self) -> Option<i64> {
+        let week = self.week.as_ref()?;
+        i64::try_from(week.days.len()).ok()
     }
 
     fn weekday_index(&self, week: &Week, number: i64) -> usize {

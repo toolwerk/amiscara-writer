@@ -5,10 +5,19 @@ import SwiftUI
 ///
 /// The form saves itself when a field is left or Return is pressed; a bar
 /// above it says why a save did not work, with the input kept in the form.
+/// A finding opened from the list stands above the fields, and its line is
+/// selected in its section.
 struct EntryFormPane: View {
     let session: SeriesSession
     let store: AlmanacStore
     @FocusState private var focus: EntrySlot?
+    /// The selection in each text of several lines, for the entry it was set in.
+    @State private var selections: (ref: EntryRef?, places: [EntrySlot: TextSelection]) = (nil, [:])
+    /// The chosen row of the history table, for the entry it was chosen in.
+    @State private var historyRow: (ref: EntryRef?, index: UInt64?) = (nil, nil)
+    /// Whether the text of the section `Verlauf` is open below its table,
+    /// for the entry it was set in; `nil` there: open if it holds free text.
+    @State private var historyTextOpen: (ref: EntryRef?, open: Bool?) = (nil, nil)
 
     var body: some View {
         Group {
@@ -44,33 +53,131 @@ struct EntryFormPane: View {
     }
 
     private func content(_ entry: AlmanacEntry, form: EntryForm) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(verbatim: entry.name)
-                            .font(.title2)
-                            .textSelection(.enabled)
-                        Spacer()
-                        Text(verbatim: entry.kind.label)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let path = store.selectedPath {
-                        Text(verbatim: path)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                }
-                fieldGrid(form)
-                texts(form)
-                relations(entry)
-                appearances(entry)
+        ScrollViewReader { proxy in
+            ScrollView {
+                formContent(entry, form: form)
             }
-            .padding(20)
-            .frame(maxWidth: 720, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: markTarget, initial: true) { _, target in
+                markLine(target, proxy: proxy)
+            }
         }
+    }
+
+    /// What the line of a finding needs to be selected: which finding, and
+    /// where it lies once the form is there.
+    private struct MarkTarget: Equatable {
+        let revision: Int
+        /// Whether the form of the entry of the finding is there.
+        let ready: Bool
+        let title: String?
+        let index: Int?
+    }
+
+    private var markTarget: MarkTarget {
+        let line = store.findingSectionLine
+        return MarkTarget(
+            revision: store.markRevision, ready: store.shownFindingMark != nil && store.draft != nil,
+            title: line?.title, index: line?.index)
+    }
+
+    /// Selects the line of a new finding in its section, once per finding:
+    /// a finding outside every section, or one that came while the form held
+    /// unsaved input, selects nothing, also not after a later save.
+    private func markLine(_ target: MarkTarget, proxy: ScrollViewProxy) {
+        guard target.ready, target.revision != store.handledMarkRevision else { return }
+        store.handledMark(target.revision)
+        guard let title = target.title, let index = target.index else { return }
+        let slot = EntrySlot.section(title)
+        if title == HistoryText.section {
+            if historyRows(text: store.text(slot)).contains(where: { $0.index == UInt64(index) }) {
+                // A line of the table: chosen there.
+                historyRow = (store.selection, UInt64(index))
+                withAnimation { proxy.scrollTo(slot, anchor: .center) }
+                return
+            }
+            // Free text: the text below the table opens and the line is selected there.
+            historyTextOpen = (store.selection, true)
+        }
+        guard let range = EntryFindingPlace.range(ofLine: index, in: store.text(slot)) else { return }
+        selections = (store.selection, [slot: TextSelection(range: range)])
+        focus = slot
+        withAnimation { proxy.scrollTo(slot, anchor: .center) }
+    }
+
+    private func formContent(_ entry: AlmanacEntry, form: EntryForm) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(verbatim: entry.name)
+                        .font(.title2)
+                        .textSelection(.enabled)
+                    Spacer()
+                    Text(verbatim: entry.kind.label)
+                        .foregroundStyle(.secondary)
+                }
+                if let path = store.selectedPath {
+                    Text(verbatim: path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            if let mark = store.shownFindingMark {
+                findingNotice(mark)
+            }
+            fieldGrid(form)
+            texts(form)
+            relations(entry)
+            appearances(entry)
+        }
+        .padding(20)
+        .frame(maxWidth: 720, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The finding opened from the list: line, section, message and excerpt.
+    private func findingNotice(_ mark: EntryFindingMark) -> some View {
+        let section = store.findingSectionLine?.title
+        let title: String = switch (mark.line, section) {
+        case (let line?, let section?): String(localized: "Fund in Zeile \(line) (\(section)):")
+        case (let line?, nil): String(localized: "Fund in Zeile \(line):")
+        case (nil, _): String(localized: "Fund:")
+        }
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: title)
+                    .font(.callout.weight(.medium))
+                Text(verbatim: mark.message)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let excerpt = mark.excerpt, !excerpt.isEmpty {
+                    Text(verbatim: "„\(excerpt)“")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                if mark.line != nil, store.hasUnsavedInput {
+                    Text("Die Eingabe im Formular ist noch nicht gesichert, darum ist keine Zeile markiert.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                store.closeFindingMark()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("Hinweis schließen")
+            .accessibilityLabel(Text("Hinweis schließen"))
+        }
+        .padding(10)
+        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.orange.opacity(0.4)))
     }
 
     /// Only the fields and texts, for input whose entry is gone.
@@ -147,10 +254,54 @@ struct EntryFormPane: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: title)
                         .font(.headline)
-                    editor(.section(title), label: title, height: 110)
+                    if title == HistoryText.section {
+                        history(title)
+                    } else {
+                        editor(.section(title), label: title, height: 110)
+                    }
                 }
+                .id(EntrySlot.section(title))
             }
         }
+    }
+
+    /// The section `Verlauf`: its table, and below it the whole text of the
+    /// section, open from the start if it holds free text.
+    private func history(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HistoryTable(store: store, selection: historyRowBinding)
+                .id(store.selection)
+            DisclosureGroup("Text des Abschnitts", isExpanded: historyTextOpenBinding(title)) {
+                editor(.section(title), label: title, height: 110)
+                    .padding(.top, 4)
+            }
+        }
+        .task(id: store.selection) {
+            // Decided once per entry, so the text does not close while the
+            // author types in it.
+            if historyTextOpen.ref != store.selection {
+                historyTextOpen = (store.selection, Self.hasFreeText(store.text(.section(title))))
+            }
+        }
+    }
+
+    private static func hasFreeText(_ text: String) -> Bool {
+        HistoryText.hasFreeText(text, rows: Set(historyRows(text: text).map { Int($0.index) }))
+    }
+
+    private var historyRowBinding: Binding<UInt64?> {
+        Binding(
+            get: { historyRow.ref == store.selection ? historyRow.index : nil },
+            set: { historyRow = (store.selection, $0) })
+    }
+
+    private func historyTextOpenBinding(_ title: String) -> Binding<Bool> {
+        Binding(
+            get: {
+                // Until the task below has decided, closed: the rows are not read while drawing.
+                historyTextOpen.ref == store.selection ? historyTextOpen.open ?? false : false
+            },
+            set: { historyTextOpen = (store.selection, $0) })
     }
 
     private func labeled(_ title: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {
@@ -163,7 +314,7 @@ struct EntryFormPane: View {
 
     /// A text of several lines with a fixed height; longer text scrolls in it.
     private func editor(_ slot: EntrySlot, label: String, height: CGFloat) -> some View {
-        TextEditor(text: text(slot))
+        TextEditor(text: text(slot), selection: selection(slot))
             .font(.body)
             .focused($focus, equals: slot)
             .frame(height: height)
@@ -271,6 +422,24 @@ struct EntryFormPane: View {
         Binding(
             get: { store.text(slot) },
             set: { store.setText(slot, $0) })
+    }
+
+    private func selection(_ slot: EntrySlot) -> Binding<TextSelection?> {
+        Binding(
+            get: {
+                // Places in the texts of another entry are none in these.
+                guard selections.ref == store.selection, let selection = selections.places[slot] else { return nil }
+                // A place kept from a text that has since become shorter, e.g.
+                // after a proposal was accepted, is no place in it any more.
+                if case .selection(let range) = selection.indices, range.upperBound > store.text(slot).endIndex {
+                    return nil
+                }
+                return selection
+            },
+            set: { new in
+                if selections.ref != store.selection { selections = (store.selection, [:]) }
+                selections.places[slot] = new
+            })
     }
 
     /// A choice is written at once.

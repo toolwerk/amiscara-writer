@@ -1,0 +1,172 @@
+// Prüft den Zustand des Almanach-Formulars (AlmanacStore) ohne Fenster gegen
+// eine Kopie der Testreihe, deren Pfad das erste Argument ist: Laden, Feld
+// ändern und sichern, abgelehnter Wert, Änderung von außen, Eintrag anlegen,
+// Datei entfernt und wieder da. Die Kopie liegt in einem temporären Ordner und
+// wird danach gelöscht. Aufruf über scripts/almanac-store-test.sh.
+import Foundation
+
+let files = FileManager.default
+let copy = files.temporaryDirectory
+    .appendingPathComponent("amiscara-writer-almanac-store-\(ProcessInfo.processInfo.processIdentifier)")
+var checks = 0
+
+@MainActor
+func fail(_ message: String) -> Never {
+    try? files.removeItem(at: copy)
+    FileHandle.standardError.write(Data("almanac-store: \(message)\n".utf8))
+    exit(1)
+}
+
+@MainActor
+func check(_ condition: Bool, _ message: @autoclosure () -> String) {
+    checks += 1
+    if !condition { fail(message()) }
+}
+
+/// Waits until `condition` holds, at most 5 s: the file of a chosen entry is
+/// read in a task of its own.
+@MainActor
+func settle(_ what: String, _ condition: () -> Bool) async {
+    for _ in 0..<500 {
+        if condition() { return }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    fail("\(what): nach 5 s nicht erreicht")
+}
+
+@MainActor
+func read(_ path: String) -> String {
+    (try? String(contentsOf: copy.appendingPathComponent(path), encoding: .utf8)) ?? ""
+}
+
+@MainActor
+func write(_ text: String, to path: String) {
+    do {
+        try Data(text.utf8).write(to: copy.appendingPathComponent(path))
+    } catch {
+        fail("\(path) nicht geschrieben: \(error)")
+    }
+}
+
+guard CommandLine.arguments.count == 2 else {
+    fail("Aufruf: almanac-store <Pfad der Testreihe>")
+}
+do {
+    try files.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[1]), to: copy)
+} catch {
+    fail("Testreihe nicht kopiert: \(error)")
+}
+
+let store = AlmanacStore(path: copy.path)
+
+// Laden
+await store.shown()
+check(store.almanac != nil && store.loadError == nil, "Almanach nicht geladen: \(store.loadError ?? "-")")
+check(!store.isLoading, "nach dem Laden soll nichts mehr laden")
+check(store.entries(of: .figure).contains { $0.id == "bernadette" }, "Bernadette fehlt in der Liste")
+
+// Feld ändern und sichern
+let bernadette = EntryRef(kind: .figure, id: "bernadette")
+let bernadetteFile = "almanach/figuren/bernadette.md"
+await store.open(bernadette)
+check(store.selection == bernadette, "Bernadette nicht gewählt")
+await settle("Formular von Bernadette") { store.draft != nil }
+check(store.text(.field("beruf")) == "Reichsfinanzprüferin", "Feld beruf nicht gelesen: \(store.text(.field("beruf")))")
+let writesBefore = store.writes
+store.setText(.field("beruf"), "Prüferin")
+check(store.hasUnsavedInput, "geändertes Feld gilt nicht als ungesichert")
+check(await store.flush(), "Sichern meldet keinen Erfolg: \(store.problem ?? "-")")
+check(!store.hasUnsavedInput && store.problem == nil, "nach dem Sichern bleibt Eingabe oder Meldung: \(store.problem ?? "-")")
+check(store.writes == writesBefore + 1, "Sichern nicht gezählt: \(store.writes)")
+check(read(bernadetteFile).contains("beruf: Prüferin\n"), "Datei enthält das gesicherte Feld nicht")
+
+// Abgelehnter Wert
+let beforeRefusal = read(bernadetteFile)
+store.setText(.field("stand"), "halb")
+check(!(await store.flush()), "ein Wert außerhalb der Auswahl wurde gesichert")
+let refusal = store.problem ?? ""
+check(!refusal.isEmpty && refusal != String(localized: "Unerwarteter Fehler im Kern."),
+      "abgelehnter Wert ohne den Grund aus dem Kern: \(refusal)")
+check(store.text(.field("stand")) == "halb", "abgelehnte Eingabe ist aus dem Formular verschwunden")
+check(read(bernadetteFile) == beforeRefusal, "abgelehnter Wert hat die Datei geändert")
+store.discardInput()
+check(!store.hasUnsavedInput && store.problem == nil, "Verwerfen lässt Eingabe oder Meldung stehen")
+
+// Änderung von außen
+let outside = read(bernadetteFile).replacingOccurrences(of: "art: Mensch\n", with: "art: Elfe\n")
+check(outside != read(bernadetteFile), "Testreihe ohne Zeile art: Mensch bei Bernadette")
+write(outside, to: bernadetteFile)
+store.setText(.field("beruf"), "Revisorin")
+check(!(await store.flush()), "Sichern über eine Änderung von außen ging durch")
+check((store.problem ?? "").contains("außerhalb geändert"), "Meldung zur Änderung von außen fehlt: \(store.problem ?? "-")")
+check(store.text(.field("beruf")) == "Revisorin", "Eingabe nach der Änderung von außen verloren")
+check(read(bernadetteFile) == outside, "Änderung von außen wurde überschrieben")
+check(await store.flush(), "zweites Sichern nach der Änderung von außen meldet keinen Erfolg: \(store.problem ?? "-")")
+check(read(bernadetteFile).contains("art: Elfe\n") && read(bernadetteFile).contains("beruf: Revisorin\n"),
+      "Datei enthält nicht beide Änderungen")
+check(!store.hasUnsavedInput && store.problem == nil, "nach dem zweiten Sichern bleibt Eingabe oder Meldung")
+
+// Verlauf als Tabelle: eine Zeile ändern, anfügen und entfernen
+let finn = EntryRef(kind: .figure, id: "finn")
+let finnFile = "almanach/figuren/finn.md"
+await store.open(finn)
+await settle("Formular von Finn") { store.draft != nil && store.selection == finn }
+let historySlot = EntrySlot.section(HistoryText.section)
+let finnBefore = read(finnFile)
+let finnRows = historyRows(text: store.text(historySlot))
+check(finnRows.count == 1 && finnRows[0].parts?.statement == "Beruf", "Verlauf von Finn nicht als Zeile gelesen: \(finnRows)")
+if let row = finnRows.first, var parts = row.parts {
+    parts.value = "Fundbüro"
+    let line = (try? historyLine(parts: parts)) ?? ""
+    store.setText(historySlot, HistoryText.replacing(line: Int(row.index), with: line, in: store.text(historySlot)))
+    check(await store.flush(), "geänderte Verlauf-Zeile nicht gesichert: \(store.problem ?? "-")")
+    check(read(finnFile) == finnBefore.replacingOccurrences(
+              of: "- ab Band 2 | Beruf | arbeitslos | Figurendatei", with: "- ab Band 2 | Beruf | Fundbüro | Figurendatei"),
+          "Ändern einer Zeile soll nur diese Zeile der Datei ändern")
+    let added = (try? historyLine(parts: EntryHistoryParts(
+        kind: .at, start: "Band 3", end: nil, statement: "Alter", value: "40", source: nil))) ?? ""
+    store.setText(historySlot, HistoryText.appending(added, after: Int(row.index), in: store.text(historySlot)))
+    check(await store.flush(), "angefügte Verlauf-Zeile nicht gesichert: \(store.problem ?? "-")")
+    let finnChanged = finnBefore.replacingOccurrences(
+        of: "- ab Band 2 | Beruf | arbeitslos | Figurendatei", with: "- ab Band 2 | Beruf | Fundbüro | Figurendatei")
+    check(read(finnFile) == finnChanged.replacingOccurrences(
+              of: "- ab Band 2 | Beruf | Fundbüro | Figurendatei",
+              with: "- ab Band 2 | Beruf | Fundbüro | Figurendatei\n- am Band 3 | Alter | 40"),
+          "Anfügen soll nur die neue Zeile hinter die Zeile setzen: \(read(finnFile))")
+    let rows = historyRows(text: store.text(historySlot))
+    check(rows.count == 2 && rows[1].parts?.value == "40", "angefügte Zeile nicht in der Tabelle: \(rows)")
+    store.setText(historySlot, HistoryText.removing(line: Int(rows[1].index), in: store.text(historySlot)))
+    check(await store.flush(), "Entfernen nicht gesichert: \(store.problem ?? "-")")
+    check(read(finnFile) == finnChanged, "Entfernen soll genau die angefügte Zeile nehmen: \(read(finnFile))")
+}
+
+// Eintrag anlegen
+await store.choose(kind: .place)
+check(store.kind == .place && store.selection == nil, "Wechsel zu den Orten hat nicht geklappt")
+let created = await store.create(name: "Alte Mole")
+check(created == nil, "Eintrag nicht angelegt: \(created ?? "-")")
+let mole = EntryRef(kind: .place, id: "alte-mole")
+let moleFile = "almanach/orte/alte-mole.md"
+check(store.selection == mole, "angelegter Eintrag nicht gewählt: \(String(describing: store.selection))")
+check(files.fileExists(atPath: copy.appendingPathComponent(moleFile).path), "Datei des angelegten Eintrags fehlt")
+await settle("Formular des angelegten Eintrags") { store.draft != nil }
+
+// Datei entfernt und wieder da
+let moleText = read(moleFile)
+store.setText(.field("art"), "Hafen")
+try? files.removeItem(at: copy.appendingPathComponent(moleFile))
+await store.refresh()
+check((store.problem ?? "").contains("gibt es nicht mehr"), "Meldung zur fehlenden Datei fehlt: \(store.problem ?? "-")")
+check(store.text(.field("art")) == "Hafen", "Eingabe nach dem Entfernen der Datei verloren")
+write(moleText, to: moleFile)
+check(await store.flush(), "Sichern nach der Rückkehr der Datei meldet keinen Erfolg: \(store.problem ?? "-")")
+check(read(moleFile).contains("art: Hafen\n"), "zurückgekehrte Datei enthält die Eingabe nicht")
+check(!store.hasUnsavedInput && store.problem == nil, "nach dem Sichern bleibt Eingabe oder Meldung")
+
+// Ohne Eingabe geht die Auswahl mit der Datei
+try? files.removeItem(at: copy.appendingPathComponent(moleFile))
+await store.refresh()
+check(store.selection == nil && store.draft == nil, "Auswahl bleibt nach dem Entfernen der Datei ohne Eingabe")
+
+try? files.removeItem(at: copy)
+print("almanac-store ok: \(checks) Prüfungen")

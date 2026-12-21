@@ -3,39 +3,32 @@
 //! Checked are the paragraphs directly below the document, up to the workshop of the
 //! chapter: no headings, quotes, lists, code, comments or front matter, and inside a
 //! paragraph no inline code, link target or HTML tag. A word is a run
-//! of letters and digits; a hyphen or apostrophe between two of them belongs to it, and
-//! so does a point or comma between two digits.
+//! of letters, digits and combining marks that begins with a letter or digit
+//! ([`writer_model::word_len`]); a hyphen or
+//! apostrophe between two of them belongs to it, and so does a point or comma between two
+//! digits. Words are compared in the form of [`writer_model::word_key`].
 //! Every rule is off unless `stil` in `reihe.yml` sets it
 //! ([`writer_model::StyleRules`]).
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::Read as _;
 use std::path::Path;
 
-use writer_markdown::{BlockKind, blocks};
+use writer_model::text::line_starts;
 use writer_model::{
-    BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES, SeriesFolder, StyleRules, one_line,
-    read_workshop, shown,
+    SeriesFolder, StyleRules, one_line, shown, word_char, word_key, word_len, words,
 };
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
+use crate::prose::{MASK, chapter_prose, chapters_findings};
+use crate::review::ReviewScope;
 
 /// Letters a word needs to count as a repetition; shorter words repeat all the time.
 const MIN_REPEATED_LETTERS: usize = 5;
 
-/// Bytes within which inline code, a link target, an HTML tag or the label of a footnote
-/// marker must end to be passed over; no search runs to the end of a long paragraph.
-const MAX_SPAN: usize = 200;
-
 /// Bytes between two words over which a forbidden phrase is still found; a forbidden text
 /// is shorter (`writer_model::MAX_FORBIDDEN_CHARS`, each of at most four bytes).
 const MAX_GAP: usize = 400;
-
-/// Stands for every byte of a chapter that is no prose. It is no blank, so that a
-/// forbidden text with blanks is not found where none is written.
-const MASK: u8 = 0x1f;
 
 /// Characters of the hint of a rule that a finding shows.
 const HINT_CHARS: usize = 200;
@@ -49,6 +42,12 @@ const HINT_CHARS: usize = 200;
 /// [`MAX_FINDINGS`].
 #[must_use]
 pub fn check_style(folder: &SeriesFolder) -> Vec<Finding> {
+    check_style_in(folder, &ReviewScope::Series)
+}
+
+/// Like [`check_style`], but only in the chapters of `scope`; no other is read.
+#[must_use]
+pub fn check_style_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
     let Some(series) = &folder.series else {
         return Vec::new();
     };
@@ -57,34 +56,15 @@ pub fn check_style(folder: &SeriesFolder) -> Vec<Finding> {
     }
     let names = name_words(folder);
     let rules = Rules::new(&series.style, &names);
-    let mut findings = Vec::new();
-    // Like loading: no more than the largest series in all.
-    let mut budget = MAX_SERIES_BYTES;
-    'books: for book in &folder.books {
-        for chapter in &book.chapters {
-            if findings.len() >= MAX_FINDINGS {
-                break 'books;
-            }
-            let path = Path::new(BOOKS)
-                .join(&book.folder)
-                .join(MANUSCRIPT)
-                .join(&chapter.file);
-            let Some(text) = read(&folder.root.join(&path), MAX_MARKDOWN_BYTES.min(budget)) else {
-                continue;
-            };
-            budget -= text.len() as u64;
-            let limit = MAX_FINDINGS - findings.len();
-            findings.extend(chapter_findings(&text, &rules, &path, limit));
-        }
-    }
-    findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
-    findings
+    chapters_findings(folder, scope, |text, path, limit| {
+        chapter_findings(text, &rules, path, limit)
+    })
 }
 
 /// Checks the text of one chapter file against `rules`.
 ///
-/// `names` are words that never count as a repetition, in lower case
-/// ([`name_words`]); `path` is the path of the findings. The findings are sorted by line,
+/// `names` are words that never count as a repetition, in the form of
+/// [`word_key`] ([`name_words`]); `path` is the path of the findings. The findings are sorted by line,
 /// the one about the chapter as a whole first; there are at most [`MAX_FINDINGS`].
 #[must_use]
 pub fn check_chapter_style(
@@ -101,35 +81,34 @@ pub fn check_chapter_style(
     findings
 }
 
-/// The words of the names and aliases of all entries of `folder`, in lower case.
+/// The words of the names and aliases of all entries of `folder`, in the form of
+/// [`word_key`].
 #[must_use]
 pub fn name_words(folder: &SeriesFolder) -> HashSet<String> {
     folder
         .entries
         .iter()
         .flat_map(|entry| std::iter::once(&entry.name).chain(&entry.aliases))
-        .flat_map(|name| name.split(|c: char| !c.is_alphanumeric()))
-        .filter(|part| !part.is_empty())
-        .map(str::to_lowercase)
+        .flat_map(|name| words(name))
+        .map(word_key)
         .collect()
 }
 
-/// The text of the ordinary file at `path` if it is at most `limit` bytes of UTF-8.
-fn read(path: &Path, limit: u64) -> Option<String> {
-    // A link is not followed, and opening a pipe would wait for someone to write.
-    if !fs::symlink_metadata(path).ok()?.file_type().is_file() {
-        return None;
+/// Whether `text` begins and ends inside a word ([`word_len`]), so that it is searched
+/// as whole words.
+fn of_words(text: &str) -> bool {
+    let mut rest = text;
+    if word_len(rest) == 0 {
+        return false;
     }
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > limit {
-        return None;
+    while let Some(c) = rest.chars().next() {
+        match word_len(rest) {
+            0 => rest = &rest[c.len_utf8()..],
+            len if len == rest.len() => return true,
+            len => rest = &rest[len..],
+        }
     }
-    String::from_utf8(bytes).ok()
+    false
 }
 
 /// A forbidden text that is no whole word, searched as written in the prose of a chapter.
@@ -143,7 +122,7 @@ struct Scan {
 /// walking it word by word, whatever the number of forbidden texts.
 #[derive(Default)]
 struct Phrases {
-    /// The node behind each first word, in lower case.
+    /// The node behind each first word, in the form of [`word_key`].
     first: HashMap<String, usize>,
     nodes: Vec<Node>,
 }
@@ -178,15 +157,13 @@ fn push_gap(gap: &mut String, c: char) {
 }
 
 impl Phrases {
-    /// Adds the forbidden text `forbidden`, which starts and ends with a letter or digit.
+    /// Adds the forbidden text `forbidden`, which begins and ends inside a word
+    /// ([`of_words`]).
     fn add(&mut self, forbidden: &str, rule: usize, text: usize) {
-        let lower = forbidden.to_lowercase();
         let (mut node, mut gap, mut key) = (None, String::new(), String::new());
-        let mut rest = lower.as_str();
+        let mut rest = forbidden;
         while !rest.is_empty() {
-            let end = rest
-                .find(|c: char| !c.is_alphanumeric())
-                .unwrap_or(rest.len());
+            let end = word_len(rest);
             if end == 0 {
                 let mut chars = rest.chars();
                 if let Some(c) = chars.next() {
@@ -195,12 +172,13 @@ impl Phrases {
                 rest = chars.as_str();
                 continue;
             }
-            let word = &rest[..end];
+            // Each word on its own: NFC could join a mark to the character before the word.
+            let word = word_key(&rest[..end]);
             let fresh = self.nodes.len();
             let reached = match node {
-                None => *self.first.entry(word.to_owned()).or_insert(fresh),
+                None => *self.first.entry(word).or_insert(fresh),
                 Some(from) => {
-                    step(&mut key, &gap, word);
+                    step(&mut key, &gap, &word);
                     let from: &mut Node = &mut self.nodes[from];
                     *from.next.entry(key.clone()).or_insert(fresh)
                 }
@@ -258,8 +236,7 @@ impl<'a> Rules<'a> {
                     .collect(),
             );
             for (text, forbidden) in r.forbidden.iter().enumerate() {
-                let edge = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-                if edge(forbidden.chars().next()) && edge(forbidden.chars().next_back()) {
+                if of_words(forbidden) {
                     phrases.add(forbidden, rule, text);
                 } else if !forbidden.bytes().any(|b| b == MASK) {
                     scans.push(Scan {
@@ -280,10 +257,10 @@ impl<'a> Rules<'a> {
         }
     }
 
-    /// Whether `word` (in lower case) is a name: each of its parts is a word of a name,
-    /// also with an `s` behind it.
+    /// Whether `word` (in the form of [`word_key`]) is a name: each of its parts is a word
+    /// of a name, also with an `s` behind it.
     fn is_name(&self, word: &str) -> bool {
-        word.split(|c: char| !c.is_alphanumeric()).all(|part| {
+        words(word).all(|part| {
             self.names.contains(part)
                 || part
                     .strip_suffix('s')
@@ -303,8 +280,6 @@ struct Sentence {
 /// The findings of one chapter, in the order found; no more than `limit`. Once there are
 /// that many, the rest of the chapter is not read.
 fn chapter_findings(markdown: &str, rules: &Rules<'_>, path: &Path, limit: usize) -> Vec<Finding> {
-    let workshop = read_workshop(markdown);
-    let end = workshop.section.map_or(markdown.len(), |s| s.bytes.start);
     let mut chapter = Chapter {
         rules,
         path,
@@ -316,35 +291,7 @@ fn chapter_findings(markdown: &str, rules: &Rules<'_>, path: &Path, limit: usize
         out: Vec::new(),
         limit,
     };
-    // The chapter with everything but its prose masked, byte for byte.
-    let mut text: Vec<u8> = markdown
-        .bytes()
-        .map(|b| if b == b'\n' || b == b'\r' { b } else { MASK })
-        .collect();
-    let mut paragraphs = Vec::new();
-    for block in blocks(markdown) {
-        if block.pos.bytes.start >= end {
-            break;
-        }
-        if !matches!(block.kind, BlockKind::Paragraph { .. }) {
-            continue;
-        }
-        let (from, to) = (block.pos.bytes.start, block.pos.bytes.end.min(end));
-        let Some(raw) = markdown.get(from..to) else {
-            continue;
-        };
-        // The comments are sorted and do not overlap.
-        let first = workshop.comments.partition_point(|c| c.bytes.end <= from);
-        let hidden = workshop.comments[first..]
-            .iter()
-            .map(|c| (c.bytes.start, c.bytes.end))
-            .take_while(|&(start, _)| start < to)
-            .map(|(start, stop)| (start.max(from) - from, stop.min(to) - from));
-        text[from..to].copy_from_slice(&prose(raw, hidden));
-        paragraphs.push((from, to));
-    }
-    // Whole characters were masked or copied, so this is still UTF-8.
-    let text = String::from_utf8_lossy(&text);
+    let (text, paragraphs) = chapter_prose(markdown);
     for (from, to) in paragraphs {
         if chapter.full() {
             break;
@@ -354,103 +301,6 @@ fn chapter_findings(markdown: &str, rules: &Rules<'_>, path: &Path, limit: usize
     chapter.scan(&text);
     chapter.dialogue();
     chapter.out
-}
-
-/// The end of the search for the end of a span that starts at `at`: at most [`MAX_SPAN`]
-/// bytes on, at a character boundary.
-fn span_end(raw: &str, at: usize) -> usize {
-    let mut end = raw.len().min(at + MAX_SPAN);
-    while !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
-}
-
-/// The bytes of `raw` with everything that is no prose replaced by [`MASK`], byte for
-/// byte, so that offsets and line breaks stay: the ranges `hidden` (comments), the target
-/// of a wiki-link with a label (`[[Ziel|`), embedded files (`![[bild.png]]`), footnote
-/// markers (`[^1]`), inline code, the target of a link (`](ziel)`) and HTML tags, each
-/// only if it ends within [`MAX_SPAN`].
-fn prose(raw: &str, hidden: impl Iterator<Item = (usize, usize)>) -> Vec<u8> {
-    let mut bytes = raw.as_bytes().to_vec();
-    let mask = |bytes: &mut Vec<u8>, from: usize, to: usize| {
-        for b in &mut bytes[from..to] {
-            if *b != b'\n' && *b != b'\r' {
-                *b = MASK;
-            }
-        }
-    };
-    for (from, to) in hidden {
-        mask(&mut bytes, from, to);
-    }
-    // What a comment holds opens and closes nothing.
-    let without_comments = String::from_utf8_lossy(&bytes).into_owned();
-    let raw = without_comments.as_str();
-    let mut at = 0;
-    while let Some(open) = raw[at..].find("[[").map(|i| at + i + 2) {
-        at = open;
-        let Some(close) = raw[open..span_end(raw, open)].find("]]").map(|i| open + i) else {
-            continue;
-        };
-        if raw[..open - 2].ends_with('!') {
-            mask(&mut bytes, open, close);
-        } else if let Some(pipe) = raw[open..close].find('|') {
-            mask(&mut bytes, open, open + pipe + 1);
-        }
-        at = close + 2;
-    }
-    at = 0;
-    while let Some(open) = raw[at..].find("[^").map(|i| at + i) {
-        at = open + 2;
-        let close = raw[at..span_end(raw, at)]
-            .find(|c: char| c == ']' || c.is_whitespace())
-            .map(|i| at + i)
-            .filter(|&i| raw[i..].starts_with(']'));
-        if let Some(close) = close {
-            mask(&mut bytes, open, close + 1);
-            at = close + 1;
-        }
-    }
-    at = 0;
-    while let Some(open) = raw[at..].find('`').map(|i| at + i) {
-        let ticks = raw[open..].bytes().take_while(|b| *b == b'`').count();
-        at = open + ticks;
-        if let Some(close) = raw[at..span_end(raw, at)].find(&raw[open..at]) {
-            at += close + ticks;
-            mask(&mut bytes, open, at);
-        }
-    }
-    at = 0;
-    while let Some(open) = raw[at..].find("](").map(|i| at + i + 2) {
-        at = open;
-        if let Some(close) = raw[at..span_end(raw, at)].find(')') {
-            at += close;
-            mask(&mut bytes, open, at);
-        }
-    }
-    at = 0;
-    while let Some(open) = raw[at..].find('<').map(|i| at + i) {
-        at = open + 1;
-        if raw[at..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/')
-            && let Some(close) = raw[at..span_end(raw, at)].find('>')
-        {
-            at += close + 1;
-            mask(&mut bytes, open, at);
-        }
-    }
-    bytes
-}
-
-/// The byte offsets at which the lines of `text` start; `\n`, `\r\n` and `\r` break a line.
-fn line_starts(text: &str) -> Vec<usize> {
-    let bytes = text.as_bytes();
-    let mut starts = vec![0];
-    for (i, b) in bytes.iter().enumerate() {
-        if *b == b'\n' || (*b == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
-            starts.push(i + 1);
-        }
-    }
-    starts
 }
 
 /// The characters that close the quotation that `c` opens; `None` if `c` opens none.
@@ -500,7 +350,8 @@ struct Chapter<'a> {
     words: usize,
     /// Those of them in quotation marks.
     spoken: usize,
-    /// Where each word that can repeat stood last: its number and byte offset.
+    /// Where each word that can repeat stood last, by [`word_key`]: its number and byte
+    /// offset.
     last: HashMap<String, (usize, usize)>,
     walk: Walk,
     out: Vec<Finding>,
@@ -573,7 +424,8 @@ impl Chapter<'_> {
                     _ => false,
                 };
             let behind = before.replace(c);
-            if c.is_alphanumeric() || joins {
+            // A combining mark goes on a word, it begins none.
+            if c.is_alphanumeric() || (word.is_some() && word_char(c)) || joins {
                 // `3.5` and `z.B.` go on.
                 ended = false;
                 word.get_or_insert(i);
@@ -623,7 +475,7 @@ impl Chapter<'_> {
         sentence.words += 1;
         sentence.start.get_or_insert(at);
         let rules = self.rules;
-        let lower = word.to_lowercase();
+        let lower = word_key(word);
         if rules.fillers.contains(lower.as_str()) {
             let line = self.line(at);
             self.find(
@@ -633,11 +485,9 @@ impl Chapter<'_> {
             );
         }
         if !rules.phrases.first.is_empty() {
-            let mut rest = lower.as_str();
+            let mut rest = word;
             while !rest.is_empty() && !self.full() {
-                let end = rest
-                    .find(|c: char| !c.is_alphanumeric())
-                    .unwrap_or(rest.len());
+                let end = word_len(rest);
                 if end == 0 {
                     let mut chars = rest.chars();
                     if let Some(c) = chars.next() {
@@ -645,7 +495,7 @@ impl Chapter<'_> {
                     }
                     rest = chars.as_str();
                 } else {
-                    self.step(&rest[..end], at);
+                    self.step(&word_key(&rest[..end]), at);
                     rest = &rest[end..];
                 }
             }
@@ -707,8 +557,8 @@ impl Chapter<'_> {
         walk.broken = c == char::from(MASK) || walk.breaks > 1 || walk.gap.len() > MAX_GAP;
     }
 
-    /// Reads `word`, a run of letters and digits in lower case in the word at the byte
-    /// offset `at` of the file, for the forbidden phrases: every phrase that has begun
+    /// Reads `word`, a run of word characters in the form of [`word_key`] in the word at
+    /// the byte offset `at` of the file, for the forbidden phrases: every phrase that has begun
     /// goes on with it or ends, and a new one may begin.
     fn step(&mut self, word: &str, at: usize) {
         let rules = self.rules;
@@ -780,65 +630,5 @@ impl Chapter<'_> {
             _ => return,
         };
         self.find(FindingKind::DialogueShare, None, message);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{MASK, line_starts, prose};
-
-    /// The prose of `raw` with a `~` for each masked byte.
-    fn masked(raw: &str, hidden: Option<(usize, usize)>) -> String {
-        let bytes = prose(raw, hidden.into_iter());
-        assert_eq!(bytes.len(), raw.len());
-        String::from_utf8(bytes)
-            .expect("UTF-8")
-            .replace(char::from(MASK), "~")
-    }
-
-    #[test]
-    fn lines_start_after_every_kind_of_break() {
-        assert_eq!(line_starts(""), vec![0]);
-        assert_eq!(line_starts("a\nb\r\nc\rd"), vec![0, 2, 5, 7]);
-    }
-
-    #[test]
-    fn what_is_no_prose_is_masked_byte_for_byte() {
-        let raw = "Bei [[figuren/merle|Merle]] und [[Jost]].[^1] Ende <!-- x\ny --> hier [^ offen]";
-        let hidden = raw.find("<!--").expect("comment");
-        let stop = raw.find("-->").expect("end") + 3;
-        assert_eq!(
-            masked(raw, Some((hidden, stop))),
-            "Bei [[~~~~~~~~~~~~~~Merle]] und [[Jost]].~~~~ Ende ~~~~~~\n~~~~~ hier [^ offen]"
-        );
-    }
-
-    #[test]
-    fn characters_of_several_bytes_are_masked_byte_for_byte() {
-        let raw = "[[Übergröße|Tür]] <!--ä-->";
-        let text = masked(raw, Some((raw.len() - 9, raw.len())));
-        assert_eq!(text, "[[~~~~~~~~~~~~~Tür]] ~~~~~~~~~");
-    }
-
-    #[test]
-    fn code_link_targets_tags_and_embedded_files_are_no_prose() {
-        assert_eq!(
-            masked("Mit `a b` und ``c ` d`` und ` offen.", None),
-            "Mit ~~~~~ und ~~~~~~~~~ und ` offen."
-        );
-        assert_eq!(
-            masked(
-                "Ein [Wort](http://x.de/y) und ![[bild.png]] hier ](offen",
-                None
-            ),
-            "Ein [Wort](~~~~~~~~~~~~~) und ![[~~~~~~~~]] hier ](offen"
-        );
-        assert_eq!(
-            masked("Ein <span class=\"x\">Wort</span>, 3 < 4 und <offen", None),
-            "Ein ~~~~~~~~~~~~~~~~Wort~~~~~~~, 3 < 4 und <offen"
-        );
-        // Not found within the span: it stays text.
-        let long = format!("`{}`", "ä".repeat(200));
-        assert_eq!(masked(&long, None), long);
     }
 }

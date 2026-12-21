@@ -11,7 +11,9 @@ use crate::diagnostic::{Diagnostic, Read, push};
 use crate::entry_edit::FieldValue;
 use crate::folder::ALMANAC;
 use crate::form::Need;
-use crate::yaml::{self, Fields, lines};
+use crate::text::{breaks, lines};
+use crate::workshop::plain_comments;
+use crate::yaml::{self, Fields};
 
 /// The eight kinds of entries, each with its folder under `almanach/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -551,10 +553,16 @@ fn indented(line: &str) -> Option<&str> {
 
 /// Level (1 or 2) and text of a heading written with `#`, without a closing run of `#`.
 fn heading(line: &str) -> Option<(usize, &str)> {
+    heading_up_to(line, 2)
+}
+
+/// Level (1 to `deepest`) and text of a heading written with `#`, without a closing run
+/// of `#`. The import reads headings with it as entries do.
+pub(crate) fn heading_up_to(line: &str, deepest: usize) -> Option<(usize, &str)> {
     let text = indented(line)?;
     let rest = text.trim_start_matches('#');
     let level = text.len() - rest.len();
-    if !(1..=2).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+    if !(1..=deepest).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
         return None;
     }
     let title = rest.trim();
@@ -579,11 +587,17 @@ pub(crate) struct Hidden {
 
 impl Hidden {
     pub(crate) fn new(text: &str) -> Self {
-        let rows: Vec<&str> = lines(text).collect();
+        if writer_markdown::too_many_marks(text).is_some() {
+            return Self::plain(text);
+        }
+        // Only an open comment needs the lines, and a text without blocks keeps nothing
+        // per line (#272).
+        let mut rows: Option<Vec<&str>> = None;
         let mut hidden: Vec<RangeInclusive<usize>> = Vec::new();
         for block in writer_markdown::hidden_blocks(text) {
             let (start, mut end) = (*block.lines.start(), *block.lines.end());
             if block.open_comment {
+                let rows = rows.get_or_insert_with(|| lines(text).collect());
                 // The line behind the block is `rows[end]`.
                 end = rows
                     .iter()
@@ -596,6 +610,29 @@ impl Hidden {
                 Some(last) if start <= *last.end() => {
                     *last = *last.start()..=end.max(*last.end());
                 }
+                _ => hidden.push(start..=end),
+            }
+        }
+        Self { lines: hidden }
+    }
+
+    /// [`Hidden::new`] for a text above [`writer_markdown::MAX_MARKS`], which is read
+    /// without Markdown: a comment reaches from `<!--` to the next `-->` or to the end of
+    /// the text, wherever it stands, so that nothing commented out counts. Code blocks
+    /// are not looked for. Nothing is kept per line.
+    fn plain(text: &str) -> Self {
+        let mut hidden: Vec<RangeInclusive<usize>> = Vec::new();
+        // The line at byte `at`, counted up to there.
+        let (mut at, mut line) = (0, 1);
+        let mut line_at = |to: usize| {
+            line += breaks(&text[at..to]);
+            at = to;
+            line
+        };
+        for comment in plain_comments(text) {
+            let (start, end) = (line_at(comment.start), line_at(comment.end));
+            match hidden.last_mut() {
+                Some(last) if start <= *last.end() => *last = *last.start()..=end,
                 _ => hidden.push(start..=end),
             }
         }
@@ -1282,6 +1319,26 @@ mod tests {
                 section("Stimme", 9, "Rau."),
             ]
         );
+    }
+
+    /// Above the limit on marks the text is read without Markdown, but what the author
+    /// has commented out stays hidden all the same.
+    #[test]
+    fn beyond_the_limit_on_marks_comments_still_hide() {
+        let filler = "x\n".repeat(writer_markdown::MAX_MARKS);
+        let body = format!("{filler}<!--\n## Verlauf\nAlt.\n-->\n\n## Verlauf\nNeu.\n");
+        let (_, sections, _) = text_of(EntryKind::Figure, &body);
+        let texts: Vec<&str> = sections.iter().map(|s| s.2.as_str()).collect();
+        assert_eq!(texts, ["Neu."]);
+
+        // Lines counted from 1 with every kind of break; a comment that never closes
+        // reaches to the end.
+        let text = format!("{filler}a <!-- b\r\nc --> d <!-- e -->\rf\n<!--\ng\nh");
+        let hidden = super::Hidden::new(&text);
+        let first = writer_markdown::MAX_MARKS;
+        let lines: Vec<bool> = (first - 1..first + 6).map(|i| hidden.holds(i)).collect();
+        // x, `a <!-- b`, `c --> d <!-- e -->`, `f`, `<!--`, `g`, `h`
+        assert_eq!(lines, [false, true, true, false, true, true, true]);
     }
 
     /// What the author has commented out stays hidden up to `-->`, also where the Markdown

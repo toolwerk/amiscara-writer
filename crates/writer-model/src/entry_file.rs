@@ -46,6 +46,16 @@ pub fn file_id(name: &str) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
+/// The name a Markdown file takes for an entry: without its extension and in small
+/// letters, as an entry of another case would be the same file on most Macs. `None` for
+/// other files.
+pub(crate) fn taken_name(file: &std::ffi::OsStr) -> Option<String> {
+    let (stem, extension) = file.to_str()?.rsplit_once('.')?;
+    extension
+        .eq_ignore_ascii_case("md")
+        .then(|| stem.to_lowercase())
+}
+
 /// Why a file of an entry was not created, read or written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntryFileError {
@@ -114,6 +124,8 @@ impl From<DocumentError> for EntryFileError {
         match e {
             DocumentError::ChangedOnDisk => Self::ChangedOnDisk,
             DocumentError::Read(message) => Self::Read(message),
+            // The reason alone: the text around it is the same here.
+            DocumentError::Write(message) => Self::Write(message),
             other => Self::Write(other.to_string()),
         }
     }
@@ -121,7 +133,7 @@ impl From<DocumentError> for EntryFileError {
 
 /// The folder `name` in `parent`, created if missing. A folder of the name in another
 /// case or a link is refused, the series loader would not read it.
-fn folder_in(parent: &Path, name: &str) -> Result<PathBuf, EntryFileError> {
+pub(crate) fn folder_in(parent: &Path, name: &str) -> Result<PathBuf, EntryFileError> {
     let path = parent.join(name);
     if let Ok(children) = fs::read_dir(parent) {
         for child in children.flatten() {
@@ -169,18 +181,14 @@ impl EntryFile {
         let folder = folder_in(&almanac, kind.folder())?;
         let read = fs::read_dir(&folder).map_err(|e| EntryFileError::Read(e.to_string()))?;
         for child in read.flatten() {
-            let file = child.file_name();
-            let Some((stem, extension)) = file.to_str().and_then(|f| f.rsplit_once('.')) else {
-                continue;
-            };
-            if extension.eq_ignore_ascii_case("md") && stem.to_lowercase() == id {
+            if taken_name(&child.file_name()).is_some_and(|taken| taken == id) {
                 return Err(EntryFileError::Exists(child.path()));
             }
         }
         let path = folder.join(format!("{id}.md"));
         let document = Document::create(&path).map_err(|e| match e {
             DocumentError::Exists => EntryFileError::Exists(path.clone()),
-            other => EntryFileError::Write(other.to_string()),
+            other => other.into(),
         })?;
         let text = format!(
             "---\nname: {}\nstand: entwurf\n---\n",

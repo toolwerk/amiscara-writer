@@ -98,7 +98,7 @@ pub struct TimelineTick {
 
 /// A count of the core as the app takes it. A series never has more chapters or tracks
 /// than fit; if it did, the largest value stands for it.
-fn count(value: usize) -> u32 {
+pub(crate) fn count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
@@ -142,6 +142,15 @@ impl From<writer_model::Timeline> for SeriesTimeline {
     }
 }
 
+impl From<writer_model::ItemKind> for TimelineItemKind {
+    fn from(kind: writer_model::ItemKind) -> Self {
+        match kind {
+            writer_model::ItemKind::Chapter => Self::Chapter,
+            writer_model::ItemKind::Event => Self::Event,
+        }
+    }
+}
+
 impl From<writer_model::TimelineItem> for TimelineItem {
     fn from(item: writer_model::TimelineItem) -> Self {
         let (book_folder, chapter_file) = match item.place {
@@ -149,10 +158,7 @@ impl From<writer_model::TimelineItem> for TimelineItem {
             None => (None, None),
         };
         Self {
-            kind: match item.kind {
-                writer_model::ItemKind::Chapter => TimelineItemKind::Chapter,
-                writer_model::ItemKind::Event => TimelineItemKind::Event,
-            },
+            kind: item.kind.into(),
             name: item.name,
             first_day: item.date.as_ref().map(|date| date.first),
             last_day: item.date.as_ref().map(|date| date.last),

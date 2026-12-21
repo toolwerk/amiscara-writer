@@ -3,11 +3,15 @@
 // das Startfenster beim Start von außen (StartWindowGate), das Sichern eines
 // Kapitels samt Änderungen von außen (ChapterSaving), die Statistik
 // (WritingStats, WritingLogStore), die Schreibmodi (WritingMode),
-// Schnappschüsse samt Vergleich zweier Fassungen (Versions), die
+// Schnappschüsse samt Vergleich zweier Fassungen (Versions), das
+// Export-Blatt (ExportRules), die
 // Reihenübersicht (SeriesOverview), das Umordnen in der Gliederung
 // (OutlineReorder), die Lage der Einträge auf dem Zeitstrahl (Timeline),
-// Liste und Formular des Almanachs (AlmanacRules) und die Fundliste
-// (FindingList). Aufruf über
+// den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
+// (AlmanacRules), den Import von Dateien (ImportRules), die Fundliste
+// (FindingList), die Einstellungen (SettingsRules), Notkopien für die
+// Wiederherstellung und die Reihen der letzten Sitzung (Recovery) und die
+// Warteschlange für Sichern und Laden des Almanachs (SerialWork). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -551,6 +555,30 @@ do {
     check(SnapshotDraft.suggestedNames == ["Rohfassung", "Probelese", "Lektorat"], "Vorschläge für Namen")
 }
 
+// Export: Band zum Start, Kapitel allein nur beim Manuskript, Name des Autors
+do {
+    let chapter = ChapterRef(bookFolder: "02-zwei", file: "01-anfang.md")
+    let chosen = OutlineSelection(chapter: chapter, scene: 2)
+    let books = ["01-eins", "02-zwei"]
+    check(ExportDraft.defaultBook(selection: nil, books: books) == "01-eins", "ohne Kapitel soll der erste Band gewählt sein")
+    check(ExportDraft.defaultBook(selection: chosen, books: books) == "02-zwei", "mit Kapitel soll sein Band gewählt sein")
+    check(ExportDraft.defaultBook(selection: chosen, books: ["01-eins"]) == "01-eins",
+          "fehlt der Band des Kapitels, soll der erste gelten")
+    check(ExportDraft.defaultBook(selection: chosen, books: []) == nil, "ohne Bände gibt es keinen Band")
+
+    check(ExportDraft.chapter(for: .manuscript, book: "02-zwei", selection: chosen) == chapter,
+          "das gewählte Kapitel soll beim Manuskript seines Bands allein wählbar sein")
+    check(ExportDraft.chapter(for: .manuscript, book: "01-eins", selection: chosen) == nil,
+          "in einem anderen Band soll das Kapitel nicht wählbar sein")
+    check(ExportDraft.chapter(for: .ebook, book: "02-zwei", selection: chosen) == nil,
+          "ein E-Book eines einzelnen Kapitels gibt es nicht")
+    check(ExportDraft.chapter(for: .manuscript, book: "02-zwei", selection: nil) == nil, "ohne Kapitel nur der Band")
+
+    check(ExportDraft.author("  Ada Autorin \n") == "Ada Autorin", "der Name soll ohne Leerraum außen gelten")
+    check(ExportDraft.author(" ") == nil && ExportDraft.author("") == nil, "ein leerer Name gilt als nicht angegeben")
+    check(ExportDraft.authorKey == "export.autor", "Schlüssel für den Namen des Autors")
+}
+
 // Fassungen: Vorgabe und Erhalt der beiden Seiten im Vergleich
 do {
     check(VersionPick.initial(snapshotIDs: []) == nil, "ohne Fassungen gibt es nichts zu vergleichen")
@@ -569,6 +597,72 @@ do {
     check(pick.kept(snapshotIDs: ["alt"]) == VersionPick(older: .snapshot("alt"), newer: .current),
           "eine verschwundene neuere Seite soll auf den aktuellen Stand fallen")
     check(pick.kept(snapshotIDs: []) == nil, "ohne Fassungen bleibt keine Wahl")
+}
+
+// Fassungen: was sich aus einem Vergleich wiederherstellen und löschen lässt
+do {
+    let fromOlder = VersionPick(older: .snapshot("a"), newer: .current)
+    let fromNewer = VersionPick(older: .current, newer: .snapshot("a"))
+    let two = VersionPick(older: .snapshot("a"), newer: .snapshot("b"))
+    check(fromOlder.restorable == "a" && fromNewer.restorable == "a",
+          "eine Fassung gegen den aktuellen Stand soll sich wiederherstellen lassen, gleich auf welcher Seite")
+    check(two.restorable == nil, "aus dem Vergleich zweier Fassungen wird nichts wiederhergestellt")
+    check(VersionPick(older: .current, newer: .current).restorable == nil, "ohne Fassung gibt es nichts wiederherzustellen")
+
+    check(fromOlder.holds(.changed) && fromOlder.holds(.removed) && !fromOlder.holds(.added),
+          "Fassung als ältere Seite: geänderte und entfernte Dateien liegen in ihr, neue nicht")
+    check(fromNewer.holds(.changed) && fromNewer.holds(.added) && !fromNewer.holds(.removed),
+          "Fassung als neuere Seite: geänderte und neue Dateien liegen in ihr, entfernte nicht")
+    check(!two.holds(.changed) && !two.holds(.added) && !two.holds(.removed),
+          "ohne wiederherstellbare Fassung lässt sich keine Datei wiederherstellen")
+
+    check(two.snapshotIDs == ["a", "b"], "beide Fassungen sollen zum Löschen angeboten werden, die ältere Seite zuerst")
+    check(fromNewer.snapshotIDs == ["a"], "der aktuelle Stand lässt sich nicht löschen")
+    check(VersionPick(older: .snapshot("a"), newer: .snapshot("a")).snapshotIDs == ["a"], "dieselbe Fassung steht nur einmal da")
+    check(VersionPick(older: .current, newer: .current).snapshotIDs.isEmpty, "ohne Fassung gibt es nichts zu löschen")
+}
+
+// Fassungen: Wiederherstellen überschreibt kein offenes Kapitel mit ungesichertem Text oder offenem Konflikt
+do {
+    let open = ChapterRef(bookFolder: "01-eins", file: "01-anfang.md")
+    let other = ChapterRef(bookFolder: "01-eins", file: "02-mitte.md")
+    let path = "baende/01-eins/manuskript/01-anfang.md"
+    check(open.path == path, "Pfad eines Kapitels wie im Kern")
+    check(RestoreTarget.file(path).touches(open) && !RestoreTarget.file(path).touches(other),
+          "eine Datei trifft nur ihr Kapitel")
+    check(!RestoreTarget.file("baende/01-eins/band.yml").touches(open), "band.yml trifft kein Kapitel")
+    check(RestoreTarget.scope(.series).touches(open), "die ganze Reihe trifft jedes Kapitel")
+    check(RestoreTarget.scope(.book("01-eins")).touches(open) && !RestoreTarget.scope(.book("02-zwei")).touches(open),
+          "ein Band trifft nur seine Kapitel")
+    check(RestoreTarget.scope(.chapter(open)).touches(open) && !RestoreTarget.scope(.chapter(other)).touches(open),
+          "ein Kapitel trifft nur sich selbst")
+
+    check(RestoreGate.refuses(open: open, needsAttention: true, target: .file(path)),
+          "das offene Kapitel mit ungesichertem Text oder Konflikt wird nicht überschrieben")
+    check(RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.series))
+          && RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("01-eins"))),
+          "auch nicht als Teil eines Bandes oder der Reihe")
+    check(!RestoreGate.refuses(open: open, needsAttention: true, target: .file(other.path))
+          && !RestoreGate.refuses(open: open, needsAttention: true, target: .scope(.book("02-zwei"))),
+          "andere Dateien lassen sich trotzdem wiederherstellen")
+    check(!RestoreGate.refuses(open: open, needsAttention: false, target: .file(path))
+          && !RestoreGate.refuses(open: nil, needsAttention: false, target: .scope(.series)),
+          "ein gesichertes oder kein offenes Kapitel hält nichts auf")
+    check(RestoreGate.refuses(open: nil, needsAttention: true, target: .file("reihe.yml")),
+          "ungesicherter Text ohne bekanntes Kapitel hält alles auf")
+
+    // Der Zustand des Sicherns liefert, was das Tor braucht.
+    var saving = ChapterSaveState()
+    check(!RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)), "sauberes Kapitel")
+    _ = saving.changed(version: 1)
+    check(RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)), "ungesicherte Eingabe")
+    _ = saving.disk(.modified)
+    check(saving.phase == .conflict && RestoreGate.refuses(open: open, needsAttention: saving.needsAttention, target: .file(path)),
+          "offener Konflikt")
+    var missing = ChapterSaveState()
+    _ = missing.disk(.removed)
+    check(RestoreGate.refuses(open: open, needsAttention: missing.needsAttention, target: .file(path)),
+          "eine fehlende Datei wartet auf die Wahl des Autors")
 }
 
 // Fassungen: Texte der Liste
@@ -641,11 +735,11 @@ do {
     // Umordnen: die Zeit des Sicherns folgt dem Kapitel zum neuen Dateinamen
     let swapped = ["01.md": "02.md", "02.md": "01.md"]
     let times = [ref("01", "01.md"): at(8), ref("02", "01.md"): at(4)]
-    check(RecentChapters.renamed(times, inBook: "01", swapped) == [ref("01", "02.md"): at(8), ref("02", "01.md"): at(4)],
+    check(RecentChapters.renamed(times, OutlineReorder.names(inBook: "01", swapped)) == [ref("01", "02.md"): at(8), ref("02", "01.md"): at(4)],
           "die Zeit folgt dem Kapitel, ein anderer Band bleibt")
-    check(RecentChapters.renamed([ref("01", "01.md"): at(8), ref("01", "02.md"): at(6)], inBook: "01", swapped)
+    check(RecentChapters.renamed([ref("01", "01.md"): at(8), ref("01", "02.md"): at(6)], OutlineReorder.names(inBook: "01", swapped))
           == [ref("01", "02.md"): at(8), ref("01", "01.md"): at(6)], "getauschte Namen tauschen die Zeiten")
-    check(RecentChapters.renamed(times, inBook: "01", [:]) == times, "ohne Umbenennung bleibt alles")
+    check(RecentChapters.renamed(times, OutlineReorder.names(inBook: "01", [:])) == times, "ohne Umbenennung bleibt alles")
 }
 
 // Reihenübersicht: heute, gestern, früher
@@ -750,10 +844,10 @@ do {
 do {
     let names = ["01-a.md": "02-a.md", "02-b.md": "01-b.md"]
     let chosen = OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), scene: 2)
-    check(chosen.renamed(inBook: "01", names) == OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), scene: 2),
+    check(chosen.renamed(OutlineReorder.names(inBook: "01", names)) == OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), scene: 2),
           "die Auswahl soll dem neuen Dateinamen folgen")
-    check(chosen.renamed(inBook: "02", names) == chosen, "ein anderer Band ändert die Auswahl nicht")
-    check(chosen.renamed(inBook: "01", ["03-c.md": "04-c.md"]) == chosen, "eine andere Datei ändert die Auswahl nicht")
+    check(chosen.renamed(OutlineReorder.names(inBook: "02", names)) == chosen, "ein anderer Band ändert die Auswahl nicht")
+    check(chosen.renamed(OutlineReorder.names(inBook: "01", ["03-c.md": "04-c.md"])) == chosen, "eine andere Datei ändert die Auswahl nicht")
     check(chosen.afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == 1, "die gewählte Szene bleibt dieselbe Szene")
     check(chosen.afterSceneMove(in: chosen.chapter, from: 1, to: 3).scene == 1, "eine Szene davor rückt die gewählte nach vorn")
     check(chosen.afterSceneMove(in: ChapterRef(bookFolder: "01", file: "09-x.md"), from: 2, to: 1) == chosen,
@@ -761,10 +855,25 @@ do {
     check(OutlineSelection(chapter: chosen.chapter, scene: nil).afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == nil,
           "ohne gewählte Szene bleibt es dabei")
 
-    let open: Set<ChapterRef> = [ChapterRef(bookFolder: "01", file: "01-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")]
-    check(ChapterRenames(bookFolder: "01", names: names).applied(to: open)
-          == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "02", file: "01-a.md")],
-          "aufgeklappte Kapitel sollen dem neuen Dateinamen folgen")
+    var expansion = OutlineExpansion()
+    let first = ChapterRef(bookFolder: "01", file: "01-a.md")
+    let other = ChapterRef(bookFolder: "02", file: "01-a.md")
+    check(expansion.seriesExpanded && expansion.isExpanded(book: "01") && !expansion.isExpanded(chapter: first),
+          "zu Beginn sind Reihe und Bände offen und Kapitel zu")
+    expansion.setExpanded(false, book: "01")
+    expansion.setExpanded(true, chapter: first)
+    expansion.setExpanded(true, chapter: other)
+    check(!expansion.isExpanded(book: "01") && expansion.isExpanded(book: "02"), "nur der zugeklappte Band ist zu")
+    expansion.setExpanded(true, book: "01")
+    check(expansion.isExpanded(book: "01"), "ein Band lässt sich wieder aufklappen")
+    expansion.setExpanded(false, chapter: other)
+    check(!expansion.isExpanded(chapter: other) && expansion.isExpanded(chapter: first), "nur das zugeklappte Kapitel ist zu")
+    expansion.setExpanded(true, chapter: other)
+    expansion.setExpanded(true, chapter: ChapterRef(bookFolder: "01", file: "02-b.md"))
+    expansion.renamed(OutlineReorder.names(inBook: "01", names))
+    check(expansion.expandedChapters
+          == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "01", file: "01-b.md"), other],
+          "aufgeklappte Kapitel sollen beim Tausch beide dem neuen Dateinamen folgen, ein anderer Band bleibt")
 
     // Die Reihenfolge davor, in den Namen danach: Sie nimmt das Umordnen zurück.
     check(OutlineReorder.orderBefore(["01-a.md", "02-b.md", "03-c.md"], renamed: names) == ["02-a.md", "01-b.md", "03-c.md"],
@@ -777,16 +886,17 @@ do {
     var history = ReorderHistory()
     check(history.isEmpty && history.last == nil, "am Anfang gibt es keinen Schritt")
     history.push(.scene(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), from: 1, to: 2, textAfter: "t"))
-    history.push(.chapters(bookFolder: "01", previousOrder: ["01-a.md", "02-b.md"]))
+    let left = [SourceLeft(path: "almanach/orte/mole.md", name: "Mole", index: 0, source: "Band 1, 1")]
+    history.push(.chapters(bookFolder: "01", previousOrder: ["01-a.md", "02-b.md"], left: left))
     history.push(.chapters(bookFolder: "02", previousOrder: ["01-a.md"]))
     history.renamed(inBook: "01", names)
     check(history.steps == [
         .scene(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), from: 1, to: 2, textAfter: "t"),
-        .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]),
+        .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"], left: left),
         .chapters(bookFolder: "02", previousOrder: ["01-a.md"]),
     ], "ältere Schritte sollen die neuen Dateinamen nennen")
     history.dropLast()
-    check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]), "der neueste Schritt geht zuerst")
+    check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"], left: left), "der neueste Schritt geht zuerst")
     history.dropLast()
     history.dropLast()
     history.dropLast()
@@ -796,6 +906,145 @@ do {
     }
     check(history.steps.count == ReorderHistory.limit, "der Stapel soll begrenzt bleiben")
     check(history.steps.first == .chapters(bookFolder: "5", previousOrder: []), "die ältesten Schritte fallen weg")
+
+    check(SourceLeft.names([]) == nil, "ohne Quelle nennt die Meldung nichts")
+    check(SourceLeft.names(left + left) == "„Mole“", "ein Eintrag mit zwei Quellen steht einmal da")
+    let many = (1...7).map { SourceLeft(path: "\($0)", name: "E\($0)", index: 0, source: "") }
+    check(SourceLeft.names(many) == "„E1“, „E2“, „E3“, „E4“, „E5“ und 2 weitere", "viele Einträge werden gezählt")
+}
+
+// Umordnen: Szenen in ein anderes Kapitel ziehen
+do {
+    let a = ChapterRef(bookFolder: "01", file: "01-a.md")
+    let b = ChapterRef(bookFolder: "02", file: "01-b.md")
+    let transfer = { (scene: UInt32, count: Int, destination: Int, target: Int) in
+        OutlineReorder.sceneTransfer(scene: scene, sceneCount: count, to: destination, targetCount: target).map { [$0.from, $0.to] }
+    }
+    check(transfer(2, 3, 0, 2) == [2, 1], "vor die erste Szene des anderen Kapitels")
+    check(transfer(1, 2, 2, 2) == [1, 3], "ans Ende des anderen Kapitels")
+    check(transfer(1, 1, 0, 2) == nil, "die einzige Szene eines Kapitels bleibt")
+    check(transfer(4, 3, 0, 2) == nil, "eine Szene, die es nicht gibt, wandert nicht")
+    check(transfer(1, 3, 3, 2) == nil, "ein Platz außerhalb wird abgelehnt")
+
+    let drag = SceneDrag(series: "/Reihen/Flut", chapter: a, scene: 2, opening: "Merle lief: \"zum\" Hafen…")
+    check(SceneDrag(data: drag.data) == drag, "die gezogenen Daten sollen die Szene wiedergeben")
+    check(SceneDrag(data: Data("Merle lief zum Hafen".utf8)) == nil, "fremder Text ist keine Szene")
+    check(SceneDrag(data: Data("{kaputt".utf8)) == nil, "kaputte Daten sind keine Szene")
+
+    // Ablegen: nur aus derselben Reihe, aus einem anderen Kapitel, und nur die Szene von damals.
+    let openings = ["Eins.", "Merle lief: \"zum\" Hafen…", "Drei."]
+    let drop = { (drag: SceneDrag, series: String, sources: [String], target: ChapterRef) in
+        OutlineReorder.sceneTransfer(drag, series: series, sourceOpenings: sources, to: target, at: 1, targetCount: 2)
+            .map { [$0.from, $0.to] }
+    }
+    check(drop(drag, "/Reihen/Flut", openings, b) == [2, 2], "eine Szene derselben Reihe wandert")
+    check(drop(drag, "/Reihen/Kopie", openings, b) == nil, "eine Szene einer anderen Reihe wandert nicht")
+    check(drop(drag, "/Reihen/Flut", openings, a) == nil, "ins eigene Kapitel geht der Zug über das Umordnen im Kapitel")
+    check(drop(drag, "/Reihen/Flut", ["Eins.", "Neu.", "Drei."], b) == nil, "eine inzwischen andere Szene wandert nicht")
+    check(drop(drag, "/Reihen/Flut", ["Eins."], b) == nil, "eine Szene, die es nicht mehr gibt, wandert nicht")
+
+    let chosen = OutlineSelection(chapter: a, scene: 3)
+    check(chosen.afterSceneTransfer(from: a, scene: 2, to: b, at: 1).scene == 2, "die gewählte Szene rückt nach vorn, wenn eine davor geht")
+    check(chosen.afterSceneTransfer(from: a, scene: 3, to: b, at: 1).scene == nil, "die gegangene Szene ist im Kapitel nicht mehr gewählt")
+    check(OutlineSelection(chapter: b, scene: 1).afterSceneTransfer(from: a, scene: 2, to: b, at: 1).scene == 2,
+          "im anderen Kapitel rückt die gewählte Szene nach hinten")
+    check(OutlineSelection(chapter: b, scene: 1).followingBack(from: b, place: 1, to: a, scene: 2)
+          == OutlineSelection(chapter: a, scene: 2), "die gewählte Szene folgt beim Zurücknehmen zurück")
+    check(OutlineSelection(chapter: b, scene: 2).followingBack(from: b, place: 1, to: a, scene: 2) == nil,
+          "eine andere gewählte Szene folgt nicht")
+    // Zurück ist derselbe Zug in die andere Richtung.
+    let there = OutlineSelection(chapter: b, scene: 2).afterSceneTransfer(from: a, scene: 2, to: b, at: 1)
+    check(there.afterSceneTransfer(from: b, scene: 1, to: a, at: 2) == OutlineSelection(chapter: b, scene: 2),
+          "nach dem Zurücknehmen ist wieder dieselbe Szene gewählt")
+    check(chosen.afterSceneTransfer(from: b, scene: 1, to: ChapterRef(bookFolder: "02", file: "02-c.md"), at: 1) == chosen,
+          "ein Zug zwischen anderen Kapiteln ändert die Auswahl nicht")
+
+    var history = ReorderHistory()
+    history.push(.sceneTransfer(from: a, scene: 2, to: b, place: 1, changes: [
+        TextChange(chapter: b, before: "b", after: "b2"), TextChange(chapter: a, before: "a", after: "a2"),
+    ]))
+    history.renamed(inBook: "01", ["01-a.md": "03-a.md"])
+    let renamedA = ChapterRef(bookFolder: "01", file: "03-a.md")
+    check(history.last == .sceneTransfer(from: renamedA, scene: 2, to: b, place: 1, changes: [
+        TextChange(chapter: b, before: "b", after: "b2"), TextChange(chapter: renamedA, before: "a", after: "a2"),
+    ]), "der Schritt soll die neuen Dateinamen nennen")
+    check(history.last?.chapters == [b, renamedA], "der Schritt nennt beide Kapitel")
+}
+
+// Umordnen: ein Kapitel in einen anderen Band
+do {
+    func ref(_ book: String, _ file: String) -> ChapterRef { ChapterRef(bookFolder: book, file: file) }
+    let moved = ref("01", "02-kapitel.md")
+    let drag = ChapterDrag(series: "/Reihen/Flut", chapter: moved, label: "Kapitel 2: \"Ebbe\"")
+    check(ChapterDrag(data: drag.data) == drag, "die gezogenen Daten sollen das Kapitel wiedergeben")
+    check(ChapterDrag(data: Data("{kaputt".utf8)) == nil, "kaputte Daten sind kein Kapitel")
+    check(ChapterDrag(data: SceneDrag(series: "/R", chapter: moved, scene: 1, opening: "A").data) == nil,
+          "eine Szene ist kein Kapitel")
+    check(SceneDrag(data: drag.data) == nil, "ein Kapitel ist keine Szene")
+    let takes = { (series: String, label: String?, book: String) in
+        OutlineReorder.takes(drag, series: series, sourceLabel: label, intoBook: book)
+    }
+    check(takes("/Reihen/Flut", drag.label, "02"), "ein Kapitel eines anderen Bands wandert")
+    check(!takes("/Reihen/Flut", drag.label, "01"), "im eigenen Band geht der Zug über das Umordnen im Band")
+    check(!takes("/Reihen/Kopie", drag.label, "02"), "ein Kapitel einer anderen Reihe wandert nicht")
+    check(!takes("/Reihen/Flut", "Kapitel 2: Sturm", "02"), "ein inzwischen anderes Kapitel wandert nicht")
+    check(!takes("/Reihen/Flut", nil, "02"), "ein Kapitel, das es nicht mehr gibt, wandert nicht")
+
+    // In beiden Bänden heißen die Dateien gleich: Alles folgt in einem Schritt.
+    let names: ChapterNames = [
+        moved: ref("02", "01-kapitel.md"),
+        ref("01", "03-kapitel.md"): ref("01", "02-kapitel.md"),
+        ref("02", "01-kapitel.md"): ref("02", "02-kapitel.md"),
+    ]
+    let step = ChapterMoveStep(from: moved, to: ref("02", "01-kapitel.md"), names: names) { _ in [] }
+    let all = [ref("01", "01-kapitel.md"), moved, ref("01", "03-kapitel.md"), ref("02", "01-kapitel.md")]
+    check(all.map { $0.renamed(names) } == [
+        ref("01", "01-kapitel.md"), ref("02", "01-kapitel.md"), ref("01", "02-kapitel.md"), ref("02", "02-kapitel.md"),
+    ], "jedes Kapitel soll seinem neuen Namen folgen")
+    check(all.map { $0.renamed(names).renamed(step.namesBack) } == all, "zurück haben alle ihren alten Namen")
+    check(OutlineSelection(chapter: moved, scene: 2).renamed(names) == OutlineSelection(chapter: step.to, scene: 2),
+          "die Auswahl folgt dem Kapitel in den anderen Band")
+    let time = Date(timeIntervalSince1970: 1)
+    check(RecentChapters.renamed([moved: time], names) == [step.to: time], "die Zeit folgt in den anderen Band")
+
+    var history = ReorderHistory()
+    history.push(.chapters(bookFolder: "01", previousOrder: ["02-kapitel.md", "01-kapitel.md", "03-kapitel.md"]))
+    history.push(.chapterMove(step))
+    check(history.last == .chapterMove(step) && history.last?.chapters == [step.to], "der Schritt nennt das Kapitel, wo es liegt")
+    history.dropLast()
+    check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-kapitel.md", "01-kapitel.md", "03-kapitel.md"]),
+          "ältere Schritte behalten ihre Namen, bis der Zug zurückgenommen ist")
+
+    // Umordnen im Band 2 nach dem Zug, dann alles zurück: Die Schritte vor dem
+    // Zug meinen mit denselben Dateinamen andere Kapitel und bleiben, wie sie sind.
+    var mixed = ReorderHistory()
+    let before: [ReorderStep] = [
+        .chapters(bookFolder: "02", previousOrder: ["02-sturm.md", "01-ebbe.md"]),
+        .scene(chapter: ref("02", "02-sturm.md"), from: 1, to: 2, textAfter: "t"),
+    ]
+    before.forEach { mixed.push($0) }
+    mixed.push(.chapterMove(step))
+    let down = ["02-abschied.md": "03-abschied.md", "03-sturm.md": "02-sturm.md"]
+    mixed.push(.scene(chapter: ref("02", "03-sturm.md"), from: 1, to: 2, textAfter: "u"))
+    mixed.renamed(inBook: "02", down)
+    check(mixed.steps == before + [.chapterMove(step), .scene(chapter: ref("02", "02-sturm.md"), from: 1, to: 2, textAfter: "u")],
+          "ein Umordnen nach dem Zug ändert nur die Schritte danach")
+    mixed.renamed(inBook: "02", ["03-abschied.md": "02-abschied.md", "02-sturm.md": "03-sturm.md"])
+    mixed.dropLast()
+    mixed.dropLast()
+    check(mixed.steps == before, "nach dem Zurücknehmen nennen die Schritte vor dem Zug ihre alten Namen")
+
+    // Lässt sich ein Zug nie mehr zurücknehmen, meinen ältere Schritte in seinen
+    // Bänden mit denselben Namen andere Kapitel und fallen mit ihm weg.
+    let intoThird = ChapterMoveStep(from: ref("03", "01-kapitel.md"), to: ref("02", "03-kapitel.md"), names: [:]) { _ in [] }
+    let inThird = ReorderStep.chapters(bookFolder: "03", previousOrder: ["02-kapitel.md", "01-kapitel.md"])
+    let inFourth = ReorderStep.chapters(bookFolder: "04", previousOrder: ["02-kapitel.md", "01-kapitel.md"])
+    var lost = ReorderHistory()
+    for next in [inThird, inFourth, .chapterMove(intoThird), inThird, before[0], .chapterMove(step)] { lost.push(next) }
+    lost.dropLost()
+    check(lost.steps == [inFourth, inThird], "ältere Schritte der betroffenen Bände fallen weg, andere bleiben: \(lost.steps)")
+    lost.dropLost()
+    check(lost.steps == [inFourth], "ein Schritt im Band nimmt keinen anderen mit")
 }
 
 // Zeitstrahl: Lage in beiden Sichten, Zeilen ohne Überdeckung, Sprungziel
@@ -863,6 +1112,104 @@ do {
     check(TimelineLayout.make(entries: [], axis: .storyTime, trackCount: 0, slots: 0) == TimelineLayout(bars: [], rows: [], leftOut: 0),
           "ein leerer Zeitstrahl hat keine Balken")
 
+    // Zeilensuche: eine Zeile wird frei und wieder genutzt, die kleinste freie gewinnt
+    let reuse = TimelineLayout.make(entries: [
+        TimelineEntry(tracks: [0], days: 0...29, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 10...19, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 15...49, slot: nil, chapter: nil),
+        // beginnt, wo die ersten beiden enden: Zeile 0 und 1 sind frei, 0 gewinnt
+        TimelineEntry(tracks: [0], days: 30...39, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 30...99, slot: nil, chapter: nil),
+    ], axis: .storyTime, trackCount: 1, slots: 0)
+    check(reuse.bars.map(\.entry) == [0, 1, 2, 3, 4] && reuse.bars.map(\.row) == [0, 1, 2, 0, 1] && reuse.rows == [3],
+          "freie Zeilen werden von oben wieder belegt: \(reuse.bars)")
+
+    // Dieselben Zeilen wie die bisherige Regel "erste Zeile, deren letzter Balken vorher endet"
+    func referenceRows(_ layout: TimelineLayout, trackCount: Int) -> [Int] {
+        var ends = Array(repeating: [Double](), count: trackCount)
+        var rows: [Int: Int] = [:]
+        let order = layout.bars.indices.sorted {
+            let a = layout.bars[$0], b = layout.bars[$1]
+            return (a.start, a.entry, a.track) < (b.start, b.entry, b.track)
+        }
+        for index in order {
+            let bar = layout.bars[index]
+            let row = ends[bar.track].firstIndex { $0 <= bar.start + 1e-9 } ?? ends[bar.track].count
+            if row == ends[bar.track].count { ends[bar.track].append(0) }
+            ends[bar.track][row] = bar.start + bar.width
+            rows[index] = row
+        }
+        return layout.bars.indices.map { rows[$0]! }
+    }
+    var seed: UInt64 = 42
+    func random(_ bound: Int) -> Int {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Int((seed >> 33) % UInt64(bound))
+    }
+    let shuffled = (0..<400).map { _ -> TimelineEntry in
+        let first = Int64(random(300))
+        return TimelineEntry(tracks: [random(3), random(3)], days: first...(first + Int64(random(40))), slot: random(25), chapter: nil)
+    }
+    for axis in TimelineAxis.allCases {
+        let layout = TimelineLayout.make(entries: shuffled, axis: axis, trackCount: 3, slots: 20)
+        check(layout.bars.map(\.row) == referenceRows(layout, trackCount: 3), "Zeilen weichen von der bisherigen Regel ab (\(axis))")
+    }
+
+    // Nur die Balken im Ausschnitt
+    let wideRow = [
+        // breit, beginnt links vom Ausschnitt
+        TimelineEntry(tracks: [0], days: 0...59, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 60...69, slot: nil, chapter: nil),
+        TimelineEntry(tracks: [0], days: 70...99, slot: nil, chapter: nil),
+        // zweite Zeile, im Ausschnitt
+        TimelineEntry(tracks: [0], days: 50...54, slot: nil, chapter: nil),
+        // zweite Spur, weit unten
+        TimelineEntry(tracks: [1], days: 0...99, slot: nil, chapter: nil),
+    ]
+    let placed = TimelinePlacement(
+        entries: wideRow, axis: .storyTime, trackCount: 2, slots: 0, top: 26, rowHeight: 26, trackGap: 8)
+    check(placed.tops == [26, 86, 120], "Spuren beginnen unter der Achse, mit Abstand: \(placed.tops)")
+    check(placed.extent == 0...99, "die Spanne gehört zur Lage")
+    func shown(_ indexes: [Int]) -> [Int] { indexes.map { placed.layout.bars[$0].entry } }
+    check(shown(placed.bars(fromY: 0, toY: 85, from: 0.55, to: 0.65)) == [0, 1, 3],
+          "der breite Balken von links und die zweite Zeile gehören dazu")
+    check(shown(placed.bars(fromY: 0, toY: 51, from: 0.55, to: 0.65)) == [0, 1], "nur die erste Zeile")
+    check(shown(placed.bars(fromY: 53, toY: 85, from: 0.75, to: 0.9)).isEmpty, "rechts in der zweiten Zeile liegt nichts")
+    check(shown(placed.bars(fromY: 90, toY: 100, from: 0, to: 1)) == [4], "nur die zweite Spur")
+    check(placed.tracks(fromY: 0, toY: 85) == 0..<1 && placed.tracks(fromY: 0, toY: 1000) == 0..<2
+          && placed.tracks(fromY: 500, toY: 900).isEmpty, "Spuren im Ausschnitt")
+    check(shown(placed.bars(fromY: 0, toY: 1000, from: 0, to: 1)).sorted() == [0, 1, 2, 3, 4], "alles im ganzen Ausschnitt")
+
+    // Ausschnitt beim Rollen: Fenster samt Rand von einer Fenstergröße
+    check(TimelinePlacement.band(offset: 500, size: 400) == 100...1300, "Rand von einer Fenstergröße auf beiden Seiten")
+    check(TimelinePlacement.band(offset: 0, size: 0) == -100...100, "ohne Fenstergröße bleibt ein kleiner Rand")
+
+    // Lage je Laden und Sicht einmal; die ältere bleibt, bis die neue fertig ist
+    var cache = TimelinePlacements<String>()
+    cache.loaded()
+    check(cache.needsPlacement(.storyTime) && cache[.storyTime] == nil, "nach dem ersten Laden fehlt die Lage")
+    check(cache.store("erzählt 1", axis: .storyTime, load: 1), "die Lage des Ladens wird behalten")
+    check(!cache.needsPlacement(.storyTime) && cache.needsPlacement(.publication),
+          "eine Sicht wird je Laden einmal berechnet, die andere erst beim Umschalten")
+    cache.loaded()
+    check(cache.needsPlacement(.storyTime) && cache[.storyTime] == "erzählt 1",
+          "nach neuem Laden wird neu berechnet, bis dahin bleibt die alte Lage")
+    check(!cache.store("veraltet", axis: .storyTime, load: 1) && cache[.storyTime] == "erzählt 1",
+          "eine Lage aus einem älteren Laden wird verworfen")
+    check(cache.store("erzählt 2", axis: .storyTime, load: 2) && cache[.storyTime] == "erzählt 2" && !cache.needsPlacement(.storyTime),
+          "die Lage des neuen Ladens ersetzt die alte")
+
+    // Viele Einträge an einem Tag auf einer Spur: schnell, keiner fehlt
+    let crowd = (0..<50_000).map { _ in TimelineEntry(tracks: [0], days: 7...7, slot: 0, chapter: nil) }
+    let began = Date()
+    let crowded = TimelinePlacement(
+        entries: crowd, axis: .storyTime, trackCount: 1, slots: 1, top: 26, rowHeight: 26, trackGap: 8)
+    let seconds = Date().timeIntervalSince(began)
+    print("Zeitstrahl: Lage von 50.000 Einträgen auf einer Spur in \(String(format: "%.2f", seconds)) s")
+    check(seconds < 5, "die Lage von 50.000 Einträgen dauert \(seconds) s")
+    check(crowded.layout.rows == [50_000] && crowded.layout.bars.count == 50_000, "jeder Eintrag in einer eigenen Zeile")
+    check(crowded.bars(fromY: 26, toY: 26 + 26 * 10 - 1, from: 0, to: 1).count == 10, "im Ausschnitt nur zehn Zeilen")
+
     // Marken der Achse
     check(near(TimelineLayout.position(ofDay: 50, in: 0...99), 0.5), "Tag 50 von 100 liegt in der Mitte")
     check(TimelineLayout.position(ofDay: -5, in: 0...99) == 0 && TimelineLayout.position(ofDay: 500, in: 0...99) == 1,
@@ -877,6 +1224,49 @@ do {
     check(TimelineText.help(name: "Fund", date: "1. Mai 2026", toldIn: "erzählt in Band 1") == "Fund\n1. Mai 2026\nerzählt in Band 1",
           "Name, Datum und Fundstelle je in einer Zeile")
     check(TimelineText.help(name: "Fund", date: "", toldIn: "") == "Fund", "leere Angaben fallen weg")
+}
+
+// Figurenverlauf: Punkte auf der Linie, Wahl der Figur, Texte
+do {
+    check(FigureCourseLine.positions(count: 0).isEmpty, "ohne Auftritt gibt es keinen Punkt")
+    check(FigureCourseLine.positions(count: 1) == [0.5], "ein Auftritt liegt in der Mitte des Bandes")
+    let four = FigureCourseLine.positions(count: 4)
+    check(four == [0.125, 0.375, 0.625, 0.875], "vier Auftritte liegen gleichmäßig: \(four)")
+    check(FigureCourseLine.positions(count: -2).isEmpty, "eine negative Zahl ergibt keinen Punkt")
+    let many = FigureCourseLine.positions(count: 500)
+    check(many.count == 500 && many.allSatisfy { $0 > 0 && $0 < 1 } && zip(many, many.dropFirst()).allSatisfy { $0 < $1 },
+          "viele Auftritte bleiben im Band und in ihrer Reihenfolge")
+
+    let chapter = ChapterRef(bookFolder: "01", file: "01-a.md")
+    check(FigureCourseLine.target(chapter: chapter) == OutlineSelection(chapter: chapter, scene: nil), "ein Auftritt mit Kapitel führt dorthin")
+    check(FigureCourseLine.target(chapter: nil) == nil, "ein Auftritt ohne Kapitel führt nirgends hin")
+
+    // Welche Figur das Blatt lädt
+    check(FigureCourseRequest.figure(chosen: nil, shown: nil) == nil, "ohne Wahl entscheidet der Kern")
+    check(FigureCourseRequest.figure(chosen: nil, shown: "bo") == "bo", "nach dem Neuladen bleibt die gezeigte Figur")
+    check(FigureCourseRequest.figure(chosen: "ada", shown: "bo") == "ada", "die Wahl gilt vor der gezeigten Figur")
+    check(FigureCourseRequest(revision: 1, figure: "ada") != FigureCourseRequest(revision: 2, figure: "ada"),
+          "eine neu geladene Gliederung lädt den Verlauf neu")
+    check(FigureCourseRequest(revision: 1, figure: "ada") != FigureCourseRequest(revision: 1, figure: "bo"),
+          "eine andere Figur lädt ihren Verlauf")
+    check(FigureCourseRequest(revision: 1, figure: "ada") == FigureCourseRequest(revision: 1, figure: "ada"),
+          "dieselbe Figur bei gleicher Gliederung lädt nicht neu")
+
+    check(FigureCourseText.summary(inBooks: 0, elsewhere: 0, booksWith: 0, books: 3) == "Kein Auftritt", "ohne Auftritt")
+    check(FigureCourseText.summary(inBooks: 3, elsewhere: 0, booksWith: 1, books: 3) == "3 Auftritte in 1 von 3 Bänden", "mehrere Auftritte")
+    check(FigureCourseText.summary(inBooks: 1, elsewhere: 0, booksWith: 1, books: 1) == "1 Auftritt in 1 von 1 Band", "ein Auftritt, ein Band")
+    check(FigureCourseText.summary(inBooks: 2, elsewhere: 1, booksWith: 2, books: 3) == "2 Auftritte in 2 von 3 Bänden, dazu 1 ohne Band",
+          "Auftritte in und neben den Bänden")
+    check(FigureCourseText.summary(inBooks: 0, elsewhere: 2, booksWith: 0, books: 3) == "Kein Auftritt in einem Band, dazu 2 ohne Band",
+          "nur Auftritte ohne Band")
+
+    check(FigureCourseText.state(statement: "Beruf", value: "Lotsin", certain: true) == "Beruf: Lotsin", "sicherer Stand")
+    check(FigureCourseText.state(statement: "Beruf", value: "Lotsin", certain: false) == "Beruf: Lotsin (unsicher)", "unsicherer Stand")
+    check(FigureCourseText.line(at: true, start: "Band 1", statement: "Alter", value: "35") == "am Band 1: Alter: 35", "Zeile mit am")
+    check(FigureCourseText.line(at: false, start: "2026-06-10", statement: "Wohnort", value: "Turm") == "ab 2026-06-10: Wohnort: Turm", "Zeile mit ab")
+    check(FigureCourseText.origin(at: false, start: "Band 1", source: "Figurendatei") == "ab Band 1\nQuelle: Figurendatei", "Beginn und Quelle")
+    check(FigureCourseText.origin(at: true, start: "2026", source: nil) == "am 2026", "ohne Quelle nur der Beginn")
+    check(FigureCourseText.origin(at: false, start: "", source: "") == "", "leere Angaben fallen weg")
 }
 
 // Fundliste: offen, gewollt, verworfen, Filter und Markierungen im Kapitel
@@ -970,7 +1360,7 @@ do {
         var renamed = FindingList()
         renamed.replace(with: found, stale: [abschied])
         renamed.dismiss(found[1].key)
-        renamed.renameChapters(inBook: "01-erster", ["02-markt.md": "03-markt.md", "03-abschied.md": "02-abschied.md"])
+        renamed.renameChapters(OutlineReorder.names(inBook: "01-erster", ["02-markt.md": "03-markt.md", "03-abschied.md": "02-abschied.md"]))
         let neuMarkt = ChapterRef(bookFolder: "01-erster", file: "03-markt.md")
         let neuAbschied = ChapterRef(bookFolder: "01-erster", file: "02-abschied.md")
         check(renamed.marks(for: markt).isEmpty && renamed.marks(for: neuMarkt).count == 3,
@@ -985,7 +1375,7 @@ do {
         var swapped = FindingList()
         swapped.replace(with: found, stale: [markt])
         swapped.dismiss(found[4].key)
-        swapped.renameChapters(inBook: "01-erster", ["02-markt.md": "03-abschied.md", "03-abschied.md": "02-markt.md"])
+        swapped.renameChapters(OutlineReorder.names(inBook: "01-erster", ["02-markt.md": "03-abschied.md", "03-abschied.md": "02-markt.md"]))
         check(swapped.marks(for: abschied).map(\.line) == [14, 20, 14] && swapped.marks(for: markt).map(\.line) == [3],
               "nach einem Tausch der Namen stehen die Funde nicht im jeweils anderen Kapitel")
         check(swapped.items[1].path == "baende/01-erster/manuskript/03-abschied.md"
@@ -995,10 +1385,48 @@ do {
 
         var other = FindingList()
         other.replace(with: found)
-        other.renameChapters(inBook: "02-zweiter", ["02-markt.md": "09-markt.md"])
-        other.renameChapters(inBook: "01-erster", [:])
+        other.renameChapters(OutlineReorder.names(inBook: "02-zweiter", ["02-markt.md": "09-markt.md"]))
+        other.renameChapters(OutlineReorder.names(inBook: "01-erster", [:]))
         check(other.items == found, "ein anderer Band oder keine Umbenennung ändert die Funde")
+        let weg = ChapterRef(bookFolder: "02-zweiter", file: "01-markt.md")
+        other.renameChapters([markt: weg])
+        check(other.marks(for: markt).isEmpty && other.marks(for: weg).count == 3
+              && other.items[1].path == "baende/02-zweiter/manuskript/01-markt.md",
+              "Funde folgen dem Kapitel nicht in den anderen Band")
     }
+
+    // Umfang und Prüfungen eines Laufs
+    let books = [(folder: "01-erster", name: "Band 1: Erster"), (folder: "02-zweiter", name: "Zweiter")]
+    check(FindingRun.choices(books: books, openChapter: (markt, "2 Markt")).map(\.name)
+          == ["Offenes Kapitel: 2 Markt", "Band 1: Erster", "Zweiter", "Ganze Reihe"], "Auswahl des Umfangs mit offenem Kapitel falsch")
+    check(FindingRun.choices(books: books, openChapter: nil).map(\.scope)
+          == [.book(folder: "01-erster"), .book(folder: "02-zweiter"), .series], "Auswahl des Umfangs ohne offenes Kapitel falsch")
+    let folders = books.map(\.folder)
+    check(FindingRun.valid(.chapter(markt), bookFolders: folders, openChapter: markt) == .chapter(markt), "offenes Kapitel gilt nicht")
+    check(FindingRun.valid(.chapter(markt), bookFolders: folders, openChapter: abschied) == .chapter(abschied),
+          "„Offenes Kapitel“ folgt nicht dem offenen Kapitel")
+    check(FindingRun.valid(.chapter(markt), bookFolders: folders, openChapter: nil) == .series, "ohne offenes Kapitel gilt nicht die Reihe")
+    check(FindingRun.valid(.book(folder: "02-zweiter"), bookFolders: folders, openChapter: nil) == .book(folder: "02-zweiter"), "Band gilt nicht")
+    check(FindingRun.valid(.book(folder: "03-weg"), bookFolders: folders, openChapter: markt) == .series, "fehlender Band gilt weiter")
+    check(FindingRun.valid(.series, bookFolders: [], openChapter: markt) == .series, "ganze Reihe gilt nicht")
+    check(RunScope.chapter(markt).renamed(OutlineReorder.names(inBook: "01-erster", ["02-markt.md": "05-markt.md"]))
+          == .chapter(ChapterRef(bookFolder: "01-erster", file: "05-markt.md")), "Kapitel des Laufs folgt dem neuen Namen nicht")
+    check(RunScope.chapter(markt).renamed(OutlineReorder.names(inBook: "02-zweiter", ["02-markt.md": "05-markt.md"])) == .chapter(markt),
+          "Kapitel des Laufs folgt einem fremden Band")
+    check(RunScope.book(folder: "01-erster").renamed(OutlineReorder.names(inBook: "01-erster", ["02-markt.md": "05-markt.md"])) == .book(folder: "01-erster"),
+          "Band des Laufs ändert sich beim Umbenennen")
+    check(FindingRun.bookName(number: "4", title: "Almanach", folder: "04-a") == "Band 4: Almanach", "Name des Bands falsch")
+    check(FindingRun.bookName(number: nil, title: "Almanach", folder: "04-a") == "Almanach", "Name des Bands ohne Nummer falsch")
+    check(FindingRun.bookName(number: "4", title: nil, folder: "04-a") == "04-a", "Name des Bands ohne Titel falsch")
+    let checks = [
+        RunCheck(id: "konsistenz", label: "Konsistenz"), RunCheck(id: "stil", label: "Stil"),
+        RunCheck(id: "typografie", label: "Typografie"),
+    ]
+    let lauf = FindingRun(scope: .book(folder: "01-erster"), checks: ["typografie", "konsistenz"])
+    let zeile = lauf.text(
+        scopeName: "Band 1: Erster", all: checks, finished: Date(timeIntervalSince1970: 9 * 3600 + 30 * 60),
+        timeZone: TimeZone(secondsFromGMT: 0)!)
+    check(zeile == "Letzter Lauf: Band 1: Erster · Konsistenz, Typografie · 09:30", "Zeile zum letzten Lauf falsch: \(zeile)")
 
     // Die Fläche nimmt höchstens 1000 Markierungen.
     var many = FindingList()
@@ -1144,6 +1572,544 @@ do {
 check(AppearanceText.detail(linkLines: [16], source: true) == "Verweis in Zeile 16, Quelle", "ein Verweis mit Zeile und Quelle")
 check(AppearanceText.detail(linkLines: [3, 9, 12], source: false) == "3 Verweise", "mehrere Verweise als Anzahl")
 check(AppearanceText.detail(linkLines: [], source: true) == "Quelle", "nur Quelle")
+
+// Notkopien: je Kapitel und Fenster eine, übersteht einen neuen Start, nur die eigene Reihe
+do {
+    let folder = temp.appendingPathComponent("wiederherstellung")
+    try? FileManager.default.removeItem(at: folder)
+    let store = RecoveryStore(folder: folder)
+    let series = RecoveryStore.key("/reihe/a")
+    let early = Date(timeIntervalSince1970: 1_800_000_000)
+    let first = RecoveryEntry(series: series, bookFolder: "01-band", file: "01-anfang.md", text: "Erster Text", savedAt: early)
+    check(store.entries(forSeriesAt: "/reihe/a").isEmpty, "ohne Ordner gibt es keine Notkopie")
+    check(store.keep(first, run: "lauf1"), "Notkopie nicht geschrieben")
+    check(RecoveryStore(folder: folder).entries(forSeriesAt: "/reihe/a").map(\.entry) == [first], "die Notkopie übersteht einen neuen Start")
+    check(store.entries(forSeriesAt: "/reihe/a/../a/").map(\.entry) == [first], "Umwege im Pfad zählen als dieselbe Reihe")
+    check(store.entries(forSeriesAt: "/reihe/b").isEmpty, "eine andere Reihe sieht die Notkopie nicht")
+
+    // Dasselbe Kapitel im selben Fenster ersetzt, ein anderes Fenster und ein anderer Band kommen dazu
+    let newer = RecoveryEntry(
+        series: series, bookFolder: "01-band", file: "01-anfang.md", text: "Zweiter Text", savedAt: early.addingTimeInterval(60))
+    let later = RecoveryEntry(
+        series: series, bookFolder: "01-band", file: "01-anfang.md", text: "Späterer Lauf", savedAt: early.addingTimeInterval(90))
+    let other = RecoveryEntry(
+        series: series, bookFolder: "02-band", file: "01-anfang.md", text: "Anderer Band", savedAt: early.addingTimeInterval(30))
+    check(store.keep(newer, run: "lauf1") && store.keep(later, run: "lauf2") && store.keep(other, run: "lauf1"),
+          "weitere Notkopien nicht geschrieben")
+    let finds = store.entries(forSeriesAt: "/reihe/a")
+    check(finds.map(\.entry) == [other, newer, later], "je Kapitel und Fenster eine Notkopie, die älteste zuerst")
+    check(Set(finds.map(\.name)).count == 3, "jede Notkopie hat ihre Datei")
+    check(finds.allSatisfy { !$0.name.contains("anfang") && !$0.name.contains("reihe") }, "der Dateiname nennt keinen Pfad des Autors")
+    let mode = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(finds[0].name).path))?[.posixPermissions] as? NSNumber
+    check(mode?.intValue == 0o600, "die Notkopie liest nur der Autor")
+    check(RecoveryStore.newRun() != RecoveryStore.newRun() && RecoveryStore.newRun().count == 12, "jedes Fenster bekommt einen eigenen Namen")
+    check(!store.keep(first, run: "../weg") && !store.keep(first, run: ""), "ein Name mit Weg darin wird nicht geschrieben")
+
+    // Unverstandenes, Umbenanntes und Einträge mit Wegen nach draußen zählen nicht und bleiben liegen
+    let junk = folder.appendingPathComponent("kaputt.json")
+    try? Data("kein Eintrag".utf8).write(to: junk)
+    let stray = folder.appendingPathComponent("0000000000000000-lauf1.json")
+    try? FileManager.default.copyItem(at: folder.appendingPathComponent(finds[0].name), to: stray)
+    let outside = RecoveryEntry(series: series, bookFolder: "..", file: "01-anfang.md", text: "x", savedAt: early)
+    let nested = RecoveryEntry(series: series, bookFolder: "01-band", file: "../../weg.md", text: "x", savedAt: early)
+    check(store.keep(outside, run: "lauf3") && store.keep(nested, run: "lauf3"), "Einträge für den Test nicht geschrieben")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, newer, later],
+          "unverstandene, umbenannte und nach draußen zeigende Dateien zählen nicht")
+    check(FileManager.default.fileExists(atPath: junk.path), "eine unverstandene Datei bleibt liegen")
+    check(RecoveryStore.isPlainName("01-band") && !RecoveryStore.isPlainName("a/b") && !RecoveryStore.isPlainName("..")
+        && !RecoveryStore.isPlainName(".") && !RecoveryStore.isPlainName(""), "nur einfache Namen gelten")
+
+    // Verknüpfungen in der Ablage werden nicht gelesen
+    let linked = RecoveryEntry(series: series, bookFolder: "03-band", file: "01.md", text: "x", savedAt: early)
+    check(store.keep(linked, run: "lauf4"), "Eintrag für den Test nicht geschrieben")
+    let linkedName = store.entries(forSeriesAt: "/reihe/a").first { $0.entry == linked }?.name ?? ""
+    let elsewhere = temp.appendingPathComponent("woanders.json")
+    try? FileManager.default.moveItem(at: folder.appendingPathComponent(linkedName), to: elsewhere)
+    try? FileManager.default.createSymbolicLink(at: folder.appendingPathComponent(linkedName), withDestinationURL: elsewhere)
+    check(!linkedName.isEmpty && RecoveryStore.plainFile(at: folder.appendingPathComponent(linkedName)) == nil
+        && RecoveryStore.plainFile(at: elsewhere) != nil && RecoveryStore.plainFile(at: folder) == nil,
+          "nur gewöhnliche Dateien werden gelesen")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, newer, later], "eine Verknüpfung in der Ablage zählt nicht")
+    try? FileManager.default.removeItem(at: folder.appendingPathComponent(linkedName))
+
+    // Der Band eines Funds darf nicht aus der Reihe hinausführen
+    let seriesFolder = temp.appendingPathComponent("reihe-mit-link")
+    try? FileManager.default.createDirectory(
+        at: seriesFolder.appendingPathComponent("baende/01-band"), withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(
+        at: seriesFolder.appendingPathComponent("baende/hinaus"), withDestinationURL: temp)
+    check(RecoveryStore.bookLiesInSeries("01-band", seriesPath: seriesFolder.path), "ein gewöhnlicher Band liegt in der Reihe")
+    check(RecoveryStore.bookLiesInSeries("fehlt", seriesPath: seriesFolder.path), "ein fehlender Band führt nirgends hin")
+    check(!RecoveryStore.bookLiesInSeries("hinaus", seriesPath: seriesFolder.path), "ein Band als Verknüpfung führt hinaus")
+    check(!RecoveryStore.bookLiesInSeries("..", seriesPath: seriesFolder.path), "kein einfacher Name, kein Band")
+    try? FileManager.default.createDirectory(
+        at: seriesFolder.appendingPathComponent("baende/02-band"), withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(
+        at: seriesFolder.appendingPathComponent("baende/02-band/manuskript"), withDestinationURL: temp)
+    check(!RecoveryStore.bookLiesInSeries("02-band", seriesPath: seriesFolder.path), "ein Manuskript als Verknüpfung führt hinaus")
+
+    // Ein vorhandener Ordner mit weiten Rechten wird beim Schreiben enger
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+    check(store.keep(later, run: "lauf2"), "Notkopie in den vorhandenen Ordner nicht geschrieben")
+    let folderMode = (try? FileManager.default.attributesOfItem(atPath: folder.path))?[.posixPermissions] as? NSNumber
+    check(folderMode?.intValue == 0o700, "den Ordner der Notkopien liest nur der Autor")
+
+    // Löschen: das eigene Fenster nimmt nur seine Datei, ein Fund geht einzeln
+    store.drop(series: series, bookFolder: "01-band", file: "01-anfang.md", run: "lauf1")
+    store.drop(series: series, bookFolder: "01-band", file: "01-anfang.md", run: "lauf1")
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [other, later],
+          "Löschen nimmt nur die Notkopie des eigenen Fensters, zweimal schadet nicht")
+    store.drop(finds[0])
+    check(store.entries(forSeriesAt: "/reihe/a").map(\.entry) == [later], "ein Fund geht einzeln")
+    // Eine Datei neben dem Ordner, auf die ein Name mit einem Weg zeigt.
+    let besideFolder = folder.deletingLastPathComponent().appendingPathComponent("kaputt.json")
+    try? Data("außerhalb".utf8).write(to: besideFolder)
+    store.drop(RecoveryFind(name: "../kaputt.json", entry: later))
+    check(FileManager.default.fileExists(atPath: besideFolder.path), "ein Fund mit einem Weg im Namen löscht nichts")
+
+    // Ohne Ordner und mit einem Ordner, der sich nicht anlegen lässt
+    let none = RecoveryStore(folder: nil)
+    check(!none.keep(first, run: "lauf1") && none.entries(forSeriesAt: "/reihe/a").isEmpty, "ohne Ordner wird nichts gehalten")
+    none.drop(finds[0])
+    let blocker = temp.appendingPathComponent("wiederherstellung-datei")
+    try? Data("x".utf8).write(to: blocker)
+    let blockedStore = RecoveryStore(folder: blocker.appendingPathComponent("unter"))
+    check(!blockedStore.keep(first, run: "lauf1"), "ein Ordner, der sich nicht anlegen lässt, meldet den Fehlschlag")
+    check(blockedStore.entries(forSeriesAt: "/reihe/a").isEmpty, "und liefert nichts")
+    try? FileManager.default.removeItem(at: temp)
+}
+
+// Notkopien: wann eine nötig ist und wann sie geht
+do {
+    check(RecoveryRule.needsCopy(phase: .missing, text: "a", fileText: "a"), "fehlt die Datei, braucht auch gleicher Text eine Notkopie")
+    check(RecoveryRule.needsCopy(phase: .conflict, text: "a", fileText: "b"), "Konflikt mit eigenem Text braucht eine Notkopie")
+    check(!RecoveryRule.needsCopy(phase: .conflict, text: "a", fileText: "a"), "Konflikt ohne eigenen Text braucht keine")
+    check(RecoveryRule.needsCopy(phase: .failed("voll"), text: "a", fileText: "b"), "gescheitertes Sichern braucht eine Notkopie")
+    check(!RecoveryRule.needsCopy(phase: .failed("voll"), text: "a", fileText: "a"), "gescheitertes Sichern ohne neuen Text braucht keine")
+    for phase in [ChapterSavePhase.clean, .dirty, .saving, .replacing] {
+        check(!RecoveryRule.needsCopy(phase: phase, text: "a", fileText: "b"), "\(phase) sichert sich selbst")
+    }
+    check(RecoveryRule.isSettled(phase: .clean, hasUnsavedInput: false), "gesichert heißt erledigt")
+    check(!RecoveryRule.isSettled(phase: .clean, hasUnsavedInput: true), "ungesicherte Eingabe hält die Notkopie")
+    check(!RecoveryRule.isSettled(phase: .conflict, hasUnsavedInput: false), "ein offener Konflikt hält die Notkopie")
+    check(RecoveryRule.isSuperseded(phase: .dirty), "gesichert und weiter getippt: die alte Notkopie geht")
+    check(RecoveryRule.isSuperseded(phase: .clean), "gesichert: die Notkopie geht")
+    check(!RecoveryRule.isSuperseded(phase: .conflict), "Konflikt nach dem Sichern hält die Notkopie")
+    check(!RecoveryRule.isSuperseded(phase: .missing), "fehlende Datei nach dem Sichern hält die Notkopie")
+    check(!RecoveryRule.isSuperseded(phase: .failed("x")), "gescheitertes Sichern hält die Notkopie")
+    check(!RecoveryRule.isSettled(phase: .failed("voll"), hasUnsavedInput: false), "gescheitertes Sichern hält die Notkopie")
+
+    let entry = RecoveryEntry(series: "/reihe/a", bookFolder: "01-band", file: "01.md", text: "Text", savedAt: Date())
+    check(RecoveryRule.isObsolete(entry, fileText: "Text"), "die Datei hält den Text schon")
+    check(RecoveryRule.isObsolete(entry, fileText: "\u{feff}Text"), "eine Marke am Anfang der Datei zählt nicht")
+    check(!RecoveryRule.isObsolete(entry, fileText: "Text."), "anderer Text in der Datei")
+    check(!RecoveryRule.isObsolete(entry, fileText: nil), "ohne lesbare Datei ist die Notkopie alles, was bleibt")
+}
+
+// Reihen der letzten Sitzung: was sich wieder öffnen lässt
+do {
+    let plan = RestorePlan.split(["/a", "/weg", "/b", "/a", "/weg"]) { $0 != "/weg" }
+    check(plan.open == ["/a", "/b"] && plan.gone == ["/weg"], "vorhandene öffnen, fehlende nennen, jede einmal")
+    let none = RestorePlan.split([]) { _ in true }
+    check(none.open.isEmpty && none.gone.isEmpty, "ohne Reihen nichts zu tun")
+}
+
+// Einstellungen: Start, Kalenderdatei, Auswahl der Reihe, Namen der Ordner
+do {
+    let suite = "amiscara-writer-app-logic-einstellungen-\(UUID().uuidString)"
+    if let defaults = UserDefaults(suiteName: suite) {
+        check(SettingsRules.restoresAtLaunch(defaults) == SettingsRules.restoresByDefault,
+              "ohne gespeicherten Wert gilt die Vorgabe des Schalters")
+        check(SettingsRules.restoresByDefault, "ohne gespeicherten Wert sollen die Reihen wieder öffnen")
+        check(SettingsRules.toRestore(["/a", "/b"], in: defaults) == ["/a", "/b"], "die Reihen des letzten Endes sollen öffnen")
+        defaults.set(false, forKey: SettingsRules.restoreKey)
+        check(!SettingsRules.restoresAtLaunch(defaults), "ausgeschalteter Schalter nicht gelesen")
+        check(SettingsRules.toRestore(["/a", "/b"], in: defaults).isEmpty, "mit Schalter aus soll keine Reihe öffnen")
+        defaults.set(true, forKey: SettingsRules.restoreKey)
+        check(SettingsRules.toRestore(["/a"], in: defaults) == ["/a"], "eingeschalteter Schalter nicht gelesen")
+        defaults.removePersistentDomain(forName: suite)
+    } else {
+        check(false, "eigene Ablage für den Test nicht angelegt")
+    }
+
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("amiscara-writer-app-logic-einstellungen-\(ProcessInfo.processInfo.processIdentifier)")
+    let series = root.appendingPathComponent("reihe")
+    let zeit = series.appendingPathComponent("almanach/zeit")
+    let outside = root.appendingPathComponent("fremd")
+    do {
+        try FileManager.default.createDirectory(at: zeit, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data().write(to: zeit.appendingPathComponent("kalender.md"))
+        try Data().write(to: outside.appendingPathComponent("kalender.md"))
+        try FileManager.default.createSymbolicLink(
+            at: zeit.appendingPathComponent("link.md"), withDestinationURL: outside.appendingPathComponent("kalender.md"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link-reihe"), withDestinationURL: series)
+    } catch {
+        check(false, "Ordner für den Test der Einstellungen nicht angelegt: \(error)")
+    }
+    let choose = { (file: String) in SettingsRules.calendarPath(chosen: file, seriesPath: series.path) }
+    check(choose(zeit.appendingPathComponent("kalender.md").path) == .success("almanach/zeit/kalender.md"),
+          "Kalender im Reihenordner soll relativ zum Ordner stehen")
+    check(choose(series.path + "/almanach/../almanach/zeit/Neu.MD") == .success("almanach/zeit/Neu.MD"),
+          "Umwege im Pfad und große Endung sollen gelten")
+    check(SettingsRules.calendarPath(
+        chosen: zeit.appendingPathComponent("kalender.md").path,
+        seriesPath: root.appendingPathComponent("link-reihe").path + "/") == .success("almanach/zeit/kalender.md"),
+          "ein Link auf den Reihenordner zählt als der Ordner")
+    check(choose(outside.appendingPathComponent("kalender.md").path) == .failure(.outside),
+          "Kalender außerhalb des Reihenordners angenommen")
+    check(choose(zeit.appendingPathComponent("link.md").path) == .failure(.outside),
+          "Link aus dem Reihenordner hinaus angenommen")
+    check(choose(series.path) == .failure(.outside), "der Reihenordner selbst ist keine Kalenderdatei")
+    check(choose(series.path + "-zwei/kalender.md") == .failure(.outside),
+          "Ordner mit gleichem Namensanfang gilt nicht als Reihenordner")
+    check(choose(zeit.appendingPathComponent("kalender.yml").path) == .failure(.notMarkdown),
+          "Datei ohne Endung .md angenommen")
+    check(choose(zeit.appendingPathComponent(".md").path) == .failure(.notMarkdown), "Datei ohne Namen angenommen")
+    // Welche Namen der Kern im Pfad nicht annimmt, prüft er selbst und nennt den Grund.
+    check(choose(series.appendingPathComponent(" k.md").path) == .success(" k.md"),
+          "Namen mit Leerzeichen am Rand gibt die App unverändert an den Kern")
+    check(choose(zeit.appendingPathComponent("ka\u{200B}lender.md").path) == .success("almanach/zeit/ka\u{200B}lender.md"),
+          "Namen mit unsichtbaren Zeichen gibt die App unverändert an den Kern")
+    check(choose(zeit.appendingPathComponent("Jahr 1488.md").path) == .success("almanach/zeit/Jahr 1488.md"),
+          "Leerzeichen mitten im Namen sollen gelten")
+    for refusal in [SettingsRules.CalendarRefusal.outside, .notMarkdown] {
+        check(!refusal.text.isEmpty, "Ablehnung ohne Text: \(refusal)")
+    }
+    try? FileManager.default.removeItem(at: root)
+
+    check(SettingsRules.selection(current: nil, open: []) == nil, "ohne offene Reihe gibt es keine Auswahl")
+    check(SettingsRules.selection(current: "/a", open: []) == nil, "eine geschlossene Reihe bleibt nicht gewählt")
+    check(SettingsRules.selection(current: nil, open: ["/a", "/b"]) == "/b", "ohne Wahl gilt die zuletzt geöffnete Reihe")
+    check(SettingsRules.selection(current: "/a", open: ["/a", "/b"]) == "/a", "die Wahl bleibt, solange die Reihe offen ist")
+    check(SettingsRules.selection(current: "/c", open: ["/a", "/b"]) == "/b", "nach dem Schließen gilt die zuletzt geöffnete Reihe")
+
+    check(SettingsRules.abbreviated("/Users/a/Bücher/reich", home: "/Users/a") == "~/Bücher/reich", "Heimordner nicht gekürzt")
+    check(SettingsRules.abbreviated("/Users/a", home: "/Users/a") == "~", "der Heimordner selbst nicht gekürzt")
+    check(SettingsRules.abbreviated("/Users/ab/reich", home: "/Users/a") == "/Users/ab/reich", "fremder Ordner gekürzt")
+    check(SettingsRules.abbreviated("/tmp/reich", home: "") == "/tmp/reich", "ohne Heimordner bleibt der Pfad")
+    check(SettingsRules.labels(for: ["/Users/a/reich", "/Users/a/hafen"], home: "/Users/a")
+        == ["/Users/a/reich": "reich", "/Users/a/hafen": "hafen"], "eindeutige Ordner sollen ihren Namen zeigen")
+    check(SettingsRules.labels(for: ["/Users/a/reich", "/Users/a/alt/reich", "/tmp/hafen"], home: "/Users/a")
+        == ["/Users/a/reich": "~/reich", "/Users/a/alt/reich": "~/alt/reich", "/tmp/hafen": "hafen"],
+          "gleiche Ordnernamen sollen den Pfad zeigen")
+}
+
+// Import: Dateien, Zuordnung und Vorschau
+do {
+    let figure = ImportKind(
+        id: "figuren", label: "Figur",
+        fields: [ImportField(key: "rolle", label: "Rolle"), ImportField(key: "art", label: "Art")],
+        sections: ["Aussehen"])
+    let place = ImportKind(
+        id: "orte", label: "Ort",
+        fields: [ImportField(key: "art", label: "Art"), ImportField(key: "liegt_in", label: "Liegt in")])
+    let kinds = [figure, place]
+
+    let taken = ImportRules.accepted(["/a.md", "/b.md", "/a.md", "/c.csv"], having: ["/b.md"], limit: 20)
+    check(taken.taken == ["/a.md", "/c.csv"] && taken.refused == 0, "jede Datei nur einmal, vorhandene nicht noch einmal")
+    let many = (0..<25).map { "/f\($0).md" }
+    let limited = ImportRules.accepted(many, having: ["/x.md"], limit: 20)
+    check(limited.taken.count == 19 && limited.refused == 6, "nicht mehr Dateien als die Grenze")
+    let small = ImportRules.accepted(many, having: [], limit: 3)
+    check(small.taken == ["/f0.md", "/f1.md", "/f2.md"] && small.refused == 22, "die Grenze kommt vom Aufrufer")
+    let full = ImportRules.accepted(["/y.md"], having: ["/a.md", "/b.md", "/c.md"], limit: 3)
+    check(full.taken.isEmpty && full.refused == 1, "bei erreichter Grenze kommt keine Datei dazu")
+    let twins = ImportRules.accepted(["/b/Figuren.md", "/c/orte.md"], having: ["/a/figuren.md"], limit: 20)
+    check(twins.taken == ["/c/orte.md"] && twins.sameName == ["Figuren.md"], "zwei Dateien gleichen Namens nimmt das Blatt nicht")
+
+    check(ImportRules.levels(headingCounts: [1, 3, 5, 0, 0, 0]) == [1, 2, 3], "nur Ebenen mit Überschriften stehen zur Wahl")
+
+    var markdown = ImportFile.Markdown(
+        level: 3, headingCounts: [1, 2, 4, 0, 0, 0],
+        groups: [
+            ImportGroupRow(title: "Hauptfiguren", entries: 3, kind: "figuren"),
+            ImportGroupRow(title: "", entries: 1, kind: nil),
+        ],
+        labels: [
+            ImportLabelRow(part: .line, label: "Beruf", count: 2, choice: .field("rolle")),
+            ImportLabelRow(part: .line, label: "Aussehen", count: 1, choice: .section("Aussehen")),
+            ImportLabelRow(part: .headingDash, label: "", count: 2, choice: .field("rolle")),
+        ],
+        textBlocks: 1)
+    var file = ImportFile(path: "/figuren.md", name: "figuren.md", fingerprint: "f", content: .markdown(markdown))
+    check(ImportRules.detail(of: file) == "Markdown, 4 Überschriften der Ebene 3", "Angabe zur Markdown-Datei")
+    check(ImportRules.kinds(of: file, among: kinds) == [figure], "die Typen einer Datei sind die ihrer Abschnitte")
+    check(ImportRules.choices(for: .line, kinds: [figure])
+            == [.prose, .field("rolle"), .field("art"), .section("Aussehen")],
+          "eine Feldzeile geht in den Freitext, ein Feld oder einen Abschnitt")
+    check(ImportRules.choices(for: .headingDash, kinds: [figure]) == [.prose, .field("rolle"), .field("art")],
+          "ein Teil der Überschrift geht nur in ein Feld")
+    check(ImportRules.fields(of: kinds).map(\.key) == ["rolle", "art", "liegt_in"], "jedes Feld mehrerer Typen einmal")
+    check(ImportRules.problem(of: file) == nil, "ein Abschnitt mit Typ reicht für die Vorschau")
+    check(ImportRules.title(of: markdown.groups[0]) == "Hauptfiguren (3)" && ImportRules.title(of: markdown.groups[1]) == "ohne Abschnitt (1)",
+          "Abschnitte mit Zahl ihrer Einträge")
+    check(ImportRules.title(of: markdown.labels[0]) == "Beruf (2)", "Feldname mit Zahl")
+    check(ImportRules.title(of: ImportChoice.field("rolle"), part: .line, kinds: kinds) == "Feld Rolle"
+            && ImportRules.title(of: ImportChoice.prose, part: .line, kinds: kinds) == "Freitext"
+            && ImportRules.title(of: ImportChoice.prose, part: .headingDash, kinds: kinds) == "bleibt im Namen",
+          "Namen der Ziele")
+
+    // Der Typ wechselt: was das neue Formular nicht hat, geht zurück.
+    markdown.groups[0].kind = "orte"
+    file.content = .markdown(markdown)
+    guard case .markdown(let settled) = ImportRules.settled(file, kinds: kinds).content else { fatalError() }
+    check(settled.labels.map(\.choice) == [.prose, .prose, .prose], "Ziele, die der Typ nicht hat, fallen auf Freitext zurück")
+    markdown.groups[0].kind = nil
+    file.content = .markdown(markdown)
+    check(ImportRules.problem(of: file) != nil && !ImportRules.canPreview([file]), "ohne Abschnitt mit Typ keine Vorschau")
+
+    // Absätze mit fettem Anfang: nur gewählt und nur mit Typ werden sie Einträge.
+    var bold = ImportFile.Markdown(
+        level: 3, headingCounts: [0, 1, 0, 0, 0, 0],
+        groups: [ImportGroupRow(title: "Nachträge", entries: 0, kind: "figuren", paragraphs: 2)],
+        labels: [], textBlocks: 0)
+    var boldFile = ImportFile(path: "/nach.md", name: "nach.md", fingerprint: "n", content: .markdown(bold))
+    check(ImportRules.problem(of: boldFile) != nil, "ohne Überschriften und ohne gewählte Absätze entsteht kein Eintrag")
+    bold.groups[0].asEntries = true
+    boldFile.content = .markdown(bold)
+    check(ImportRules.problem(of: boldFile) == nil, "gewählte Absätze mit fettem Anfang reichen für die Vorschau")
+    bold.groups[0].kind = nil
+    boldFile.content = .markdown(bold)
+    guard case .markdown(let untypedBold) = ImportRules.settled(boldFile, kinds: kinds).content else { fatalError() }
+    check(!untypedBold.groups[0].asEntries, "ohne Typ sind die Absätze keine Einträge")
+
+    // Beschriftete Absätze: ein eigener Schalter, ebenfalls nur mit Typ.
+    var labelled = ImportFile.Markdown(
+        level: 3, headingCounts: [0, 1, 1, 0, 0, 0],
+        groups: [ImportGroupRow(title: "Lexikon", entries: 1, kind: "figuren", labelled: 4, labelledAsEntries: true)],
+        labels: [], textBlocks: 0)
+    var labelledFile = ImportFile(path: "/lexikon.md", name: "lexikon.md", fingerprint: "l", content: .markdown(labelled))
+    guard case .markdown(let typedLabelled) = ImportRules.settled(labelledFile, kinds: kinds).content else { fatalError() }
+    check(typedLabelled.groups[0].labelledAsEntries && !typedLabelled.groups[0].asEntries,
+          "der Schalter für beschriftete Absätze steht für sich")
+    labelled.groups[0].kind = nil
+    labelledFile.content = .markdown(labelled)
+    guard case .markdown(let untypedLabelled) = ImportRules.settled(labelledFile, kinds: kinds).content else { fatalError() }
+    check(!untypedLabelled.groups[0].labelledAsEntries, "ohne Typ sind beschriftete Absätze keine Einträge")
+    markdown.labels[0].choice = .field("liegt_in")
+    file.content = .markdown(markdown)
+    guard case .markdown(let open) = ImportRules.settled(file, kinds: kinds).content else { fatalError() }
+    check(open.labels[0].choice == .field("liegt_in"), "ohne gewählten Typ bleibt ein Ziel stehen, das irgendein Typ hat")
+    check(!ImportRules.canPreview([]), "ohne Datei keine Vorschau")
+
+    var table = ImportFile.Table(
+        kind: nil,
+        columns: [
+            ImportColumnRow(header: "Name", filled: 3, choice: .name),
+            ImportColumnRow(header: "Art", filled: 2, choice: .field("art")),
+            ImportColumnRow(header: "Notiz", filled: 1, choice: .skip),
+        ],
+        rows: 3)
+    var csv = ImportFile(path: "/orte.csv", name: "orte.csv", fingerprint: "c", content: .csv(table))
+    check(ImportRules.detail(of: csv) == "CSV, 3 Zeilen, 3 Spalten", "Angabe zur CSV-Datei")
+    check(ImportRules.problem(of: csv) != nil, "eine Tabelle braucht einen Typ")
+    guard case .csv(let untyped) = ImportRules.settled(csv, kinds: kinds).content else { fatalError() }
+    check(untyped.columns.map(\.choice) == [.name, .field("art"), .skip], "ohne gewählten Typ bleibt der Vorschlag des Kerns stehen")
+    check(ImportRules.kinds(of: csv, among: kinds) == kinds, "ohne gewählten Typ stehen die Ziele aller Typen zur Wahl")
+    table.kind = "orte"
+    ImportRules.setColumn(2, to: .name, in: &table)
+    check(table.columns.map(\.choice) == [.skip, .field("art"), .name], "nur eine Spalte ist der Name")
+    ImportRules.setColumn(9, to: .prose, in: &table)
+    csv.content = .csv(table)
+    check(ImportRules.problem(of: csv) == nil && ImportRules.canPreview([csv]), "Typ und Namensspalte reichen für die Vorschau")
+    ImportRules.setColumn(2, to: .prose, in: &table)
+    csv.content = .csv(table)
+    check(ImportRules.problem(of: csv) != nil, "ohne Namensspalte keine Vorschau")
+    check(ImportRules.columnChoices(kinds: [place]) == [.skip, .name, .field("art"), .field("liegt_in"), .prose],
+          "Ziele einer Spalte")
+    check(ImportRules.title(of: ImportColumnChoice.skip, kinds: kinds) == "nicht übernehmen"
+            && ImportRules.title(of: ImportColumnChoice.field("liegt_in"), kinds: kinds) == "Feld Liegt in",
+          "Namen der Ziele einer Spalte")
+
+    let first = ImportSummaryRow(file: "figuren.md", entries: 4, new: 3, merged: 0, existing: 1, notImported: 1, leftOut: 1, textBlocks: 1)
+    check(ImportRules.summary(of: first)
+            == "figuren.md: 4 Einträge, 3 neu, 1 schon im Almanach, 2 nicht übernommen, 1 Textblock ohne Eintrag",
+          "Zahlen einer Quelle: \(ImportRules.summary(of: first))")
+    let copy = ImportSummaryRow(file: "figuren.csv", entries: 3, merged: 3, addsNothing: true)
+    check(ImportRules.summary(of: copy).contains("nichts Neues"), "eine Kopie wird als solche genannt")
+    check(ImportRules.summary(of: ImportSummaryRow(file: "leer.md")) == "leer.md: keine Einträge", "Quelle ohne Einträge")
+    check(ImportRules.applyTitle(new: 1) == "1 Eintrag anlegen" && ImportRules.applyTitle(new: 75) == "75 Einträge anlegen",
+          "Beschriftung des Knopfs zum Anlegen")
+
+    let conflict = ImportConflictRow(
+        kind: "Figur", name: "Merle", field: "Altersangabe", keptValue: "41 Jahre", keptPlace: "figuren.md, Zeile 15",
+        otherValue: "43 Jahre", otherPlace: "figuren.csv, Zeile 2")
+    let skipped = [
+        ImportSkippedRow(file: "figuren.md", line: 6, what: "Stand", reason: "Text ohne Eintrag"),
+        ImportSkippedRow(file: "figuren.md", line: nil, what: "", reason: "Grund"),
+    ]
+    let report = ImportRules.report(
+        summaries: [first], new: ["Figur Kai"], existing: [], conflicts: [conflict], conflictsTotal: 1,
+        skipped: skipped, skippedTotal: 5)
+    check(report.contains("\nNicht übernommen (5)\n") && report.contains("Gezeigt sind die ersten 2 von 5."),
+          "der Bericht sagt, wenn eine Liste gekürzt ist")
+    check(ImportRules.more(listed: 3, of: 3) == nil, "eine vollständige Liste braucht keinen Hinweis")
+    check(ImportRules.fileName("/a/or\u{202e}te\n.md") == "or te .md", "ein Dateiname steht in Meldungen auf einer Zeile und ohne Richtungszeichen")
+    let long = String(repeating: "ä", count: ImportRules.maxShownCharacters + 5)
+    check(ImportRules.shown(long).cut && ImportRules.shown(long).text.count == ImportRules.maxShownCharacters,
+          "ein sehr langer Eintrag wird in der Vorschau gekürzt gezeigt")
+    check(ImportRules.shown("kurz") == ("kurz", false), "ein kurzer Eintrag steht ganz da")
+    check(report.contains("\nNeu (1)\n- Figur Kai\n"), "der Bericht nennt die neuen Einträge")
+    check(!report.contains("Schon vorhanden"), "leere Listen fehlen im Bericht")
+    check(report.contains("- Figur Merle, Altersangabe: bleibt „41 Jahre“ (figuren.md, Zeile 15), nicht übernommen „43 Jahre“ (figuren.csv, Zeile 2)"),
+          "der Bericht nennt beide Werte eines Widerspruchs mit Fundstelle")
+    check(report.contains("- figuren.md, Zeile 6: Stand: Text ohne Eintrag\n- figuren.md: Grund\n"),
+          "der Bericht nennt nicht Übernommenes mit Fundstelle")
+    let nowhere = ImportOpenLinkRow(file: "verweise.md", line: 10, entry: "Ole Harms", target: "Weltkarte", ambiguous: false)
+    let twice = ImportOpenLinkRow(file: "verweise.md", line: 16, entry: "Grete Harms", target: "Ostmole", ambiguous: true)
+    check(ImportRules.place(of: nowhere) == "verweise.md, Zeile 10", "ein offener Verweis steht mit Datei und Zeile")
+    check(ImportRules.reason(of: nowhere) == "in Ole Harms · führt zu keinem Eintrag", "ein offener Verweis nennt seinen Eintrag")
+    check(ImportRules.reason(of: twice) == "in Grete Harms · passt zu mehreren Einträgen",
+          "ein mehrdeutiger Verweis sagt, dass er zu mehreren passt")
+    let linked = ImportRules.report(
+        summaries: [first], new: [], existing: [], conflicts: [], conflictsTotal: 0, skipped: [], skippedTotal: 0,
+        openLinks: [nowhere, twice], openLinksTotal: 3)
+    check(linked.contains("\nVerweise ohne Ziel (3)\n- verweise.md, Zeile 10: [[Weltkarte]] in Ole Harms · führt zu keinem Eintrag\n"),
+          "der Bericht nennt offene Verweise mit Fundstelle")
+    check(!report.contains("Verweise ohne Ziel"), "ohne offene Verweise fehlt die Liste im Bericht")
+}
+
+// Almanach: ein Fund in einem Eintrag
+do {
+    let folders: [(kind: String, folder: String)] = [("figure", "figuren"), ("place", "orte")]
+    let target = EntryFindingPlace.entry(path: "almanach/figuren/merle.md", folders: folders)
+    check(target?.kind == "figure" && target?.file == "merle.md", "ein Fund in einer Figur führt zu ihrem Eintrag")
+    check(EntryFindingPlace.entry(path: "almanach/zettel/merle.md", folders: folders) == nil,
+          "ein unbekannter Ordner unter almanach ist kein Eintrag")
+    check(EntryFindingPlace.entry(path: "almanach/figuren/alt/merle.md", folders: folders) == nil,
+          "eine Datei in einem Unterordner ist kein Eintrag")
+    check(EntryFindingPlace.entry(path: "almanach/figuren/", folders: folders) == nil, "ein Ordner ist kein Eintrag")
+    check(EntryFindingPlace.entry(path: "baende/01-erster/manuskript/01-ankunft.md", folders: folders) == nil,
+          "ein Kapitel ist kein Eintrag")
+    check(EntryFindingPlace.entry(path: "reihe.yml", folders: folders) == nil, "reihe.yml ist kein Eintrag")
+
+    let sections: [(title: String, textLine: UInt64?, text: String)] = [
+        ("Erscheinung", nil, ""),
+        ("Verlauf", 9, "- am 2025-01-01 | Alter | 35\n- am 2026-03-01 | Alter | 31"),
+        ("Notizen", 14, "a\r\nb\rc"),
+    ]
+    func place(_ line: UInt64) -> String? {
+        EntryFindingPlace.section(fileLine: line, sections: sections).map { "\($0.title) \($0.index)" }
+    }
+    check(place(9) == "Verlauf 0", "die erste Zeile des Verlaufs")
+    check(place(10) == "Verlauf 1", "die letzte Zeile des Verlaufs")
+    check(place(8) == nil, "die Überschrift oder eine Zeile vor dem Abschnitt liegt in keinem Abschnitt")
+    check(place(11) == nil, "eine Zeile hinter dem Ende des Verlaufs liegt in keinem Abschnitt")
+    check(place(3) == nil, "eine Zeile im Front Matter liegt in keinem Abschnitt")
+    check(place(15) == "Notizen 1" && place(16) == "Notizen 2" && place(17) == nil,
+          "Zeilen enden wie im Kern mit \\r\\n oder \\r")
+    check(EntryFindingPlace.section(fileLine: 9, sections: [("Verlauf", 9, "")]) == nil,
+          "ein leerer Abschnitt hat keine Zeile")
+
+    let text = "- eins\r\n- zwei\n"
+    check(EntryFindingPlace.range(ofLine: 1, in: text).map { String(text[$0]) } == "- zwei",
+          "die Zeile ohne ihren Umbruch")
+    check(EntryFindingPlace.range(ofLine: 0, in: text).map { String(text[$0]) } == "- eins",
+          "eine Zeile vor \\r\\n ohne den Umbruch")
+    check(EntryFindingPlace.range(ofLine: 2, in: text) == nil, "der Umbruch am Ende beginnt keine Zeile")
+}
+
+// Warteschlange für Sichern und Laden des Almanachs (SerialWork): ein Laden
+// läuft, ein zweites wartet, dann kommt ein Sichern dazu. Keine zwei Vorgänge
+// laufen gleichzeitig, sie laufen in der Reihenfolge ihres Eintreffens, und
+// jeder Aufrufer bekommt sein Ergebnis.
+@MainActor
+final class SerialWorkLog {
+    var events: [String] = []
+    var releaseFirst: CheckedContinuation<Void, Never>?
+}
+
+do {
+    let queue = SerialWork()
+    let log = SerialWorkLog()
+    let first = Task { @MainActor in
+        await queue.run {
+            log.events.append("A start")
+            await withCheckedContinuation { log.releaseFirst = $0 }
+            log.events.append("A end")
+        }
+    }
+    while log.releaseFirst == nil { await Task.yield() }
+    let second = Task { @MainActor in
+        log.events.append("B asked")
+        await queue.run {
+            log.events.append("B start")
+            await Task.yield()
+            log.events.append("B end")
+        }
+    }
+    while !log.events.contains("B asked") { await Task.yield() }
+    let save = Task { @MainActor () -> Bool in
+        log.events.append("S asked")
+        return await queue.run {
+            log.events.append("S start")
+            await Task.yield()
+            log.events.append("S end")
+            return true
+        }
+    }
+    while !log.events.contains("S asked") { await Task.yield() }
+    for _ in 0..<10 { await Task.yield() }
+    check(log.events == ["A start", "B asked", "S asked"],
+          "solange das erste Laden läuft, darf nichts anderes starten: \(log.events)")
+    log.releaseFirst?.resume()
+    await first.value
+    await second.value
+    let saved = await save.value
+    check(log.events == ["A start", "B asked", "S asked", "A end", "B start", "B end", "S start", "S end"],
+          "Laden und Sichern sollen nacheinander in der Reihenfolge ihres Eintreffens laufen: \(log.events)")
+    check(saved, "das Sichern soll sein Ergebnis an den Aufrufer geben")
+
+    let alone = await queue.run { 42 }
+    check(alone == 42, "eine leere Warteschlange soll den Vorgang ausführen und sein Ergebnis geben")
+}
+
+// Verlauf als Tabelle: eine Zeile ersetzen, entfernen und anfügen
+do {
+    let text = "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- 1490 Wärterin\n\nNoch ein Satz."
+    check(HistoryText.replacing(line: 1, with: "- ab 1489 | Beruf | Lotsin", in: text)
+          == "Ein Satz.\n- ab 1489 | Beruf | Lotsin\r\n- 1490 Wärterin\n\nNoch ein Satz.",
+          "Ersetzen soll nur die Zeile ändern, ihr Zeilenende bleibt")
+    check(HistoryText.replacing(line: 9, with: "x", in: text) == text, "eine fehlende Zeile ändert nichts")
+    check(HistoryText.removing(line: 1, in: text) == "Ein Satz.\n- 1490 Wärterin\n\nNoch ein Satz.",
+          "Entfernen soll die Zeile samt ihrem Zeilenende nehmen")
+    check(HistoryText.removing(line: 4, in: text) == "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- 1490 Wärterin\n",
+          "die letzte Zeile geht mit dem Zeilenende davor")
+    check(HistoryText.removing(line: 0, in: "- a | b | c\n") == "", "die einzige Zeile geht ganz")
+    check(HistoryText.removing(line: 1, in: "x\n- a\n") == "x\n", "die letzte Zeile mit Zeilenende dahinter")
+    check(HistoryText.removing(line: 7, in: text) == text, "eine fehlende Zeile entfernt nichts")
+    check(HistoryText.appending("- am 1 | A | b", after: 2, in: text)
+          == "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- 1490 Wärterin\n- am 1 | A | b\n\nNoch ein Satz.",
+          "Anfügen soll hinter der Zeile einfügen, mit deren Zeilenende")
+    check(HistoryText.appending("- am 1 | A | b", after: 1, in: text)
+          == "Ein Satz.\n- ab 1488 | Beruf | Lotsin\r\n- am 1 | A | b\r\n- 1490 Wärterin\n\nNoch ein Satz.",
+          "die neue Zeile übernimmt den Zeilenumbruch der Zeile davor")
+    check(HistoryText.appending("- am 1 | A | b", after: nil, in: text) == text + "\n- am 1 | A | b",
+          "ohne Tabellenzeile kommt die neue Zeile ans Ende")
+    check(HistoryText.appending("- am 1 | A | b", after: nil, in: "") == "- am 1 | A | b", "ein leerer Abschnitt")
+    check(HistoryText.appending("- am 1 | A | b", after: 0, in: "- a\n") == "- a\n- am 1 | A | b\n",
+          "hinter der letzten Zeile mit Zeilenende")
+    check(HistoryText.appendedIndex(after: 2, in: text) == 3, "die neue Zeile steht hinter der Zeile")
+    check(HistoryText.appendedIndex(after: nil, in: text) == 5, "am Ende ohne Zeilenende davor")
+    check(HistoryText.appendedIndex(after: nil, in: "") == 0, "im leeren Abschnitt die erste Zeile")
+    check(HistoryText.appendedIndex(after: 0, in: "- a\n") == 1, "hinter der letzten Zeile")
+    for (after, base) in [(2, text), (1, text), (0, "- a\n"), (0, "- a")] {
+        let new = HistoryText.appending("- neu", after: after, in: base)
+        let index = HistoryText.appendedIndex(after: after, in: base)
+        check(EntryFindingPlace.range(ofLine: index, in: new).map { String(new[$0]) } == "- neu",
+              "die gezählte Zeile soll die neue sein: \(after) in \(base.debugDescription)")
+    }
+    check(HistoryText.freeLine("  1490 Wärterin ") == .line("- 1490 Wärterin"), "eine freie Zeile bekommt ihr Listenzeichen")
+    for refused in ["", "   ", "a\nb", "<!-- alt", "``` code", "~~~"] {
+        if case .line = HistoryText.freeLine(refused) {
+            check(false, "\(refused.debugDescription) darf nicht als Zeile geschrieben werden")
+        }
+    }
+    check(HistoryText.hasFreeText(text, rows: [1, 2]), "Sätze sind Freitext")
+    check(!HistoryText.hasFreeText("- a\n\n  \n- b", rows: [0, 3]), "Leerzeilen sind kein Freitext")
+}
 
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))

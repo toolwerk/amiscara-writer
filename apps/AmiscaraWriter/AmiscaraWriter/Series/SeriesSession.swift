@@ -25,7 +25,8 @@ enum SeriesScreen: Hashable, Sendable {
 /// its saving is (`ChapterSaving.swift`), and the statistics: the words of
 /// the open chapter and its book, and those written in this session (since
 /// the window opened) and today (`WritingStats.swift`), and what the series
-/// overview shows while no chapter is chosen (`SeriesOverview.swift`).
+/// overview shows while no chapter is chosen (`SeriesOverview.swift`), and
+/// the copies of text that could not be saved (`Recovery.swift`).
 ///
 /// The chapter saves itself after a pause in typing, before another chapter
 /// or "Neu laden", and when the window closes, the app quits or goes to the
@@ -84,6 +85,18 @@ final class SeriesSession {
     var versionsSheet: VersionsSheet?
     /// Whether the sheet with the timeline is open (`SeriesSession+Timeline.swift`).
     var showsTimeline = false
+    /// Whether the sheet that imports files into the almanac is open.
+    var showsImport = false
+    /// Whether the sheet with the course of the figures is open
+    /// (`SeriesSession+FigureCourse.swift`).
+    var showsFigureCourse = false
+    /// Whether the sheet that exports a book or a chapter is open
+    /// (`SeriesSession+Export.swift`).
+    var showsExport = false
+    /// Whether a sheet of the window is open; only one at a time.
+    var hasOpenSheet: Bool {
+        versionsSheet != nil || showsTimeline || showsFigureCourse || showsImport || showsExport
+    }
     /// The reason the last choice in a conflict or about a missing file failed.
     private(set) var choiceError: String?
     /// Whether a choice in a conflict or about a missing file runs.
@@ -137,9 +150,32 @@ final class SeriesSession {
     /// the outline read and stays, older ones go (`RecentChapters.kept`).
     private var savedAt: [ChapterRef: Date] = [:]
 
-    init(path: String, logStore: WritingLogStore = .shared) {
+    /// Where text that cannot be saved is kept on this Mac (`Recovery.swift`).
+    @ObservationIgnored let recoveryStore: RecoveryStore
+    /// Names the files this window writes there.
+    @ObservationIgnored private let recoveryRun = RecoveryStore.newRun()
+    /// The chapter this window keeps a copy of there, until it is saved.
+    @ObservationIgnored private var keptRecoveryFor: ChapterRef?
+    /// What this window last asked of the store; the next waits for it, so
+    /// a copy is never removed before it is written. Quitting waits for it
+    /// (`SeriesLibrary.finishRecoveryWork`).
+    @ObservationIgnored var recoveryWork: Task<Void, Never>?
+    /// The unsaved text was put to `werkstatt/konflikte` before closing or
+    /// quitting; until the author types again, nothing new is kept.
+    @ObservationIgnored private var rescued = false
+    /// Text found there from earlier runs, oldest first, until the author
+    /// puts it aside or discards it (`SeriesSession+Recovery.swift`).
+    var recovered: [RecoveryFind] = []
+    /// Why the last step with a found text failed.
+    var recoveryError: String?
+    /// Whether a step with a found text runs.
+    var isRecovering = false
+    @ObservationIgnored var recoveryLoaded = false
+
+    init(path: String, logStore: WritingLogStore = .shared, recoveryStore: RecoveryStore = .shared) {
         self.path = path
         self.logStore = logStore
+        self.recoveryStore = recoveryStore
         writingLog = logStore.log(forSeriesAt: path)
         almanac = AlmanacStore(path: path)
         review = FindingsReview(path: path)
@@ -221,6 +257,12 @@ final class SeriesSession {
         document != nil && saving.needsAttention
     }
 
+    /// The chapter whose file is open; `needsAttention` speaks of it. During
+    /// a switch it is still the chapter before, not the new `selection`.
+    var openChapter: ChapterRef? {
+        openSelection?.chapter
+    }
+
     /// Label of the open chapter for messages.
     var openChapterLabel: String {
         guard let ref = openSelection?.chapter else { return "" }
@@ -250,6 +292,7 @@ final class SeriesSession {
         // Late messages about a chapter already closed or not yet shown.
         guard document != nil, case .text = chapterState else { return }
         if !saving.hasUnsavedInput { firstUnsaved = Date() }
+        rescued = false
         perform(saving.changed(version: version))
     }
 
@@ -270,13 +313,19 @@ final class SeriesSession {
 
     private func perform(_ action: ChapterSaveAction) {
         switch action {
-        case .none, .showConflict, .showMissing:
-            // The pane shows the phase; nothing more to do.
+        case .none:
             break
+        case .showConflict, .showMissing:
+            // The pane shows the phase. Saving stops until the author
+            // chooses: until then the text is kept on this Mac.
+            Task { await keepCurrentRecovery() }
         case .scheduleSave:
             scheduleSave()
         case .replaceFromDisk:
             Task { await replaceFromDisk() }
+        }
+        if RecoveryRule.isSettled(phase: saving.phase, hasUnsavedInput: saving.hasUnsavedInput) {
+            dropRecovery()
         }
     }
 
@@ -365,13 +414,68 @@ final class SeriesSession {
             countSaved(text.text)
             perform(saving.saved(version: text.version, generation: generation))
             if !saving.hasUnsavedInput { firstUnsaved = nil }
+            // The file now holds more than the copy kept before, even if the
+            // author typed on meanwhile: the copy goes.
+            if RecoveryRule.isSuperseded(phase: saving.phase) { dropRecovery() }
             return !saving.hasUnsavedInput
         case .failure(DocumentFailure.ChangedOnDisk):
             perform(saving.saveRefused())
             return false
         case .failure(let error):
             perform(saving.saveFailed(documentFailureText(error)))
+            // The editor may hold more than the text of this save: what was
+            // typed while it ran. Only if it cannot be asked, this text.
+            Task { await keepCurrentRecovery(orElse: text.text) }
             return false
+        }
+    }
+
+    // MARK: Recovery
+
+    /// Keeps `text` of the open chapter on this Mac if its file cannot take
+    /// it now (`RecoveryRule.needsCopy`), in place of what this window kept
+    /// for the chapter before.
+    private func keepRecovery(_ text: String) {
+        guard !rescued, let document, let chapter = openSelection?.chapter,
+            RecoveryRule.needsCopy(phase: saving.phase, text: text, fileText: document.text())
+        else { return }
+        // Under another name after a renaming: the old copy goes first.
+        if keptRecoveryFor != chapter { dropRecovery() }
+        keptRecoveryFor = chapter
+        let entry = RecoveryEntry(
+            series: RecoveryStore.key(path), bookFolder: chapter.bookFolder, file: chapter.file,
+            text: text, savedAt: Date())
+        let store = recoveryStore
+        let run = recoveryRun
+        let log = self.log
+        recoveryWork = Task.detached { [previous = recoveryWork] in
+            await previous?.value
+            if !store.keep(entry, run: run) {
+                log.error("Notkopie nicht geschrieben")
+            }
+        }
+    }
+
+    /// Keeps the text the editor holds now, see `keepRecovery`; `fallback`
+    /// if the editor cannot be asked.
+    private func keepCurrentRecovery(orElse fallback: String? = nil) async {
+        guard let document else { return }
+        let text = await currentText()?.text ?? editorTextFallback()?.text ?? fallback
+        guard document === self.document, let text else { return }
+        keepRecovery(text)
+    }
+
+    /// Removes the copy this window keeps: the text is in the file, or the
+    /// author put it elsewhere.
+    private func dropRecovery() {
+        guard let chapter = keptRecoveryFor else { return }
+        keptRecoveryFor = nil
+        let store = recoveryStore
+        let run = recoveryRun
+        let series = RecoveryStore.key(path)
+        recoveryWork = Task.detached { [previous = recoveryWork] in
+            await previous?.value
+            store.drop(series: series, bookFolder: chapter.bookFolder, file: chapter.file, run: run)
         }
     }
 
@@ -422,7 +526,11 @@ final class SeriesSession {
             return
         }
         let theirs = document.text()
-        guard saving.startReplace(with: theirs) else { return }
+        guard saving.startReplace(with: theirs) else {
+            // Typed meanwhile: a conflict the pane shows, without an action.
+            Task { await keepCurrentRecovery() }
+            return
+        }
         booking.replacing(with: theirs)
         if theirs == before.text {
             saving.replaceNotNeeded()
@@ -479,7 +587,7 @@ final class SeriesSession {
     /// and closes the chapter.
     func copyAndClose() async {
         await choose { document, text in
-            let copy = try writeConflictCopy(chapterPath: document.path(), text: text.text)
+            let copy = try document.writeConflictCopy(text: text.text)
             return { session in
                 session.closeChapter()
                 session.info = copyInfo(copy, of: String(localized: "Der Text des Kapitels"))
@@ -544,10 +652,29 @@ final class SeriesSession {
         guard let text = await currentText() ?? editorTextFallback() else {
             return String(localized: "Der Text im Editor ist nicht zu lesen.")
         }
-        guard text.text != document.text() || saving.phase == .missing else { return nil }
-        let result = await Task.detached { Result { try writeConflictCopy(chapterPath: document.path(), text: text.text) } }.value
+        guard text.text != document.text() || saving.phase == .missing else {
+            await settleRecovery()
+            return nil
+        }
+        let result = await Task.detached { Result { try document.writeConflictCopy(text: text.text) } }.value
+        // Without a copy in the series the one on this Mac stays for the next start.
         if case .failure(let error) = result { return documentFailureText(error) }
+        rescued = true
+        await settleRecovery()
         return nil
+    }
+
+    /// Removes the copy this window keeps and waits until it is gone, before
+    /// the app quits.
+    private func settleRecovery() async {
+        dropRecovery()
+        await finishRecoveryWork()
+    }
+
+    /// Waits until the store has done what this window asked of it; before
+    /// the app quits, so no copy of text saved meanwhile is left behind.
+    func finishRecoveryWork() async {
+        await recoveryWork?.value
     }
 
     // MARK: Loading
@@ -567,6 +694,7 @@ final class SeriesSession {
         let loadStart = Date()
         let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
         await almanac.refresh()
+        if case .success = result { await loadRecovered() }
         switch result {
         case .success(let outline):
             self.outline = outline
@@ -660,8 +788,7 @@ final class SeriesSession {
             return
         }
         chapterState = .loading
-        let file = URL(fileURLWithPath: path, isDirectory: true)
-            .appending(components: "baende", selection.chapter.bookFolder, "manuskript", selection.chapter.file)
+        let file = Self.chapterFile(seriesPath: path, chapter: selection.chapter)
         Task {
             let result = await Task.detached { Result { try ChapterDocument.open(path: file.path) } }.value
             guard request == chapterRequest else { return }
@@ -684,10 +811,26 @@ final class SeriesSession {
         }
     }
 
+    /// The file of `chapter` in the series at `seriesPath`.
+    nonisolated static func chapterFile(seriesPath: String, chapter: ChapterRef) -> URL {
+        URL(fileURLWithPath: seriesPath, isDirectory: true)
+            .appending(components: "baende", chapter.bookFolder, "manuskript", chapter.file)
+    }
+
+    /// The chosen chapter could not be read: tries again.
+    func retryChapter() {
+        guard case .failed = chapterState else { return }
+        loadChapter()
+    }
+
     /// Shows `text` of the open file in the editor, from version 0.
     private func show(_ text: String) {
         saving = ChapterSaveState()
         firstUnsaved = nil
+        rescued = false
+        // After a choice for the version from outside the own text lies in
+        // werkstatt/konflikte.
+        dropRecovery()
         countLoaded(text)
         chapterState = .text(text)
         chapterRevision += 1
@@ -695,6 +838,8 @@ final class SeriesSession {
 
     private func closeChapter() {
         chapterRequest += 1
+        // Only closed once nothing is unsaved or the text was put aside.
+        dropRecovery()
         closeDocument()
         openSelection = nil
         setSelection(nil)
@@ -708,6 +853,9 @@ final class SeriesSession {
         saving = ChapterSaveState()
         choiceError = nil
         firstUnsaved = nil
+        // A copy still kept stays on this Mac: the window closes without
+        // the text being saved or put aside.
+        keptRecoveryFor = nil
         booking.closed()
     }
 
@@ -755,6 +903,43 @@ final class SeriesSession {
             // The choice was refused, e.g. while chapters are reordered.
             if selection?.chapter != chapter { pendingLine = nil }
         }
+    }
+
+    /// Kind and file name of the entry whose file is `path` (of a finding),
+    /// `nil` for a file that is no entry of the almanac.
+    private func entryTarget(_ path: String) -> (kind: EntryType, file: String)? {
+        EntryFindingPlace.entry(path: path, folders: almanac.forms.map { (kind: $0.kind, folder: $0.folder) })
+    }
+
+    /// Whether `path` (of a finding) is the file of an entry of the almanac.
+    func isEntryFile(_ path: String) -> Bool {
+        entryTarget(path) != nil
+    }
+
+    /// The entry whose file is `path`, if the almanac is loaded and has it.
+    func entry(atPath path: String) -> AlmanacEntry? {
+        guard let target = entryTarget(path) else { return nil }
+        return almanac.almanac?.entries.first { $0.kind == target.kind && $0.file == target.file }
+    }
+
+    /// Shows the entry whose file is `path` in the almanac screen, with the
+    /// finding above its form and its line marked. An entry the almanac no
+    /// longer has stays closed, and so does everything if the open chapter
+    /// cannot be left.
+    func show(entryAt path: String, line: UInt64?, message: String, excerpt: String?) async {
+        await show(.almanac)
+        guard screen == .almanac else { return }
+        if entry(atPath: path) == nil {
+            // The screen was open already: the entry may be newer than its list.
+            await almanac.refresh()
+        }
+        guard let entry = entry(atPath: path) else {
+            review.tell(String(localized: "Der Eintrag steht nicht mehr im Almanach. Bitte neu prüfen."))
+            return
+        }
+        review.tell(nil)
+        let ref = EntryRef(kind: entry.kind, id: entry.id)
+        await almanac.open(EntryFindingMark(ref: ref, path: path, line: line, message: message, excerpt: excerpt))
     }
 
     /// Whether the editor holds text the file does not have yet.
@@ -880,6 +1065,16 @@ final class SeriesSession {
         await setGoal { try setBookWordGoal(seriesPath: path, bookFolder: folder, goal: goal) }
     }
 
+    /// Loads the folder again after a file of the series was changed by
+    /// Writer outside the editor (a goal, a setting in `reihe.yml`).
+    func reloadAfterChange() async {
+        // A load under way may have read the file before the change was written.
+        while isLoading || isReordering {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        await reload()
+    }
+
     private func setGoal(_ write: @escaping @Sendable () throws -> Void) async {
         guard !isSettingGoal else { return }
         isSettingGoal = true
@@ -888,11 +1083,7 @@ final class SeriesSession {
         let result = await Task.detached { Result { try write() } }.value
         switch result {
         case .success:
-            // A load under way may have read the file before the goal was written.
-            while isLoading || isReordering {
-                try? await Task.sleep(for: .milliseconds(20))
-            }
-            await reload()
+            await reloadAfterChange()
         case .failure(let error):
             goalError = goalFailureText(error)
         }
@@ -904,10 +1095,9 @@ final class SeriesSession {
     private(set) var isReordering = false
     /// The steps of reordering that can be taken back.
     private(set) var reorderHistory = ReorderHistory()
-    /// The latest renaming of chapter files, for the outline.
-    private(set) var chapterRenames: ChapterRenames?
-    /// Counts every renaming of chapter files.
-    private(set) var renameRevision = 0
+    /// Which rows of the outline are open; kept here, so a change of the
+    /// screen keeps them.
+    var outlineExpansion = OutlineExpansion()
 
     /// Marks a reordering as running; `false` if something else runs that
     /// reads or writes the files of the series.
@@ -938,19 +1128,41 @@ final class SeriesSession {
 
     /// Files of the book `bookFolder` got the new names `names`: the choice
     /// and the steps kept follow. With `previousOrder` (the order before, in
-    /// the new names) the change is kept as a step to take back.
-    func chaptersRenamed(inBook bookFolder: String, _ names: [String: String], previousOrder: [String]?) {
+    /// the new names) the change is kept as a step to take back, with the
+    /// sources `left` it could not change.
+    func chaptersRenamed(
+        inBook bookFolder: String, _ names: [String: String], previousOrder: [String]?, left: [SourceLeft]
+    ) {
         reorderHistory.renamed(inBook: bookFolder, names)
         if let previousOrder {
-            reorderHistory.push(.chapters(bookFolder: bookFolder, previousOrder: previousOrder))
+            reorderHistory.push(.chapters(bookFolder: bookFolder, previousOrder: previousOrder, left: left))
         }
+        follow(OutlineReorder.names(inBook: bookFolder, names))
+    }
+
+    /// A chapter went into another book: the choice follows. `step` takes it
+    /// back; `names` are the new names in both books.
+    ///
+    /// The steps before keep their names, see `ReorderHistory.renamed`.
+    func chapterMoved(_ names: ChapterNames, step: ChapterMoveStep) {
+        reorderHistory.push(.chapterMove(step))
+        follow(names)
+    }
+
+    /// The move of a chapter into another book was taken back.
+    func chapterMoveUndone(_ step: ChapterMoveStep) {
+        follow(step.namesBack)
+    }
+
+    /// Chapters got the new names `names`: what the window keeps about them
+    /// follows.
+    private func follow(_ names: ChapterNames) {
         guard !names.isEmpty else { return }
-        review.chaptersRenamed(inBook: bookFolder, names)
-        savedAt = RecentChapters.renamed(savedAt, inBook: bookFolder, names)
-        chapterRenames = ChapterRenames(bookFolder: bookFolder, names: names)
-        renameRevision += 1
-        openSelection = openSelection?.renamed(inBook: bookFolder, names)
-        if let selection { setSelection(selection.renamed(inBook: bookFolder, names)) }
+        review.chaptersRenamed(names)
+        savedAt = RecentChapters.renamed(savedAt, names)
+        outlineExpansion.renamed(names)
+        openSelection = openSelection?.renamed(names)
+        if let selection { setSelection(selection.renamed(names)) }
     }
 
     /// Scene `from` of `chapter` went to place `to`: a chosen scene stays
@@ -965,9 +1177,42 @@ final class SeriesSession {
         if let selection { setSelection(selection.afterSceneMove(in: chapter, from: from, to: to)) }
     }
 
+    /// Scene `scene` of `source` went to place `place` of `target`; `changes`
+    /// take it back.
+    func sceneTransferred(
+        from source: ChapterRef, scene: UInt32, to target: ChapterRef, at place: UInt32, changes: [TextChange]
+    ) {
+        reorderHistory.push(.sceneTransfer(from: source, scene: scene, to: target, place: place, changes: changes))
+        // Both files were written anew: the lines of their findings moved.
+        review.chapterChanged(source)
+        review.chapterChanged(target)
+        openSelection = openSelection?.afterSceneTransfer(from: source, scene: scene, to: target, at: place)
+        if let selection {
+            setSelection(selection.afterSceneTransfer(from: source, scene: scene, to: target, at: place))
+        }
+    }
+
+    /// The move of scene `scene` of `source` to place `place` of `target` was
+    /// taken back.
+    func sceneTransferUndone(from source: ChapterRef, scene: UInt32, to target: ChapterRef, at place: UInt32) {
+        review.chapterChanged(source)
+        review.chapterChanged(target)
+        // The way back is the same move the other way round.
+        openSelection = openSelection?.afterSceneTransfer(from: target, scene: place, to: source, at: scene)
+        if let selection {
+            setSelection(selection.afterSceneTransfer(from: target, scene: place, to: source, at: scene))
+        }
+    }
+
     /// Forgets the newest step of reordering.
     func dropLastReorderStep() {
         reorderHistory.dropLast()
+    }
+
+    /// Forgets the newest step of reordering, as it can never be taken back,
+    /// and those that only made sense after it.
+    func dropLostReorderStep() {
+        reorderHistory.dropLost()
     }
 
     // MARK: Outline
@@ -1009,7 +1254,7 @@ final class ChapterDiskListener: DiskListener {
 }
 
 /// "<wer> liegt jetzt unter werkstatt/konflikte/<name>."
-private func copyInfo(_ path: String, of whose: String) -> String {
+func copyInfo(_ path: String, of whose: String) -> String {
     let name = URL(fileURLWithPath: path).lastPathComponent
     return String(localized: "\(whose) liegt jetzt unter werkstatt/konflikte/\(name).")
 }

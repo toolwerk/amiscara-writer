@@ -213,6 +213,11 @@ fn the_title_of_the_front_matter_is_the_heading_if_the_text_has_none() {
     let rtf = render(&chapter("# Im Text\n\nNur Text.\n"), &o);
     assert!(!rtf.contains("\\b Aus dem Kopf"));
     at(&rtf, "\\b Im Text\\par");
+    // A title that shows no text is none: no empty heading above the text.
+    let mut blank = chapter("Nur Text.\n");
+    blank.chapters[0].title = Some(" \t\u{202e} ".to_owned());
+    let rtf = render(&blank, &o);
+    assert!(!rtf.contains("\\b "), "{rtf}");
     // An author of blanks only counts as none.
     let rtf = render(&chapter("Text.\n"), &options(Layout::NormPage, Some("  ")));
     at(&rtf, "\\qr T / {\\field");
@@ -272,7 +277,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
     assert_eq!(
         e.to_string(),
         "baende/b/manuskript/02.md: Die Datei ist kein gültiges UTF-8, Writer liest sie nicht. \
-         Das Manuskript wurde nicht erzeugt."
+         Es wurde nichts exportiert."
     );
 
     // Larger than Writer reads since the series was loaded.
@@ -282,7 +287,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
     assert_eq!(
         e.to_string(),
         "baende/b/manuskript/02.md: Die Datei ist zu groß, Writer liest sie nicht. \
-         Das Manuskript wurde nicht erzeugt."
+         Es wurde nichts exportiert."
     );
     write(dir.path(), "baende/b/manuskript/02.md", &large[1..]);
     assert!(export_book(&series, "b", &o).is_ok());
@@ -303,7 +308,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
         assert_eq!(
             e.to_string(),
             "baende/b/manuskript/02.md: Verknüpfung, Writer folgt ihr nicht. \
-             Das Manuskript wurde nicht erzeugt."
+             Es wurde nichts exportiert."
         );
         // A link at a folder above the chapter: Writer does not follow it either.
         let other = tempfile::tempdir().expect("tempdir");
@@ -322,7 +327,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
         assert_eq!(
             e.to_string(),
             "baende/b/manuskript/01.md: Verknüpfung, Writer folgt ihr nicht. \
-             Das Manuskript wurde nicht erzeugt."
+             Es wurde nichts exportiert."
         );
         fs::remove_file(dir.path().join("baende/b/manuskript")).expect("remove link");
         fs::rename(
@@ -337,7 +342,7 @@ fn a_chapter_that_cannot_be_read_gives_no_manuscript() {
         assert_eq!(
             e.to_string(),
             "baende/b/manuskript/02.md: Keine gewöhnliche Datei, Writer liest sie nicht. \
-             Das Manuskript wurde nicht erzeugt."
+             Es wurde nichts exportiert."
         );
     }
 }
@@ -366,6 +371,12 @@ fn chapters_without_manuscript_text() {
         "> ![Bild](bild.png)\n",
     );
     write(dir.path(), "baende/b/manuskript/07.md", "Sieben.\n");
+    // A title that shows no text is none, as in the e-book.
+    write(
+        dir.path(),
+        "baende/b/manuskript/08.md",
+        "---\ntitel: \" \\t \\u202E\"\n---\n",
+    );
     write(dir.path(), "baende/leer/manuskript/01.md", "");
     write(
         dir.path(),
@@ -431,4 +442,30 @@ fn titles_fall_back_to_what_is_there() {
     let m = export_chapter(&series, "ohne", "01-anfang.md", &o).expect("manuscript");
     assert_eq!(m.file_name, "ohne-01-anfang.rtf");
     at(&m.rtf, "\\qr 01-anfang / {\\field");
+}
+
+/// A chapter file above the limit on marks is plain text as a whole, also where its
+/// manuscript text alone would be below (#272): neither comments nor the workshop get in,
+/// and footnote references stay as written, their definitions in the workshop being gone.
+#[test]
+fn a_chapter_with_too_many_marks_is_exported_as_plain_text() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "reihe.yml", "titel: R\n");
+    write(dir.path(), "baende/b/band.yml", "titel: B\n");
+    let notes = "- Notiz\n".repeat(writer_markdown::MAX_MARKS / 2);
+    write(
+        dir.path(),
+        "baende/b/manuskript/01.md",
+        format!(
+            "---\ntitel: T\n---\n# Kopf\n\nEins[^1] <!-- Randnotiz --> zwei.\n\nWerkstatt\n---\n\n[^1]: Geheim.\n\n{notes}"
+        ),
+    );
+    let series = load_series(dir.path()).expect("series");
+    let rtf = export_chapter(&series, "b", "01.md", &options(Layout::NormPage, None))
+        .expect("manuscript")
+        .rtf;
+    at(&rtf, "# Kopf Eins[^1]  zwei.");
+    for left_out in ["Randnotiz", "Werkstatt", "Geheim", "Notiz", "titel:"] {
+        assert!(!rtf.contains(left_out), "{left_out}: {rtf}");
+    }
 }

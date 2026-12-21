@@ -4,14 +4,22 @@
 //! Wraps `writer_core::Document`. Every way that would replace a version on disk or in
 //! the editor first puts the other one as a conflict copy under
 //! `<band>/werkstatt/konflikte/`, where the author finds it.
+//!
+//! The folder of the chapter is opened once with the chapter (`Document::open_in`):
+//! reading, saving, checking and watching reach the file through it, follow no link put
+//! there later, at the file or on the way, wait at no pipe and read at most
+//! [`MAX_MARKDOWN_BYTES`]. A folder moved away counts as a chapter that is gone.
 
 use std::fs;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Local, NaiveDateTime};
-use writer_core::{DiskChange, Document, DocumentError, Watch};
+use writer_core::{
+    DiskChange, Document, DocumentError, FolderAnchor, OpenDir, OpenRefusal, Watch, WriteRefusal,
+};
+use writer_model::MAX_MARKDOWN_BYTES;
 
 /// Folder of the chapters in a book folder.
 const MANUSCRIPT: &str = "manuskript";
@@ -121,6 +129,10 @@ pub trait DiskListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct ChapterDocument {
     document: Document,
+    /// The folder of the band, opened with the chapter when it lies in its
+    /// `manuskript` folder, and where its path led then: conflict copies go there,
+    /// never through a path swapped meanwhile, and only while the band is still there.
+    book: Option<(OpenDir, FolderAnchor)>,
     watch: Mutex<Option<Watch>>,
 }
 
@@ -132,16 +144,55 @@ impl ChapterDocument {
 
 #[uniffi::export]
 impl ChapterDocument {
-    /// Reads the chapter file at `path`, in any encoding the core knows.
+    /// Reads the chapter file at `path`, in any encoding the core knows, at most
+    /// [`MAX_MARKDOWN_BYTES`], and keeps its folder open.
     ///
     /// # Errors
     ///
-    /// `Read` if the file cannot be read, `NotText` if it is no text.
+    /// `Read` if the file cannot be read, is a link, no ordinary file or too large,
+    /// `NotText` if it is no text.
     #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Self>, DocumentFailure> {
-        refuse_link(Path::new(&path), read_link_failure)?;
+        let path = Path::new(&path);
+        refuse_link(path, read_link_failure)?;
+        let name =
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| DocumentFailure::Read {
+                    reason: "Der Dateiname ist kein gültiger Text.".into(),
+                })?;
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        let refused = |refusal| match refusal {
+            OpenRefusal::Unreadable(e) => DocumentFailure::Read {
+                reason: e.to_string(),
+            },
+            _ => DocumentFailure::Read {
+                reason: "Der Ordner des Kapitels ist kein Ordner.".into(),
+            },
+        };
+        // In a band the folder of the band is held as well, and `manuskript` is opened
+        // from it without following a link.
+        let book_path = folder
+            .parent()
+            .filter(|_| folder.file_name().and_then(|n| n.to_str()) == Some(MANUSCRIPT));
+        let (book, dir) = match book_path {
+            Some(book_path) => {
+                let book = OpenDir::below(book_path, Path::new("")).map_err(refused)?;
+                let dir = book.folder(MANUSCRIPT).map_err(refused)?;
+                let anchor = FolderAnchor::of(book_path);
+                (Some((book, anchor)), dir)
+            }
+            None => (
+                None,
+                OpenDir::below(folder, Path::new("")).map_err(refused)?,
+            ),
+        };
         Ok(Arc::new(Self {
-            document: Document::open(path)?,
+            document: Document::open_in(dir, name, MAX_MARKDOWN_BYTES)?,
+            book,
             watch: Mutex::new(None),
         }))
     }
@@ -231,8 +282,8 @@ impl ChapterDocument {
         // A second document of the same file: it knows exactly the version copied, so
         // its save without `overwrite` fails if yet another one arrives meanwhile.
         refuse_link(&path, read_link_failure)?;
-        let theirs = Document::open(&path)?;
-        let copy = write_conflict_copy_at(&path, &theirs.text(), Local::now().naive_local())?;
+        let theirs = self.document.open_again()?;
+        let copy = self.conflict_copy(&theirs.text(), Local::now().naive_local())?;
         theirs.save(&text, false)?;
         self.settle_on(&theirs)?;
         Ok(copy)
@@ -249,7 +300,9 @@ impl ChapterDocument {
     pub fn take_theirs(&self, text: String) -> Result<String, DocumentFailure> {
         let path = self.document.path();
         refuse_link(&path, read_link_failure)?;
-        let copy = write_conflict_copy_at(&path, &text, Local::now().naive_local())?;
+        // Only a version on disk that can be read is taken; else no copy is made.
+        self.document.open_again()?;
+        let copy = self.conflict_copy(&text, Local::now().naive_local())?;
         self.document.reload()?;
         Ok(copy)
     }
@@ -266,24 +319,12 @@ impl ChapterDocument {
         text: String,
         listener: Arc<dyn DiskListener>,
     ) -> Result<(), DocumentFailure> {
-        let path = self.document.path();
-        // Claims the path at once: a file that came back meanwhile stays untouched.
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                return Err(DocumentFailure::ChangedOnDisk);
-            }
-            Err(e) => return Err(DocumentFailure::write(&e)),
-        }
+        // Claims the place at once: a file that came back meanwhile stays untouched
+        // (`Exists` becomes `ChangedOnDisk`).
+        self.document.create_again()?;
         if let Err(e) = self.document.save(&text, true) {
             // Leave no empty chapter behind; the text is still in the editor.
-            if fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
-                let _ = fs::remove_file(&path);
-            }
+            self.document.remove_if_empty();
             return Err(e.into());
         }
         self.watch(listener)
@@ -311,7 +352,39 @@ fn write_link_failure() -> DocumentFailure {
     }
 }
 
+#[uniffi::export]
 impl ChapterDocument {
+    /// Puts `text` as a conflict copy of this chapter into `werkstatt/konflikte` of the
+    /// band folder opened with it, named as with [`write_conflict_copy`]. Returns the
+    /// path of the copy.
+    ///
+    /// # Errors
+    ///
+    /// `Write` if the chapter does not lie in a `manuskript` folder or the copy cannot be
+    /// written.
+    pub fn write_conflict_copy(&self, text: String) -> Result<String, DocumentFailure> {
+        self.conflict_copy(&text, Local::now().naive_local())
+    }
+}
+
+impl ChapterDocument {
+    fn conflict_copy(&self, text: &str, now: NaiveDateTime) -> Result<String, DocumentFailure> {
+        let (book, anchor) = self.book.as_ref().ok_or_else(not_in_book)?;
+        let chapter = self.document.path();
+        // A band folder moved elsewhere (e.g. to the bin) gets no copy: it would look
+        // saved but lie outside the series.
+        let book_path = chapter
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(not_in_book)?;
+        let still_there = book.is_still_at(book_path, anchor).unwrap_or(false);
+        if !still_there {
+            return Err(book_gone());
+        }
+        let stem = chapter_stem(&chapter)?;
+        conflict_copy_in(book, &stem, text, now)
+    }
+
     /// After `other`, a second document of the same file, saved it: takes the file as
     /// the known state. Fails with `ChangedOnDisk` if the file no longer holds what
     /// `other` wrote, so a version written in between is not overwritten later.
@@ -344,45 +417,65 @@ fn write_conflict_copy_at(
     text: &str,
     now: NaiveDateTime,
 ) -> Result<String, DocumentFailure> {
-    let not_in_book = || DocumentFailure::Write {
-        reason: "Das Kapitel liegt in keinem Ordner „manuskript“ eines Bandes.".into(),
-    };
     let manuscript = chapter.parent().ok_or_else(not_in_book)?;
     if manuscript.file_name().and_then(|n| n.to_str()) != Some(MANUSCRIPT) {
         return Err(not_in_book());
     }
     let book = manuscript.parent().ok_or_else(not_in_book)?;
-    let stem = chapter
+    let stem = chapter_stem(chapter)?;
+    // A book folder gone elsewhere is not brought back by a copy. The book folder is
+    // opened once; `werkstatt/konflikte` and the copy are reached from it without
+    // following a link, also if a folder is swapped meanwhile.
+    let book = OpenDir::below(book, Path::new("")).map_err(|refusal| match refusal {
+        OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => {
+            DocumentFailure::write(&e)
+        }
+        _ => book_gone(),
+    })?;
+    conflict_copy_in(&book, &stem, text, now)
+}
+
+fn book_gone() -> DocumentFailure {
+    DocumentFailure::Write {
+        reason: "Der Ordner des Bandes ist nicht mehr da.".into(),
+    }
+}
+
+fn not_in_book() -> DocumentFailure {
+    DocumentFailure::Write {
+        reason: "Das Kapitel liegt in keinem Ordner „manuskript“ eines Bandes.".into(),
+    }
+}
+
+fn chapter_stem(chapter: &Path) -> Result<String, DocumentFailure> {
+    chapter
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
-        .ok_or_else(not_in_book)?;
-    // A book folder gone elsewhere is not brought back by a copy.
-    if !fs::metadata(book).is_ok_and(|m| m.is_dir()) {
-        return Err(DocumentFailure::Write {
-            reason: "Der Ordner des Bandes ist nicht mehr da.".into(),
-        });
-    }
-    let mut folder: PathBuf = book.to_path_buf();
+        .ok_or_else(not_in_book)
+}
+
+/// Puts `text` as a conflict copy named after `stem` into `werkstatt/konflikte` below
+/// the open band folder `book`, without following a link and never over a file.
+fn conflict_copy_in(
+    book: &OpenDir,
+    stem: &str,
+    text: &str,
+    now: NaiveDateTime,
+) -> Result<String, DocumentFailure> {
+    let mut folder = book.try_clone().map_err(|e| DocumentFailure::write(&e))?;
     for part in CONFLICTS {
-        folder.push(part);
-        // Never follow a link out of the series, as the loader does not either.
-        if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(DocumentFailure::Write {
-                reason: format!("„{part}“ ist eine Verknüpfung, Writer legt dort nichts ab."),
-            });
-        }
-    }
-    fs::create_dir_all(&folder).map_err(|e| DocumentFailure::write(&e))?;
-    // A link put in place while the folders were made would lead out of the book.
-    let inside = match (fs::canonicalize(&folder), fs::canonicalize(book)) {
-        (Ok(folder), Ok(book)) => folder.starts_with(book),
-        _ => false,
-    };
-    if !inside {
-        return Err(DocumentFailure::Write {
-            reason: "„werkstatt/konflikte“ führt aus dem Band hinaus, Writer legt dort nichts ab."
-                .into(),
-        });
+        folder = folder
+            .create_folder(part, false)
+            .map_err(|refusal| match refusal {
+                // Never follow a link out of the series, as the loader does not either.
+                WriteRefusal::Link => DocumentFailure::Write {
+                    reason: format!("„{part}“ ist eine Verknüpfung, Writer legt dort nichts ab."),
+                },
+                WriteRefusal::NotPlainFile => DocumentFailure::Write {
+                    reason: format!("„{part}“ ist kein Ordner, Writer legt dort nichts ab."),
+                },
+                WriteRefusal::Failed(e) => DocumentFailure::write(&e),
+            })?;
     }
     let base = format!("{stem}-{}", now.format("%Y-%m-%d-%H%M%S"));
     for n in 1u32.. {
@@ -391,27 +484,14 @@ fn write_conflict_copy_at(
         } else {
             format!("{base}-{n}.md")
         };
-        let path = folder.join(name);
-        let mut file = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => file,
+        match folder.create_file(&name, text.as_bytes()) {
+            Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            // A cut-off copy is removed again: it would look like a whole version; the
+            // text is still in the caller's hands.
             Err(e) => return Err(DocumentFailure::write(&e)),
-        };
-        let written = file
-            .write_all(text.as_bytes())
-            .and_then(|()| file.sync_all());
-        if let Err(e) = written {
-            // A cut-off copy would look like a whole version; the text is still in the
-            // caller's hands.
-            drop(file);
-            let _ = fs::remove_file(&path);
-            return Err(DocumentFailure::write(&e));
         }
-        return Ok(path.to_string_lossy().into_owned());
+        return Ok(folder.path().join(name).to_string_lossy().into_owned());
     }
     unreachable!("u32 names run out")
 }
@@ -560,6 +640,17 @@ mod tests {
             Err(DocumentFailure::Write { .. })
         ));
         assert!(names(elsewhere.path()).is_empty());
+
+        // Also as the second folder on the way.
+        fs::remove_file(dir.path().join("baende/01-eins/werkstatt")).expect("unlink");
+        fs::create_dir(dir.path().join("baende/01-eins/werkstatt")).expect("workshop");
+        std::os::unix::fs::symlink(elsewhere.path(), conflicts(&dir)).expect("link");
+        let result = write_conflict_copy_at(&path, "x", now());
+        assert!(
+            matches!(&result, Err(DocumentFailure::Write { reason }) if reason.contains("„konflikte“ ist eine Verknüpfung")),
+            "{result:?}"
+        );
+        assert!(names(elsewhere.path()).is_empty());
     }
 
     #[cfg(unix)]
@@ -588,6 +679,123 @@ mod tests {
         assert_eq!(fs::read(&outside).expect("outside"), b"fremd\n");
         assert_eq!(doc.text(), "alt\n");
         assert!(names(&conflicts(&dir)).is_empty());
+    }
+
+    #[test]
+    fn a_chapter_above_the_limit_is_not_opened() {
+        let (_dir, path) = chapter(b"");
+        let size = writer_model::MAX_MARKDOWN_BYTES + 1;
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_len(size))
+            .expect("grow");
+        assert!(matches!(
+            ChapterDocument::open(path.to_string_lossy().into_owned()),
+            Err(DocumentFailure::Read { .. })
+        ));
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_link_gets_nothing_written() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let manuscript = path.parent().expect("folder").to_path_buf();
+        let outside = dir.path().join("fremd");
+        fs::create_dir(&outside).expect("outside");
+        fs::write(outside.join("03-markt.md"), b"fremd\n").expect("their file");
+        fs::rename(&manuscript, dir.path().join("weg")).expect("move");
+        std::os::unix::fs::symlink(&outside, &manuscript).expect("link");
+
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChangeKind::Removed)));
+        let (tx, _rx) = mpsc::channel();
+        assert!(
+            doc.recreate("meins\n".into(), Arc::new(Channel(tx)))
+                .is_err()
+        );
+        assert!(doc.keep_mine("meins\n".into()).is_err());
+        assert!(doc.save("meins\n".into(), true).is_err());
+        assert_eq!(names(&outside), vec!["03-markt.md".to_string()]);
+        assert_eq!(
+            fs::read(outside.join("03-markt.md")).expect("their"),
+            b"fremd\n"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("weg/03-markt.md")).expect("moved"),
+            b"alt\n"
+        );
+    }
+
+    #[test]
+    fn conflict_copies_go_only_to_the_band_folder_opened_with_the_chapter() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let band = dir.path().join("baende/01-eins");
+        let outside = dir.path().join("fremd");
+        fs::create_dir_all(outside.join("manuskript")).expect("outside");
+        fs::write(&path, b"von aussen\n").expect("write");
+        fs::rename(&band, dir.path().join("weg")).expect("move");
+        std::os::unix::fs::symlink(&outside, &band).expect("link");
+
+        assert!(doc.take_theirs("meins\n".into()).is_err());
+        assert!(matches!(
+            doc.write_conflict_copy("meins\n".into()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert!(!outside.join("werkstatt").exists());
+        assert!(!dir.path().join("weg/werkstatt").exists());
+
+        // Moved without a link: no copy in the moved band either.
+        fs::remove_file(&band).expect("unlink");
+        assert!(doc.write_conflict_copy("meins\n".into()).is_err());
+        assert!(!dir.path().join("weg/werkstatt").exists());
+
+        // Back in place: the copy goes to the band.
+        fs::rename(dir.path().join("weg"), &band).expect("back");
+        let copy = doc.write_conflict_copy("meins\n".into()).expect("copy");
+        assert_eq!(fs::read_to_string(&copy).expect("copy"), "meins\n");
+        assert_eq!(names(&conflicts(&dir)).len(), 1);
+    }
+
+    #[test]
+    fn no_conflict_copy_when_a_folder_above_the_band_moved_behind_a_link() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let books = dir.path().join("baende");
+        let away = dir.path().join("weg");
+        fs::rename(&books, &away).expect("move");
+        std::os::unix::fs::symlink(&away, &books).expect("link back");
+        assert!(matches!(
+            doc.write_conflict_copy("meins\n".into()),
+            Err(DocumentFailure::Write { .. })
+        ));
+        assert!(!away.join("01-eins/werkstatt").exists());
+    }
+
+    #[test]
+    fn take_theirs_of_an_unreadable_file_makes_no_copy() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        fs::remove_file(&path).expect("remove");
+        assert!(doc.take_theirs("meins\n".into()).is_err());
+        assert!(names(&conflicts(&dir)).is_empty());
+    }
+
+    #[test]
+    fn a_pipe_at_the_chapter_does_not_block_opening() {
+        let (_dir, path) = chapter(b"");
+        fs::remove_file(&path).expect("remove");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let opened = ChapterDocument::open(path.to_string_lossy().into_owned());
+            let _ = tx.send(matches!(opened, Err(DocumentFailure::Read { .. })));
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(5)).expect("in time"));
     }
 
     #[test]
@@ -692,6 +900,43 @@ mod tests {
         ));
         assert!(!path.exists());
         assert!(names(&conflicts(&dir)).is_empty());
+    }
+
+    /// Someone puts a second name of a private file outside in place of the chapter:
+    /// Writer neither opens it nor copies its text into `werkstatt/konflikte`, and the
+    /// private file stays as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_chapter_with_a_second_name_is_neither_read_nor_copied() {
+        let (dir, path) = chapter(b"alt\n");
+        let doc = open(&path);
+        let outside = TempDir::new().expect("temp");
+        let private = outside.path().join("privat.md");
+        fs::write(&private, b"privat\n").expect("file");
+        fs::remove_file(&path).expect("remove");
+        if fs::hard_link(&private, &path).is_err() {
+            // Another volume; nothing to test.
+            return;
+        }
+        let reason =
+            "Die Datei hat einen zweiten Namen (eine harte Verknüpfung), Writer liest sie nicht.";
+        match ChapterDocument::open(path.to_string_lossy().into_owned()) {
+            Err(DocumentFailure::Read { reason: got }) => assert_eq!(got, reason),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        assert_eq!(doc.check_disk(), Ok(Some(DiskChangeKind::Modified)));
+        assert_eq!(
+            doc.keep_mine("meins\n".into()),
+            Err(DocumentFailure::Read {
+                reason: reason.into()
+            })
+        );
+        assert!(matches!(
+            doc.take_theirs("meins\n".into()),
+            Err(DocumentFailure::Read { .. })
+        ));
+        assert!(names(&conflicts(&dir)).is_empty());
+        assert_eq!(fs::read(&private).expect("private"), b"privat\n");
     }
 
     #[test]

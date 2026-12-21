@@ -1,6 +1,7 @@
 import Foundation
 
-/// Reordering in the outline of the window: chapters within their book,
+/// Reordering in the outline of the window: chapters within their book or
+/// into another one,
 /// scenes within their chapter or into another one, and taking the steps
 /// back. The rules are in
 /// `OutlineReorder.swift`, the work on the files in the core; it runs in
@@ -20,6 +21,81 @@ extension SeriesSession {
         if case .done(let left) = await orderChapters(order, in: bookFolder) {
             info = withSourcesLeft(
                 left, String(localized: "Kapitel verschoben. Zurück über Bearbeiten > Umordnen rückgängig."))
+        }
+    }
+
+    /// Puts the dragged chapter `drag` into the book `bookFolder` before its
+    /// chapter at `destination` (up to their number: at the end), as the
+    /// outline reports a drop.
+    func moveChapter(_ drag: ChapterDrag, toBook bookFolder: String, at destination: Int) async {
+        guard OutlineReorder.takes(
+            drag, series: path, sourceLabel: chapter(drag.chapter)?.label, intoBook: bookFolder)
+        else { return }
+        await moveChapter(drag.chapter, toBook: bookFolder, at: destination)
+    }
+
+    /// Puts the chapter `source` into the book `bookFolder` before its chapter
+    /// at `destination`, `nil` for the end.
+    func moveChapter(_ source: ChapterRef, toBook bookFolder: String, at destination: Int? = nil) async {
+        guard let sourceFiles = book(folder: source.bookFolder)?.chapters.map(\.file),
+            let target = book(folder: bookFolder), source.bookFolder != bookFolder
+        else { return }
+        // The chapters as the outline shows them: if the book has others by
+        // now, the place would be another one, and the core refuses.
+        let seen = target.chapters.map(\.file)
+        let place = destination ?? seen.count
+        guard sourceFiles.contains(source.file), (0...seen.count).contains(place) else { return }
+        guard await startReorder(writesAlmanac: true) else { return }
+        defer { endReorder() }
+        releaseOpenChapter(inBook: source.bookFolder)
+        releaseOpenChapter(inBook: bookFolder)
+        let path = path
+        let result = await Task.detached {
+            Result {
+                try AmiscaraWriter.moveChapter(
+                    seriesPath: path, fromBook: source.bookFolder, file: source.file, toBook: bookFolder,
+                    seen: seen, at: UInt32(place))
+            }
+        }.value
+        switch result {
+        case .success(let done):
+            let step = ChapterMoveStep(done)
+            chapterMoved(step.names, step: step)
+            await reloadAfterReorder()
+            info = withSourcesLeft(
+                done.sourcesKept.map(SourceLeft.init),
+                String(localized: "Kapitel in „\(target.label)“ verschoben. Zurück über Bearbeiten > Umordnen rückgängig."))
+        case .failure(let error):
+            let failure = reorderFailure(error)
+            // Some files may have new names already: the findings no longer know which.
+            review.chaptersUncertain(inBook: source.bookFolder, files: sourceFiles)
+            review.chaptersUncertain(inBook: bookFolder, files: seen)
+            await reloadAfterReorder()
+            info = failure.text
+        }
+    }
+
+    /// Takes the move `step` of a chapter into another book back.
+    private func takeBack(_ step: ChapterMoveStep) async -> ReorderOutcome {
+        guard await startReorder(writesAlmanac: true) else { return .notStarted }
+        defer { endReorder() }
+        releaseOpenChapter(inBook: step.from.bookFolder)
+        releaseOpenChapter(inBook: step.to.bookFolder)
+        let path = path
+        let result = await Task.detached { Result { try step.undo(path) } }.value
+        switch result {
+        case .success(let left):
+            chapterMoveUndone(step)
+            await reloadAfterReorder()
+            return .done(left: left)
+        case .failure(let error):
+            let failure = reorderFailure(error)
+            for folder in [step.from.bookFolder, step.to.bookFolder] {
+                review.chaptersUncertain(inBook: folder, files: book(folder: folder)?.chapters.map(\.file) ?? [])
+            }
+            await reloadAfterReorder()
+            info = failure.text
+            return .failed(text: failure.text, final: failure.final)
         }
     }
 
@@ -111,6 +187,8 @@ extension SeriesSession {
             if case .done = outcome, let back {
                 selection = back
             }
+        case .chapterMove(let move):
+            outcome = await takeBack(move)
         }
         switch outcome {
         case .done(let left):
@@ -123,8 +201,11 @@ extension SeriesSession {
             // it; so would one whose book or chapter the outline, loaded
             // again since, no longer has.
             if final || isGone(step) {
-                dropLastReorderStep()
-                info = String(localized: "\(text) Dieser Schritt lässt sich nicht mehr zurücknehmen.")
+                let steps = reorderHistory.steps.count
+                dropLostReorderStep()
+                info = steps - reorderHistory.steps.count > 1
+                    ? String(localized: "\(text) Dieser Schritt und ältere in beiden Bänden lassen sich nicht mehr zurücknehmen.")
+                    : String(localized: "\(text) Dieser Schritt lässt sich nicht mehr zurücknehmen.")
             }
         }
     }
@@ -137,6 +218,7 @@ extension SeriesSession {
             // Also a book that lost its chapters, e.g. with its folder `manuskript`.
             guard let files = book(folder: bookFolder)?.chapters.map(\.file) else { return true }
             return !previousOrder.isEmpty && Set(files).isDisjoint(with: previousOrder)
+        case .chapterMove(let move): return chapter(move.to) == nil || book(folder: move.from.bookFolder) == nil
         case .scene, .sceneTransfer: return step.chapters.contains { self.chapter($0) == nil }
         }
     }
@@ -204,9 +286,7 @@ extension SeriesSession {
         }.value
         switch result {
         case .success(let done):
-            let left = done.sourcesKept.map {
-                SourceLeft(path: $0.path, name: $0.name, index: $0.index, source: $0.source)
-            }
+            let left = done.sourcesKept.map(SourceLeft.init)
             let names = Dictionary(done.renames.map { ($0.from, $0.to) }, uniquingKeysWith: { first, _ in first })
             chaptersRenamed(
                 inBook: bookFolder, names,
@@ -304,6 +384,30 @@ extension SeriesSession {
             try? await Task.sleep(for: .milliseconds(20))
         }
         await reload(whileReordering: true)
+    }
+}
+
+extension SourceLeft {
+    init(_ kept: KeptSource) {
+        self.init(path: kept.path, name: kept.name, index: kept.index, source: kept.source)
+    }
+}
+
+extension ChapterMoveStep {
+    /// The step for the move `done` of the core.
+    init(_ done: ChapterMove) {
+        let from = ChapterRef(bookFolder: done.fromBook, file: done.fromFile)
+        let to = ChapterRef(bookFolder: done.toBook, file: done.toFile)
+        var names: ChapterNames = [from: to]
+        for (folder, renames) in [(done.fromBook, done.fromRenames), (done.toBook, done.toRenames)] {
+            for rename in renames {
+                names[ChapterRef(bookFolder: folder, file: rename.from)] =
+                    ChapterRef(bookFolder: folder, file: rename.to)
+            }
+        }
+        self.init(from: from, to: to, names: names) { path in
+            try undoMoveChapter(seriesPath: path, done: done).map(SourceLeft.init)
+        }
     }
 }
 

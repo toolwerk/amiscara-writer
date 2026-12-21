@@ -68,12 +68,10 @@ enum RunScope: Hashable, Sendable {
     case book(folder: String)
     case chapter(ChapterRef)
 
-    /// Chapter files of the book in `bookFolder` got new names (`names`: old to new).
-    func renamed(inBook bookFolder: String, _ names: [String: String]) -> RunScope {
-        guard case .chapter(let chapter) = self, chapter.bookFolder == bookFolder,
-              let file = names[chapter.file]
-        else { return self }
-        return .chapter(ChapterRef(bookFolder: bookFolder, file: file))
+    /// Chapters got the new names `names`.
+    func renamed(_ names: ChapterNames) -> RunScope {
+        guard case .chapter(let chapter) = self else { return self }
+        return .chapter(chapter.renamed(names))
     }
 }
 
@@ -97,9 +95,9 @@ struct FindingRun: Equatable, Sendable {
     /// `RunCheck.id` of the checks chosen.
     let checks: Set<String>
 
-    /// Chapter files of the book in `bookFolder` got new names (`names`: old to new).
-    func renamed(inBook bookFolder: String, _ names: [String: String]) -> FindingRun {
-        FindingRun(scope: scope.renamed(inBook: bookFolder, names), checks: checks)
+    /// Chapters got the new names `names`.
+    func renamed(_ names: ChapterNames) -> FindingRun {
+        FindingRun(scope: scope.renamed(names), checks: checks)
     }
 
     /// The name of the whole series as a part to check.
@@ -244,32 +242,25 @@ struct FindingList: Equatable, Sendable {
         keepingPlaces || (!isStale(chapter) && !unsavedInput) ? marks(for: chapter) : []
     }
 
-    /// Chapter files of the book in `bookFolder` got new names (`names`:
-    /// old to new) while their text stayed: findings, what was set aside
-    /// and the chapters changed since the check follow them.
-    mutating func renameChapters(inBook bookFolder: String, _ names: [String: String]) {
+    /// Chapters got the new names `names` while their text stayed: findings,
+    /// what was set aside and the chapters changed since the check follow them.
+    mutating func renameChapters(_ names: ChapterNames) {
         guard !names.isEmpty else { return }
-        func renamed(_ chapter: ChapterRef) -> ChapterRef {
-            guard chapter.bookFolder == bookFolder, let file = names[chapter.file] else { return chapter }
-            return ChapterRef(bookFolder: bookFolder, file: file)
-        }
         var paths: [String: String] = [:]
-        for (old, new) in names {
-            paths[ChapterRef(bookFolder: bookFolder, file: old).path] = ChapterRef(bookFolder: bookFolder, file: new).path
-        }
+        for (old, new) in names { paths[old.path] = new.path }
         func renamed(_ key: FindingKey) -> FindingKey {
             guard let new = paths[key.path] else { return key }
             return FindingKey(kind: key.kind, path: new, message: key.message, place: key.place)
         }
         items = items.map { item in
-            guard let chapter = item.chapter, renamed(chapter) != chapter else { return item }
+            guard let chapter = item.chapter, let new = names[chapter] else { return item }
             return FindingItem(
                 id: item.id, key: renamed(item.key), origin: item.origin, path: paths[item.path] ?? item.path,
-                chapter: renamed(chapter), line: item.line, excerpt: item.excerpt, message: item.message,
+                chapter: new, line: item.line, excerpt: item.excerpt, message: item.message,
                 proposal: item.proposal, intended: item.intended)
         }
         dismissed = Set(dismissed.map(renamed))
-        stale = Set(stale.map(renamed))
+        stale = Set(stale.map { $0.renamed(names) })
     }
 
     /// "<Kapitel>, Zeile 14" or "<Datei>, Zeile 9"; without a line the name alone.

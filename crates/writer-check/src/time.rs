@@ -113,7 +113,7 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
                     }
                     continue;
                 };
-                let place = Place::new(span, chapter, Some(scene));
+                let mut place = Place::new(span, chapter, Some(scene));
                 let (of, scene_frame) = scene_frame.get_or_insert_with(|| match &own {
                     Some(own) => (
                         "Kapitels",
@@ -135,6 +135,8 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
                         report(FindingKind::Chronology, Some(info.line), &|| {
                             format!("Die Szene spielt vor {}.", before.name(chapter))
                         });
+                        // A look back: the text behind it may count from before it.
+                        place.adjacent = false;
                     } else {
                         gaps.extend(Gap::new(before, &place));
                     }
@@ -177,7 +179,8 @@ struct Place<'a> {
     chapter: &'a ChapterFile,
     /// `None` for the chapter as a whole.
     scene: Option<&'a Scene>,
-    /// Whether nothing without a date was told since.
+    /// Whether a jump in time right behind counts from here: nothing without a date was
+    /// told since, and this is no scene told out of order.
     adjacent: bool,
 }
 
@@ -219,9 +222,9 @@ impl<'a> Place<'a> {
 
 /// A place whose text may tell the time since the place right before.
 struct Gap {
-    /// The first byte of the first paragraph of the scene; `None` for the start of the
-    /// chapter.
-    at: Option<usize>,
+    /// The first byte of the first paragraph of the scene and the end of the scene; `None`
+    /// for the start of the chapter.
+    at: Option<(usize, usize)>,
     earlier: DateSpan,
     later: DateSpan,
     /// The two places for the message.
@@ -229,13 +232,15 @@ struct Gap {
 }
 
 impl Gap {
-    /// `None` if something without a date lies between, or if both are the same time.
+    /// `None` if no jump counts from `before`, or if both are the same time.
     fn new(before: &Place, place: &Place) -> Option<Self> {
         if !before.adjacent || before.span.same_anchor(&place.span) {
             return None;
         }
         Some(Self {
-            at: place.scene.map(|scene| scene.opening.bytes.start),
+            at: place
+                .scene
+                .map(|scene| (scene.opening.bytes.start, scene.pos.bytes.end)),
             earlier: before.span.clone(),
             later: place.span.clone(),
             between: match (before.scene, place.scene) {
@@ -321,12 +326,13 @@ fn jump_findings(
         .collect()
 }
 
-/// The first text of the chapter with its byte, or that of the paragraph that starts at
-/// byte `at`; `None` if there is none any more, because the file changed since loading.
+/// The first text of the chapter with its byte, or with `at` that of the scene whose first
+/// paragraph starts and which ends at these bytes; `None` if no paragraph starts there any
+/// more, because the file changed since loading.
 fn start_of<'a>(
     prose: &'a str,
     paragraphs: &[(usize, usize)],
-    at: Option<usize>,
+    at: Option<(usize, usize)>,
 ) -> Option<(usize, &'a str)> {
     // A paragraph that is nothing but a comment is none to the reader.
     let text = |&(from, to): &(usize, usize)| {
@@ -336,11 +342,14 @@ fn start_of<'a>(
     };
     match at {
         None => paragraphs.iter().find_map(text),
-        Some(at) => {
+        Some((start, end)) => {
             let index = paragraphs
-                .binary_search_by_key(&at, |&(from, _)| from)
+                .binary_search_by_key(&start, |&(from, _)| from)
                 .ok()?;
-            text(&paragraphs[index])
+            let scene = paragraphs[index..]
+                .iter()
+                .take_while(|&&(from, _)| from < end);
+            scene.into_iter().find_map(text)
         }
     }
 }

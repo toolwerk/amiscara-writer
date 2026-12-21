@@ -709,7 +709,38 @@ fn a_scope_keeps_the_scene_before_as_measure() {
         .iter()
         .map(|f| f.kind)
         .collect();
-    assert_eq!(kinds, [FindingKind::Chronology, FindingKind::TimeJump]);
+    assert_eq!(kinds, [FindingKind::Chronology]);
+}
+
+#[test]
+fn a_jump_does_not_count_from_a_look_back() {
+    let text = scenes(&[
+        ("2026-05-20", "Eins."),
+        ("2026-05-01", "Zwei."),
+        ("2026-05-21", "Einen Tag später."),
+    ]);
+    assert_eq!(told(&[("", &text)]).len(), 1);
+    let first = scenes(&[("2026-05-20", "Eins."), ("2026-05-01", "Zwei.")]);
+    assert_eq!(
+        told(&[("", &first), ("2026-05-21", "Einen Tag später.")]).len(),
+        1
+    );
+}
+
+#[test]
+fn a_paragraph_without_text_does_not_hide_the_jump_of_its_scene() {
+    let jump = "[^1]\n\nZehn Jahre später.\n\n[^1]: Fußnote.";
+    let found = told(&[(
+        "",
+        &scenes(&[
+            ("2026-05-10", "Eins."),
+            ("2026-05-11", jump),
+            ("2026-05-11", "`x`"),
+            ("", "Zehn Jahre später."),
+        ]),
+    )]);
+    let lines: Vec<_> = found.iter().map(|f| f.1).collect();
+    assert_eq!(lines, [Some(15)]);
 }
 
 #[test]

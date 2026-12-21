@@ -237,15 +237,5 @@ fn certain_mentions(
         cache_dir.ok_or_else(|| "Das System nennt keinen Ordner für den Index.".to_owned())?;
     let mut index = MentionIndex::open(cache_dir, &folder.root).map_err(|e| e.to_string())?;
     index.update(folder).map_err(|e| e.to_string())?;
-    let places = index.certain_places().map_err(|e| e.to_string())?;
-    Ok(places
-        .into_iter()
-        .map(|(entry, place)| ChapterMention {
-            book: place.book,
-            chapter: place.file,
-            line: place.line,
-            kind: entry.kind,
-            id: entry.id,
-        })
-        .collect())
+    index.certain_places().map_err(|e| e.to_string())
 }

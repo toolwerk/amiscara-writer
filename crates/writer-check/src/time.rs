@@ -50,11 +50,9 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
             (Some(file), StorySpan::Span(span)) => Some(Frame::new(&span, &file.story_time)),
             _ => None,
         };
-        // The last chapter with a story time, and the last place with a date.
+        // The last chapter with a story time, and the places with a date.
         let mut last_chapter: Option<Place> = None;
-        let mut last: Option<Place> = None;
-        // The latest of these places: a look back leaves it, and the text returns to it.
-        let mut present: Option<Place> = None;
+        let mut told = Told::default();
         for chapter in &book.chapters {
             let path = Path::new(BOOKS)
                 .join(&book.folder)
@@ -89,7 +87,7 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
                         )
                     });
                 }
-                let before = [&last_chapter, &last].into_iter().flatten();
+                let before = [&last_chapter, &told.last].into_iter().flatten();
                 if let Some(before) = before.into_iter().find(|b| own.is_before(b)) {
                     early = true;
                     report(FindingKind::Chronology, None, &|| {
@@ -105,14 +103,12 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
                     (&scene.info, folder.scene_story_span(scene, &anchors))
                 else {
                     if index == 0
-                        && let (Some(own), Some(before)) = (&own, &last)
+                        && let Some(own) = &own
                         && !early
                     {
-                        gaps.extend(Gap::new(before, present.as_ref(), own, scene));
+                        gaps.extend(Gap::new(&told, own, scene));
                     }
-                    if let Some(last) = &mut last {
-                        last.adjacent = false;
-                    }
+                    told.interrupt();
                     continue;
                 };
                 let place = Place::new(span, chapter, Some(scene));
@@ -132,34 +128,26 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
                     });
                 }
                 // A chapter told too early has its finding, its first date needs no other.
-                if let Some(before) = last.as_ref().filter(|_| in_chapter || !early) {
+                if let Some(before) = told.last.as_ref().filter(|_| in_chapter || !early) {
                     if place.is_before(before) {
                         report(FindingKind::Chronology, Some(info.line), &|| {
                             format!("Die Szene spielt vor {}.", before.name(chapter))
                         });
                     } else {
-                        gaps.extend(Gap::new(before, present.as_ref(), &place, scene));
+                        gaps.extend(Gap::new(&told, &place, scene));
                     }
                 }
                 in_chapter = true;
-                if present.as_ref().is_none_or(|p| !place.is_before(p)) {
-                    present = Some(place.clone());
-                }
-                last = Some(place);
+                told.push(place);
             }
 
             if let Some(own) = own {
                 if !in_chapter {
-                    if present.as_ref().is_none_or(|p| !own.is_before(p)) {
-                        present = Some(own.clone());
-                    }
-                    last = Some(own.clone());
+                    told.push(own.clone());
                 }
                 last_chapter = Some(own);
-            } else if chapter.scenes.is_empty()
-                && let Some(last) = &mut last
-            {
-                last.adjacent = false;
+            } else if chapter.scenes.is_empty() {
+                told.interrupt();
             }
             if wanted && !gaps.is_empty() {
                 jumps.insert(path, gaps);
@@ -185,8 +173,6 @@ struct Place<'a> {
     chapter: &'a ChapterFile,
     /// `None` for the chapter as a whole.
     scene: Option<&'a Scene>,
-    /// Whether nothing without a date was told since.
-    adjacent: bool,
 }
 
 impl<'a> Place<'a> {
@@ -195,7 +181,6 @@ impl<'a> Place<'a> {
             span,
             chapter,
             scene,
-            adjacent: true,
         }
     }
 
@@ -225,6 +210,34 @@ impl<'a> Place<'a> {
     }
 }
 
+/// What of a book was told so far.
+#[derive(Default)]
+struct Told<'a> {
+    /// The last place with a date.
+    last: Option<Place<'a>>,
+    /// Whether nothing without a date was told since.
+    adjacent: bool,
+    /// The date that reaches the latest day: a look back leaves it, and the text returns
+    /// to it.
+    present: Option<DateSpan>,
+}
+
+impl<'a> Told<'a> {
+    fn push(&mut self, place: Place<'a>) {
+        let present = self.present.as_ref();
+        if present.is_none_or(|present| place.span.last >= present.last) {
+            self.present = Some(place.span.clone());
+        }
+        self.last = Some(place);
+        self.adjacent = true;
+    }
+
+    /// Something without a date was told.
+    fn interrupt(&mut self) {
+        self.adjacent = false;
+    }
+}
+
 /// The start of a scene whose text may tell the time since the place right before.
 struct Gap {
     /// The first byte of the first paragraph of the scene.
@@ -232,27 +245,26 @@ struct Gap {
     /// The end of the scene.
     to: usize,
     earlier: DateSpan,
-    /// The latest date before, if `earlier` is told as a look back from it.
-    present: Option<DateSpan>,
+    /// The latest date before; not `earlier` behind a look back.
+    present: DateSpan,
     later: DateSpan,
     /// The two places for the message.
     between: &'static str,
 }
 
 impl Gap {
-    /// The gap from `before` to `place`, which starts with `scene`; `None` if something
-    /// without a date lies between, or if both are the same time.
-    fn new(before: &Place, present: Option<&Place>, place: &Place, scene: &Scene) -> Option<Self> {
-        if !before.adjacent || before.span.same_anchor(&place.span) {
+    /// The gap from the last place of `told` to `place`, which starts with `scene`; `None`
+    /// if something without a date lies between, or if both are the same time.
+    fn new(told: &Told, place: &Place, scene: &Scene) -> Option<Self> {
+        let before = told.last.as_ref()?;
+        if !told.adjacent || before.span.same_anchor(&place.span) {
             return None;
         }
         Some(Self {
             from: scene.opening.bytes.start,
             to: scene.pos.bytes.end,
             earlier: before.span.clone(),
-            present: present
-                .filter(|present| before.is_before(present))
-                .map(|present| present.span.clone()),
+            present: told.present.clone()?,
             later: place.span.clone(),
             between: match (before.scene, place.scene) {
                 (None, None) => "dem vorigen Kapitel und diesem",
@@ -364,8 +376,7 @@ fn jump_message(text: &str, calendar: &Calendar, gap: &Gap) -> Option<String> {
     let (least, most) = jump.days(calendar)?;
     let fits = |(min, max): (i64, i64)| max >= least && min <= most;
     let (min, max) = calendar.distance(&gap.earlier, &gap.later);
-    let present = gap.present.as_ref();
-    if fits((min, max)) || present.is_some_and(|p| fits(calendar.distance(p, &gap.later))) {
+    if fits((min, max)) || fits(calendar.distance(&gap.present, &gap.later)) {
         return None;
     }
     // Dates that overlap: both may lie on the same day.

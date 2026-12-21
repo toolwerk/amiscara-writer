@@ -683,8 +683,13 @@ fn a_file_changed_since_loading_gives_no_wrong_place() {
     let root = series(&[("", &text)]);
     let folder = load_series(root.path()).expect("series");
     assert_eq!(check_time(&folder).len(), 1);
-    write(root.path(), &file(1), "Neu.\n");
-    assert_eq!(check_time(&folder), Vec::new());
+    for text in [
+        "Neu.\n",
+        "Neu und etwas länger als vorher.\n\nZehn Jahre später.",
+    ] {
+        write(root.path(), &file(1), text);
+        assert_eq!(check_time(&folder), Vec::new(), "{text}");
+    }
 }
 
 #[test]
@@ -758,6 +763,70 @@ fn a_look_back_of_several_scenes_or_a_chapter_leaves_the_present() {
             "{jump}"
         );
     }
+}
+
+#[test]
+fn a_vague_date_does_not_hide_the_present() {
+    let text = scenes(&[
+        ("2026-05-20", "Eins."),
+        ("2026-05", "Zwei."),
+        ("2026-05-03", "Drei."),
+        ("2026-05-21", "Einen Tag später."),
+    ]);
+    assert_eq!(told(&[("", &text)]), []);
+}
+
+#[test]
+fn a_scene_out_of_order_has_no_second_finding_for_its_jump() {
+    let text = scenes(&[("2026-05-20", "Eins."), ("2026-05-10", "Drei Tage später.")]);
+    let root = series(&[("", &text)]);
+    let kinds: Vec<_> = findings(root.path()).iter().map(|f| f.kind).collect();
+    assert_eq!(kinds, [FindingKind::Chronology]);
+}
+
+#[test]
+fn a_scene_partly_in_its_chapter_is_no_contradiction() {
+    let text = scenes(&[("2026-05", "Eins.")]);
+    assert_eq!(told(&[("2026-05-10\n  ende: 2026-05-20", &text)]), []);
+}
+
+#[test]
+fn a_chapter_is_compared_with_the_one_before_also_behind_a_look_back() {
+    let first = scenes(&[("2026-05-20", "Eins."), ("2026-05-01", "Zwei.")]);
+    let found = told(&[
+        ("2026-05-20\n  ende: 2026-05-20", &first),
+        ("2026-05-10", "Text."),
+    ]);
+    let last = found.last().expect("finding");
+    assert_eq!(
+        (last.0, last.2.as_str()),
+        (
+            2,
+            "Das Kapitel spielt vor dem vorigen Kapitel 01-kapitel.md (2026-05-20)."
+        )
+    );
+}
+
+#[test]
+fn the_findings_of_scenes_have_the_kinds_and_origin_of_time() {
+    let text = scenes(&[
+        ("2026-05-20", "Eins."),
+        ("2026-05-10", "Zwei."),
+        ("2026-06-10", "Zehn Jahre später."),
+    ]);
+    let root = series(&[("2026-05\n  ende: 2026-05", &text)]);
+    let folder = load_series(root.path()).expect("series");
+    let found = all_findings(&folder);
+    let kinds: Vec<_> = found.iter().map(|f| f.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            FindingKind::Chronology,
+            FindingKind::StoryFrame,
+            FindingKind::TimeJump
+        ]
+    );
+    assert!(found.iter().all(|f| f.kind.origin() == Origin::Time));
 }
 
 #[test]

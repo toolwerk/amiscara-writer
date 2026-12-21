@@ -188,8 +188,11 @@ pub fn unknown_names(
                 continue;
             }
             let key = word_key(word);
+            // An exception also in the genitive: "Hannes" where "Hanne" is ignored.
+            let exception = |key: &str| lists.exceptions.contains(key);
             if lists.is_title(&key)
-                || lists.exceptions.contains(&key)
+                || exception(&key)
+                || key.strip_suffix('s').is_some_and(exception)
                 || series.is_ordinary(&key)
                 || own.is_ordinary(&key)
             {
@@ -477,6 +480,11 @@ mod tests {
                 &rules
             ),
             names(&["Kunz"])
+        );
+        // An exception counts in the genitive as well.
+        assert_eq!(
+            found_with(&[], "Er sah Stempels Griff.", &rules),
+            names(&["Griff"])
         );
     }
 

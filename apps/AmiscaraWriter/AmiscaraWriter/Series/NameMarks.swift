@@ -138,6 +138,7 @@ struct NameMarks {
         shownCertain = certain
         shownNew = nil
         notice = nil
+        cardToShow = nil
     }
 
     /// The cursor came to the new name `name`: the side offers to add it
@@ -147,6 +148,13 @@ struct NameMarks {
         shown = []
         shownCertain = true
         notice = nil
+        cardToShow = nil
+    }
+
+    /// Whether a name was added and its card has not come yet; until then the
+    /// side offers nothing to add.
+    var awaitsCard: Bool {
+        cardToShow != nil
     }
 
     /// Starts adding `name` to the almanac; `false` while another one is
@@ -159,11 +167,13 @@ struct NameMarks {
     }
 
     /// Adding the name ended: with `error` the side says why it failed,
-    /// else the card of the entry with `key` shows once a result has it.
+    /// else the card of the entry with `key` shows once a result has it. A
+    /// failure keeps the card of a name added before. The card waited for
+    /// goes when the cursor comes to another name.
     mutating func finishCreating(error: String?, key: String?) {
         creating = nil
         notice = error
-        cardToShow = error == nil ? key : nil
+        if error == nil { cardToShow = key }
     }
 
     /// The new name offered is no longer new (it was ignored).

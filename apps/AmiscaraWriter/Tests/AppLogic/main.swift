@@ -2855,7 +2855,10 @@ do {
     check(names.notice == nil, "ein anderer Name nimmt die Meldung weg")
     check(names.startCreating("Quastenfels"), "das nächste Anlegen beginnt")
     names.finishCreating(error: nil, key: quasten.key)
-    check(names.creating == nil && names.notice == nil, "angelegt ohne Meldung")
+    check(names.creating == nil && names.notice == nil && names.awaitsCard, "angelegt ohne Meldung, die Karte wird erwartet")
+    check(names.startCreating("Quastenfels"), "ein zweiter Versuch beginnt")
+    names.finishCreating(error: "Die Datei gibt es schon.", key: nil)
+    check(names.awaitsCard, "ein gescheiterter zweiter Versuch behält die erwartete Karte")
     check(names.shownNew == NewName(name: "Quastenfels", kind: .figure), "bis zum neuen Ergebnis bleibt das Angebot")
     let zweite = names.request(chapter: "a")
     check(names.finish(generation: zweite, chapter: "a", version: 3,
@@ -2866,8 +2869,17 @@ do {
     check(names.finish(generation: dritte, chapter: "a", version: 4,
                        names: ScannedNames(marks: [], cards: [merle, quasten], unknown: [])),
           "das Ergebnis mit dem neuen Eintrag zählt")
-    check(names.shown == [quasten] && names.shownNew == nil && names.shownCertain,
+    check(names.shown == [quasten] && names.shownNew == nil && names.shownCertain && !names.awaitsCard,
           "danach zeigt die Seite die Karte des neuen Eintrags")
+    check(names.startCreating("Ort"), "anlegen")
+    names.finishCreating(error: nil, key: "place:ort")
+    names.cursor(keys: [merle.key], certain: true)
+    check(!names.awaitsCard, "ein anderer Name am Cursor nimmt die erwartete Karte weg")
+    let vierte = names.request(chapter: "a")
+    check(names.finish(generation: vierte, chapter: "a", version: 5,
+                       names: ScannedNames(marks: [], cards: [merle, NameCard(key: "place:ort", name: "Ort", kind: "Ort", draft: true, fields: [], summary: nil)], unknown: [])),
+          "ein späteres Ergebnis zählt")
+    check(names.shown == [merle], "die Karte springt nicht später auf den angelegten Eintrag")
     names.cursorNew(name: "Kunz", kind: .figure)
     _ = names.request(chapter: "b")
     check(names.shownNew == nil, "ein anderes Kapitel nimmt das Angebot weg")

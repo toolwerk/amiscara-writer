@@ -126,7 +126,7 @@ private struct NewNameView: View {
                 }
             }
         }
-        .disabled(session.names.creating != nil)
+        .disabled(session.names.creating != nil || session.names.awaitsCard)
     }
 
     private var others: [EntryType] {

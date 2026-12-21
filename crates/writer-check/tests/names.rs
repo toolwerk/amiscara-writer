@@ -104,6 +104,37 @@ fn names_their_endings_and_other_words_are_no_findings() {
 }
 
 #[test]
+fn a_name_in_another_case_is_no_misspelling() {
+    let root = series(&[
+        "Goldener Hirsch, Goldener Hirsch, Goldener Hirsch. Im Goldenen Hirsch, zum Hirsche.",
+        "Das Formular, ein Formular, viele Formulare. Der Unversicherte, ein Unversicherter, der Unversicherte.",
+        "Goldenes, Goldene, Goldenem und Formularen, Goldenar.",
+    ]);
+    for (id, name) in [
+        ("hirsch", "Goldener Hirsch"),
+        ("a38", "Formular A38"),
+        ("fafnir", "Fafnir der Unversicherte"),
+    ] {
+        write(
+            root.path(),
+            &format!("almanach/figuren/{id}.md"),
+            &format!("---\nname: {name}\n---\n"),
+        );
+    }
+    let found = findings(root.path());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].message.starts_with("„Goldenar“"));
+}
+
+#[test]
+fn a_name_in_a_link_counts_for_how_often_it_occurs() {
+    let root = series(&["[[Bernadette]] kam, [[Bernadette]] ging. Bernadete blieb."]);
+    let found = findings(root.path());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].kind, FindingKind::NameVariant);
+}
+
+#[test]
 fn a_word_as_frequent_as_the_name_is_no_misspelling() {
     let root = series(&["Bernadette kam. Bernadotte ging."]);
     assert_eq!(findings(root.path()), Vec::new());

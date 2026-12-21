@@ -6,10 +6,9 @@
 //! not know at all is not found.
 
 use std::cmp::Reverse;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::rc::Rc;
 
 use writer_model::text::line_starts;
 use writer_model::{
@@ -36,14 +35,27 @@ const MIN_LINK_LETTERS: usize = 3;
 const LONG_LINK_LETTERS: usize = 8;
 
 /// Endings with which a name still counts as itself ("Bernadettes").
-const ENDINGS: [&str; 5] = ["s", "es", "n", "en", "ns"];
+const ENDINGS: [&str; 8] = ["s", "es", "n", "en", "ns", "e", "er", "em"];
 
-/// Names one spelling is compared with at most, the most frequent first; only a made-up
-/// almanac has more names that differ in the same letter.
+/// Endings that change with the case of an adjective: "Goldener Hirsch" is
+/// "Goldenen Hirsch" as well.
+const CASE_ENDINGS: [&str; 5] = ["e", "en", "er", "es", "em"];
+
+/// Letters before such an ending, so that "der" and "den" are not the same.
+const MIN_STEM_LETTERS: usize = 4;
+
+/// Words of names others are compared with at most, and spellings close to one that a run
+/// keeps; far more than a series needs, but a made-up one cannot fill the memory.
+const MAX_NAMES: usize = 20_000;
+const MAX_SPELLINGS: usize = 100_000;
+
+/// Names one spelling is compared with at most for each trace, the most frequent first;
+/// only a made-up almanac has more names that differ in the same letter.
 const MAX_NEAR: usize = 50;
 
-/// Comparisons of a link with a name in one run; far more than a series needs.
-const MAX_COMPARED: usize = 20_000_000;
+/// Steps of comparing words or links in one run, about one for each letter; far more
+/// than a series needs.
+const MAX_STEPS: usize = 500_000_000;
 
 /// Checks the spelling of the names in the chapters and links of `folder`.
 ///
@@ -79,6 +91,8 @@ struct NameWords<'a> {
     /// Every word of a name or alias in the form of [`word_key`]; none of them is a
     /// misspelling.
     all: HashSet<String>,
+    /// The words of `all` with an ending of [`CASE_ENDINGS`], by what stands before it.
+    stems: HashMap<String, String>,
     /// The words others are compared with, each with the first entry that has it.
     compared: Vec<(Vec<char>, &'a Entry)>,
     /// Where each stands in `compared`.
@@ -91,6 +105,7 @@ impl<'a> NameWords<'a> {
     fn new(entries: &'a [Entry]) -> Self {
         let mut names = Self {
             all: HashSet::new(),
+            stems: HashMap::new(),
             compared: Vec::new(),
             positions: HashMap::new(),
             near: HashMap::new(),
@@ -102,6 +117,7 @@ impl<'a> NameWords<'a> {
                 // "der" and "vom" in "Orden vom heiligen Stuhl" are no names.
                 if word.starts_with(char::is_uppercase)
                     && (MIN_LETTERS..=MAX_LETTERS).contains(&letters.len())
+                    && names.compared.len() < MAX_NAMES
                     && !names.positions.contains_key(&key)
                 {
                     let at = names.compared.len();
@@ -111,14 +127,20 @@ impl<'a> NameWords<'a> {
                     names.compared.push((letters, entry));
                     names.positions.insert(key.clone(), at);
                 }
+                for stem in stems(&key) {
+                    names
+                        .stems
+                        .entry(stem.to_owned())
+                        .or_insert_with(|| key.clone());
+                }
                 names.all.insert(key);
             }
         }
         names
     }
 
-    /// The word of `all` that `key` is, as it stands or without an ending.
-    fn name<'k>(&self, key: &'k str) -> Option<&'k str> {
+    /// The word of `all` that `key` is, as it stands or in another case.
+    fn name<'k>(&'k self, key: &'k str) -> Option<&'k str> {
         if self.all.contains(key) {
             return Some(key);
         }
@@ -126,6 +148,7 @@ impl<'a> NameWords<'a> {
             .iter()
             .filter_map(|ending| key.strip_suffix(ending))
             .find(|base| self.all.contains(*base))
+            .or_else(|| stems(key).find_map(|stem| self.stems.get(stem).map(String::as_str)))
     }
 
     /// Whether `letters` may be close to a word of `compared`.
@@ -135,7 +158,14 @@ impl<'a> NameWords<'a> {
 
     /// The most frequent word of `compared` one letter away from `letters` that occurs
     /// more than `count` times, with its entry; `near` has the most frequent first.
-    fn nearest(&self, letters: &[char], count: usize, counts: &[usize]) -> Option<&'a Entry> {
+    /// Counts what it costs in `steps`.
+    fn nearest(
+        &self,
+        letters: &[char],
+        count: usize,
+        counts: &[usize],
+        steps: &mut usize,
+    ) -> Option<&'a Entry> {
         let mut best: Option<usize> = None;
         for trace in traces(letters) {
             let found = self
@@ -147,8 +177,9 @@ impl<'a> NameWords<'a> {
                 .copied()
                 .take_while(|&at| counts[at] > count)
                 .find(|&at| {
+                    *steps += letters.len();
                     let (name, _) = &self.compared[at];
-                    name[0] == letters[0] && distance(name, letters, 1) == Some(1)
+                    name[0] == letters[0] && one_apart(name, letters)
                 });
             if let Some(at) = found
                 && best.is_none_or(|b| (Reverse(counts[at]), at) < (Reverse(counts[b]), b))
@@ -160,25 +191,70 @@ impl<'a> NameWords<'a> {
     }
 }
 
-/// `letters` and what is left of them without one letter behind the first, as hashes: two
-/// words with the same first letter that are one letter away from each other share one.
+/// `key` without each ending of [`CASE_ENDINGS`] it has.
+fn stems(key: &str) -> impl Iterator<Item = &str> {
+    CASE_ENDINGS
+        .iter()
+        .filter_map(move |ending| key.strip_suffix(ending))
+        .filter(|stem| stem.chars().nth(MIN_STEM_LETTERS - 1).is_some())
+}
+
+/// A number for `letters` and for each word that is left of them without one letter behind
+/// the first: two words with the same first letter that are one letter away from each other
+/// share one. Different words may share one too.
 fn traces(letters: &[char]) -> impl Iterator<Item = u64> {
-    std::iter::once(letters.len())
-        .chain(1..letters.len())
-        .map(|left_out| {
-            let mut hasher = DefaultHasher::new();
-            for (at, letter) in letters.iter().enumerate() {
-                if at != left_out {
-                    letter.hash(&mut hasher);
-                }
-            }
-            hasher.finish()
-        })
+    const BASE: u64 = 0x9e37_79b9_7f4a_7c15;
+    let add = |sum: u64, letter: char| {
+        sum.wrapping_mul(BASE)
+            .wrapping_add(u64::from(u32::from(letter)) + 1)
+    };
+    // The numbers of the letters from each place on, with the power that stands before
+    // them, so that leaving one out costs one step.
+    let mut behind = vec![(0u64, 1u64); letters.len() + 1];
+    for at in (0..letters.len()).rev() {
+        let (sum, power) = behind[at + 1];
+        let value = u64::from(u32::from(letters[at])) + 1;
+        behind[at] = (
+            value.wrapping_mul(power).wrapping_add(sum),
+            power.wrapping_mul(BASE),
+        );
+    }
+    let whole = behind[0].0;
+    let mut before = letters.first().map_or(0, |&first| add(0, first));
+    let mut left_out = Vec::with_capacity(letters.len());
+    left_out.push(whole);
+    for at in 1..letters.len() {
+        // Of two equal letters in a row it does not matter which is left out.
+        if at == 1 || letters[at] != letters[at - 1] {
+            let (sum, power) = behind[at + 1];
+            left_out.push(before.wrapping_mul(power).wrapping_add(sum));
+        }
+        before = add(before, letters[at]);
+    }
+    left_out.into_iter()
+}
+
+/// Whether one letter is missing, too many or different between `a` and `b`, or two
+/// neighbours are swapped.
+fn one_apart(a: &[char], b: &[char]) -> bool {
+    let same = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let (a, b) = (&a[same..], &b[same..]);
+    let same = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    match (&a[..a.len() - same], &b[..b.len() - same]) {
+        ([_], [] | [_]) | ([], [_]) => true,
+        ([a1, a2], [b1, b2]) => a1 == b2 && a2 == b1,
+        _ => false,
+    }
 }
 
 /// A word of a chapter that may be a misspelled name, where it stands first.
 struct Spelling {
-    path: PathBuf,
+    path: Rc<Path>,
     line: usize,
     word: String,
     key: String,
@@ -201,6 +277,7 @@ fn word_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
         let outside = mask_bare_links(markdown, prose.clone(), &paragraphs);
         let starts = line_starts(markdown);
         let wanted = scope.contains(path);
+        let path: Rc<Path> = Rc::from(path);
         let mut seen = HashSet::new();
         for (at, word) in paragraphs
             .iter()
@@ -224,14 +301,21 @@ fn word_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
                 *count += 1;
             } else {
                 let letters: Vec<char> = key.chars().take(MAX_LETTERS + 2).collect();
-                if letters.len() > MAX_LETTERS + 1 || !names.may_be_near(&letters) {
+                if letters.len() > MAX_LETTERS + 1
+                    || others.len() >= MAX_SPELLINGS
+                    || !names.may_be_near(&letters)
+                {
                     continue;
                 }
                 others.insert(key.clone(), 1);
             }
-            if wanted && word.starts_with(char::is_uppercase) && seen.insert(key.clone()) {
+            if wanted
+                && word.starts_with(char::is_uppercase)
+                && spellings.len() < MAX_SPELLINGS
+                && seen.insert(key.clone())
+            {
                 spellings.push(Spelling {
-                    path: path.to_owned(),
+                    path: Rc::clone(&path),
                     line: starts.partition_point(|&start| start <= at),
                     word: word.to_owned(),
                     key,
@@ -243,17 +327,21 @@ fn word_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
     for near in names.near.values_mut() {
         near.sort_by_key(|&at| (Reverse(counts[at]), at));
     }
+    let mut steps = 0;
     let mut entries: HashMap<&str, Option<&Entry>> = HashMap::new();
     spellings
         .iter()
         .filter_map(|spelling| {
             let entry = (*entries.entry(&spelling.key).or_insert_with(|| {
+                if steps >= MAX_STEPS {
+                    return None;
+                }
                 let letters: Vec<char> = spelling.key.chars().collect();
-                names.nearest(&letters, others[&spelling.key], &counts)
+                names.nearest(&letters, others[&spelling.key], &counts, &mut steps)
             }))?;
             Some(Finding {
                 kind: FindingKind::NameVariant,
-                path: spelling.path.clone(),
+                path: spelling.path.to_path_buf(),
                 line: Some(spelling.line),
                 message: format!(
                     "„{}“ ist fast ein Name aus dem Almanach: {}.",
@@ -319,7 +407,7 @@ fn link_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
         .collect();
     let mut known: Option<Vec<Named<'_>>> = None;
     let mut found: HashMap<String, Option<&Entry>> = HashMap::new();
-    let mut compared = 0;
+    let mut steps = 0;
     let mut findings = Vec::new();
     for link in &folder.links {
         if findings.len() >= MAX_FINDINGS {
@@ -346,11 +434,10 @@ fn link_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
             *entry
         } else {
             let known = known.get_or_insert_with(|| known_names(&folder.entries));
-            let entry = if chapters.contains(key) || compared >= MAX_COMPARED {
+            let entry = if chapters.contains(key) || steps >= MAX_STEPS {
                 None
             } else {
-                compared += known.len();
-                nearest_name(known, key)
+                nearest_name(known, key, &mut steps)
             };
             found.insert(key.to_owned(), entry);
             entry
@@ -391,8 +478,8 @@ fn known_names(entries: &[Entry]) -> Vec<Named<'_>> {
 }
 
 /// The entry whose name is nearest to `key`, of equally near ones the first; `None` if
-/// none is near enough.
-fn nearest_name<'a>(known: &[Named<'a>], key: &str) -> Option<&'a Entry> {
+/// none is near enough. Counts what it costs in `steps`.
+fn nearest_name<'a>(known: &[Named<'a>], key: &str, steps: &mut usize) -> Option<&'a Entry> {
     let letters: Vec<char> = key.chars().take(MAX_LETTERS + 1).collect();
     if !(MIN_LINK_LETTERS..=MAX_LETTERS).contains(&letters.len()) {
         return None;
@@ -404,12 +491,15 @@ fn nearest_name<'a>(known: &[Named<'a>], key: &str) -> Option<&'a Entry> {
     };
     let marks = marks(&letters);
     let mut nearest = None;
+    let mut rows = Rows::default();
+    *steps += known.len();
     for name in known {
         // One changed letter changes at most two marks.
         if (name.marks ^ marks).count_ones() as usize > 2 * most {
             continue;
         }
-        if let Some(distance) = distance(&name.letters, &letters, most) {
+        *steps += letters.len() * (2 * most + 1);
+        if let Some(distance) = distance(&name.letters, &letters, most, &mut rows) {
             nearest = Some(name.entry);
             if distance <= 1 {
                 return nearest;
@@ -429,35 +519,50 @@ fn marks(letters: &[char]) -> u64 {
         .fold(0, |marks, &letter| marks | 1 << (u32::from(letter) % 64))
 }
 
+/// The last three rows of the table of [`distance`], kept from one call to the next.
+#[derive(Default)]
+struct Rows {
+    before_last: Vec<usize>,
+    last: Vec<usize>,
+    row: Vec<usize>,
+}
+
 /// How many letters are missing, too many, different or swapped with their neighbour
 /// between `a` and `b`; `None` if more than `most`.
-fn distance(a: &[char], b: &[char], most: usize) -> Option<usize> {
+fn distance(a: &[char], b: &[char], most: usize, rows: &mut Rows) -> Option<usize> {
     if a.len().abs_diff(b.len()) > most {
         return None;
     }
-    // The last three rows of the table: two before, one before and the current one.
-    let mut before_last = vec![0; b.len() + 1];
-    let mut last: Vec<usize> = (0..=b.len()).collect();
-    let mut row = vec![0; b.len() + 1];
+    // Stands for every cell further than `most` from the diagonal.
+    let far = most + 1;
+    let Rows {
+        before_last,
+        last,
+        row,
+    } = rows;
+    for cells in [&mut *before_last, &mut *last, &mut *row] {
+        cells.clear();
+        cells.resize(b.len() + 1, far);
+    }
+    for (j, cell) in last.iter_mut().enumerate().take(most + 1) {
+        *cell = j;
+    }
     for i in 1..=a.len() {
-        row[0] = i;
-        let mut least = i;
-        for j in 1..=b.len() {
+        row.fill(far);
+        if i <= most {
+            row[0] = i;
+        }
+        for j in i.saturating_sub(most).max(1)..=(i + most).min(b.len()) {
             let mut cost = (last[j] + 1)
                 .min(row[j - 1] + 1)
                 .min(last[j - 1] + usize::from(a[i - 1] != b[j - 1]));
             if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
                 cost = cost.min(before_last[j - 2] + 1);
             }
-            row[j] = cost;
-            least = least.min(cost);
+            row[j] = cost.min(far);
         }
-        // A swap looks back two rows, but costs one more than the row before the last.
-        if least > most + 1 {
-            return None;
-        }
-        std::mem::swap(&mut before_last, &mut last);
-        std::mem::swap(&mut last, &mut row);
+        std::mem::swap(before_last, last);
+        std::mem::swap(last, row);
     }
     Some(last[b.len()]).filter(|&distance| distance <= most)
 }
@@ -482,19 +587,78 @@ mod tests {
             ("größe", "grösse", 2),
             ("", "ab", 2),
         ] {
-            assert_eq!(
-                distance(&letters(a), &letters(b), 2),
-                Some(wanted),
-                "{a} {b}"
-            );
-            assert_eq!(
-                distance(&letters(b), &letters(a), 2),
-                Some(wanted),
-                "{b} {a}"
-            );
+            let (a, b) = (letters(a), letters(b));
+            let mut rows = Rows::default();
+            assert_eq!(distance(&a, &b, 2, &mut rows), Some(wanted), "{a:?} {b:?}");
+            assert_eq!(distance(&b, &a, 2, &mut rows), Some(wanted), "{b:?} {a:?}");
+            assert_eq!(one_apart(&a, &b), wanted == 1, "{a:?} {b:?}");
+            assert_eq!(one_apart(&b, &a), wanted == 1, "{b:?} {a:?}");
         }
-        assert_eq!(distance(&letters("merle"), &letters("jost"), 2), None);
-        assert_eq!(distance(&letters("merle"), &letters("meer"), 1), None);
+        let far = |a, b, most| distance(&letters(a), &letters(b), most, &mut Rows::default());
+        assert_eq!(far("merle", "jost", 2), None);
+        assert_eq!(far("merle", "meer", 1), None);
+    }
+
+    /// Every word of up to `length` letters `a` to `c`.
+    fn all_words(length: usize) -> Vec<Vec<char>> {
+        let mut words = vec![Vec::new()];
+        let mut from = 0;
+        for _ in 0..length {
+            let to = words.len();
+            for at in from..to {
+                for letter in ['a', 'b', 'c'] {
+                    let mut word = words[at].clone();
+                    word.push(letter);
+                    words.push(word);
+                }
+            }
+            from = to;
+        }
+        words
+    }
+
+    /// The distance by the whole table.
+    fn by_table(a: &[char], b: &[char]) -> usize {
+        let mut table = vec![vec![0; b.len() + 1]; a.len() + 1];
+        for i in 0..=a.len() {
+            for j in 0..=b.len() {
+                table[i][j] = if i == 0 || j == 0 {
+                    i + j
+                } else {
+                    let mut cost = (table[i - 1][j] + 1)
+                        .min(table[i][j - 1] + 1)
+                        .min(table[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]));
+                    if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                        cost = cost.min(table[i - 2][j - 2] + 1);
+                    }
+                    cost
+                };
+            }
+        }
+        table[a.len()][b.len()]
+    }
+
+    #[test]
+    fn the_short_ways_agree_with_the_whole_table() {
+        let words = all_words(5);
+        let left_out: Vec<HashSet<u64>> = words.iter().map(|w| traces(w).collect()).collect();
+        let mut rows = Rows::default();
+        for (a, a_traces) in words.iter().zip(&left_out) {
+            for (b, b_traces) in words.iter().zip(&left_out) {
+                let wanted = by_table(a, b);
+                assert_eq!(one_apart(a, b), wanted == 1, "{a:?} {b:?}");
+                for most in [1, 2] {
+                    assert_eq!(
+                        distance(a, b, most, &mut rows),
+                        Some(wanted).filter(|&d| d <= most),
+                        "{a:?} {b:?}"
+                    );
+                }
+                if wanted == 1 && !a.is_empty() && a.first() == b.first() {
+                    assert!(!a_traces.is_disjoint(b_traces), "{a:?} {b:?}");
+                }
+            }
+        }
     }
 
     #[test]

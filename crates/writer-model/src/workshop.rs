@@ -186,16 +186,19 @@ fn plain_workshop_start(text: &str, window: usize) -> Option<usize> {
         let last_at = *last_at;
         let last_line = line_start(text, at + last.pos.bytes.end.saturating_sub(1));
         // Where code or HTML ends, wherever the piece does.
-        let known = matches!(last.kind, BlockKind::Comment | BlockKind::Other)
-            .then(|| behind_fence(text, last_at).or_else(|| behind_html(text, last_at)))
-            .flatten();
+        let known = matches!(
+            last.kind,
+            BlockKind::Code | BlockKind::Comment | BlockKind::Other
+        )
+        .then(|| behind_fence(text, last_at).or_else(|| behind_html(text, last_at)))
+        .flatten();
         let complete = piece.end == text.len()
             || known.is_some()
             || match last.kind {
                 BlockKind::Heading { .. } | BlockKind::ThematicBreak => true,
                 BlockKind::Paragraph { .. } => last_line < piece.last_line,
                 // A list may go on behind blank lines.
-                BlockKind::Comment | BlockKind::Other => false,
+                BlockKind::Code | BlockKind::Comment | BlockKind::Other => false,
             };
         let whole = if complete { &found[..] } else { before };
         for (start, block) in whole {
@@ -436,7 +439,7 @@ fn without(markdown: &str, from: usize, to: usize, mut cut: Vec<CommentCut>) -> 
 /// Byte ranges, each to the end of its last line with the line break, of the footnote
 /// definitions from `start` on that the text before `start` refers to, directly or
 /// through other such definitions, in their order in the file.
-fn used_footnotes(markdown: &str, model: &Model, start: usize) -> Vec<(usize, usize)> {
+pub(crate) fn used_footnotes(markdown: &str, model: &Model, start: usize) -> Vec<(usize, usize)> {
     // The definitions from `start` on, ordered by their start (as in the model).
     let late: Vec<(usize, usize)> = model
         .footnotes
@@ -805,7 +808,7 @@ mod tests {
                 BlockKind::Paragraph { .. } => "p",
                 BlockKind::Heading { .. } => "h",
                 BlockKind::ThematicBreak => "hr",
-                BlockKind::Comment | BlockKind::Other => "other",
+                BlockKind::Code | BlockKind::Comment | BlockKind::Other => "other",
             })
             .collect()
     }

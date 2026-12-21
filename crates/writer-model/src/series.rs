@@ -2,6 +2,7 @@
 //! series.
 
 use crate::diagnostic::{Diagnostic, Read, push};
+use crate::mention::{MentionRules, read_mentions};
 use crate::style::{StyleRules, read_style};
 use crate::yaml::{self, Fields};
 
@@ -23,6 +24,8 @@ pub struct Series {
     pub typography: Typography,
     /// `stil`.
     pub style: StyleRules,
+    /// `erwaehnungen`.
+    pub mentions: MentionRules,
     /// `tagesziel_woerter`: the words the author wants to write a day.
     pub daily_word_goal: Option<u64>,
 }
@@ -68,6 +71,7 @@ const KEYS: &[&str] = &[
     "kalender",
     "typografie",
     "stil",
+    "erwaehnungen",
     DAILY_GOAL_KEY,
 ];
 /// `anfuehrungszeichen`, the rule for quotation marks in `typografie`.
@@ -120,6 +124,10 @@ pub fn read_series(text: &str) -> Read<Series> {
         .table("stil", &mut d)
         .map(|t| read_style(&t, &mut d))
         .unwrap_or_default();
+    let mentions = f
+        .table("erwaehnungen", &mut d)
+        .map(|t| read_mentions(&t, &mut d))
+        .unwrap_or_default();
     let daily_word_goal = f.count(DAILY_GOAL_KEY, &mut d);
     f.unknown(KEYS, &mut d);
     Read {
@@ -129,6 +137,7 @@ pub fn read_series(text: &str) -> Read<Series> {
             calendar,
             typography,
             style,
+            mentions,
             daily_word_goal,
         }),
         diagnostics: d,

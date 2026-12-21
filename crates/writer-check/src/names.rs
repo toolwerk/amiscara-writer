@@ -18,9 +18,10 @@ use writer_model::{
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
-use crate::name_forms::{MAX_KNOWN, MAX_LETTERS, NameForms, name_parts, names_of};
-use crate::prose::{MASK, chapter_prose, chapters_findings, mask_bare_links};
+use crate::prose::chapters_findings;
 use crate::review::ReviewScope;
+use writer_model::name_forms::{MAX_KNOWN, MAX_LETTERS, NameForms, name_parts, names_of};
+use writer_model::prose::{MASK, chapter_prose, mask_bare_links};
 
 /// Letters a word of a name needs, so that other words are compared with it: short words
 /// are too often one letter away from each other.

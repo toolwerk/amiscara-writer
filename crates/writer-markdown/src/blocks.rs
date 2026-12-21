@@ -23,7 +23,9 @@ pub enum BlockKind {
     Heading { level: u8, text: String },
     /// A comment `<!-- -->` on lines of its own, with whatever stands behind its `-->`.
     Comment,
-    /// Every other block: quotes, lists, code, tables, footnote definitions, other HTML.
+    /// A block of code, fenced or indented.
+    Code,
+    /// Every other block: quotes, lists, tables, footnote definitions, other HTML.
     Other,
 }
 
@@ -53,6 +55,7 @@ pub fn blocks(text: &str) -> Vec<Block> {
                 },
                 // Type 2 is the comment `<!--` up to `-->`.
                 NodeValue::HtmlBlock(html) if html.block_type == 2 => BlockKind::Comment,
+                NodeValue::CodeBlock(_) => BlockKind::Code,
                 _ => BlockKind::Other,
             };
             let sp = ast.sourcepos;
@@ -114,7 +117,7 @@ mod tests {
                 para("Text"),
                 BlockKind::Comment,
                 BlockKind::Other,
-                BlockKind::Other,
+                BlockKind::Code,
             ]
         );
         let first = &blocks(text)[0];

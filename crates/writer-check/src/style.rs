@@ -20,9 +20,10 @@ use writer_model::{
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
-use crate::name_forms::NameForms;
-use crate::prose::{MASK, chapter_prose, chapters_findings};
+use crate::prose::chapters_findings;
 use crate::review::ReviewScope;
+use writer_model::name_forms::NameForms;
+use writer_model::prose::{MASK, chapter_prose};
 
 /// Letters a word needs to count as a repetition; shorter words repeat all the time.
 const MIN_REPEATED_LETTERS: usize = 5;

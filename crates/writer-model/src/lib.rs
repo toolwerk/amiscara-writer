@@ -13,7 +13,9 @@
 //! [`stats`] counts the words of that text, [`goal`] sets the word goals in `reihe.yml`
 //! and `band.yml`, [`setting`] the typography and the calendar file in `reihe.yml`.
 //! [`story`] says which period the story time of a book or chapter stands for.
-//! [`style`] reads the style rules of a series from `reihe.yml`.
+//! [`style`] reads the style rules of a series from `reihe.yml`, [`mention`] the rules for
+//! the names that are found in the chapters. [`prose`] says what of a chapter is text to be
+//! read, [`name_forms`] in which cases a name of the almanac may stand there.
 //! [`timeline`] puts the chapters and events of a series on tracks per figure and thread.
 //! [`course`] follows a figure through the books: its appearances and what holds for it.
 //! [`text`] counts lines the same way for every reader, [`yaml_quoted`] writes a text into
@@ -45,6 +47,9 @@ pub mod form;
 pub mod goal;
 pub mod history;
 pub mod import;
+pub mod mention;
+pub mod name_forms;
+pub mod prose;
 pub mod reorder;
 pub mod scene;
 pub mod series;
@@ -87,6 +92,7 @@ pub use history::{
     HISTORY_SECTION, HistoryKind, HistoryLine, HistoryParts, HistoryRow, HistoryRowContent,
     MAX_HISTORY_LINES, StateLine, history_line, history_rows, read_history, state_at,
 };
+pub use mention::{MAX_MENTION_WORDS, MentionRules, STANDARD_TITLES};
 pub use reorder::{
     ChapterMove, ExpectedChapter, KeptSource, NumberChange, ReorderError, Reordered, SceneAt,
     Stage, TextStep, move_chapter, move_chapter_with, move_scene, move_scene_out, move_scene_to,

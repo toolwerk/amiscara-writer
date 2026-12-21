@@ -1,38 +1,39 @@
 //! What counts as a name of the almanac in the prose: the words of the names and aliases
 //! of its entries, as they stand or in another case. The checks of the names and of the
-//! style share this rule.
+//! style and the index of mentions share this rule.
 
 use std::collections::{HashMap, HashSet};
 
-use writer_model::{Entry, EntryKind, word_key, words};
+use crate::entry::{Entry, EntryKind};
+use crate::style::{word_key, words};
 
 /// Letters above which a word or a link is no longer compared.
-pub(crate) const MAX_LETTERS: usize = 60;
+pub const MAX_LETTERS: usize = 60;
 
 /// Endings with which a name still counts as itself ("Bernadettes").
-const ENDINGS: [&str; 5] = ["s", "es", "n", "en", "ns"];
+pub const ENDINGS: [&str; 5] = ["s", "es", "n", "en", "ns"];
 
 /// Endings of an adjective, which change with its case: "Goldener Hirsch" is "Goldenen
 /// Hirsch" as well.
 const CASE_ENDINGS: [&str; 5] = ["e", "en", "er", "es", "em"];
 
 /// Words behind which an adjective stands as a name: "Fafnir der Unversicherte".
-const ARTICLES: [&str; 6] = ["der", "die", "das", "den", "dem", "des"];
+pub const ARTICLES: [&str; 6] = ["der", "die", "das", "den", "dem", "des"];
 
 /// Words of names, and names a link is compared with, that a run keeps.
-pub(crate) const MAX_KNOWN: usize = 200_000;
+pub const MAX_KNOWN: usize = 200_000;
 
 /// Other cases of words of names a run keeps; far more than a series needs.
 const MAX_CASES: usize = 100_000;
 
 /// The names and aliases of `entry`.
-pub(crate) fn names_of(entry: &Entry) -> impl Iterator<Item = &String> {
+pub fn names_of(entry: &Entry) -> impl Iterator<Item = &String> {
     std::iter::once(&entry.name).chain(&entry.aliases)
 }
 
 /// The words of the names and aliases of `entry`, each with whether it is an adjective
 /// ([`parts`]); without those longer than any word that is compared.
-pub(crate) fn name_parts(entry: &Entry) -> impl Iterator<Item = (&str, bool)> {
+pub fn name_parts(entry: &Entry) -> impl Iterator<Item = (&str, bool)> {
     names_of(entry)
         .flat_map(|name| parts(name, entry.kind))
         .filter(|(word, _)| word.len() <= 4 * MAX_LETTERS)
@@ -66,7 +67,7 @@ impl NameForms {
     ///
     /// To be called for every entry with the word, and for shorter words too: "Goldener"
     /// may be the first name of a figure and an adjective in a later place.
-    pub(crate) fn add(
+    pub fn add(
         &mut self,
         word: &str,
         key: String,
@@ -95,7 +96,8 @@ impl NameForms {
 
     /// The places of the words of names `key` counts for, with `place_of` for the place of
     /// such a word itself; `None` if `key` does not count as a name ([`NameForms::holds`]).
-    pub(crate) fn places(
+    #[must_use]
+    pub fn places(
         &self,
         key: &str,
         place_of: impl Fn(&str) -> Option<usize>,
@@ -126,7 +128,7 @@ impl NameForms {
 /// The words of `name`, the name of an entry of `kind`, each with whether it is an
 /// adjective: behind an article, or before a word that begins in upper case. In the name
 /// of a figure such a word is a first name ("Peter Hagen").
-fn parts(name: &str, kind: EntryKind) -> impl Iterator<Item = (&str, bool)> {
+pub fn parts(name: &str, kind: EntryKind) -> impl Iterator<Item = (&str, bool)> {
     let mut behind_article = false;
     let mut rest = words(name).peekable();
     std::iter::from_fn(move || {
@@ -143,7 +145,8 @@ fn parts(name: &str, kind: EntryKind) -> impl Iterator<Item = (&str, bool)> {
 
 /// The other cases of `key`, a word in the name of an entry of `kind`, beyond the
 /// [`ENDINGS`] any name may have; some of those are among them again.
-fn cases(key: &str, kind: EntryKind, adjective: bool) -> Vec<String> {
+#[must_use]
+pub fn cases(key: &str, kind: EntryKind, adjective: bool) -> Vec<String> {
     let mut cases = Vec::new();
     if adjective {
         for stem in CASE_ENDINGS.iter().filter_map(|e| key.strip_suffix(e)) {

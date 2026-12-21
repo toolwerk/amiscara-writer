@@ -4,7 +4,8 @@
 //! [`Finding`]s: places where the text or the almanac contradicts itself or breaks the
 //! rules of the series. A check writes nothing. [`consistency`] compares ages and
 //! lifetimes of figures with their history, the chapters that link them and the events
-//! they take part in. [`style`] applies the style rules of the series to the prose of its
+//! they take part in. [`time`] compares the story times of the chapters with each other,
+//! with that of their book and with the jumps in time the text tells. [`style`] applies the style rules of the series to the prose of its
 //! chapters: repeated words, filler words, long sentences, the share of dialogue and the
 //! rules of the author. [`typography`] finds the quotation marks and dashes in the prose
 //! that are not those of the series. [`review`] is the list of findings for the author: every finding
@@ -19,6 +20,7 @@ pub mod finding;
 mod prose;
 pub mod review;
 pub mod style;
+pub mod time;
 pub mod typography;
 
 pub use consistency::{MAX_FINDINGS, check_consistency};
@@ -29,4 +31,5 @@ pub use review::{
     set_intended,
 };
 pub use style::{check_chapter_style, check_style, check_style_in, name_words};
+pub use time::{check_time, check_time_in};
 pub use typography::{check_chapter_typography, check_typography, check_typography_in};

@@ -28,6 +28,7 @@ use yaml_rust2::scanner::TScalarStyle;
 use crate::consistency::{MAX_FINDINGS, check_consistency};
 use crate::finding::{Finding, Origin, Suggestion};
 use crate::style::check_style_in;
+use crate::time::check_time_in;
 use crate::typography::{check_chapter_typography, check_typography_in};
 
 /// Folder of the series that holds what the author decided about findings.
@@ -188,8 +189,8 @@ impl ReviewRun {
     }
 }
 
-/// The findings of every check on `folder`: consistency, then style, then typography, as
-/// long as there is room. Sorted by path, then by line, findings about a file as a whole
+/// The findings of every check on `folder`: consistency, then time, then style, then
+/// typography, as long as there is room. Sorted by path, then by line, findings about a file as a whole
 /// first, those of an earlier check before those of a later one at the same place; at
 /// most [`MAX_FINDINGS`].
 #[must_use]
@@ -215,6 +216,7 @@ pub fn run_findings(folder: &SeriesFolder, run: &ReviewRun) -> Vec<Finding> {
         }
         let found = match origin {
             Origin::Consistency => check_consistency(folder),
+            Origin::Time => check_time_in(folder, &run.scope),
             Origin::Style => check_style_in(folder, &run.scope),
             Origin::Typography => check_typography_in(folder, &run.scope),
         };

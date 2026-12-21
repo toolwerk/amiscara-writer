@@ -696,6 +696,25 @@ Die Prüfung der Konsistenz vergleicht Alter und Lebenszeit der Figuren mit ihre
 
 Die Art eines Funds bleibt gleich, auch wenn sich sein Text ändert. Die Hinweise beim Laden, etwa "Widerspruch" im Verlauf, bleiben daneben bestehen. Namen und Daten stehen im Fund wie in den Meldungen beim Laden: Steuerzeichen und Zeilenumbrüche werden zu Leerzeichen, nach 40 Zeichen ist gekürzt. Nach 1000 Funden hört die Prüfung auf.
 
+### Zeit prüfen
+
+Die Prüfung der Zeit vergleicht die `erzaehlzeit` der Kapitel mit der des Bandes, mit der des vorigen Kapitels und mit einem Zeitsprung am Anfang des Textes. Sie ändert nichts und liefert Funde in derselben Form wie die Prüfung der Konsistenz. Ohne lesbaren Kalender liefert sie keine Funde.
+
+- **Nur sichere Widersprüche.** Überschneiden sich zwei ungenaue Daten auch nur an einem Tag, gibt es keinen Fund: Nach einem Kapitel vom 20. Mai darf eines mit `2026-05` stehen. Hat der Band nur `beginn` oder nur `ende`, ist die andere Seite offen. Zwei Daten mit demselben `Band <n>` gelten als derselbe Zeitpunkt.
+- **Welche Kapitel zählen.** Nur Kapitel mit eigener, lesbarer `erzaehlzeit` (siehe "Konsistenz prüfen", "Datum eines Kapitels"); die des Bandes springt hier nicht ein. Ein Kapitel ohne sie prüft Writer nicht, und für die Reihenfolge zählt dann das letzte Kapitel davor, das eine hat.
+- **Nur innerhalb eines Bandes.** Bände vergleicht Writer nicht miteinander: Eine Vorgeschichte darf später erscheinen. Szenen haben noch kein eigenes Datum und bleiben außen vor.
+- **Rückblenden.** Ein Kapitel, das absichtlich vor dem vorigen spielt, merkt der Autor in der Fundliste als "Gewollt".
+- **Zeitsprung.** Er zählt nur ganz am Anfang des ersten Absatzes im Fließtext (siehe "Stil prüfen", "Was geprüft wird") und nur in der Form `<Anzahl> <Einheit> später` oder `<Anzahl> <Einheit> danach`, Groß- und Kleinschreibung egal, etwa "Zehn Monate später". Die Anzahl ist eine Zahl von 1 bis 999 in Ziffern oder eines der Wörter ein, eine, einen, zwei bis zwölf, zwanzig, dreißig (auch dreissig) und hundert; die Einheit ist Tag, Woche, Monat oder Jahr, auch in der Mehrzahl. Hervorhebung davor stört nicht, ein Anführungszeichen schon: Das ist Rede. Folgt "als" ("Zwei Tage später als geplant"), ist es kein Zeitsprung.
+- **Spielraum.** Verglichen wird mit dem Abstand in Tagen zum Kapitel unmittelbar davor; hat dieses keine lesbare `erzaehlzeit`, prüft Writer den Zeitsprung nicht. Eine Einheit mehr oder weniger ist erlaubt: "Drei Tage später" passt zu 2 bis 4 Tagen, "Zehn Monate später" zu neun bis elf Monaten. Wie lang Wochen, Monate und Jahre sind, sagt der Kalender der Reihe; bei verschieden langen Monaten und Jahren gilt nach unten die kürzeste, nach oben die längste Dauer, dazu bei Monaten nach oben die Zusatz- und Schalttage, die dazwischen liegen können. Ohne Woche im Kalender rechnet Writer mit sieben Tagen. Spielt das Kapitel sicher vor dem vorigen, gibt es nur den Fund zur Reihenfolge.
+
+| Fund | Art | Ursache |
+|---|---|---|
+| "Das Kapitel spielt vor dem vorigen Kapitel 01-ankunft.md (2026-05-20)." | `chronologie` | Die `erzaehlzeit` endet sicher vor der des letzten Kapitels davor, das eine hat. Der Fund nennt keine Zeile. |
+| "Das Kapitel spielt außerhalb der Erzählzeit des Bandes (2026-01 bis 2027-12)." | `erzaehlzeit` | Die `erzaehlzeit` des Kapitels liegt ganz vor oder ganz nach der des Bandes. Der Fund nennt keine Zeile. |
+| "Der Text sagt „Zehn Monate später“, zwischen dem vorigen Kapitel und diesem liegen 61 Tage." | `zeitsprung` | Der Zeitsprung passt auch mit Spielraum nicht zum Abstand der Daten. |
+
+Die Funde stehen nach Datei und Zeile, die ohne Zeile zuerst. Mehr als 1000 liefert die Prüfung nicht.
+
 ### Stil prüfen
 
 Die Stilprüfung wendet die Stilregeln aus `reihe.yml` (siehe "Stilregeln") auf die Kapitel an. Sie läuft ohne KI, ändert nichts und liefert Funde mit Datei und Zeile, in derselben Form wie die Prüfung der Konsistenz. Ohne Stilregeln und ohne lesbare `reihe.yml` liefert sie keine Funde.
@@ -745,7 +764,7 @@ Die Funde stehen nach Datei, Zeile und Spalte. Nach 1000 Funden hört die Prüfu
 
 ### Fundliste und gewollte Funde
 
-Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung: "Konsistenz", "Stil" oder "Typografie"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
+Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung: "Konsistenz", "Zeit", "Stil" oder "Typografie"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
 
 - **Annehmen** übernimmt den Vorschlag in die Datei. Einen Vorschlag haben zwei Arten von Funden. Die Altersangabe, die nicht zur Geburt passt, hat einen, wenn Writer genau ein Alter errechnet: Annehmen ersetzt dann die Zahl in der Zeile `am <Datum> | Alter | <Zahl>` des Verlaufs. Ein Fund der Typografie hat einen, wenn die Stellung des Zeichens klar ist: Annehmen ersetzt dann genau dieses eine Zeichen (bei `--` die beiden Bindestriche) durch das Zeichen der Reihe; andere Funde derselben Zeile bleiben offen, es gibt kein Annehmen für mehrere Stellen auf einmal. Alles andere in der Datei bleibt Zeichen für Zeichen gleich; nur eine Datei, die verschiedene Zeilenenden mischt, schreibt Writer dabei wie bei jedem Sichern einheitlich mit dem häufigsten. Steht in der Zeile inzwischen etwas anderes, schreibt Writer nichts und bittet, neu zu prüfen. Bei der Typografie prüft Writer das Kapitel dafür unmittelbar vor dem Schreiben neu und ersetzt nur, wenn die Prüfung denselben Vorschlag an derselben Zeile und Spalte noch einmal ergibt; das gilt auch, wenn sich inzwischen `typografie` in `reihe.yml` geändert hat. Ein offenes Kapitel sichert die App vorher; gelingt das nicht, schreibt sie nichts.
 - **Verwerfen** blendet den Fund aus, solange das Fenster der Reihe offen ist. Writer merkt sich dabei nichts.

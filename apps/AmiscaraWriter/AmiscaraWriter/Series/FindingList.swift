@@ -24,6 +24,14 @@ struct FindingProposal: Equatable, Sendable {
     let new: String
 }
 
+/// Finds the line of a finding again after its file changed, as the core gives it.
+struct FindingAnchor: Equatable, Sendable {
+    let line: UInt64
+    let place: String
+    let alone: Bool
+    let file: String
+}
+
 /// A finding of the last check.
 struct FindingItem: Identifiable, Equatable, Sendable {
     /// Place in the list of the check; two findings may share a key.
@@ -43,6 +51,8 @@ struct FindingItem: Identifiable, Equatable, Sendable {
     let proposal: FindingProposal?
     /// Whether the author marked it as intended; kept in the series folder.
     var intended: Bool
+    /// `nil` without a readable line.
+    var anchor: FindingAnchor?
 }
 
 /// What the author decided about a finding.
@@ -257,7 +267,7 @@ struct FindingList: Equatable, Sendable {
             return FindingItem(
                 id: item.id, key: renamed(item.key), origin: item.origin, path: paths[item.path] ?? item.path,
                 chapter: new, line: item.line, excerpt: item.excerpt, message: item.message,
-                proposal: item.proposal, intended: item.intended)
+                proposal: item.proposal, intended: item.intended, anchor: item.anchor)
         }
         dismissed = Set(dismissed.map(renamed))
         stale = Set(stale.map { $0.renamed(names) })

@@ -287,7 +287,10 @@ extension FindingItem {
             proposal: finding.suggestion.map {
                 FindingProposal(text: $0.text, line: $0.line, column: $0.column, old: $0.old, new: $0.new)
             },
-            intended: finding.intended)
+            intended: finding.intended,
+            anchor: finding.anchor.map {
+                FindingAnchor(line: $0.line, place: $0.place, alone: $0.alone, file: $0.file)
+            })
     }
 }
 

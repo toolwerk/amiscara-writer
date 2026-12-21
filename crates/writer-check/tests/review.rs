@@ -1172,3 +1172,47 @@ fn findings_outside_the_scope_take_no_room() {
         [(annex.clone(), Origin::Style), (annex, Origin::Typography)]
     );
 }
+
+#[test]
+fn a_finding_finds_its_line_again_after_a_change_or_none() {
+    let root = merle_series();
+    let finding = run(root.path()).findings[0].clone();
+    let anchor = finding.anchor.expect("anchor");
+    let text = fs::read_to_string(root.path().join(MERLE)).expect("read");
+    let line = "- am 2026-03-01 | Alter | 31 | Akte\n";
+    assert_eq!(anchor.line, 9);
+    assert_eq!(finding.mark.place.as_ref(), Some(&anchor.place));
+    assert_eq!(anchor.line_in(&text), Some(9));
+
+    // Line ends and a byte order mark are no change; the form reads the text without.
+    assert_eq!(anchor.line_in(&text.replace('\n', "\r\n")), Some(9));
+    assert_eq!(anchor.line_in(&format!("\u{feff}{text}")), Some(9));
+
+    // A line more or less before it, or blanks around it.
+    let more = text.replace("geburt:", "aliases: [Merle]\ngeburt:");
+    assert_eq!(anchor.line_in(&more), Some(10));
+    assert_eq!(anchor.line_in(&more.replace('\n', "\r\n")), Some(10));
+    let less = text.replace("tod: 2026-04-01\n", "");
+    assert_eq!(anchor.line_in(&less), Some(8));
+    let blanks = text.replace(line, &format!("- neu\n{}  \n", line.trim_end()));
+    assert_eq!(anchor.line_in(&blanks), Some(10));
+
+    // The line itself is changed, gone or there twice.
+    assert_eq!(anchor.line_in(&text.replace("| 31 |", "| 32 |")), None);
+    assert_eq!(anchor.line_in(&text.replace(line, "")), None);
+    assert_eq!(anchor.line_in(&text.replace(line, &line.repeat(2))), None);
+}
+
+#[test]
+fn a_line_that_stood_twice_is_not_mistaken_for_its_twin() {
+    let line = "- am 2026-03-01 | Alter | 31 | Akte\n";
+    let root = series(&[(MERLE, &figure("geburt: 1990-01-01\n", &line.repeat(2)))]);
+    let findings = run(root.path()).findings;
+    let anchor = findings[0].anchor.clone().expect("anchor");
+    assert!(!anchor.alone);
+    let text = fs::read_to_string(root.path().join(MERLE)).expect("read");
+    assert_eq!(anchor.line_in(&text), Some(anchor.line));
+    // Which of the two went, nobody knows.
+    assert_eq!(anchor.line_in(&text.replacen(line, "", 1)), None);
+    assert_eq!(anchor.line_in(&format!("\n{text}")), None);
+}

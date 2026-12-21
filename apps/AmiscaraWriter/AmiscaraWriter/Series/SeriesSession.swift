@@ -948,7 +948,9 @@ final class SeriesSession {
     /// finding above its form and its line marked. An entry the almanac no
     /// longer has stays closed, and so does everything if the open chapter
     /// cannot be left.
-    func show(entryAt path: String, line: UInt64?, message: String, excerpt: String?) async {
+    func show(
+        entryAt path: String, line: UInt64?, anchor: FindingAnchor?, message: String, excerpt: String?
+    ) async {
         await show(.almanac)
         guard screen == .almanac else { return }
         if entry(atPath: path) == nil {
@@ -961,7 +963,9 @@ final class SeriesSession {
         }
         review.tell(nil)
         let ref = EntryRef(kind: entry.kind, id: entry.id)
-        await almanac.open(EntryFindingMark(ref: ref, path: path, line: line, message: message, excerpt: excerpt))
+        let place = anchor.map { LineAnchor(line: $0.line, place: $0.place, alone: $0.alone, file: $0.file) }
+        await almanac.open(
+            EntryFindingMark(ref: ref, path: path, line: line, anchor: place, message: message, excerpt: excerpt))
     }
 
     /// Whether the editor holds text the file does not have yet.

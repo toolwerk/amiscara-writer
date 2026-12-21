@@ -210,6 +210,67 @@ try? files.removeItem(at: copy.appendingPathComponent(moleFile))
 await store.refresh()
 check(store.selection == nil && store.draft == nil, "Auswahl bleibt nach dem Entfernen der Datei ohne Eingabe")
 
+// Fund: nach einer Änderung im Formular die richtige Zeile oder keine
+let ada = "almanach/figuren/ada-fund.md"
+write("""
+    ---
+    name: Ada Fund
+    geburt: 1990-01-01
+    ---
+
+    Kurz.
+
+    ## Verlauf
+
+    - ab Band 1 | Beruf | Botin | Akte
+    - am 2026-03-01 | Alter | 11 | Akte
+    - ab Band 2 | Beruf | Lotsin | Akte
+
+    """, to: ada)
+await store.refresh()
+let adaRef = EntryRef(kind: .figure, id: "ada-fund")
+guard let adaFinding = try? reviewSeries(path: copy.path).findings.first(where: { $0.path == ada }),
+      let adaLine = adaFinding.line
+else { fail("kein Fund mit Zeile im Eintrag Ada Fund") }
+let adaMark = EntryFindingMark(
+    ref: adaRef, path: ada, line: adaLine, anchor: adaFinding.anchor, message: adaFinding.message,
+    excerpt: adaFinding.excerpt)
+/// The text of the line the form would mark for the shown finding.
+@MainActor
+func markedLine() -> String? {
+    guard let place = store.findingSectionLine else { return nil }
+    let text = store.text(.section(place.title))
+    return EntryFindingPlace.range(ofLine: place.index, in: text).map { String(text[$0]) }
+}
+let ageLine = "- am 2026-03-01 | Alter | 11 | Akte"
+await store.open(adaMark)
+await settle("Eintrag mit Fund offen") { store.draft != nil }
+check(store.findingLine == adaLine && markedLine() == ageLine, "Fund im unveränderten Eintrag: \(markedLine() ?? "-")")
+// Die erste Änderung ergänzt `aliases`, dazu eine Zeile im Text davor und im Verlauf
+store.setText(.field("art"), "Botin")
+check(await store.flush(), "Feld nicht gesichert: \(store.problem ?? "-")")
+await store.open(adaMark)
+check((store.findingLine ?? 0) > adaLine && markedLine() == ageLine, "Fund nach einer Zeile mehr: \(markedLine() ?? "-")")
+let longHistory = store.text(.section("Verlauf"))
+store.setText(.section("Verlauf"), "- ab Band 1 | Ort | Hafen | Akte\n" + longHistory)
+check(markedLine() == nil, "mit ungesicherter Eingabe ist eine Zeile markiert")
+check(await store.flush(), "Verlauf nicht gesichert: \(store.problem ?? "-")")
+check(markedLine() == ageLine, "Fund nach einer Zeile mehr im Verlauf: \(markedLine() ?? "-")")
+store.setText(.section("Verlauf"), "\(ageLine)\n- ab Band 2 | Beruf | Lotsin | Akte")
+check(await store.flush(), "Verlauf nicht gesichert: \(store.problem ?? "-")")
+await store.open(adaMark)
+check(markedLine() == ageLine, "Fund nach Zeilen weniger: \(markedLine() ?? "-")")
+// Dieselbe Zeile zweimal oder gar nicht: keine statt einer falschen
+store.setText(.section("Verlauf"), "\(ageLine)\n- ab Band 2 | Beruf | Lotsin | Akte\n\(ageLine)")
+check(await store.flush(), "Verlauf nicht gesichert: \(store.problem ?? "-")")
+await store.open(adaMark)
+check(store.findingLine == nil && markedLine() == nil, "doppelte Zeile markiert: \(markedLine() ?? "-")")
+store.setText(.section("Verlauf"), "- am 2026-03-01 | Alter | 36 | Akte\n- ab Band 2 | Beruf | Lotsin | Akte")
+check(await store.flush(), "Verlauf nicht gesichert: \(store.problem ?? "-")")
+await store.open(adaMark)
+check(store.findingLine == nil && markedLine() == nil, "geänderte Zeile markiert: \(markedLine() ?? "-")")
+store.closeFindingMark()
+
 // Schreibverlauf: vom Mac in den Reihenordner, über den echten Kern
 let localLog = copy.appendingPathComponent("mac/schreibverlauf.json")
 try? files.createDirectory(at: localLog.deletingLastPathComponent(), withIntermediateDirectories: true)

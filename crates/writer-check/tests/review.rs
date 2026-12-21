@@ -1216,3 +1216,52 @@ fn a_line_that_stood_twice_is_not_mistaken_for_its_twin() {
     assert_eq!(anchor.line_in(&text.replacen(line, "", 1)), None);
     assert_eq!(anchor.line_in(&format!("\n{text}")), None);
 }
+
+/// A series whose chapter has about 4 MB, with a finding in each of its last `findings`
+/// scenes and none in the others.
+fn big_chapter(findings: usize) -> tempfile::TempDir {
+    const SCENES: usize = 1000;
+    let prose = format!("{}\n", "Regen ".repeat(680).trim_end());
+    let scenes: Vec<String> = (0..SCENES)
+        .map(|scene| {
+            let month = if scene < SCENES - findings {
+                "05"
+            } else {
+                "09"
+            };
+            format!("<!-- datum: 2026-{month}-10 -->\n{prose}")
+        })
+        .collect();
+    let text = scenes.join("\n---\n\n");
+    assert!(
+        (3_900_000..4_194_304).contains(&text.len()),
+        "{}",
+        text.len()
+    );
+    series(&[(CHAPTER, &text)])
+}
+
+#[test]
+fn many_findings_in_a_big_file_take_about_as_long_as_few() {
+    let time = ReviewRun {
+        scope: ReviewScope::Series,
+        checks: vec![Origin::Time],
+    };
+    // The shortest of some runs, measured in turns: other work on the machine makes
+    // single runs longer, never shorter.
+    let sizes = [10, 1000];
+    let roots = sizes.map(big_chapter);
+    let folders = [0, 1].map(|i| load_series(roots[i].path()).expect("series"));
+    let mut shortest = [std::time::Duration::MAX; 2];
+    for _ in 0..3 {
+        for i in [0, 1] {
+            let began = std::time::Instant::now();
+            let found = review_run(roots[i].path(), &folders[i], &time).findings;
+            shortest[i] = shortest[i].min(began.elapsed());
+            assert_eq!(found.len(), sizes[i]);
+            let last = found.last().expect("finding");
+            assert_eq!(last.excerpt.as_deref(), Some("<!-- datum: 2026-09-10 -->"));
+        }
+    }
+    assert!(shortest[1] < shortest[0] * 4, "{shortest:?}");
+}

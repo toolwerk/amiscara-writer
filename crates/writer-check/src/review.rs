@@ -307,8 +307,7 @@ pub fn review_run(root: &Path, folder: &SeriesFolder, run: &ReviewRun) -> Review
                     ));
                 }
                 let file = file.as_ref().and_then(|(_, file)| file.as_ref())?;
-                let line = lines(&file.text).nth(number.checked_sub(1)?)?;
-                Some((number, line.trim_end_matches(['\n', '\r']), file))
+                Some((number, file.line(number)?, file))
             });
             let anchor = line.map(|(line, text, file)| file.anchor(line, text));
             let line = line.map(|(_, text, _)| text);
@@ -540,6 +539,9 @@ fn read_file(root: &Path, path: &Path) -> Option<String> {
 /// A file of findings as the check read it.
 struct ReadFile {
     text: String,
+    /// Where each line of `text` starts: a big file with many findings must not be gone
+    /// through again for each of them.
+    starts: Vec<usize>,
     fingerprint: String,
     /// How often each line stands in the file, by its fingerprint.
     counts: HashMap<String, usize>,
@@ -548,14 +550,28 @@ struct ReadFile {
 impl ReadFile {
     fn new(text: String) -> Self {
         let mut counts = HashMap::new();
+        let mut starts = Vec::new();
+        let mut at = 0;
         for line in lines(&text) {
+            starts.push(at);
+            at += line.len();
             *counts.entry(line_fingerprint(line)).or_insert(0) += 1;
         }
         Self {
             fingerprint: file_fingerprint(&text),
             counts,
+            starts,
             text,
         }
+    }
+
+    /// The 1-based line `number` without its line break.
+    fn line(&self, number: usize) -> Option<&str> {
+        let index = number.checked_sub(1)?;
+        let start = *self.starts.get(index)?;
+        let end = self.starts.get(index + 1).copied();
+        let line = &self.text[start..end.unwrap_or(self.text.len())];
+        Some(line.trim_end_matches(['\n', '\r']))
     }
 
     /// The anchor of a finding in the 1-based line `number`, which reads `line`.
@@ -837,6 +853,27 @@ mod tests {
         let cut = excerpt(&long);
         assert_eq!(cut.chars().count(), MAX_EXCERPT_CHARS + 1);
         assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn a_file_gives_the_lines_as_going_through_it_does() {
+        for text in [
+            "",
+            "\n",
+            "a",
+            "a\n",
+            "a\r\nb\r\r\nc\r",
+            "\u{feff}ä\rb\n\nc\r\n\u{1f600}",
+        ] {
+            let file = ReadFile::new(text.to_owned());
+            assert_eq!(file.line(0), None);
+            for number in 1..9 {
+                let gone_through = lines(text)
+                    .nth(number - 1)
+                    .map(|line| line.trim_end_matches(['\n', '\r']));
+                assert_eq!(file.line(number), gone_through, "{number} in {text:?}");
+            }
+        }
     }
 
     #[test]

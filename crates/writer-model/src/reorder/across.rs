@@ -15,8 +15,8 @@ use writer_core::{Document, OpenDir};
 use super::sources::{BookNumbers, KeptSource, SourcePlan, plan_sources};
 use super::{
     FileChange, ReorderError, Stage, Step, chapter_names, check_change_folders, check_new_names,
-    check_order, is_plain_name, is_whole_number, manuscript_folder, names_at_places, next_number,
-    numbered, read_numbers, rename_all, renumbered, take_back_steps,
+    check_order, is_chapter_name, is_plain_name, is_whole_number, manuscript_folder,
+    names_at_places, next_number, numbered, read_numbers, rename_all, renumbered, take_back_steps,
 };
 use crate::folder::natural;
 
@@ -300,11 +300,9 @@ pub fn move_chapter_with(
     (to_book, seen, at): (&str, &[String], usize),
     between: &mut dyn FnMut(Stage),
 ) -> Result<ChapterMove, ReorderError> {
-    if from_book == to_book {
-        return Err(ReorderError::Changed);
-    }
     let mut leaving = Side::open(root, from_book)?;
     let mut coming = Side::open(root, to_book)?;
+    check_two_books(&leaving, &coming)?;
     between(Stage::Listed);
     if coming.names != seen {
         return Err(ReorderError::Changed);
@@ -387,11 +385,18 @@ pub fn undo_move_chapter_with(
     done: &ChapterMove,
     between: &mut dyn FnMut(Stage),
 ) -> Result<Vec<KeptSource>, ReorderError> {
-    if done.from_book == done.to_book || !is_plain_name(&done.from_file) {
+    // The names from before come from the record alone, no folder has them now.
+    let named_before = done.from_renames.iter().chain(&done.to_renames);
+    if !named_before
+        .map(|(old, _)| old)
+        .chain([&done.from_file])
+        .all(|name| is_plain_name(name) && is_chapter_name(name))
+    {
         return Err(ReorderError::Changed);
     }
     let mut leaving = Side::open(root, &done.to_book)?;
     let mut coming = Side::open(root, &done.from_book)?;
+    check_two_books(&leaving, &coming)?;
     between(Stage::Listed);
     if leaving.names != done.to_files || coming.names != done.from_files {
         return Err(ReorderError::Changed);
@@ -432,6 +437,18 @@ pub fn undo_move_chapter_with(
         between,
     )?;
     Ok(sources.kept)
+}
+
+/// Checks that the sides are two books: two names can mean one folder where the file
+/// system ignores case.
+fn check_two_books(a: &Side<'_>, b: &Side<'_>) -> Result<(), ReorderError> {
+    match a.dir.is_same_folder(&b.dir) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(ReorderError::Changed),
+        Err(e) => Err(ReorderError::Read(format!(
+            "Der Ordner „manuskript“ ist nicht lesbar ({e})."
+        ))),
+    }
 }
 
 fn position(names: &[String], file: &str) -> Result<usize, ReorderError> {
@@ -705,6 +722,11 @@ mod tests {
         assert_eq!(
             plan(&SOURCE, "03-flut.md", &["01-a.md", "x.md"], 0),
             no_number("x.md")
+        );
+        // Without the first one, the two behind it would change places.
+        assert_eq!(
+            plan(&["01-a.md", "01-b.md", "02-0.md"], "01-a.md", &[], 0),
+            Err(ReorderError::Ambiguous)
         );
         // Two chapters with one number: the same name, also in another case, or no order.
         assert_eq!(

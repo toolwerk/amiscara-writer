@@ -274,9 +274,27 @@ fn an_outline_older_than_the_books_moves_nothing() {
     let old = seen(root);
     write(root, "baende/02-band/manuskript/01a-neu.md", "Neu.\n");
     let before = files(root);
-    let go = |from: (&str, &str), to: &str, at| move_chapter(root, from, to, &old, at);
     assert_eq!(
-        go((FROM, "01-ankunft.md"), TO, 1),
+        move_chapter(root, (FROM, "01-ankunft.md"), TO, &old, 1),
+        Err(ReorderError::Changed)
+    );
+    assert_eq!(files(root), before);
+}
+
+#[test]
+fn a_chapter_or_book_that_is_not_there_moves_nothing() {
+    let dir = usual(&[]);
+    let root = dir.path();
+    let before = files(root);
+    let now = |book: usize| -> Vec<String> {
+        outline(root)[book].iter().map(|(f, _)| f.clone()).collect()
+    };
+    let go = |from: (&str, &str), to: &str, at| {
+        let seen = now(usize::from(to == TO));
+        move_chapter(root, from, to, &seen, at)
+    };
+    assert_eq!(
+        go((FROM, "01-ankunft.md"), TO, 3),
         Err(ReorderError::Changed)
     );
     assert_eq!(go((FROM, "09-weg.md"), TO, 1), Err(ReorderError::Changed));
@@ -284,6 +302,13 @@ fn an_outline_older_than_the_books_moves_nothing() {
         go((FROM, "01-ankunft.md"), FROM, 1),
         Err(ReorderError::Changed)
     );
+    // One folder under two names, where the file system ignores case.
+    if root.join("baende/01-BAND").exists() {
+        assert_eq!(
+            go((FROM, "01-ankunft.md"), "01-BAND", 1),
+            Err(ReorderError::Changed)
+        );
+    }
     assert_eq!(
         go((FROM, "01-ankunft.md"), "..", 1),
         Err(ReorderError::NoBook)
@@ -317,6 +342,60 @@ fn a_failure_in_the_middle_takes_both_books_and_the_almanac_back() {
         assert_eq!(result, Err(ReorderError::Taken(taken.into())), "{taken}");
         before.insert(foreign, b"Fremd.\n".to_vec());
         assert_eq!(files(root), before, "{taken}");
+    }
+}
+
+#[test]
+fn names_that_moved_on_one_by_one_go_back_in_the_other_order() {
+    let dir = series(
+        &[
+            ("01-kapitel.md", "1"),
+            ("02-abschied.md", "2"),
+            ("03-kapitel.md", "3"),
+        ],
+        &[
+            ("01-kapitel.md", "1"),
+            ("02-kapitel.md", "2"),
+            ("03-kapitel.md", "3"),
+        ],
+        &[],
+    );
+    let root = dir.path();
+    let mut before = files(root);
+    let to = seen(root);
+    // The other book has made room and the chapter is there when the last step fails.
+    let foreign = manuscript(root, FROM).join("02-kapitel.md");
+    let result = move_chapter_with(root, (FROM, "02-abschied.md"), (TO, &to, 1), &mut |stage| {
+        if stage == Stage::Saved {
+            fs::write(&foreign, "Fremd.\n").expect("write");
+        }
+    });
+    assert_eq!(result, Err(ReorderError::Taken("02-kapitel.md".into())));
+    before.insert(foreign, b"Fremd.\n".to_vec());
+    assert_eq!(files(root), before);
+}
+
+#[test]
+fn a_record_with_other_names_than_chapters_is_refused() {
+    let dir = usual(&[]);
+    let root = dir.path();
+    let done = go(root, "02-abschied.md", 1).expect("move");
+    let before = files(root);
+    for name in ["../02-abschied.md", ".versteckt.md", "02-abschied.txt"] {
+        let mut file = done.clone();
+        file.from_file = name.into();
+        let mut from = done.clone();
+        from.from_renames[0].0 = name.into();
+        let mut to = done.clone();
+        to.to_renames[0].0 = name.into();
+        for record in [file, from, to] {
+            assert_eq!(
+                undo_move_chapter(root, &record),
+                Err(ReorderError::Changed),
+                "{name}"
+            );
+            assert_eq!(files(root), before, "{name}");
+        }
     }
 }
 
@@ -374,11 +453,16 @@ fn the_way_back_is_refused_in_other_books_than_the_move_left() {
     );
     assert_eq!(files(root), before);
     fs::write(&path, text).expect("write");
-    // Another chapter.
-    write(root, "baende/01-band/manuskript/04-neu.md", "Neu.\n");
-    let before = files(root);
-    assert_eq!(undo_move_chapter(root, &done), Err(ReorderError::Changed));
-    assert_eq!(files(root), before);
+    // Another chapter in either book.
+    for folder in [FROM, TO] {
+        let new = manuscript(root, folder).join("04-neu.md");
+        fs::write(&new, "Neu.\n").expect("write");
+        let before = files(root);
+        assert_eq!(undo_move_chapter(root, &done), Err(ReorderError::Changed));
+        assert_eq!(files(root), before);
+        fs::remove_file(new).expect("remove");
+    }
+    undo_move_chapter(root, &done).expect("back");
 }
 
 #[test]

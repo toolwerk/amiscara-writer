@@ -403,6 +403,14 @@ fn kind(manuscript: &OpenDir, name: &str) -> Option<DirEntryKind> {
     manuscript.kind(name).ok().flatten()
 }
 
+/// Whether a file named `name` is a chapter for the loader.
+fn is_chapter_name(name: &str) -> bool {
+    let markdown = name
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"));
+    markdown && !name.starts_with('.')
+}
+
 /// The names of the chapters in `manuscript` the way the loader lists them: no names with
 /// a dot at the start, no links, no folders, extension `md` in any case, in the order of
 /// [`natural`].
@@ -415,12 +423,7 @@ fn chapter_names(manuscript: &OpenDir) -> Result<Vec<String>, ReorderError> {
         .into_iter()
         .filter(|(_, kind)| !matches!(kind, DirEntryKind::Link | DirEntryKind::Folder))
         .map(|(name, _)| name)
-        .filter(|name| {
-            let markdown = name
-                .rsplit_once('.')
-                .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"));
-            markdown && !name.starts_with('.')
-        })
+        .filter(|name| is_chapter_name(name))
         .collect();
     names.sort_by(|a, b| natural(a, b));
     Ok(names)

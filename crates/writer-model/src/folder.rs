@@ -24,7 +24,7 @@ use crate::diagnostic::{
 use crate::entry::{Entry, EntryDetails, EntryKind, read_entry};
 use crate::event::{BookIndex, Named, SeriesEvent, SourcePlace, event_dates, names_book};
 use crate::history::{HISTORY_SECTION, HistoryLine, StateLine, read_history, state_at};
-use crate::scene::{Scene, read_scenes};
+use crate::scene::{SCENE_DATE, SCENE_END, Scene, read_scenes};
 use crate::series::{Series, read_series};
 use crate::stats::manuscript_words;
 use crate::story::story_date;
@@ -765,12 +765,20 @@ impl Loader<'_> {
         read.value
     }
 
-    /// A hint for every `erzaehlzeit` of a book or chapter that the calendar cannot read.
+    /// A hint for every `erzaehlzeit` of a book or chapter and every date of a scene that
+    /// the calendar cannot read.
     fn story_times(&mut self, folder: &SeriesFolder) {
         let Some(calendar) = &folder.calendar else {
             return;
         };
         let anchors = folder.anchors();
+        // Counted once: every chapter may have dates that cannot be read.
+        let mut known: HashMap<PathBuf, (usize, bool)> = HashMap::new();
+        for message in &self.messages {
+            let (count, omitted) = known.entry(message.path.clone()).or_default();
+            *count += 1;
+            *omitted |= is_omitted(&message.message);
+        }
         for book in &folder.books {
             let base = Path::new(BOOKS).join(&book.folder);
             if let Some(b) = &book.book {
@@ -778,9 +786,48 @@ impl Loader<'_> {
             }
             for chapter in &book.chapters {
                 let path = base.join(MANUSCRIPT).join(&chapter.file);
+                let before = self.messages.len();
                 self.story_time(calendar, &anchors, &path, &chapter.chapter.story_time);
+                let (count, omitted) = known.get(&path).copied().unwrap_or_default();
+                let known = (count + self.messages.len() - before, omitted);
+                self.scene_dates(calendar, &anchors, &path, &chapter.scenes, known);
             }
         }
+    }
+
+    /// A hint with its line for every `datum` and `ende` of `scenes` that the calendar
+    /// cannot read, no more than [`MAX_MESSAGES`] about the file at `path` in all. `known`
+    /// says how many there are already and whether one of them says that others are left out.
+    fn scene_dates(
+        &mut self,
+        calendar: &Calendar,
+        anchors: &Anchors,
+        path: &Path,
+        scenes: &[Scene],
+        known: (usize, bool),
+    ) {
+        let (count, omitted) = known;
+        let room = MAX_MESSAGES.saturating_sub(count);
+        let mut unreadable = Vec::new();
+        for info in scenes.iter().filter_map(|scene| scene.info.as_ref()) {
+            let time = &info.story_time;
+            for (field, value) in [(SCENE_DATE, &time.start), (SCENE_END, &time.end)] {
+                if let Some(value) = value
+                    && let Err(e) = story_date(calendar, value, anchors, false)
+                {
+                    if unreadable.len() == room {
+                        self.diagnostics(path, unreadable);
+                        if !omitted {
+                            self.hint(path, OMITTED);
+                        }
+                        return;
+                    }
+                    let reason = e.to_string();
+                    unreadable.push(Diagnostic::hint(info.line, None, Some(field), reason));
+                }
+            }
+        }
+        self.diagnostics(path, unreadable);
     }
 
     fn story_time(

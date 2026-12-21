@@ -91,7 +91,7 @@ pub use reorder::{
     move_scene_to_with, move_scene_with, reorder_chapters, reorder_chapters_back,
     reorder_chapters_with, take_back_texts, undo_move_chapter, undo_move_chapter_with,
 };
-pub use scene::{Scene, read_scenes};
+pub use scene::{Scene, SceneInfo, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
 pub use setting::{CALENDAR_KEY, SettingError, set_calendar, set_typography, set_typography_rules};
 pub use stats::{count_words, manuscript_words};

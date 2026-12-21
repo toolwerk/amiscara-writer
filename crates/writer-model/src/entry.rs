@@ -590,21 +590,30 @@ impl Hidden {
         if writer_markdown::too_many_marks(text).is_some() {
             return Self::plain(text);
         }
-        // Only an open comment needs the lines, and a text without blocks keeps nothing
-        // per line (#272).
-        let mut rows: Option<Vec<&str>> = None;
+        // The numbers of the lines with `-->` and of all lines, looked for once and only
+        // for an open comment: a text without one keeps nothing per line (#272), and many
+        // of them do not read the text again each (#283).
+        let mut ends: Option<(Vec<usize>, usize)> = None;
         let mut hidden: Vec<RangeInclusive<usize>> = Vec::new();
         for block in writer_markdown::hidden_blocks(text) {
             let (start, mut end) = (*block.lines.start(), *block.lines.end());
             if block.open_comment {
-                let rows = rows.get_or_insert_with(|| lines(text).collect());
-                // The line behind the block is `rows[end]`.
-                end = rows
-                    .iter()
-                    .enumerate()
-                    .skip(end)
-                    .find(|(_, row)| row.contains("-->"))
-                    .map_or(rows.len().max(end), |(index, _)| index + 1);
+                let (closing, count) = ends.get_or_insert_with(|| {
+                    let mut count = 0;
+                    let closing = lines(text)
+                        .inspect(|_| count += 1)
+                        .zip(1..)
+                        .filter(|(line, _)| line.contains("-->"))
+                        .map(|(_, number)| number)
+                        .collect();
+                    (closing, count)
+                });
+                // The first one behind the block.
+                let next = closing.partition_point(|line| *line <= end);
+                end = closing
+                    .get(next)
+                    .copied()
+                    .unwrap_or_else(|| end.max(*count));
             }
             match hidden.last_mut() {
                 Some(last) if start <= *last.end() => {
@@ -1364,6 +1373,48 @@ mod tests {
         let (prose, sections, _) = text_of(EntryKind::Item, "- Punkt\n  <!--\n## Verlauf\nA.\n");
         assert_eq!(prose, "- Punkt\n  <!--\n## Verlauf\nA.");
         assert!(sections.is_empty());
+    }
+
+    /// Every comment reaches to the next line with `-->` behind its block, whether several
+    /// share it or each has its own.
+    #[test]
+    fn open_comments_end_at_the_next_end_mark() {
+        let hidden_in = |text: &str| -> Vec<usize> {
+            let hidden = super::Hidden::new(text);
+            (1..=text.lines().count())
+                .filter(|line| hidden.holds(line - 1))
+                .collect()
+        };
+        assert_eq!(
+            hidden_in("- <!--\n- <!--\nA\n-->\nB\n- <!--\nC\n-->\nD\n"),
+            [1, 2, 3, 4, 6, 7, 8]
+        );
+        // The last one has no end mark behind it.
+        assert_eq!(
+            hidden_in("- <!--\n\nA -->\nB\n\n> <!--\n\nC\n"),
+            [1, 2, 3, 6, 7, 8]
+        );
+    }
+
+    /// Many comments that stay open cost no more than their text, on both sides of the
+    /// limit on marks.
+    #[test]
+    fn many_open_comments_cost_little() {
+        // 400 KB, and close to the limit with lines as long as a file may have them.
+        let short = "- <!--\n".repeat(57_000);
+        let long = format!("- <!-- {}\n", "x".repeat(200)).repeat(16_000);
+        assert!(writer_markdown::too_many_marks(&long).is_none());
+        for text in [short, long] {
+            for end in ["", "\n-->\n"] {
+                let text = format!("{text}{end}");
+                let last = text.lines().count() - 1;
+                let started = std::time::Instant::now();
+                let hidden = super::Hidden::new(&text);
+                let taken = started.elapsed();
+                assert!(hidden.holds(0) && hidden.holds(last));
+                assert!(taken < std::time::Duration::from_secs(1), "{taken:?}");
+            }
+        }
     }
 
     /// Where comments are closed in their block, the headings that count are those the

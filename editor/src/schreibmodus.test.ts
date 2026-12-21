@@ -10,6 +10,7 @@ import {
   schreibmodus,
   schreibmodusConfig,
 } from "./schreibmodus";
+import { erwarteLineareZeit } from "./testzeit";
 
 function zustand(doc: string, modus: Partial<Schreibmodus>, anchor = 0, head = anchor) {
   return EditorState.create({
@@ -112,10 +113,10 @@ describe("satzUm", () => {
 
   test("bleibt bei vielen angefangenen Fußnotenverweisen nach Satzzeichen schnell", () => {
     for (const stueck of [".[^a", ".[^a.b", ".[^a]", ".[^a][^b]", ".)*_"]) {
-      const text = `${stueck.repeat(80_000)}x`;
-      const beginn = performance.now();
-      expect(satz(text, 5)).toBe(text);
-      expect(performance.now() - beginn).toBeLessThan(2000);
+      erwarteLineareZeit(64_000, (anzahl) => {
+        const text = `${stueck.repeat(anzahl)}x`;
+        expect(satz(text, 5)).toBe(text);
+      });
     }
   });
 

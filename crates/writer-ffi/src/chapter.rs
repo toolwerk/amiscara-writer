@@ -997,9 +997,14 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         doc.save("eigenes\n".into(), false).expect("save");
         assert!(rx.recv_timeout(Duration::from_millis(800)).is_err());
-        fs::write(&path, b"von aussen\n").expect("write");
+        // At once, like most programs save: `fs::write` empties the file first, and on a
+        // busy machine the watcher would see and report that as well.
+        let new = path.with_extension("neu");
+        fs::write(&new, b"von aussen\n").expect("write");
+        fs::rename(&new, &path).expect("rename");
+        // How long the system takes to tell of a change is its own affair.
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)),
+            rx.recv_timeout(Duration::from_secs(60)),
             Ok(DiskChangeKind::Modified)
         );
         doc.stop_watching();

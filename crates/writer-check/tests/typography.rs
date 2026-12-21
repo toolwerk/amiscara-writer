@@ -536,9 +536,11 @@ fn the_check_stops_at_the_limit_and_reads_a_large_paragraph_in_linear_time() {
     // Nothing here is a finding, so all of it is read: long runs of hyphens, quotes in
     // one endless word, apostrophes, and marks of the series.
     for part in ["---", "„a“ ", "a’b", "x\\\"", "https://a--b'c ", "ab-cd "] {
-        // 3 MB, but below the limit on marks, above which nothing would be checked.
-        let marks = part.bytes().filter(u8::is_ascii_punctuation).count().max(1);
-        let most = (writer_markdown::MAX_MARKS - 1) / marks;
+        // At most 3 MB, and below the limit on marks, above which nothing would be checked.
+        let marks = part.bytes().filter(u8::is_ascii_punctuation).count();
+        let most = (writer_markdown::MAX_MARKS - 1)
+            .checked_div(marks)
+            .unwrap_or(usize::MAX);
         let text = part.repeat(most.min(3 * 1024 * 1024 / part.len()));
         assert_eq!(writer_markdown::too_many_marks(&text), None, "{part}");
         let start = Instant::now();

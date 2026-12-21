@@ -88,7 +88,8 @@ pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
 
 /// Index of the block that starts the workshop of a chapter: the first heading of level
 /// 2 starting with "Werkstatt" or "Anmerkungen" that has a paragraph before it. The
-/// scenes end there.
+/// scenes end there. Above the limit on marks `plain_workshop_start` (`workshop.rs`) follows
+/// the same rule and must change along.
 pub(crate) fn workshop_start(blocks: &[Block]) -> Option<usize> {
     let mut seen_paragraph = false;
     for (i, block) in blocks.iter().enumerate() {

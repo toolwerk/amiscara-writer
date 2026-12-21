@@ -320,7 +320,7 @@ fn plain<'a>(node: &'a AstNode<'a>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Block, Inline, read_prose};
+    use super::{Block, Inline, plain_prose, read_prose};
 
     fn text(s: &str) -> Inline {
         Inline::Text(s.to_owned())
@@ -328,6 +328,15 @@ mod tests {
 
     fn para(s: &str) -> Block {
         Block::Paragraph(vec![text(s)])
+    }
+
+    #[test]
+    fn plain_prose_is_one_paragraph_of_trimmed_lines() {
+        assert_eq!(
+            plain_prose("\n  Eins \r\n\r\nzwei\r*drei*\t\n").blocks,
+            vec![para("Eins zwei *drei*")]
+        );
+        assert_eq!(plain_prose(" \n\r\n\t").blocks, Vec::new());
     }
 
     #[test]

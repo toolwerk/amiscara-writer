@@ -54,8 +54,9 @@ fn many_marks_bind_bounded_memory() {
         author: None,
     };
 
-    // Very many short lines, and one long line of emphasis.
-    for unit in ["x\n", "*a* "] {
+    // Very many short and empty lines, one long line of emphasis, very many link
+    // definitions.
+    for unit in ["x\n", "\n", "*a* ", "[a]: b\n"] {
         let text = chapter(unit);
         assert!(writer_markdown::too_many_marks(&text).is_some());
 
@@ -77,9 +78,12 @@ fn many_marks_bind_bounded_memory() {
         assert!(writer_markdown::hidden_blocks(&text).is_empty());
         allow(MAX_HELD);
         assert!(writer_markdown::parse(&text).headings.is_empty());
+        allow(MAX_HELD);
+        assert!(writer_markdown::relink::targets(&text).is_empty());
 
         allow(usize::MAX / 2);
         write(dir.path(), "baende/b/manuskript/01.md", &text);
+        write(dir.path(), "almanach/orte/ort.md", &text);
         allow(MAX_HELD);
         let series = load_series(dir.path()).expect("series");
         let exported = export_chapter(&series, "b", "01.md", &options).expect("export");

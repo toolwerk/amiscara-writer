@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 use writer_markdown::links::{self, Files, Lookup};
 use writer_markdown::{LintRules, lint, parse, relink};
 
-/// Far above what linear time needs in a debug build, far below the minutes
-/// that quadratic time takes for this text.
-const LIMIT: Duration = Duration::from_secs(10);
+/// Far above what linear time needs in a debug build, below what quadratic
+/// time takes for this text.
+const LIMIT: Duration = Duration::from_secs(2);
 
 struct NoFiles;
 

@@ -1,21 +1,23 @@
 //! The file of an almanac entry: create it, read it and save every change at once.
 //!
-//! Writing goes through [`writer_core::Document`], so encoding and the rights of the file
-//! stay, and so do its line endings unless it mixes them: then every line gets the most
-//! frequent one. A file changed or removed from outside since it was read is never
-//! overwritten.
+//! The folder of the entry is opened once, from the series folder on and without following
+//! a link; the file is read and saved only in there. Writing goes through
+//! [`writer_core::Document`], so encoding and the rights of the file stay, and so do its
+//! line endings unless it mixes them: then every line gets the most frequent one. A file
+//! changed or removed from outside since it was read is never overwritten.
 
 use std::fmt;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
-use writer_core::{Document, DocumentError};
+use writer_core::{DirEntryKind, Document, DocumentError, OpenDir, OpenRefusal};
 
 use crate::diagnostic::Read;
 use crate::entry::{Entry, EntryKind, read_entry};
 use crate::entry_edit::{self, EditError, FieldValue};
-use crate::folder::MAX_MARKDOWN_BYTES;
+use crate::folder::{ALMANAC, MAX_MARKDOWN_BYTES};
 
 /// Longest file name of an entry without extension, in characters.
 const MAX_ID_CHARS: usize = 80;
@@ -152,6 +154,30 @@ pub(crate) fn folder_in(parent: &Path, name: &str) -> Result<PathBuf, EntryFileE
     Ok(path)
 }
 
+/// Opens the folder of `kind` in the series folder `root` without following a link below
+/// `root`: the series loader passes over links, so no entry is read or changed through one.
+fn open_folder(root: &Path, kind: EntryKind) -> Result<OpenDir, EntryFileError> {
+    let unreadable = |e: io::Error| EntryFileError::Read(e.to_string());
+    let mut dir = OpenDir::below(root, Path::new("")).map_err(|refusal| match refusal {
+        OpenRefusal::Unreadable(e) => unreadable(e),
+        _ => no_folder(root),
+    })?;
+    for part in [ALMANAC, kind.folder()] {
+        dir = dir.folder(part).map_err(|refusal| match refusal {
+            OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => unreadable(e),
+            _ => no_folder(&dir.path().join(part)),
+        })?;
+    }
+    Ok(dir)
+}
+
+fn no_folder(path: &Path) -> EntryFileError {
+    EntryFileError::Read(format!(
+        "Der Ordner `{}` fehlt oder ist eine Verknüpfung, Writer ändert dort nichts.",
+        path.display()
+    ))
+}
+
 /// The file of an entry, open for changes. Every change reads the text and saves it in
 /// turn; use one `EntryFile` per file at a time.
 #[derive(Debug)]
@@ -171,58 +197,56 @@ impl EntryFile {
     /// [`EntryFileError::UnusualFolder`] if `almanach/` or the folder of the kind is there
     /// in another case or as a link, [`EntryFileError::Exists`] if a Markdown file of the
     /// same name (in any case) is there, [`EntryFileError::Read`] if the folder cannot be
-    /// listed, [`EntryFileError::Write`] if the folder or file cannot be created or
-    /// written, [`EntryFileError::ChangedOnDisk`] if the new file changed before its first
-    /// save.
+    /// opened or listed, [`EntryFileError::Write`] if the folder or file cannot be created
+    /// or written.
     pub fn create(root: &Path, kind: EntryKind, name: &str) -> Result<Self, EntryFileError> {
         let name = name.trim();
         let id = file_id(name).ok_or(EntryFileError::InvalidName)?;
-        let almanac = folder_in(root, "almanach")?;
-        let folder = folder_in(&almanac, kind.folder())?;
-        let read = fs::read_dir(&folder).map_err(|e| EntryFileError::Read(e.to_string()))?;
-        for child in read.flatten() {
-            if taken_name(&child.file_name()).is_some_and(|taken| taken == id) {
-                return Err(EntryFileError::Exists(child.path()));
+        folder_in(&folder_in(root, ALMANAC)?, kind.folder())?;
+        let dir = open_folder(root, kind)?;
+        let entries = dir
+            .entries()
+            .map_err(|e| EntryFileError::Read(e.to_string()))?;
+        for (taken, _) in entries {
+            if taken_name(taken.as_ref()).is_some_and(|taken| taken == id) {
+                return Err(EntryFileError::Exists(dir.path().join(taken)));
             }
         }
-        let path = folder.join(format!("{id}.md"));
-        let document = Document::create(&path).map_err(|e| match e {
-            DocumentError::Exists => EntryFileError::Exists(path.clone()),
-            other => other.into(),
-        })?;
+        let file = format!("{id}.md");
         let text = format!(
             "---\nname: {}\nstand: entwurf\n---\n",
             entry_edit::name_value(name)
         );
-        if let Err(e) = document.save(&text, false) {
-            // Remove only the empty file this call created.
-            if fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
-                let _ = fs::remove_file(&path);
-            }
-            return Err(e.into());
-        }
-        Ok(Self { kind, document })
+        dir.create_file(&file, text.as_bytes())
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::AlreadyExists => EntryFileError::Exists(dir.path().join(&file)),
+                _ => EntryFileError::Write(e.to_string()),
+            })?;
+        Self::open_in(dir, kind, &file)
     }
 
-    /// Opens the file of an entry of `kind`.
+    /// Opens the file `file` (name with extension) of an entry of `kind` in the series
+    /// folder `root`.
     ///
     /// # Errors
     ///
     /// [`EntryFileError::TooLarge`] above [`MAX_MARKDOWN_BYTES`],
-    /// [`EntryFileError::Read`] if it is a link or cannot be read as text.
-    pub fn open(path: &Path, kind: EntryKind) -> Result<Self, EntryFileError> {
-        let metadata =
-            fs::symlink_metadata(path).map_err(|e| EntryFileError::Read(e.to_string()))?;
-        // The series loader passes over links, so no entry is read through one.
-        if metadata.file_type().is_symlink() {
-            return Err(EntryFileError::Read(
-                "Die Datei ist eine Verknüpfung, Writer ändert sie nicht.".into(),
-            ));
-        }
-        if metadata.len() > MAX_MARKDOWN_BYTES {
+    /// [`EntryFileError::Read`] if `almanach/` or the folder of the kind is missing or a
+    /// link, or if the file is a link, no ordinary file, has a second name (a hard link)
+    /// or cannot be read as text.
+    pub fn open(root: &Path, kind: EntryKind, file: &str) -> Result<Self, EntryFileError> {
+        Self::open_in(open_folder(root, kind)?, kind, file)
+    }
+
+    fn open_in(dir: OpenDir, kind: EntryKind, file: &str) -> Result<Self, EntryFileError> {
+        // Only for the kind of the error; reading keeps to the limit by itself.
+        if let Ok(Some(info)) = dir.info(file)
+            && info.kind == DirEntryKind::File
+            && info.len > MAX_MARKDOWN_BYTES
+        {
             return Err(EntryFileError::TooLarge);
         }
-        let document = Document::open(path).map_err(|e| match e {
+        let document = Document::open_in(dir, file, MAX_MARKDOWN_BYTES).map_err(|e| match e {
             DocumentError::Read(message) => EntryFileError::Read(message),
             other => EntryFileError::Read(other.to_string()),
         })?;
@@ -296,10 +320,7 @@ impl EntryFile {
         if changed == text {
             return Ok(());
         }
-        self.document.save(changed, false).map_err(|e| match e {
-            DocumentError::Read(_) if !self.path().exists() => EntryFileError::ChangedOnDisk,
-            other => other.into(),
-        })
+        Ok(self.document.save(changed, false)?)
     }
 }
 

@@ -11,6 +11,16 @@ fn write(root: &Path, path: &str, text: &str) {
     fs::write(path, text).expect("write");
 }
 
+/// Opens the entry at `path` below the series folder `root`.
+fn open(root: &Path, kind: EntryKind, path: &Path) -> Result<EntryFile, EntryFileError> {
+    let file = path.file_name().and_then(|n| n.to_str()).expect("name");
+    assert_eq!(
+        path.parent(),
+        Some(root.join("almanach").join(kind.folder()).as_path())
+    );
+    EntryFile::open(root, kind, file)
+}
+
 #[test]
 fn a_new_entry_is_a_draft_with_its_name() {
     let root = tempfile::tempdir().expect("dir");
@@ -72,7 +82,7 @@ fn changes_are_saved_at_once_and_keep_the_rest() {
     let text = "---\nname: Merle\n# Notiz\nart: Robbenvolk # vorläufig\neigenes: x\n---\nOben.\n\n## Verlauf\nA.\n";
     write(root.path(), "almanach/figuren/merle.md", text);
     let path = root.path().join("almanach/figuren/merle.md");
-    let file = EntryFile::open(&path, EntryKind::Figure).expect("open");
+    let file = open(root.path(), EntryKind::Figure, &path).expect("open");
     file.set_field("beruf", FieldValue::Text("Lotsin".into()))
         .expect("field");
     file.set_section("Aussehen", "Grau.").expect("section");
@@ -96,7 +106,7 @@ fn line_endings_stay() {
         "---\r\nname: T\r\n---\r\nText.\r\n",
     );
     let path = root.path().join("almanach/lexikon/t.md");
-    let file = EntryFile::open(&path, EntryKind::Term).expect("open");
+    let file = open(root.path(), EntryKind::Term, &path).expect("open");
     file.set_field("modul", FieldValue::Text("M".into()))
         .expect("field");
     assert_eq!(
@@ -114,7 +124,7 @@ fn a_file_changed_from_outside_is_left_alone() {
         "---\nname: Mole\n---\n",
     );
     let path = root.path().join("almanach/orte/mole.md");
-    let file = EntryFile::open(&path, EntryKind::Place).expect("open");
+    let file = open(root.path(), EntryKind::Place, &path).expect("open");
     fs::write(&path, "---\nname: Mole\nart: Steg\n---\n").expect("write");
     assert_eq!(
         file.set_field("art", FieldValue::Text("Kai".into())),
@@ -139,7 +149,7 @@ fn a_file_changed_from_outside_is_left_alone() {
         "---\nname: Hafen\n---\n",
     );
     let path = root.path().join("almanach/orte/hafen.md");
-    let file = EntryFile::open(&path, EntryKind::Place).expect("open");
+    let file = open(root.path(), EntryKind::Place, &path).expect("open");
     fs::write(&path, "anders").expect("write");
     file.set_field("name", FieldValue::Text("Hafen".into()))
         .expect("unchanged");
@@ -153,7 +163,7 @@ fn large_files_are_refused() {
     write(root.path(), "almanach/orte/gross.md", &"x".repeat(size));
     let path = root.path().join("almanach/orte/gross.md");
     assert_eq!(
-        EntryFile::open(&path, EntryKind::Place).err(),
+        open(root.path(), EntryKind::Place, &path).err(),
         Some(EntryFileError::TooLarge)
     );
 }
@@ -198,10 +208,92 @@ fn a_linked_file_is_not_opened() {
     let link = root.path().join("almanach/orte/fremd.md");
     fs::create_dir_all(link.parent().expect("folder")).expect("folder");
     std::os::unix::fs::symlink(&target, &link).expect("link");
-    assert!(matches!(
-        EntryFile::open(&link, EntryKind::Place),
-        Err(EntryFileError::Read(_))
-    ));
+    assert_eq!(
+        open(root.path(), EntryKind::Place, &link).err(),
+        Some(EntryFileError::Read(
+            "Die Datei ist eine Verknüpfung, Writer folgt ihr nicht.".into()
+        ))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_with_a_second_name_is_not_opened() {
+    let root = tempfile::tempdir().expect("dir");
+    let path = root.path().join("almanach/figuren/merle.md");
+    write(
+        root.path(),
+        "almanach/figuren/merle.md",
+        "---\nname: Merle\n---\n",
+    );
+    let private = root.path().join("privat.txt");
+    fs::write(&private, "---\nname: Geheim\n---\n").expect("write");
+    // Swapped after the series was loaded.
+    fs::remove_file(&path).expect("remove");
+    fs::hard_link(&private, &path).expect("link");
+    let found = open(root.path(), EntryKind::Figure, &path).err();
+    assert!(
+        matches!(&found, Some(EntryFileError::Read(reason)) if reason.contains("zweiten Namen")),
+        "{found:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_entry_in_a_linked_folder_is_not_opened() {
+    let elsewhere = tempfile::tempdir().expect("dir");
+    write(elsewhere.path(), "orte/mole.md", "---\nname: Fremd\n---\n");
+    for (link, target) in [("almanach", ""), ("almanach/orte", "orte")] {
+        let root = tempfile::tempdir().expect("dir");
+        let link = root.path().join(link);
+        fs::create_dir_all(link.parent().expect("folder")).expect("folder");
+        std::os::unix::fs::symlink(elsewhere.path().join(target), &link).expect("link");
+        let found = EntryFile::open(root.path(), EntryKind::Place, "mole.md").err();
+        assert!(
+            matches!(&found, Some(EntryFileError::Read(reason))
+                if reason.contains(&format!("`{}` fehlt oder ist eine Verknüpfung", link.display()))),
+            "{found:?}"
+        );
+    }
+}
+
+/// Neither an opened nor a new entry is saved into a folder put in place of its own.
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_after_opening_is_not_written() {
+    let text = "---\nname: Mole\nstand: entwurf\n---\n";
+    for new in [false, true] {
+        for swapped in ["almanach", "almanach/orte"] {
+            let root = tempfile::tempdir().expect("dir");
+            let file = if new {
+                EntryFile::create(root.path(), EntryKind::Place, "Mole").expect("create")
+            } else {
+                write(root.path(), "almanach/orte/mole.md", text);
+                EntryFile::open(root.path(), EntryKind::Place, "mole.md").expect("open")
+            };
+            // A copy that reads the same, so only the folder gives it away.
+            let elsewhere = tempfile::tempdir().expect("dir");
+            write(elsewhere.path(), "almanach/orte/mole.md", text);
+            let folder = root.path().join(swapped);
+            let aside = root.path().join("beiseite");
+            fs::rename(&folder, &aside).expect("rename");
+            std::os::unix::fs::symlink(elsewhere.path().join(swapped), &folder).expect("link");
+            assert_eq!(
+                file.set_field("art", FieldValue::Text("Kai".into())),
+                Err(EntryFileError::ChangedOnDisk),
+                "{swapped}, new: {new}"
+            );
+            let below = Path::new("almanach/orte/mole.md")
+                .strip_prefix(swapped)
+                .expect("below");
+            for path in [
+                elsewhere.path().join("almanach/orte/mole.md"),
+                aside.join(below),
+            ] {
+                assert_eq!(fs::read_to_string(path).expect("read"), text);
+            }
+        }
+    }
 }
 
 #[test]
@@ -214,7 +306,7 @@ fn encodings_stay() {
     let path = folder.join("muehle.md");
     let latin: &[u8] = b"---\nname: M\xfchle am Gr\xfcnbach\nart: Wasserm\xfchle\n---\nDie M\xfchle steht am \xf6stlichen Ufer, gro\xdf und alt, \xfcber dem Bach.\n";
     fs::write(&path, latin).expect("write");
-    let file = EntryFile::open(&path, EntryKind::Place).expect("open");
+    let file = open(root.path(), EntryKind::Place, &path).expect("open");
     file.set_field("art", FieldValue::Text("Ölmühle".into()))
         .expect("field");
     let mut expected = latin.to_vec();
@@ -236,7 +328,7 @@ fn encodings_stay() {
     // UTF-8 with a byte order mark keeps it.
     let path = folder.join("kai.md");
     fs::write(&path, b"\xef\xbb\xbf---\nname: Kai\n---\n").expect("write");
-    let file = EntryFile::open(&path, EntryKind::Place).expect("open");
+    let file = open(root.path(), EntryKind::Place, &path).expect("open");
     file.set_field("art", FieldValue::Text("Anleger".into()))
         .expect("field");
     assert_eq!(
@@ -254,7 +346,7 @@ fn mixed_line_endings_become_the_most_frequent_one() {
         "---\r\nname: T\r\n---\nText.\r\n",
     );
     let path = root.path().join("almanach/lexikon/t.md");
-    let file = EntryFile::open(&path, EntryKind::Term).expect("open");
+    let file = open(root.path(), EntryKind::Term, &path).expect("open");
     file.set_field("modul", FieldValue::Text("M".into()))
         .expect("field");
     assert_eq!(

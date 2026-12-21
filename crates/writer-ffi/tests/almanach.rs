@@ -433,12 +433,17 @@ fn an_entry_swapped_for_a_link_is_not_saved_through_it() {
     fs::write(&target, &before).expect("target");
     fs::remove_file(&file).expect("remove");
     std::os::unix::fs::symlink(&target, &file).expect("link");
-    let refused = place
-        .set_field("art".into(), text("Hafen"))
-        .expect_err("refused");
     assert_eq!(
-        refused.to_string(),
-        "Die Datei konnte nicht gesichert werden: Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein."
+        place.set_field("art".into(), text("Hafen")),
+        Err(EntryFailure::ChangedOnDisk)
+    );
+    // Opened again, as the form does then, the author learns the reason.
+    let again = EntryDocument::open(path_string(dir.path()), EntryType::Place, "mole.md".into());
+    assert_eq!(
+        again.err().map(|e| e.to_string()).as_deref(),
+        Some(
+            "Die Datei konnte nicht gelesen werden: Die Datei ist eine Verknüpfung, Writer folgt ihr nicht."
+        )
     );
     assert_eq!(fs::read(&target).expect("target"), before);
 }

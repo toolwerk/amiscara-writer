@@ -1,0 +1,272 @@
+//! Measures what the author waits for in the Mac app on a large generated series and
+//! compares it with the limits of `docs/leistung.md`. Runs only on request, best with
+//! `scripts/leistung.sh`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use writer_ffi::{
+    SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series, load_timeline,
+    manuscript_word_count, review_series,
+};
+
+const BOOKS: usize = 8;
+const CHAPTERS: usize = 30;
+const SCENES: usize = 3;
+const CHAPTER_CHARS: usize = 20_000;
+/// The largest chapter: the first one of this book. `scripts/leistung.sh` names its file.
+const LARGE_BOOK: usize = 5;
+const LARGE_CHAPTER_CHARS: usize = 400_000;
+/// Entries of each of the three kinds (figures, places, events).
+const ENTRIES: usize = 500;
+const MIN_ALMANAC_CHARS: usize = 1_000_000;
+
+const RUNS: usize = 5;
+/// Loading the series and each sheet, in seconds.
+const SHEET_LIMIT: f64 = 0.5;
+/// The review and the snapshot of the series, which the author starts on purpose.
+const RUN_LIMIT: f64 = 3.0;
+/// One keystroke, for what the app computes on its main thread.
+const KEY_LIMIT: f64 = 0.016;
+
+/// Invented sentences around one wiki-link; `{}` is the name of the figure.
+const SENTENCES: [&str; 6] = [
+    "Am Kai wartete [[{}]] auf das zweite Boot und zählte die leeren Kisten.",
+    "Der Regen ließ nach, als [[{}]] die Lampe über der Werkbank löschte.",
+    "Niemand widersprach, und so legte [[{}]] den Schlüssel zurück in die Schale.",
+    "Hinter dem Speicher roch es nach Teer, und [[{}]] suchte den kürzeren Weg.",
+    "Mit klammen Fingern faltete [[{}]] den Brief und schob ihn unter das Brett.",
+    "Oben schlug eine Tür, doch [[{}]] las die letzte Zeile ein drittes Mal.",
+];
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().expect("folder")).expect("make folder");
+    fs::write(path, text).expect("write file");
+}
+
+/// `chars` characters of text or a little more in `scenes` scenes, one wiki-link in
+/// every sentence; `seed` varies the names without chance.
+fn prose(chars: usize, scenes: usize, seed: usize) -> String {
+    let mut text = String::new();
+    let mut length = 0;
+    let mut sentence = 0;
+    for scene in 0..scenes {
+        if scene > 0 {
+            text.push_str("\n\n---\n\n");
+        }
+        while length < chars * (scene + 1) / scenes {
+            let name = format!("Figur {}", (seed * 31 + sentence * 7) % ENTRIES);
+            let written = SENTENCES[sentence % SENTENCES.len()].replace("{}", &name);
+            length += written.chars().count() + 1;
+            text.push_str(&written);
+            sentence += 1;
+            text.push_str(if sentence.is_multiple_of(5) {
+                "\n\n"
+            } else {
+                " "
+            });
+        }
+    }
+    text.push('\n');
+    text
+}
+
+fn figure(n: usize) -> String {
+    let mut text = format!(
+        "---\nname: Figur {n}\naliase: [Alias {n}, Beiname {n}]\nart: Mensch\nberuf: Lotse\ngeburt: {}\nwohnort: Ort {}\n---\n\n\
+         Figur {n} kennt [[Figur {}]] seit der Zeit in [[Ort {}]]. {}\n\n## Verlauf\n\n",
+        1440 + n % 30,
+        n % ENTRIES,
+        (n + 1) % ENTRIES,
+        (n * 3) % ENTRIES,
+        filler(n),
+    );
+    for line in 0..8 {
+        text.push_str(&format!(
+            "- ab {}-{:02} | {} | Stand {line} | Band {}, Kapitel {}\n",
+            1489 + line,
+            1 + n % 12,
+            ["Wohnort", "Beruf"][line % 2],
+            1 + line % BOOKS,
+            1 + n % CHAPTERS,
+        ));
+    }
+    text
+}
+
+fn place(n: usize) -> String {
+    format!(
+        "---\nname: Ort {n}\naliase: [Platz {n}]\nart: Hafen\n---\n\nIn Ort {n} lebt [[Figur {}]], nebenan liegt [[Ort {}]]. {}\n",
+        (n * 5) % ENTRIES,
+        (n + 1) % ENTRIES,
+        filler(n),
+    )
+}
+
+fn event(n: usize) -> String {
+    format!(
+        "---\nname: Ereignis {n}\ndatum: {}-{:02}-{:02}\nort: Ort {}\n\
+         beteiligte: [Figur {}, Figur {}]\nquelle: [\"Band {}, Kapitel {}\"]\n---\n\n\
+         [[Figur {}]] berichtet davon in [[Ort {}]]. {}\n",
+        1489 + n % BOOKS,
+        1 + n % 12,
+        1 + n % 28,
+        n % ENTRIES,
+        n % ENTRIES,
+        (n + 1) % ENTRIES,
+        1 + n % BOOKS,
+        1 + n % CHAPTERS,
+        (n + 2) % ENTRIES,
+        (n + 3) % ENTRIES,
+        filler(n),
+    )
+}
+
+/// Text without links that brings an entry to its size.
+fn filler(n: usize) -> String {
+    format!("Notiz {n}: Das steht so im Hafenbuch und gilt, bis jemand es besser weiß. ").repeat(8)
+}
+
+/// Writes the series for the measurement to `root`: always the same one. The text is
+/// invented; no sentence comes from a book.
+fn write_series(root: &Path) {
+    write(&root.join("reihe.yml"), "titel: Messreihe\n");
+    for book in 1..=BOOKS {
+        let folder = root.join(format!("baende/{book:02}-band"));
+        let year = 1488 + book;
+        write(
+            &folder.join("band.yml"),
+            &format!(
+                "band: {book}\ntitel: Band {book}\nerzaehlzeit:\n  beginn: {year}-01\n  ende: {year}-12\n"
+            ),
+        );
+        for chapter in 1..=CHAPTERS {
+            let chars = if (book, chapter) == (LARGE_BOOK, 1) {
+                LARGE_CHAPTER_CHARS
+            } else {
+                CHAPTER_CHARS
+            };
+            write(
+                &folder.join(format!("manuskript/{chapter:02}-kapitel.md")),
+                &format!(
+                    "---\ntitel: Kapitel {chapter}\nkapitel: {chapter}\npov: Figur {}\n\
+                     erzaehlzeit:\n  beginn: {year}-{:02}-{:02}\n---\n\n{}",
+                    book * chapter,
+                    1 + (chapter - 1) * 12 / CHAPTERS,
+                    1 + chapter % 28,
+                    prose(chars, SCENES, book * 100 + chapter),
+                ),
+            );
+        }
+    }
+    let mut almanac_chars = 0;
+    for n in 0..ENTRIES {
+        for (kind, text) in [
+            ("figuren/figur", figure(n)),
+            ("orte/ort", place(n)),
+            ("ereignisse/ereignis", event(n)),
+        ] {
+            almanac_chars += text.chars().count();
+            write(&root.join(format!("almanach/{kind}-{n}.md")), &text);
+        }
+    }
+    assert!(
+        almanac_chars > MIN_ALMANAC_CHARS,
+        "almanac: {almanac_chars}"
+    );
+}
+
+/// The folder of `LEISTUNG_ORDNER`, which must be missing or empty: nothing is ever
+/// deleted here. Without the variable a temporary one.
+fn series_folder(temp: &Path) -> PathBuf {
+    let Some(folder) = std::env::var_os("LEISTUNG_ORDNER").map(PathBuf::from) else {
+        return temp.to_path_buf();
+    };
+    if fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_some()) {
+        panic!("LEISTUNG_ORDNER ist nicht leer: {}", folder.display());
+    }
+    folder
+}
+
+/// Runs `measured` [`RUNS`] times, prints the median as a row of the table and notes it
+/// in `over` if it is over `limit`. The fastest run beside it tells a busy machine from
+/// slow code. All in seconds.
+fn measure(over: &mut Vec<String>, name: &str, limit: f64, mut measured: impl FnMut()) {
+    let mut times: Vec<f64> = (0..RUNS)
+        .map(|_| {
+            let began = Instant::now();
+            measured();
+            began.elapsed().as_secs_f64()
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    let median = times[RUNS / 2];
+    let verdict = if median <= limit { "ok" } else { "über" };
+    println!(
+        "| {name} | {median:.4} | {:.4} | {limit} | {verdict} |",
+        times[0]
+    );
+    if median > limit {
+        over.push(format!("{name}: {median:.4} s, Grenze {limit} s"));
+    }
+}
+
+/// `LEISTUNG_ORDNER=<folder>` keeps the series in that folder, to open it in the app.
+#[test]
+#[ignore = "measurement, runs only on request"]
+fn misst_grosse_reihe() {
+    let temp = tempfile::tempdir().expect("temp folder");
+    let root = series_folder(temp.path());
+    write_series(&root);
+    let path = root.to_str().expect("UTF-8 path").to_owned();
+
+    // The measurement counts only if Writer reads the whole series.
+    let outline = load_series(path.clone()).expect("series");
+    assert_eq!(outline.books.len(), BOOKS);
+    assert!(outline.books.iter().all(|b| b.chapters.len() == CHAPTERS));
+    let core = writer_model::load_series(&root).expect("core");
+    assert_eq!(core.entries.len(), 3 * ENTRIES);
+    assert_eq!(core.messages, []);
+    assert!(
+        core.links
+            .iter()
+            .all(|l| matches!(l.resolved, writer_model::Resolution::Entry { .. }))
+    );
+
+    let large = root.join(format!(
+        "baende/{LARGE_BOOK:02}-band/manuskript/01-kapitel.md"
+    ));
+    let large = fs::read_to_string(large).expect("largest chapter");
+
+    println!(
+        "\n| Messpunkt | Median s | Schnellster s | Grenze s | Ergebnis |\n|---|---|---|---|---|"
+    );
+    let mut over = Vec::new();
+    measure(&mut over, "Reihe laden (einmal)", SHEET_LIMIT, || {
+        load_series(path.clone()).expect("series");
+    });
+    measure(&mut over, "Almanach", SHEET_LIMIT, || {
+        load_almanac(path.clone()).expect("almanac");
+    });
+    measure(&mut over, "Zeitstrahl", SHEET_LIMIT, || {
+        load_timeline(path.clone()).expect("timeline");
+    });
+    measure(&mut over, "Figurenverlauf", SHEET_LIMIT, || {
+        let courses = load_figure_course(path.clone(), Some("figur-0".to_owned())).expect("course");
+        assert_eq!(courses.course.expect("figure").lines.len(), 8);
+    });
+    measure(&mut over, "Prüflauf", RUN_LIMIT, || {
+        review_series(path.clone()).expect("review");
+    });
+    measure(&mut over, "Wörter im größten Kapitel", KEY_LIMIT, || {
+        assert!(manuscript_word_count(large.clone()) > 0);
+    });
+    // Last, as it adds to the series.
+    measure(&mut over, "Schnappschuss der Reihe", RUN_LIMIT, || {
+        create_snapshot(path.clone(), SnapshotScope::Series, None).expect("snapshot");
+    });
+    println!("\nMessreihe: {}", root.display());
+
+    assert!(over.is_empty(), "Über der Grenze: {}", over.join("; "));
+}

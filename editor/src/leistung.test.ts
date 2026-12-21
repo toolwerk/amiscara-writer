@@ -8,6 +8,8 @@ import { createEditor } from "./editor";
 // docs/leistung.md. Läuft nur über scripts/leistung.sh. happy-dom zeichnet nicht: Gemessen
 // wird, was die Erweiterungen je Tastendruck rechnen.
 const kapitel = process.env.LEISTUNG_KAPITEL;
+// Zusatz hinter dem Namen jeder Zeile, etwa wenn nebenher ein Index entsteht.
+const zusatz = process.env.LEISTUNG_ZUSATZ ?? "";
 
 const LAEUFE = 5;
 const TASTEN = 50;
@@ -54,8 +56,8 @@ test.skipIf(!kapitel)("das größte Kapitel bleibt beim Tippen flüssig", () => 
 
   const mittlerer = Math.floor(LAEUFE / 2);
   const zeilen: [string, number, number, number][] = [
-    ["Größtes Kapitel in den Editor", laden[mittlerer], laden[0], LADEN_MS],
-    ["Tastendruck im Editor (95. Perzentil)", tasten[mittlerer], tasten[0], TASTE_MS],
+    [`Größtes Kapitel in den Editor${zusatz}`, laden[mittlerer], laden[0], LADEN_MS],
+    [`Tastendruck im Editor (95. Perzentil)${zusatz}`, tasten[mittlerer], tasten[0], TASTE_MS],
   ];
   const s = (ms: number) => (ms / 1000).toFixed(4);
   console.log(

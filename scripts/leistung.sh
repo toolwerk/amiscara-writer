@@ -33,6 +33,8 @@ echo "Last des Rechners: $(uptime)"
 
 # Beide Messungen laufen immer, die erste mit Fehler bestimmt den Exit-Code.
 rc=0
+# Der Befehl baut den Erwähnungsindex während der Messung der Editor-Fläche auf.
+cargo build --release --locked -p writer-cli
 LEISTUNG_ORDNER="$REIHE" cargo test --release --locked -p writer-ffi \
     --test leistung -- --ignored --nocapture || rc=$?
 # Das größte Kapitel, LARGE_BOOK in crates/writer-ffi/tests/leistung.rs.
@@ -42,6 +44,37 @@ if [ -f "$KAPITEL" ]; then
     # die Tabelle eines bestandenen Laufs.
     LEISTUNG_KAPITEL="$KAPITEL" npm --prefix editor test -- leistung --reporter=default ||
         { [ "$rc" -ne 0 ] || rc=1; }
+    # Noch einmal, während der Befehl den Erwähnungsindex der Messreihe immer wieder
+    # neu aufbaut, in einem eigenen Ordner statt im Cache des Benutzers.
+    INDEX_ABLAGE="$(mktemp -d)"
+    INDEX_PID=""
+    index_beenden() {
+        if [ -n "$INDEX_PID" ]; then
+            pkill -P "$INDEX_PID" 2>/dev/null || true
+            kill "$INDEX_PID" 2>/dev/null || true
+            wait "$INDEX_PID" 2>/dev/null || true
+        fi
+    }
+    trap 'index_beenden; rm -rf "$INDEX_ABLAGE"' EXIT
+    (
+        while :; do
+            target/release/amiscara-writer index "$REIHE" --ablage "$INDEX_ABLAGE" >/dev/null ||
+                exit 1
+            echo . >>"$INDEX_ABLAGE/laeufe"
+        done
+    ) &
+    INDEX_PID=$!
+    # Erst messen, wenn der Aufbau läuft: Laden der Reihe vorher abwarten.
+    sleep 1
+    LEISTUNG_ZUSATZ=" (Index im Hintergrund)" LEISTUNG_KAPITEL="$KAPITEL" \
+        npm --prefix editor test -- leistung --reporter=default ||
+        { [ "$rc" -ne 0 ] || rc=1; }
+    if ! kill -0 "$INDEX_PID" 2>/dev/null; then
+        echo "leistung.sh: Der Aufbau des Index im Hintergrund ist abgebrochen." >&2
+        [ "$rc" -ne 0 ] || rc=1
+    fi
+    index_beenden
+    echo "Index im Hintergrund: $(wc -l <"$INDEX_ABLAGE/laeufe" 2>/dev/null || echo 0) Aufbauten fertig."
 else
     echo "leistung.sh: Kapitel für die Editor-Fläche fehlt, sie ist nicht gemessen: $KAPITEL" >&2
     [ "$rc" -ne 0 ] || rc=1

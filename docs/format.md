@@ -1080,7 +1080,7 @@ baende/band-2/band.yml:3:9: Hinweis: Unbekannter Wert `offen`, bekannt sind `ide
 - Zuerst steht der Titel der Reihe; er fehlt, wenn `reihe.yml` nicht lesbar ist.
 - Je Band folgt eine Zeile: Name des Ordners, Titel, Zahl der Kapitel und der Wörter (siehe "Wortzahl und Ziele"), getrennt durch zwei Leerzeichen. Ein Band ohne lesbare `band.yml` heißt `(ohne Titel)`.
 - Dann folgt je Meldung eine Zeile `<pfad>:<zeile>:<spalte>: Fehler|Hinweis: <text>`, dahinter das Feld in Klammern. Was eine Meldung nicht kennt (Zeile, Spalte, Feld), fehlt. Die Meldungen sind die aus "Meldungen beim Laden des Reihenordners".
-- Meldungen gehören hier zum Ergebnis und stehen auf der Standardausgabe. Der Exit-Code ist 1, sobald die Reihe einen Fehler hat; Hinweise allein ergeben 0. So prüft ein Skript vor einem Export, ob die Reihe sauber lädt.
+- Meldungen gehören hier zum Ergebnis und stehen auf der Standardausgabe. Der Exit-Code ist 1, sobald die Reihe einen Fehler hat; Hinweise allein ergeben 0. So prüft ein Skript, ob die Reihe ohne Fehler lädt. Eine Datei, die Writer übergeht (zum Beispiel eine Verknüpfung an der Stelle eines Kapitels), ist nur ein Hinweis.
 
 ### Exportieren
 
@@ -1096,7 +1096,8 @@ baende/band-2/band.yml:3:9: Hinweis: Unbekannter Wert `offen`, bekannt sind `ide
 | `--layout <layout>` | nur beim Manuskript: `normseite` oder `standard`, sonst `normseite` |
 
 - Eine vorhandene Datei am Ziel wird ersetzt. Damit eine vertauschte Angabe kein Kapitel überschreibt, ist ein Ziel mit anderer Endung ein falscher Aufruf. Liegt am Ziel eine Verknüpfung oder ein Ordner, schreibt der Befehl nicht.
-- Lässt sich die Reihe nicht laden oder der Band nicht exportieren, endet der Befehl mit Exit-Code 1, und am Ziel ändert sich nichts. Ein Fehler, der den Export nicht betrifft, hält ihn nicht auf; `oeffnen` zeigt ihn.
+- Lässt sich die Reihe nicht laden oder der Band nicht exportieren, endet der Befehl mit Exit-Code 1, und am Ziel ändert sich nichts. Nur wenn sich im Zielordner keine Dateien anlegen lassen, schreibt der Befehl direkt in eine vorhandene Datei; scheitert das mittendrin, ist sie unvollständig.
+- Meldungen, nach denen etwas im Export fehlen kann, stehen auf der Fehlerausgabe, in der Form wie bei `oeffnen`: Fehler in `reihe.yml` und im Band (ohne lesbare `band.yml` steht der Name des Ordners als Titel) und Dateien des Bandes, die Writer übergeht. Die Datei entsteht trotzdem, der Exit-Code bleibt 0. Alle Meldungen zeigt `oeffnen`.
 
 ### Buch-Repo umwandeln
 

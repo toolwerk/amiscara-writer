@@ -237,5 +237,5 @@ fn certain_mentions(
         cache_dir.ok_or_else(|| "Das System nennt keinen Ordner für den Index.".to_owned())?;
     let mut index = MentionIndex::open(cache_dir, &folder.root).map_err(|e| e.to_string())?;
     index.update(folder).map_err(|e| e.to_string())?;
-    index.certain_places().map_err(|e| e.to_string())
+    index.certain_names().map_err(|e| e.to_string())
 }

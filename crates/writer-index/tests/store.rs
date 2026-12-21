@@ -143,24 +143,25 @@ fn appearances_per_book_and_chapter_with_the_first_and_the_last() {
 }
 
 #[test]
-fn certain_places_leave_out_the_suggestions() {
+fn certain_names_leave_out_the_suggestions() {
     let dir = tempfile::tempdir().expect("temp");
     let root = series(dir.path());
-    // A name inside a word with a hyphen is a suggestion as well.
+    // A name inside a word with a hyphen is a suggestion as well; a link the timeline
+    // reads itself.
     write(
         &root,
         "baende/band-2/manuskript/02-d.md",
-        "Die Greta-Akte lag da.\n",
+        "Die Greta-Akte lag da.\n\n[[Jost Tann]] kam.\n",
     );
     let folder = load(&root);
     let mut index = MentionIndex::open(&dir.path().join("cache"), &folder.root).expect("open");
-    assert!(index.certain_places().expect("read").is_empty());
+    assert!(index.certain_names().expect("read").is_empty());
     index.update(&folder).expect("update");
-    let suggested = index.chapter("band-2", "02-d.md").expect("read");
-    assert_eq!(suggested.len(), 1);
-    assert_eq!(suggested[0].certainty, Certainty::Compound);
+    let left_out = index.chapter("band-2", "02-d.md").expect("read");
+    let certainties: Vec<_> = left_out.iter().map(|m| m.certainty).collect();
+    assert_eq!(certainties, [Certainty::Compound, Certainty::Link]);
 
-    let places = index.certain_places().expect("read");
+    let places = index.certain_names().expect("read");
     let found: Vec<_> = places
         .iter()
         .map(|m| {
@@ -173,7 +174,8 @@ fn certain_places_leave_out_the_suggestions() {
             )
         })
         .collect();
-    // `Tann` in `02-b.md` may mean both figures, `Greta-Akte` is a compound: both are left out.
+    // `Tann` in `02-b.md` may mean both figures, `Greta-Akte` is a compound, `[[Jost Tann]]` a
+    // link: all are left out.
     assert_eq!(
         found,
         [

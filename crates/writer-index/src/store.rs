@@ -400,20 +400,22 @@ impl MentionIndex {
         Ok(found)
     }
 
-    /// Every place that surely means one entry, with that entry, in the order of the series
-    /// and by line, as the timeline takes them ([`SeriesFolder::timeline_with`]); suggestions
-    /// are left out. Empty for an empty index.
+    /// Every name, alias or part of a name that surely means one entry, with that entry, in
+    /// the order of the series and by line, as the timeline takes them
+    /// ([`SeriesFolder::timeline_with`]). Suggestions are left out, and so are wiki-links:
+    /// whoever loads the series reads them already ([`SeriesFolder::links`]). Empty for an
+    /// empty index.
     ///
     /// # Errors
     ///
     /// If the index cannot be read.
-    pub fn certain_places(&self) -> Result<Vec<ChapterMention>, IndexError> {
+    pub fn certain_names(&self) -> Result<Vec<ChapterMention>, IndexError> {
         let mut statement = self.db.prepare_cached(&format!(
             "SELECT c.kind, c.entry, ch.book, ch.file, m.line
              FROM mention m
              JOIN chapter ch ON ch.id = m.chapter
              JOIN candidate c ON c.mention = m.id
-             WHERE m.certainty < {FIRST_SUGGESTION}
+             WHERE m.certainty > {LINK} AND m.certainty < {FIRST_SUGGESTION}
              ORDER BY ch.position, m.line, m.start, c.rank"
         ))?;
         let mut rows = statement.query([])?;
@@ -461,6 +463,10 @@ impl MentionIndex {
 /// The number of the first certainty in [`Certainty::ALL`] that is a suggestion; a mention
 /// is stored with its position there.
 const FIRST_SUGGESTION: usize = 3;
+
+/// The number of [`Certainty::Link`] in [`Certainty::ALL`].
+const LINK: usize = 0;
+const _: () = assert!(matches!(Certainty::ALL[LINK], Certainty::Link));
 
 fn entry_ref(row: &rusqlite::Row, at: usize) -> Result<Option<EntryRef>, rusqlite::Error> {
     let folder: String = row.get(at)?;

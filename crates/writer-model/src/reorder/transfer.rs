@@ -99,7 +99,18 @@ pub fn move_scene_out(
     let mut cuts = difference(&scene_cut, &stay);
     cuts.extend(definition_cuts(source, notes.carried.clone(), &cuts));
     let cuts = merged(cuts);
-    let new_source = without(source, 0..source.len(), &cuts);
+    let mut new_source = without(source, 0..source.len(), &cuts);
+    // What follows a definition that stays does not become part of it.
+    for def in stay.iter().rev() {
+        let behind = &source[end_of(source, def)..def.end];
+        if let Some(line_end) = lines(behind).next()
+            && breaks(behind) == 1
+            && cuts.iter().any(|cut| cut.start == def.end)
+        {
+            let gone = without(source, 0..def.end, &cuts).len();
+            new_source.insert_str(gone, line_end);
+        }
+    }
 
     let mut moved = String::new();
     for piece in difference(&scene, &stay) {
@@ -968,6 +979,58 @@ mod tests {
         let (rest, moved) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
         assert_eq!(rest, "[^a]: Dritte.\n\nZwei.[^a]\n");
         assert_eq!(moved, "Hier.\n\n---\n\nNoch.\n\nMehr.\n");
+    }
+
+    #[test]
+    fn a_table_behind_a_footnote_that_stays_does_not_become_part_of_it() {
+        for mark in ["---", "***"] {
+            for gap in ["\n", ""] {
+                let source = format!(
+                    "Eins.\n\n[^1]: Note.\n{mark}\n{gap}| a | b |\n|---|---|\n| 1 | 2 |\n\n{mark}\n\nZwei.[^1]\n"
+                );
+                let (rest, moved) = move_scene_out(&source, 1, "Hier.\n", 2).expect("move");
+                assert_eq!(
+                    rest,
+                    format!(
+                        "[^1]: Note.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n{mark}\n\nZwei.[^1]\n"
+                    )
+                );
+                assert_eq!(moved, "Hier.\n\n---\n\nEins.\n");
+            }
+        }
+    }
+
+    #[test]
+    fn text_right_below_an_empty_footnote_that_stays_keeps_apart() {
+        let source = "Eins.[^1]\n\n---\n\nZwei.\n\n[^1]:\nMehr.\n";
+        let (_, moved) = move_scene_out(source, 2, "Hier.\n", 2).expect("move");
+        assert_eq!(moved, "Hier.\n\n---\n\nZwei.\n\nMehr.\n");
+    }
+
+    #[test]
+    fn at_the_end_the_scene_comes_before_an_empty_footnote() {
+        let target = "Hier.[^1]\n\n[^1]:\n\n## Werkstatt\n\n- x\n";
+        let (_, moved) = move_scene_out("Eins.\n\n---\n\nZwei.\n", 2, target, 2).expect("move");
+        assert_eq!(
+            moved,
+            "Hier.[^1]\n\n---\n\nZwei.\n\n[^1]:\n\n## Werkstatt\n\n- x\n"
+        );
+    }
+
+    #[test]
+    fn a_footnote_of_an_indented_row_leaves_no_blank_line() {
+        let source = "Eins.[^2]\n\n---\n\nZwei.[^1][^3]\n\n [^1]: A.\n [^2]: B.\n [^3]: C.\n";
+        let (rest, _) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.[^1][^3]\n\n [^1]: A.\n [^3]: C.\n");
+        let source = "Eins.[^1]\n\n---\n\nZwei.[^2]\n\n [^1]: A.\n [^2]: B.\n";
+        let (rest, _) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.[^2]\n\n [^2]: B.\n");
+    }
+
+    #[test]
+    fn into_a_chapter_with_only_an_empty_footnote_or_break_it_leaves_no_gap() {
+        let (_, moved) = move_scene_out("Eins.\n\n---\n\nZwei.\n", 2, "---\n\n", 1).expect("move");
+        assert!(moved.starts_with("---\n\nZwei."), "{moved:?}");
     }
 
     #[test]

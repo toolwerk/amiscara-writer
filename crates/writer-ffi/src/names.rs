@@ -59,7 +59,7 @@ pub struct NameMark {
 pub struct CardField {
     /// Label of the field for the author, in German.
     pub label: String,
-    /// The value; the items of a list joined with ", ".
+    /// The value; the items of a list joined with ", ". Shortened like the summary.
     pub value: String,
 }
 
@@ -84,7 +84,8 @@ pub struct EntryCard {
 pub struct RecognizedNames {
     /// By their start; no two overlap. At most [`MAX_NAME_MARKS`].
     pub marks: Vec<NameMark>,
-    /// One card per entry of `marks`, in the order of their first mark.
+    /// One card per entry of `marks`, in the order of their first mark; at most
+    /// [`MAX_NAME_MARKS`].
     pub cards: Vec<EntryCard>,
 }
 
@@ -134,7 +135,7 @@ impl NameScanner {
             .iter()
             .map(|mention| {
                 for &at in &mention.entries {
-                    if !shown[at] {
+                    if !shown[at] && cards.len() < MAX_NAME_MARKS {
                         shown[at] = true;
                         cards.push(card(&self.entries[at]));
                     }
@@ -182,13 +183,13 @@ fn card(entry: &Entry) -> EntryCard {
             };
             (!value.is_empty()).then(|| CardField {
                 label: field.label.to_owned(),
-                value,
+                value: shortened(value),
             })
         })
         .collect();
     EntryCard {
         entry: entry_ref(entry),
-        name: entry.name.clone(),
+        name: shortened(entry.name.clone()),
         stage: entry.stage.map(|stage| stage.name().to_owned()),
         fields,
         summary: summary(&entry.prose),
@@ -209,19 +210,25 @@ fn summary(prose: &str) -> Option<String> {
     if paragraph.is_empty() {
         return None;
     }
-    if paragraph.chars().count() <= SUMMARY_CHARS {
-        return Some(paragraph);
+    Some(shortened(paragraph))
+}
+
+/// `text` shortened at a word to about [`SUMMARY_CHARS`] characters with "…", so that a
+/// card stays small whatever a file holds.
+fn shortened(text: String) -> String {
+    if text.chars().count() <= SUMMARY_CHARS {
+        return text;
     }
-    let cut = paragraph
+    let cut = text
         .char_indices()
         .nth(SUMMARY_CHARS)
-        .map_or(paragraph.len(), |(at, _)| at);
-    // At the last space before the cut; a single long word is cut inside.
-    let end = paragraph[..cut]
-        .rfind(' ')
+        .map_or(text.len(), |(at, _)| at);
+    // At the last white space before the cut; a single long word is cut inside.
+    let end = text[..cut]
+        .rfind(char::is_whitespace)
         .filter(|&at| at > 0)
         .unwrap_or(cut);
-    Some(format!("{}…", paragraph[..end].trim_end()))
+    format!("{}…", text[..end].trim_end())
 }
 
 /// `text` with every wiki-link `[[Ziel]]` or `[[Ziel|Text]]` as the text it shows.
@@ -308,6 +315,14 @@ mod tests {
         let word = "x".repeat(300);
         let cut = summary(&word).expect("summary");
         assert_eq!(cut.chars().count(), SUMMARY_CHARS + 1);
+    }
+
+    #[test]
+    fn long_values_are_shortened() {
+        assert_eq!(shortened("kurz".to_owned()), "kurz");
+        let long = shortened("Zeile\n".repeat(100));
+        assert!(long.ends_with("Zeile…"), "{long}");
+        assert!(long.chars().count() <= SUMMARY_CHARS + 1);
     }
 
     #[test]

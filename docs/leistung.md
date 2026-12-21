@@ -11,6 +11,10 @@ Die Grenzen gelten auf einem Mac mit Apple Silicon für den Release-Bau. Eine im
 | Ein Zeichen tippen | 16 ms | ein Bild bei 60 Bildern je Sekunde |
 | Reihe öffnen, Almanach, Zeitstrahl, Figurenverlauf | je 0,5 s | darauf wartet er oft und mitten in der Arbeit |
 | Prüflauf und Schnappschuss der Reihe | je 3 s | selten und mit Absicht gestartet |
+| Erwähnungsindex der ganzen Reihe neu aufbauen, mit dem Laden der Reihe | 3 s | selten: beim ersten Öffnen des Zeitstrahls, nach einer neuen Version der Erkennung oder mit `amiscara-writer index` |
+| Erwähnungsindex nach dem Sichern eines Kapitels nachziehen | 0,5 s | nach jedem Sichern, wenn danach der Zeitstrahl kommt |
+
+Während nebenher ein Erwähnungsindex aufgebaut wird, gelten für Tippen, Öffnen und Blätter dieselben Grenzen. Die Grenzen des Index hat der Maintainer am 2026-12-21 festgelegt (#302).
 
 Das größte Kapitel soll dazu in höchstens 0,1 s im Editor stehen, und die Namen des Almanachs darin sollen in höchstens 0,1 s erkannt sein: Das läuft nach einer Tipp-Pause im Hintergrund, die Markierungen kommen also spätestens so viel nach der Pause.
 
@@ -20,6 +24,8 @@ Das größte Kapitel soll dazu in höchstens 0,1 s im Editor stehen, und die Nam
 
 - 8 Bände mit je 30 Kapiteln, rund 5 Mio. Zeichen Manuskript, in jedem Satz ein Verweis; das größte Kapitel (Band 5, Kapitel 1) hat 400 000 Zeichen,
 - 1500 Einträge im Almanach (Figuren mit Verlauf, Orte, Ereignisse) mit zusammen über 1 Mio. Zeichen, untereinander verknüpft.
+
+Gemessen werden dazu der Erwähnungsindex (Neuaufbau mit dem Laden der Reihe, Nachziehen nach dem Sichern des größten Kapitels, nur das Nachziehen zählt), der Zeitstrahl beim ersten Öffnen mit leerem Index und, mit dem Zusatz "(Index im Hintergrund)", Laden, Almanach, Zeitstrahl, Figurenverlauf, Wortzählung und Tippen ein zweites Mal, während ein anderer Faden bzw. der Befehl `amiscara-writer index` den Index der Messreihe ohne Pause neu aufbaut. Jeder Index liegt dabei in einem eigenen temporären Ordner, nicht im Cache des Benutzers.
 
 Jeder Messpunkt läuft fünfmal, es zählt der mittlere Wert (Median). Ein Lauf beim Tippen sind 50 Tastendrücke in der Mitte des größten Kapitels, sein Wert ist das 95. Perzentil: So fällt auch auf, wenn nur jeder zehnte Tastendruck stockt. Die Editor-Fläche läuft dabei ohne Fenster: Gemessen wird, was sie je Taste rechnet, nicht das Zeichnen. "Wörter im größten Kapitel" ist die Wortzählung für die Statistik unter dem Editor.
 
@@ -101,6 +107,34 @@ Die Erkennung im größten Kapitel braucht mit den neuen Namen 0,06 statt 0,035 
 
 - Zur Grenze von 0,5 s bleibt beim Laden nur ein Viertel Luft. Almanach, Zeitstrahl, Figurenverlauf und Prüflauf laden jeweils die ganze Reihe neu, und beim Laden liest der Markdown-Parser jedes Kapitel viermal (Werkstatt, Manuskripttext, Szenen, Verweise). Das ist fast die ganze verbleibende Zeit. Wird es dort zu eng, hilft zuerst, das Ergebnis eines Durchgangs weiterzugeben.
 
-### Nach #26
+- Beim ersten Öffnen des Zeitstrahls einer Reihe, und nach einer neuen Version der Erkennung, wartet der Autor auf den ganzen Aufbau des Index: auf der Messreihe rund 0,9 s statt 0,4 s. Ob der Zeitstrahl dann sofort ohne Erwähnungen erscheinen und sie nachreichen soll, ist nicht entschieden; bis dahin gilt für diesen Fall die Grenze des Neuaufbaus (3 s).
 
-Den Erwähnungsindex gibt es im Kern (`docs/format.md`, Abschnitt "Erwähnungen"). Es fehlen noch zwei Messpunkte: ihn für die ganze Reihe aufbauen und ihn nach dem Sichern eines Kapitels nachziehen, beides im Hintergrund, während die Grenzen oben weiter gelten (#302).
+## Erwähnungsindex (#302)
+
+Gemessen am 2026-12-21 auf demselben Mac (Apple M4 Max, 16 Kerne, 128 GB, macOS 27.3), Release-Bau, `main` im Stand `5fb4e43` mit den Änderungen aus #302. `scripts/leistung.sh` lief fünfmal hintereinander, während andere Bauten liefen (Last 9 bis 23 bei 16 Kernen). Je Messpunkt steht der kleinste und der größte Median der fünf Durchgänge in Sekunden, dahinter der schnellste einzelne Lauf.
+
+| Messpunkt | Median s | Grenze s |
+|---|---|---|
+| Reihe laden (einmal) | 0,35 bis 0,38 (0,35) | 0,5 |
+| Almanach | 0,37 bis 0,40 (0,36) | 0,5 |
+| Zeitstrahl | 0,40 bis 0,42 (0,40) | 0,5 |
+| Zeitstrahl beim ersten Öffnen | 0,87 bis 2,78 (0,85) | 3 |
+| Figurenverlauf | 0,36 bis 0,37 (0,35) | 0,5 |
+| Prüflauf | 0,72 bis 1,14 (0,71) | 3 |
+| Wörter im größten Kapitel | 0,008 bis 0,011 (0,008) | 0,016 |
+| Erwähnungsindex neu aufbauen | 1,04 bis 1,86 (0,85) | 3 |
+| Erwähnungsindex nach dem Sichern eines Kapitels | 0,08 bis 0,23 (0,08) | 0,5 |
+| Reihe laden (Index im Hintergrund) | 0,37 bis 0,87 (0,36) | 0,5 |
+| Almanach (Index im Hintergrund) | 0,39 bis 0,70 (0,38) | 0,5 |
+| Zeitstrahl (Index im Hintergrund) | 0,41 bis 0,59 (0,41) | 0,5 |
+| Figurenverlauf (Index im Hintergrund) | 0,37 bis 0,44 (0,37) | 0,5 |
+| Wörter im größten Kapitel (Index im Hintergrund) | 0,008 bis 0,009 (0,008) | 0,016 |
+| Schnappschuss der Reihe | 0,26 bis 1,09 (0,26) | 3 |
+| Größtes Kapitel in den Editor | 0,002 bis 0,003 (0,001) | 0,1 |
+| Tastendruck im Editor (95. Perzentil) | 0,0002 bis 0,0003 (0,0002) | 0,016 |
+| Größtes Kapitel in den Editor (Index im Hintergrund) | 0,002 bis 0,003 (0,001) | 0,1 |
+| Tastendruck im Editor (95. Perzentil) (Index im Hintergrund) | 0,0002 bis 0,0003 (0,0002) | 0,016 |
+
+Vier der fünf Durchgänge blieben unter allen Grenzen. Im dritten stieg die Last während der Messung von 10 auf 23; dort lagen Laden (0,87 s), Almanach (0,70 s) und Zeitstrahl (0,59 s) mit Index im Hintergrund über 0,5 s, Laden und Almanach auch im schnellsten Lauf. In den übrigen Durchgängen kostete der Aufbau nebenher höchstens 0,02 s; der Ausreißer kam von der Last, nicht vom Index. Bei einem sechsten Durchgang und bei elf weiteren Läufen nur der Messung des Kerns lag der Zeitstrahl zweimal über der Grenze (0,61 und 0,77 s, schnellster Lauf 0,42 und 0,63 s, Last 5 bis 9), alle anderen Messpunkte darunter; in den übrigen Läufen lag er bei 0,40 bis 0,46 s. Ein Nachziehen ohne Änderung schreibt nichts in den Index, das Stocken kommt also nicht vom Schreiben. Die Ausreißer fielen in Zeiten, in denen andere Bauten liefen. Ein Durchgang nach dem Nachziehen von `main` (mit der Erkennung der Namen im Editor, #27) blieb bei einer Last von 16 bis 30 unter allen Grenzen. Eine Messung auf einem ruhigen Rechner steht weiter aus.
+
+Der Zeitstrahl brauchte mit dem Index aus #198 vor diesen Änderungen 0,53 s (Last 12 bis 15), knapp über der Grenze. Er holte aus dem Index auch alle Verweise, auf der Messreihe rund 65 000 Stellen, obwohl er die Verweise beim Laden schon selbst liest. Jetzt holt er nur Namen, Aliase und Namensteile; das Ergebnis bleibt gleich, und der Zeitstrahl liegt bei 0,40 bis 0,42 s. Vom Rest des Mehraufwands entfallen rund 0,025 s auf das Nachziehen des Index: Writer liest dafür jedes Kapitel und vergleicht seine Prüfsumme.

@@ -219,7 +219,7 @@ pub fn load_timeline_in(
     cache_dir: Option<&Path>,
 ) -> Result<SeriesTimeline, SeriesError> {
     let folder = writer_model::load_series(Path::new(path))?;
-    let (mentions, problem) = match certain_mentions(&folder, cache_dir) {
+    let (mentions, problem) = match certain_mentions(&folder, cache_dir, false) {
         Ok(mentions) => (mentions, String::new()),
         Err(problem) => (Vec::new(), problem),
     };
@@ -228,14 +228,21 @@ pub fn load_timeline_in(
     Ok(timeline)
 }
 
-/// The certain mentions of the series after updating its index, or why there are none.
+/// The certain mentions of the series after updating its index, or why there are none;
+/// wiki-links only `with_links`.
 pub(crate) fn certain_mentions(
     folder: &SeriesFolder,
     cache_dir: Option<&Path>,
+    with_links: bool,
 ) -> Result<Vec<ChapterMention>, String> {
     let cache_dir =
         cache_dir.ok_or_else(|| "Das System nennt keinen Ordner für den Index.".to_owned())?;
     let mut index = MentionIndex::open(cache_dir, &folder.root).map_err(|e| e.to_string())?;
     index.update(folder).map_err(|e| e.to_string())?;
-    index.certain_places().map_err(|e| e.to_string())
+    if with_links {
+        index.certain_places()
+    } else {
+        index.certain_names()
+    }
+    .map_err(|e| e.to_string())
 }

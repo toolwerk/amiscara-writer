@@ -1,5 +1,6 @@
 //! Sets the settings a series keeps in its `reihe.yml`: the typography rules
-//! (`typografie`) and the calendar file (`kalender`).
+//! (`typografie`), the calendar file (`kalender`) and the words that alone are never a
+//! name (`erwaehnungen.ausnahmen`).
 //!
 //! Only the lines of the changed fields change; everything else stays as it was,
 //! character by character. Every change is read back: if anything but the setting would
@@ -16,12 +17,17 @@ use crate::goal::{
 use crate::series::{
     DASH_KEY, DASHES, Dash, QUOTES, QUOTES_KEY, Quotes, Series, Typography, read_series,
 };
+use crate::style::{word_key, word_len};
 use crate::yaml;
 
 /// `typografie`, the key of the typography rules.
 pub const TYPOGRAPHY_KEY: &str = "typografie";
 /// `kalender`, the key of the calendar file.
 pub const CALENDAR_KEY: &str = "kalender";
+/// `erwaehnungen`, the key of the rules for names.
+pub const MENTIONS_KEY: &str = "erwaehnungen";
+/// `ausnahmen` in `erwaehnungen`, the words that alone are never a name.
+const EXCEPTIONS_KEY: &str = "ausnahmen";
 
 /// Why a setting was not set. The text stays unchanged then.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +47,8 @@ pub enum SettingError {
     /// The change would have changed more than the setting, or not given it the wanted
     /// value.
     NotKept,
+    /// What should become an exception is not a single word.
+    NotAWord,
 }
 
 impl fmt::Display for SettingError {
@@ -64,6 +72,9 @@ impl fmt::Display for SettingError {
             ),
             Self::NotKept => f.write_str(
                 "Die Änderung ließe sich nicht so speichern, dass die übrige Datei gleich bleibt. Bitte den Wert von Hand in der Datei eintragen.",
+            ),
+            Self::NotAWord => f.write_str(
+                "Ignorieren lässt sich nur ein einzelnes Wort aus Buchstaben und Ziffern.",
             ),
         }
     }
@@ -153,6 +164,193 @@ pub fn set_calendar(text: &str, path: Option<&str>) -> Result<String, SettingErr
     wanted.calendar = path.map(str::to_owned);
     kept(&own, &before, &after, &wanted)?;
     Ok(changed)
+}
+
+/// Adds `word` to `erwaehnungen.ausnahmen` in the text of a `reihe.yml`, so that it alone
+/// never counts as a name, neither of an entry nor as a new one. Returns the new text;
+/// if the list has the word already (in any case), `text` unchanged.
+///
+/// Without `erwaehnungen` the block is appended, without `ausnahmen` the field is added to
+/// it as `[wort]`. A list in brackets gets `, wort` before its `]`, a list of lines a line
+/// `- wort` with the indentation of the last item, a single word becomes `[alt, wort]`.
+///
+/// # Errors
+///
+/// See [`SettingError`]; [`SettingError::NotAWord`] if `word` is not a single word.
+pub fn add_mention_exception(text: &str, word: &str) -> Result<String, SettingError> {
+    let word = word.trim();
+    if word.is_empty() || word_len(word) != word.len() {
+        return Err(SettingError::NotAWord);
+    }
+    let before = read_series(text);
+    let series = readable(&before)?;
+    let key = word_key(word);
+    if series.mentions.exceptions.contains(&key) {
+        return Ok(text.to_owned());
+    }
+    let changed = write_exception(text, &plain_word(word))?;
+    let mut wanted = series.clone();
+    wanted.mentions.exceptions.push(key);
+    // Every message stays as it was, and no new one comes (more words than are read).
+    kept(&|_| false, &before, &read_series(&changed), &wanted)?;
+    Ok(changed)
+}
+
+/// A single word as a YAML value: in single quotes if YAML would read it as something
+/// else than text.
+fn plain_word(word: &str) -> String {
+    let special = ["y", "n", "yes", "no", "true", "false", "on", "off", "null"];
+    if special.contains(&word.to_lowercase().as_str()) || word.chars().all(|c| c.is_ascii_digit()) {
+        format!("'{word}'")
+    } else {
+        word.to_owned()
+    }
+}
+
+/// Adds the YAML value `value` to `ausnahmen` in the block `erwaehnungen:` of `text`, or
+/// adds the field or the block.
+fn write_exception(text: &str, value: &str) -> Result<String, SettingError> {
+    let unusual = SettingError::Unusual(MENTIONS_KEY);
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut found = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| Some((i, after_key(line, MENTIONS_KEY)?)));
+    let first = found.next();
+    if found.next().is_some() {
+        return Err(unusual);
+    }
+    let Some((head, rest)) = first else {
+        let mut out = with_line_end(text);
+        out.push_str(&format!("{MENTIONS_KEY}:\n  {EXCEPTIONS_KEY}: [{value}]\n"));
+        return Ok(out);
+    };
+    // A value behind the key (braces, `~`, a text) is no block of lines.
+    if !split_comment(rest).0.is_empty() {
+        return Err(unusual);
+    }
+    let block: Vec<usize> = (head + 1..lines.len())
+        .take_while(|&i| {
+            let line = lines[i];
+            line.trim().is_empty() || line.starts_with(' ') || line.starts_with('#')
+        })
+        .collect();
+    let fields: Vec<usize> = block
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let line = lines[i];
+            line.starts_with(' ') && !line.trim().is_empty() && !line.trim_start().starts_with('#')
+        })
+        .collect();
+    let indent = fields.first().map_or(2, |&i| indent_of(lines[i]));
+    let indent_text = " ".repeat(indent);
+    let mut places = fields.iter().filter_map(|&i| {
+        let line = lines[i];
+        (indent_of(line) == indent)
+            .then(|| after_key(&line[indent..], EXCEPTIONS_KEY))
+            .flatten()
+            .map(|rest| (i, rest))
+    });
+    let place = places.next();
+    if places.next().is_some() {
+        return Err(unusual);
+    }
+    // The line to replace or the line behind which a new one goes, and the new line.
+    let (at, replace, line) = match place {
+        None => {
+            let last = fields.last().copied().unwrap_or(head);
+            (
+                last,
+                false,
+                format!("{indent_text}{EXCEPTIONS_KEY}: [{value}]\n"),
+            )
+        }
+        Some((i, rest)) => {
+            let (written, comment) = value_and_comment(rest).ok_or(unusual.clone())?;
+            let line_end = lines[i].ends_with('\n');
+            if written.is_empty() {
+                // The items as lines below the key, at its indentation or further in.
+                let items: Vec<usize> = fields
+                    .iter()
+                    .copied()
+                    .filter(|&j| j > i)
+                    .take_while(|&j| {
+                        let line = lines[j];
+                        indent_of(line) > indent || line[indent..].starts_with("- ")
+                    })
+                    .collect();
+                match items.last() {
+                    Some(&last) => {
+                        let item = lines[last];
+                        let item_indent = indent_of(item);
+                        if !item[item_indent..].starts_with("- ")
+                            || items
+                                .iter()
+                                .any(|&j| !lines[j][indent_of(lines[j])..].starts_with("- "))
+                        {
+                            return Err(unusual);
+                        }
+                        (
+                            last,
+                            false,
+                            format!("{}- {value}\n", " ".repeat(item_indent)),
+                        )
+                    }
+                    None => (
+                        i,
+                        true,
+                        line_of(
+                            &indent_text,
+                            EXCEPTIONS_KEY,
+                            &format!("[{value}]"),
+                            comment,
+                            line_end,
+                        ),
+                    ),
+                }
+            } else {
+                if continued(&lines, i, indent) {
+                    return Err(unusual);
+                }
+                let list = if let Some(inner) = written.strip_prefix('[') {
+                    let inner = inner.strip_suffix(']').ok_or(unusual.clone())?;
+                    if inner.contains(['[', ']', '{', '}']) {
+                        return Err(unusual);
+                    }
+                    if inner.trim().is_empty() {
+                        format!("[{value}]")
+                    } else {
+                        format!("[{}, {value}]", inner.trim_end())
+                    }
+                } else if unusual_start(written) {
+                    return Err(unusual);
+                } else {
+                    format!("[{written}, {value}]")
+                };
+                (
+                    i,
+                    true,
+                    line_of(&indent_text, EXCEPTIONS_KEY, &list, comment, line_end),
+                )
+            }
+        }
+    };
+    let mut out = String::with_capacity(text.len() + 32);
+    for (i, old) in lines.iter().enumerate() {
+        if i == at && replace {
+            out.push_str(&line);
+            continue;
+        }
+        out.push_str(old);
+        if i == at {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&line);
+        }
+    }
+    Ok(out)
 }
 
 /// Why `path` cannot be the calendar, by the rules the reader applies to `kalender`
@@ -345,7 +543,9 @@ fn write_typography(
 
 #[cfg(test)]
 mod tests {
-    use super::{SettingError, set_calendar, set_typography, set_typography_rules};
+    use super::{
+        SettingError, add_mention_exception, set_calendar, set_typography, set_typography_rules,
+    };
     use crate::series::{Dash, Quotes, Typography, read_series};
 
     const FULL: &str = "# Reihe\ntitel: Muschelhafen\nkalender: almanach/zeit/kalender.md # eigener\ntypografie:\n  # wie im Verlag\n  anfuehrungszeichen: deutsch # Gänsefüßchen\n  gedankenstrich: halbgeviert\ntagesziel_woerter: 1000\n";
@@ -675,5 +875,94 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn an_exception_is_added_in_every_way_the_list_is_written() {
+        for (text, expected) in [
+            (
+                "titel: A\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Markt]\n",
+            ),
+            (
+                "titel: A",
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Markt]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n    anreden: [Archivrat] # Ämter\nziel: 1\n",
+                "titel: A\nerwaehnungen:\n    anreden: [Archivrat] # Ämter\n    ausnahmen: [Markt]\nziel: 1\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Stempel, Akte] # alt\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Stempel, Akte, Markt] # alt\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ausnahmen: []\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Markt]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ausnahmen:\n    - Stempel\n    # zuletzt\n    - Akte\n  anreden: [Rat]\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen:\n    - Stempel\n    # zuletzt\n    - Akte\n    - Markt\n  anreden: [Rat]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ausnahmen:\n  - Stempel\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen:\n  - Stempel\n  - Markt\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ausnahmen: Stempel\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Stempel, Markt]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ausnahmen:\nziel: 1\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Markt]\nziel: 1\n",
+            ),
+        ] {
+            assert_eq!(
+                add_mention_exception(text, "Markt").as_deref(),
+                Ok(expected),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_known_exception_leaves_the_text() {
+        let text = "titel: A\nerwaehnungen:\n  ausnahmen: [markt]\n";
+        assert_eq!(add_mention_exception(text, "Markt").as_deref(), Ok(text));
+    }
+
+    #[test]
+    fn odd_lists_and_words_are_refused() {
+        for text in [
+            "titel: A\nerwaehnungen: {ausnahmen: [Stempel]}\n",
+            "titel: A\nerwaehnungen:\n  ausnahmen: [Stempel,\n    Akte]\n",
+            "titel: A\nerwaehnungen:\n  ausnahmen: |\n    Stempel\n",
+        ] {
+            assert_eq!(
+                add_mention_exception(text, "Markt"),
+                Err(SettingError::Unusual("erwaehnungen")),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            add_mention_exception("titel: A\n", "zwei Worte"),
+            Err(SettingError::NotAWord)
+        );
+        assert_eq!(
+            add_mention_exception("titel: A\n", " "),
+            Err(SettingError::NotAWord)
+        );
+        assert_eq!(
+            add_mention_exception("erwaehnungen:\n  ausnahmen: [A]\n", "Markt"),
+            Err(SettingError::Incomplete)
+        );
+    }
+
+    #[test]
+    fn a_word_yaml_reads_otherwise_is_quoted() {
+        assert_eq!(
+            add_mention_exception("titel: A\n", "Yes").as_deref(),
+            Ok("titel: A\nerwaehnungen:\n  ausnahmen: ['Yes']\n")
+        );
     }
 }

@@ -266,6 +266,11 @@ fn misst_grosse_reihe() {
     measure(&mut over, "Wörter im größten Kapitel", KEY_LIMIT, || {
         assert!(manuscript_word_count(large.clone()) > 0);
     });
+    // Almanac and the ordinary words of all chapters, in the background after opening
+    // the series and after every change of the almanac.
+    measure(&mut over, "Namen-Erkenner öffnen", SHEET_LIMIT, || {
+        NameScanner::open(path.clone()).expect("scanner");
+    });
     let scanner = NameScanner::open(path.clone()).expect("scanner");
     measure(
         &mut over,

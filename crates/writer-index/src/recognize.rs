@@ -545,7 +545,7 @@ impl<'e> Recognizer<'e> {
 
 /// Whether a hyphen joins what stands before `rest` to it, also behind the marks of
 /// emphasis; two hyphens are a dash.
-fn is_joined(rest: &str) -> bool {
+pub(crate) fn is_joined(rest: &str) -> bool {
     let hyphen = |c| matches!(c, '-' | '\u{2010}' | '\u{2011}');
     let rest = rest.trim_start_matches(['*', '_', '\u{ad}']);
     let mut chars = rest.chars();

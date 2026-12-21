@@ -67,7 +67,9 @@ pub use import::{
     ImportSource, ImportSourceSummary, ImportTarget, ImportTargetField, ImportTargets,
     import_apply, import_inspect, import_plan, import_targets,
 };
-pub use names::{CardField, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner, RecognizedNames};
+pub use names::{
+    CardField, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner, RecognizedNames, UnknownMark,
+};
 pub use register::{
     FigureRegister, RegisterBook, RegisterChapter, RegisterFigure, load_figure_register,
     load_figure_register_in,
@@ -83,7 +85,9 @@ pub use review::{
     ReviewFailure, ReviewFinding, SeriesReview, apply_finding_suggestion, finding_checks,
     line_of_finding, review_series, review_series_run, set_finding_intended,
 };
-pub use settings::{SettingFailure, set_series_calendar, set_series_typography};
+pub use settings::{
+    SettingFailure, add_series_mention_exception, set_series_calendar, set_series_typography,
+};
 pub use timeline::{
     SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,
     TimelineTrackKind, load_timeline, load_timeline_in,

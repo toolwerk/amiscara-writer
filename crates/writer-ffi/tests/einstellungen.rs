@@ -1,11 +1,12 @@
-//! Setting typography and calendar file of a series in its `reihe.yml`.
+//! Setting typography, calendar file and the exceptions of names of a series in its
+//! `reihe.yml`.
 
 use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    DashStyle, QuoteStyle, SeriesTypography, SettingFailure, load_series, set_series_calendar,
-    set_series_typography,
+    DashStyle, NameScanner, QuoteStyle, SeriesTypography, SettingFailure,
+    add_series_mention_exception, load_series, set_series_calendar, set_series_typography,
 };
 
 const SERIES: &str = "# Reihe\ntitel: Reihe\nkalender: almanach/zeit/kalender.md # eigener\ntypografie:\n  anfuehrungszeichen: deutsch\ntagesziel_woerter: 500\n";
@@ -211,4 +212,46 @@ fn a_missing_or_linked_file_is_not_changed() {
         );
         assert_eq!(file(&target), SERIES);
     }
+}
+
+#[test]
+fn an_ignored_word_is_added_to_the_exceptions_and_no_longer_new() {
+    let dir = series(SERIES);
+    let path = path_string(dir.path());
+    let text = "Sie traf Quastenfels mit Markt.";
+    let scanner = NameScanner::open(path.clone()).expect("scanner");
+    let unknown: Vec<String> = scanner
+        .scan(text.to_owned())
+        .unknown
+        .into_iter()
+        .map(|u| u.name)
+        .collect();
+    assert_eq!(unknown, ["Quastenfels", "Markt"]);
+
+    add_series_mention_exception(path.clone(), "Markt".to_owned()).expect("add");
+    assert_eq!(
+        file(&dir),
+        format!("{SERIES}erwaehnungen:\n  ausnahmen: [Markt]\n")
+    );
+    // Twice is once.
+    add_series_mention_exception(path.clone(), "markt".to_owned()).expect("again");
+    assert_eq!(
+        file(&dir),
+        format!("{SERIES}erwaehnungen:\n  ausnahmen: [Markt]\n")
+    );
+    let scanner = NameScanner::open(path.clone()).expect("scanner");
+    let unknown: Vec<String> = scanner
+        .scan(text.to_owned())
+        .unknown
+        .into_iter()
+        .map(|u| u.name)
+        .collect();
+    assert_eq!(unknown, ["Quastenfels"]);
+
+    let refused = add_series_mention_exception(path, "zwei Worte".to_owned());
+    assert!(
+        matches!(refused, Err(SettingFailure::Refused { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(names(&dir), ["reihe.yml"]);
 }

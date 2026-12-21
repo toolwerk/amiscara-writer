@@ -95,14 +95,22 @@ fn convert_shows_a_preview_first_and_converts_when_asked() {
     let dir = repo();
     let folder = path(dir.path());
     let (code, out, err) = call(&["umwandeln", folder, "--titel", "Reihe"]);
-    assert_eq!((code, err.as_str()), (OK, ""));
+    assert_eq!((code, err.lines().count()), (OK, 1), "{err}");
+    assert!(
+        err.starts_with("Hinweis: Regeln in der `.gitignore`"),
+        "{err}"
+    );
     assert_eq!(out.lines().count(), 5, "{out}");
     assert!(out.ends_with("Vorschau, nichts geändert. Mit --ausfuehren umwandeln.\n"));
     assert!(dir.path().join("buecher/eins/buch.yml").is_file());
 
     let args = ["umwandeln", folder, "--titel", "Reihe", "--ausfuehren"];
     let (code, out, err) = call(&args);
-    assert_eq!((code, err.as_str()), (OK, ""));
+    assert_eq!((code, err.lines().count()), (OK, 1), "{err}");
+    assert!(
+        err.starts_with("Hinweis: Regeln in der `.gitignore`"),
+        "{err}"
+    );
     assert_eq!(out.lines().count(), 5, "{out}");
     assert!(
         out.contains("Die Reihe lädt mit 1 Bänden, 0 Fehlern"),
@@ -110,8 +118,35 @@ fn convert_shows_a_preview_first_and_converts_when_asked() {
     );
     assert!(dir.path().join("baende/eins/band.yml").is_file());
 
-    let (code, out, _) = call(&args);
+    let (code, out, err) = call(&args);
     assert_eq!((code, out.as_str()), (OK, "Nichts umzuwandeln.\n"));
+    assert_eq!(err, "");
+}
+
+#[test]
+fn convert_takes_other_names_of_folder_and_file() {
+    let dir = repo();
+    let folder = path(dir.path());
+    fs::rename(dir.path().join("buecher"), dir.path().join("books")).expect("rename");
+    let book = dir.path().join("books/eins");
+    fs::rename(book.join("buch.yml"), book.join("info.yml")).expect("rename");
+    let (code, out, err) = call(&[
+        "umwandeln",
+        folder,
+        "--titel",
+        "R",
+        "--baende-ordner",
+        "books",
+        "--band-datei",
+        "info.yml",
+        "--ausfuehren",
+    ]);
+    assert_eq!(code, OK, "{err}");
+    assert!(
+        out.contains("books/eins/info.yml: umbenennen in `band.yml`"),
+        "{out}"
+    );
+    assert!(dir.path().join("baende/eins/band.yml").is_file());
 }
 
 #[test]
@@ -158,7 +193,7 @@ fn convert_reports_errors_of_the_converted_series() {
     assert_eq!(code, FAILED);
     assert!(out.contains("2 Bänden, 1 Fehlern"), "{out}");
     assert!(
-        err.starts_with("Fehler: baende/ohne-datei/band.yml: "),
+        err.contains("\nFehler: baende/ohne-datei/band.yml: "),
         "{err}"
     );
 }

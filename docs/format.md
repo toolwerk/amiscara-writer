@@ -1078,6 +1078,7 @@ buecher/band-1/buch.yml: umbenennen in `band.yml`
 buecher/band-2/buch.yml: umbenennen in `band.yml`
 reihe.yml: anlegen mit dem Titel "Die Küste"
 buecher/: umbenennen in `baende/`
+Hinweis: Regeln in der `.gitignore`, Skripte und Doku mit den alten Namen ändert der Befehl nicht. Vor dem nächsten `git add` anpassen, sonst nimmt Git bisher ausgeschlossene Dateien auf.
 Vorschau, nichts geändert. Mit --ausfuehren umwandeln.
 ```
 
@@ -1095,7 +1096,7 @@ Was sich ändert:
 3. **`reihe.yml`** entsteht mit dem Titel. Eine vorhandene bleibt, wie sie ist.
 4. **Der Ordner mit den Bänden** heißt danach `baende/`.
 
-Der Text der Kapitel ändert sich nicht, jedes Byte hinter dem Front Matter bleibt. Andere Dateien fasst der Befehl nicht an: Skripte, eine `.gitignore` oder Doku, die die alten Namen nennen, muss man selbst anpassen.
+Der Text der Kapitel ändert sich nicht, jedes Byte hinter dem Front Matter bleibt. Andere Dateien fasst der Befehl nicht an: Skripte, eine `.gitignore` oder Doku, die die alten Namen nennen, muss man selbst anpassen. Daran erinnern Vorschau und Umwandlung mit einem Hinweis, denn eine Regel der `.gitignore` für den alten Ordner greift danach nicht mehr, und das nächste `git add` nähme bisher ausgeschlossene Dateien auf.
 
 Gibt es ein Problem, ändert der Befehl nichts, nennt jedes Problem und endet mit Exit-Code 1:
 

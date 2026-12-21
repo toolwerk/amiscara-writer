@@ -8,6 +8,10 @@ use writer_model::{Severity, load_series};
 
 use crate::{FAILED, OK, line};
 
+/// What the command leaves to the author. An ignore rule with an old name no longer holds:
+/// files kept out on purpose would go into the next commit.
+const OLD_NAMES: &str = "Hinweis: Regeln in der `.gitignore`, Skripte und Doku mit den alten Namen ändert der Befehl nicht. Vor dem nächsten `git add` anpassen, sonst nimmt Git bisher ausgeschlossene Dateien auf.";
+
 /// Wandelt ein vorhandenes Buch-Repo in einen Reihenordner um
 ///
 /// Ohne --ausfuehren zeigt der Befehl nur, was er ändern würde. Geändert werden Ordner-
@@ -85,7 +89,16 @@ pub(crate) fn run(args: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         line(out, "Nichts umzuwandeln.");
         return OK;
     }
+    let renames = planned.steps.iter().any(|step| {
+        matches!(
+            step,
+            ConvertStep::RenameBooks { .. } | ConvertStep::RenameBookFile { .. }
+        )
+    });
     if !args.apply {
+        if renames {
+            line(err, OLD_NAMES);
+        }
         line(
             out,
             "Vorschau, nichts geändert. Mit --ausfuehren umwandeln.",
@@ -100,6 +113,9 @@ pub(crate) fn run(args: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             }
             return failed(err, &e);
         }
+    }
+    if renames {
+        line(err, OLD_NAMES);
     }
     let series = match load_series(&args.folder) {
         Ok(series) => series,

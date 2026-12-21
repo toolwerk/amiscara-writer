@@ -25,9 +25,9 @@ extension SeriesSession {
     }
 
     /// Puts the dragged chapter `drag` into the book `bookFolder` before its
-    /// chapter at `destination` (up to their number: at the end), as the
-    /// outline reports a drop.
-    func moveChapter(_ drag: ChapterDrag, toBook bookFolder: String, at destination: Int) async {
+    /// chapter at `destination` (up to their number), as the outline reports a
+    /// drop; `nil`, dropped on the row of the book, for the end.
+    func moveChapter(_ drag: ChapterDrag, toBook bookFolder: String, at destination: Int?) async {
         guard OutlineReorder.takes(
             drag, series: path, sourceLabel: chapter(drag.chapter)?.label, intoBook: bookFolder)
         else { return }
@@ -35,7 +35,8 @@ extension SeriesSession {
     }
 
     /// Puts the chapter `source` into the book `bookFolder` before its chapter
-    /// at `destination`, `nil` for the end.
+    /// at `destination`, `nil` for the end: the core puts it behind the last
+    /// chapter with a number in its file name.
     func moveChapter(_ source: ChapterRef, toBook bookFolder: String, at destination: Int? = nil) async {
         guard let sourceFiles = book(folder: source.bookFolder)?.chapters.map(\.file),
             let target = book(folder: bookFolder), source.bookFolder != bookFolder
@@ -43,8 +44,7 @@ extension SeriesSession {
         // The chapters as the outline shows them: if the book has others by
         // now, the place would be another one, and the core refuses.
         let seen = target.chapters.map(\.file)
-        let place = destination ?? seen.count
-        guard sourceFiles.contains(source.file), (0...seen.count).contains(place) else { return }
+        guard sourceFiles.contains(source.file), destination.map((0...seen.count).contains) ?? true else { return }
         guard await startReorder(writesAlmanac: true) else { return }
         defer { endReorder() }
         releaseOpenChapter(inBook: source.bookFolder)
@@ -54,7 +54,7 @@ extension SeriesSession {
             Result {
                 try AmiscaraWriter.moveChapter(
                     seriesPath: path, fromBook: source.bookFolder, file: source.file, toBook: bookFolder,
-                    seen: seen, at: UInt32(place))
+                    seen: seen, at: destination.map(UInt32.init))
             }
         }.value
         switch result {

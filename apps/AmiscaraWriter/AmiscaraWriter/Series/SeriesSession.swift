@@ -1137,12 +1137,33 @@ final class SeriesSession {
         if let previousOrder {
             reorderHistory.push(.chapters(bookFolder: bookFolder, previousOrder: previousOrder, left: left))
         }
+        follow(OutlineReorder.names(inBook: bookFolder, names))
+    }
+
+    /// A chapter went into another book: the choice follows. `step` takes it
+    /// back; `names` are the new names in both books.
+    ///
+    /// The steps before keep their names. They are only taken back after this
+    /// one, and then the files have those names again.
+    func chapterMoved(_ names: ChapterNames, step: ChapterMoveStep) {
+        reorderHistory.push(.chapterMove(step))
+        follow(names)
+    }
+
+    /// The move of a chapter into another book was taken back.
+    func chapterMoveUndone(_ step: ChapterMoveStep) {
+        follow(step.namesBack)
+    }
+
+    /// Chapters got the new names `names`: what the window keeps about them
+    /// follows.
+    private func follow(_ names: ChapterNames) {
         guard !names.isEmpty else { return }
-        review.chaptersRenamed(inBook: bookFolder, names)
-        savedAt = RecentChapters.renamed(savedAt, inBook: bookFolder, names)
-        outlineExpansion.renamed(inBook: bookFolder, names)
-        openSelection = openSelection?.renamed(inBook: bookFolder, names)
-        if let selection { setSelection(selection.renamed(inBook: bookFolder, names)) }
+        review.chaptersRenamed(names)
+        savedAt = RecentChapters.renamed(savedAt, names)
+        outlineExpansion.renamed(names)
+        openSelection = openSelection?.renamed(names)
+        if let selection { setSelection(selection.renamed(names)) }
     }
 
     /// Scene `from` of `chapter` went to place `to`: a chosen scene stays

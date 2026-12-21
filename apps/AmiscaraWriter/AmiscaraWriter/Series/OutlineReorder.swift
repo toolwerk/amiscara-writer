@@ -2,7 +2,7 @@ import Foundation
 
 /// Rules of reordering in the outline. Foundation only, so
 /// `scripts/app-logic-test.sh` tests them without the app. The work on the
-/// files is in the core (`reorderChapters`, `moveScene`, `moveSceneTo`).
+/// files is in the core (`reorderChapters`, `moveChapter`, `moveScene`, `moveSceneTo`).
 enum OutlineReorder {
     /// `items` after the rows at `offsets` were dropped before the row at
     /// `destination` (both counted in `items`, `destination` up to
@@ -48,6 +48,21 @@ enum OutlineReorder {
         before.map { names[$0] ?? $0 }
     }
 
+    /// The new names `names` of files in the book `bookFolder` as chapters.
+    static func names(inBook bookFolder: String, _ names: [String: String]) -> ChapterNames {
+        Dictionary(uniqueKeysWithValues: names.map {
+            (ChapterRef(bookFolder: bookFolder, file: $0.key), ChapterRef(bookFolder: bookFolder, file: $0.value))
+        })
+    }
+
+    /// Whether the dragged chapter `drag` may be dropped into the book
+    /// `bookFolder` of the window of the series `series`: only from another
+    /// book of the same series, and if the row it comes from (with the label
+    /// `sourceLabel` now, `nil` if it is gone) is still the same.
+    static func takes(_ drag: ChapterDrag, series: String, sourceLabel: String?, intoBook bookFolder: String) -> Bool {
+        drag.series == series && drag.chapter.bookFolder != bookFolder && drag.label == sourceLabel
+    }
+
     /// The move of scene `scene` of a chapter with `sceneCount` scenes into
     /// another chapter with `targetCount` scenes, dropped before the scene at
     /// `destination` (up to `targetCount`): number of the scene and its
@@ -90,12 +105,62 @@ enum OutlineReorder {
     }
 }
 
+/// Chapters with new names: the one before to the one since, also in another book.
+typealias ChapterNames = [ChapterRef: ChapterRef]
+
+/// What a drag in the outline carries under a type of its own, offered only
+/// to Writer itself.
+protocol OutlineDrag: Sendable {
+    /// The type of the drag, declared in `project.yml`.
+    static var typeIdentifier: String { get }
+    var data: Data { get }
+    /// `nil` for all data that is not such a drag.
+    init?(data: Data)
+}
+
+/// A chapter dragged in the outline into another book. Within its book a
+/// list moves the row itself.
+struct ChapterDrag: OutlineDrag, Hashable {
+    static let typeIdentifier = "net.staude.amiscara.writer.chapter"
+
+    /// The path of the series folder of the window it was dragged in.
+    let series: String
+    let chapter: ChapterRef
+    /// The label of the row, to know it is still the same chapter when it
+    /// is dropped.
+    let label: String
+
+    private struct Payload: Codable {
+        let series: String
+        let book: String
+        let file: String
+        let label: String
+    }
+
+    var data: Data {
+        let payload = Payload(series: series, book: chapter.bookFolder, file: chapter.file, label: label)
+        return (try? JSONEncoder().encode(payload)) ?? Data()
+    }
+
+    init(series: String, chapter: ChapterRef, label: String) {
+        self.series = series
+        self.chapter = chapter
+        self.label = label
+    }
+
+    init?(data: Data) {
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        self.init(
+            series: payload.series, chapter: ChapterRef(bookFolder: payload.book, file: payload.file),
+            label: payload.label)
+    }
+}
+
 /// A scene dragged in the outline, as the data the drag carries under its
 /// own type (`typeIdentifier`, offered only to Writer itself): only the
 /// outline of a window of Writer reads it back, and only a window of the
 /// same series takes it.
-struct SceneDrag: Hashable, Sendable {
-    /// The type of the drag, declared in `project.yml`.
+struct SceneDrag: OutlineDrag, Hashable {
     static let typeIdentifier = "net.staude.amiscara.writer.scene"
 
     /// The path of the series folder of the window it was dragged in.
@@ -177,12 +242,17 @@ extension ChapterRef {
         guard self.bookFolder == bookFolder, let name = names[file] else { return self }
         return ChapterRef(bookFolder: bookFolder, file: name)
     }
+
+    /// The chapter after chapters got the new names `names`.
+    func renamed(_ names: ChapterNames) -> ChapterRef {
+        names[self] ?? self
+    }
 }
 
 extension OutlineSelection {
-    /// The choice after files of the book `bookFolder` got the new names `names`.
-    func renamed(inBook bookFolder: String, _ names: [String: String]) -> OutlineSelection {
-        OutlineSelection(chapter: chapter.renamed(inBook: bookFolder, names), scene: scene)
+    /// The choice after chapters got the new names `names`.
+    func renamed(_ names: ChapterNames) -> OutlineSelection {
+        OutlineSelection(chapter: chapter.renamed(names), scene: scene)
     }
 
     /// The choice after scene `from` of `moved` went to place `to`: a chosen
@@ -219,6 +289,27 @@ extension OutlineSelection {
     }
 }
 
+/// A chapter that went into another book, with what takes it back.
+struct ChapterMoveStep: Equatable, Sendable {
+    /// The chapter in the book it left and in the one it came to.
+    let from: ChapterRef
+    let to: ChapterRef
+    /// The new names of all chapters of both books, with the chapter itself.
+    let names: ChapterNames
+    /// Takes the move back in the series folder at the path it gets, with
+    /// what the core noted about it, and returns the sources left.
+    let undo: @Sendable (String) throws -> [SourceLeft]
+
+    /// The names the chapters get when the move is taken back.
+    var namesBack: ChapterNames {
+        Dictionary(uniqueKeysWithValues: names.map { ($0.value, $0.key) })
+    }
+
+    static func == (a: ChapterMoveStep, b: ChapterMoveStep) -> Bool {
+        a.from == b.from && a.to == b.to && a.names == b.names
+    }
+}
+
 /// One step of reordering, with what takes it back.
 enum ReorderStep: Equatable, Sendable {
     /// The chapters of a book were put into another order; `previousOrder`
@@ -232,6 +323,9 @@ enum ReorderStep: Equatable, Sendable {
     /// the two files in the order they were written, taken back only if
     /// both still hold their text after.
     case sceneTransfer(from: ChapterRef, scene: UInt32, to: ChapterRef, place: UInt32, changes: [TextChange])
+    /// A chapter went into another book. The step speaks of the files as it
+    /// left them, whatever comes later is taken back first.
+    case chapterMove(ChapterMoveStep)
 
     /// The chapters the step changed.
     var chapters: [ChapterRef] {
@@ -239,6 +333,7 @@ enum ReorderStep: Equatable, Sendable {
         case .chapters: []
         case .scene(let chapter, _, _, _): [chapter]
         case .sceneTransfer(_, _, _, _, let changes): changes.map(\.chapter)
+        case .chapterMove(let step): [step.to]
         }
     }
 }

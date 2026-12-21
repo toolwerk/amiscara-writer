@@ -735,11 +735,11 @@ do {
     // Umordnen: die Zeit des Sicherns folgt dem Kapitel zum neuen Dateinamen
     let swapped = ["01.md": "02.md", "02.md": "01.md"]
     let times = [ref("01", "01.md"): at(8), ref("02", "01.md"): at(4)]
-    check(RecentChapters.renamed(times, inBook: "01", swapped) == [ref("01", "02.md"): at(8), ref("02", "01.md"): at(4)],
+    check(RecentChapters.renamed(times, OutlineReorder.names(inBook: "01", swapped)) == [ref("01", "02.md"): at(8), ref("02", "01.md"): at(4)],
           "die Zeit folgt dem Kapitel, ein anderer Band bleibt")
-    check(RecentChapters.renamed([ref("01", "01.md"): at(8), ref("01", "02.md"): at(6)], inBook: "01", swapped)
+    check(RecentChapters.renamed([ref("01", "01.md"): at(8), ref("01", "02.md"): at(6)], OutlineReorder.names(inBook: "01", swapped))
           == [ref("01", "02.md"): at(8), ref("01", "01.md"): at(6)], "getauschte Namen tauschen die Zeiten")
-    check(RecentChapters.renamed(times, inBook: "01", [:]) == times, "ohne Umbenennung bleibt alles")
+    check(RecentChapters.renamed(times, OutlineReorder.names(inBook: "01", [:])) == times, "ohne Umbenennung bleibt alles")
 }
 
 // Reihenübersicht: heute, gestern, früher
@@ -844,10 +844,10 @@ do {
 do {
     let names = ["01-a.md": "02-a.md", "02-b.md": "01-b.md"]
     let chosen = OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), scene: 2)
-    check(chosen.renamed(inBook: "01", names) == OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), scene: 2),
+    check(chosen.renamed(OutlineReorder.names(inBook: "01", names)) == OutlineSelection(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), scene: 2),
           "die Auswahl soll dem neuen Dateinamen folgen")
-    check(chosen.renamed(inBook: "02", names) == chosen, "ein anderer Band ändert die Auswahl nicht")
-    check(chosen.renamed(inBook: "01", ["03-c.md": "04-c.md"]) == chosen, "eine andere Datei ändert die Auswahl nicht")
+    check(chosen.renamed(OutlineReorder.names(inBook: "02", names)) == chosen, "ein anderer Band ändert die Auswahl nicht")
+    check(chosen.renamed(OutlineReorder.names(inBook: "01", ["03-c.md": "04-c.md"])) == chosen, "eine andere Datei ändert die Auswahl nicht")
     check(chosen.afterSceneMove(in: chosen.chapter, from: 2, to: 1).scene == 1, "die gewählte Szene bleibt dieselbe Szene")
     check(chosen.afterSceneMove(in: chosen.chapter, from: 1, to: 3).scene == 1, "eine Szene davor rückt die gewählte nach vorn")
     check(chosen.afterSceneMove(in: ChapterRef(bookFolder: "01", file: "09-x.md"), from: 2, to: 1) == chosen,
@@ -870,7 +870,7 @@ do {
     check(!expansion.isExpanded(chapter: other) && expansion.isExpanded(chapter: first), "nur das zugeklappte Kapitel ist zu")
     expansion.setExpanded(true, chapter: other)
     expansion.setExpanded(true, chapter: ChapterRef(bookFolder: "01", file: "02-b.md"))
-    expansion.renamed(inBook: "01", names)
+    expansion.renamed(OutlineReorder.names(inBook: "01", names))
     check(expansion.expandedChapters
           == [ChapterRef(bookFolder: "01", file: "02-a.md"), ChapterRef(bookFolder: "01", file: "01-b.md"), other],
           "aufgeklappte Kapitel sollen beim Tausch beide dem neuen Dateinamen folgen, ein anderer Band bleibt")
@@ -969,6 +969,51 @@ do {
         TextChange(chapter: b, before: "b", after: "b2"), TextChange(chapter: renamedA, before: "a", after: "a2"),
     ]), "der Schritt soll die neuen Dateinamen nennen")
     check(history.last?.chapters == [b, renamedA], "der Schritt nennt beide Kapitel")
+}
+
+// Umordnen: ein Kapitel in einen anderen Band
+do {
+    func ref(_ book: String, _ file: String) -> ChapterRef { ChapterRef(bookFolder: book, file: file) }
+    let moved = ref("01", "02-kapitel.md")
+    let drag = ChapterDrag(series: "/Reihen/Flut", chapter: moved, label: "Kapitel 2: \"Ebbe\"")
+    check(ChapterDrag(data: drag.data) == drag, "die gezogenen Daten sollen das Kapitel wiedergeben")
+    check(ChapterDrag(data: Data("{kaputt".utf8)) == nil, "kaputte Daten sind kein Kapitel")
+    check(ChapterDrag(data: SceneDrag(series: "/R", chapter: moved, scene: 1, opening: "A").data) == nil,
+          "eine Szene ist kein Kapitel")
+    check(SceneDrag(data: drag.data) == nil, "ein Kapitel ist keine Szene")
+    let takes = { (series: String, label: String?, book: String) in
+        OutlineReorder.takes(drag, series: series, sourceLabel: label, intoBook: book)
+    }
+    check(takes("/Reihen/Flut", drag.label, "02"), "ein Kapitel eines anderen Bands wandert")
+    check(!takes("/Reihen/Flut", drag.label, "01"), "im eigenen Band geht der Zug über das Umordnen im Band")
+    check(!takes("/Reihen/Kopie", drag.label, "02"), "ein Kapitel einer anderen Reihe wandert nicht")
+    check(!takes("/Reihen/Flut", "Kapitel 2: Sturm", "02"), "ein inzwischen anderes Kapitel wandert nicht")
+    check(!takes("/Reihen/Flut", nil, "02"), "ein Kapitel, das es nicht mehr gibt, wandert nicht")
+
+    // In beiden Bänden heißen die Dateien gleich: Alles folgt in einem Schritt.
+    let names: ChapterNames = [
+        moved: ref("02", "01-kapitel.md"),
+        ref("01", "03-kapitel.md"): ref("01", "02-kapitel.md"),
+        ref("02", "01-kapitel.md"): ref("02", "02-kapitel.md"),
+    ]
+    let step = ChapterMoveStep(from: moved, to: ref("02", "01-kapitel.md"), names: names) { _ in [] }
+    let all = [ref("01", "01-kapitel.md"), moved, ref("01", "03-kapitel.md"), ref("02", "01-kapitel.md")]
+    check(all.map { $0.renamed(names) } == [
+        ref("01", "01-kapitel.md"), ref("02", "01-kapitel.md"), ref("01", "02-kapitel.md"), ref("02", "02-kapitel.md"),
+    ], "jedes Kapitel soll seinem neuen Namen folgen")
+    check(all.map { $0.renamed(names).renamed(step.namesBack) } == all, "zurück haben alle ihren alten Namen")
+    check(OutlineSelection(chapter: moved, scene: 2).renamed(names) == OutlineSelection(chapter: step.to, scene: 2),
+          "die Auswahl folgt dem Kapitel in den anderen Band")
+    let time = Date(timeIntervalSince1970: 1)
+    check(RecentChapters.renamed([moved: time], names) == [step.to: time], "die Zeit folgt in den anderen Band")
+
+    var history = ReorderHistory()
+    history.push(.chapters(bookFolder: "01", previousOrder: ["02-kapitel.md", "01-kapitel.md", "03-kapitel.md"]))
+    history.push(.chapterMove(step))
+    check(history.last == .chapterMove(step) && history.last?.chapters == [step.to], "der Schritt nennt das Kapitel, wo es liegt")
+    history.dropLast()
+    check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-kapitel.md", "01-kapitel.md", "03-kapitel.md"]),
+          "ältere Schritte behalten ihre Namen, bis der Zug zurückgenommen ist")
 }
 
 // Zeitstrahl: Lage in beiden Sichten, Zeilen ohne Überdeckung, Sprungziel
@@ -1284,7 +1329,7 @@ do {
         var renamed = FindingList()
         renamed.replace(with: found, stale: [abschied])
         renamed.dismiss(found[1].key)
-        renamed.renameChapters(inBook: "01-erster", ["02-markt.md": "03-markt.md", "03-abschied.md": "02-abschied.md"])
+        renamed.renameChapters(OutlineReorder.names(inBook: "01-erster", ["02-markt.md": "03-markt.md", "03-abschied.md": "02-abschied.md"]))
         let neuMarkt = ChapterRef(bookFolder: "01-erster", file: "03-markt.md")
         let neuAbschied = ChapterRef(bookFolder: "01-erster", file: "02-abschied.md")
         check(renamed.marks(for: markt).isEmpty && renamed.marks(for: neuMarkt).count == 3,
@@ -1299,7 +1344,7 @@ do {
         var swapped = FindingList()
         swapped.replace(with: found, stale: [markt])
         swapped.dismiss(found[4].key)
-        swapped.renameChapters(inBook: "01-erster", ["02-markt.md": "03-abschied.md", "03-abschied.md": "02-markt.md"])
+        swapped.renameChapters(OutlineReorder.names(inBook: "01-erster", ["02-markt.md": "03-abschied.md", "03-abschied.md": "02-markt.md"]))
         check(swapped.marks(for: abschied).map(\.line) == [14, 20, 14] && swapped.marks(for: markt).map(\.line) == [3],
               "nach einem Tausch der Namen stehen die Funde nicht im jeweils anderen Kapitel")
         check(swapped.items[1].path == "baende/01-erster/manuskript/03-abschied.md"
@@ -1309,9 +1354,14 @@ do {
 
         var other = FindingList()
         other.replace(with: found)
-        other.renameChapters(inBook: "02-zweiter", ["02-markt.md": "09-markt.md"])
-        other.renameChapters(inBook: "01-erster", [:])
+        other.renameChapters(OutlineReorder.names(inBook: "02-zweiter", ["02-markt.md": "09-markt.md"]))
+        other.renameChapters(OutlineReorder.names(inBook: "01-erster", [:]))
         check(other.items == found, "ein anderer Band oder keine Umbenennung ändert die Funde")
+        let weg = ChapterRef(bookFolder: "02-zweiter", file: "01-markt.md")
+        other.renameChapters([markt: weg])
+        check(other.marks(for: markt).isEmpty && other.marks(for: weg).count == 3
+              && other.items[1].path == "baende/02-zweiter/manuskript/01-markt.md",
+              "Funde folgen dem Kapitel nicht in den anderen Band")
     }
 
     // Umfang und Prüfungen eines Laufs
@@ -1328,11 +1378,11 @@ do {
     check(FindingRun.valid(.book(folder: "02-zweiter"), bookFolders: folders, openChapter: nil) == .book(folder: "02-zweiter"), "Band gilt nicht")
     check(FindingRun.valid(.book(folder: "03-weg"), bookFolders: folders, openChapter: markt) == .series, "fehlender Band gilt weiter")
     check(FindingRun.valid(.series, bookFolders: [], openChapter: markt) == .series, "ganze Reihe gilt nicht")
-    check(RunScope.chapter(markt).renamed(inBook: "01-erster", ["02-markt.md": "05-markt.md"])
+    check(RunScope.chapter(markt).renamed(OutlineReorder.names(inBook: "01-erster", ["02-markt.md": "05-markt.md"]))
           == .chapter(ChapterRef(bookFolder: "01-erster", file: "05-markt.md")), "Kapitel des Laufs folgt dem neuen Namen nicht")
-    check(RunScope.chapter(markt).renamed(inBook: "02-zweiter", ["02-markt.md": "05-markt.md"]) == .chapter(markt),
+    check(RunScope.chapter(markt).renamed(OutlineReorder.names(inBook: "02-zweiter", ["02-markt.md": "05-markt.md"])) == .chapter(markt),
           "Kapitel des Laufs folgt einem fremden Band")
-    check(RunScope.book(folder: "01-erster").renamed(inBook: "01-erster", ["02-markt.md": "05-markt.md"]) == .book(folder: "01-erster"),
+    check(RunScope.book(folder: "01-erster").renamed(OutlineReorder.names(inBook: "01-erster", ["02-markt.md": "05-markt.md"])) == .book(folder: "01-erster"),
           "Band des Laufs ändert sich beim Umbenennen")
     check(FindingRun.bookName(number: "4", title: "Almanach", folder: "04-a") == "Band 4: Almanach", "Name des Bands falsch")
     check(FindingRun.bookName(number: nil, title: "Almanach", folder: "04-a") == "Almanach", "Name des Bands ohne Nummer falsch")

@@ -85,9 +85,8 @@ struct OutlineExpansion: Equatable, Sendable {
         }
     }
 
-    /// Files of the book `bookFolder` got the new names `names`: open
-    /// chapters stay open under them.
-    mutating func renamed(inBook bookFolder: String, _ names: [String: String]) {
-        expandedChapters = Set(expandedChapters.map { $0.renamed(inBook: bookFolder, names) })
+    /// Chapters got the new names `names`: open chapters stay open under them.
+    mutating func renamed(_ names: ChapterNames) {
+        expandedChapters = Set(expandedChapters.map { $0.renamed(names) })
     }
 }

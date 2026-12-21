@@ -3,7 +3,7 @@
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele,
 // das Umordnen von Kapiteln und Szenen, den Zeitstrahl, den Figurenverlauf und den Almanach (Formulare,
 // Beziehungen, Auftritte, Eintrag anlegen und ändern), den Import einer Tabelle,
-// die Fundliste mit "gewollt" und Annehmen und den Export. Aufruf über
+// die Fundliste mit "gewollt" und Annehmen, den Export und die erkannten Namen. Aufruf über
 // scripts/ffi-smoke.sh.
 import Foundation
 
@@ -437,6 +437,27 @@ do {
     fail("Fundliste: unerwarteter Fehler \(error)")
 }
 try? FileManager.default.removeItem(at: temp)
+
+// Erkannte Namen: Marken in UTF-16 des übergebenen Textes und die Karte des Eintrags.
+do {
+    let scanner = try NameScanner.open(path: seriesPath)
+    let text = "Ärger 😀 für Bernadette."
+    let names = scanner.scan(text: text)
+    let units = Array(text.utf16)
+    guard let mark = names.marks.first(where: { $0.entries.contains(EntryRef(kind: .figure, id: "bernadette")) }),
+        String(decoding: units[Int(mark.from)..<Int(mark.to)], as: UTF16.self) == "Bernadette", mark.certain
+    else {
+        fail("Name nicht erkannt: \(names.marks)")
+    }
+    guard let card = names.cards.first(where: { $0.entry.id == "bernadette" }), card.name == "Bernadette von Aktenberg",
+        card.stage == "importiert", card.fields.contains(CardField(label: "Beruf", value: "Reichsfinanzprüferin")),
+        card.summary?.hasPrefix("Bernadette arbeitet") == true
+    else {
+        fail("Karte weicht ab: \(names.cards)")
+    }
+} catch {
+    fail("Namen nicht geladen: \(error)")
+}
 
 // Zeitstrahl: Spuren je Figur und Strang, jedes Kapitel mit seinem Platz und seiner Datei.
 do {

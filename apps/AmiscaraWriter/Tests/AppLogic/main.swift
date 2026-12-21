@@ -12,8 +12,9 @@
 // (AlmanacRules), den Import von Dateien (ImportRules), die Fundliste
 // (FindingList), die Einstellungen (SettingsRules), Notkopien für die
 // Wiederherstellung, auch die ohne Reihe (OrphanedTexts), und die Reihen der
-// letzten Sitzung (Recovery) und die
-// Warteschlange für Sichern und Laden des Almanachs (SerialWork). Aufruf über
+// letzten Sitzung (Recovery), die
+// Warteschlange für Sichern und Laden des Almanachs (SerialWork) und welche
+// Erkennung von Namen zählt samt Karteikarte (NameMarks). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
 
@@ -2691,6 +2692,59 @@ do {
     handover.keep(.init(series: "alt", started: start, finished: end), for: "/a")
     handover.keep(.init(series: "neu", started: start, finished: end), for: "/a")
     check(handover.take("/a", now: end)?.series == "neu", "die zuletzt geladene Reihe gilt")
+}
+
+// Erkannte Namen: nur die jüngste Anfrage im selben Kapitel zählt, die Karte bleibt bis zum Kapitelwechsel
+do {
+    func karte(_ key: String, _ name: String) -> NameCard {
+        NameCard(key: key, name: name, kind: "Figur", draft: false, fields: [], summary: nil)
+    }
+    let merle = karte("figure:merle", "Merle")
+    let greta = karte("figure:greta", "Greta Tann")
+    let jost = karte("figure:jost", "Jost Tann")
+    let gefunden = ScannedNames(
+        marks: [NameMarkValue(from: 0, to: 5, keys: [merle.key], certain: true)], cards: [merle, greta, jost])
+    var names = NameMarks()
+    check(names.latest == nil && names.shown.isEmpty, "ohne Anfrage gibt es keine Namen")
+    let erste = names.request(chapter: "01/a.md")
+    let zweite = names.request(chapter: "01/a.md")
+    check(!names.finish(generation: erste, chapter: "01/a.md", version: 1, names: gefunden),
+          "eine überholte Anfrage zählt nicht")
+    check(names.latest == nil, "eine überholte Anfrage ändert nichts")
+    check(names.finish(generation: zweite, chapter: "01/a.md", version: 2, names: gefunden),
+          "die jüngste Anfrage zählt")
+    check(names.latest?.version == 2, "die Version des Textes bleibt beim Ergebnis")
+    names.cursor(keys: ["figure:greta", "figure:jost"], certain: false)
+    check(names.shown == [greta, jost] && !names.shownCertain, "ein Vorschlag zeigt alle möglichen Einträge")
+    names.cursor(keys: ["figure:unbekannt"], certain: true)
+    check(names.shown == [greta, jost], "ein Name ohne Karte lässt die Karte stehen")
+    names.cursor(keys: [merle.key], certain: true)
+    check(names.shown == [merle] && names.shownCertain, "der Cursor an einem anderen Namen zeigt dessen Karte")
+    // Neue Erkennung nach einer Änderung im Almanach: die Karte zeigt den neuen Stand.
+    let neu = NameCard(key: merle.key, name: "Merle Fanholt", kind: "Figur", draft: true, fields: [], summary: "Kurz")
+    let dritte = names.request(chapter: "01/a.md")
+    check(names.shown == [merle], "eine neue Anfrage im selben Kapitel lässt die Karte stehen")
+    check(names.finish(generation: dritte, chapter: "01/a.md", version: 0, names: ScannedNames(marks: [], cards: [neu])),
+          "das neue Ergebnis zählt")
+    check(names.shown == [neu], "die Karte zeigt den neuen Stand ihres Eintrags")
+    check(names.finish(generation: dritte, chapter: "01/a.md", version: 0, names: ScannedNames()),
+          "ein Ergebnis ohne Namen zählt auch")
+    check(names.shown == [neu], "eine Karte ohne neuen Stand bleibt stehen")
+    // Ein anderes Kapitel: die Karte geht, ein Ergebnis für das Kapitel davor zählt nicht.
+    let alt = names.request(chapter: "01/a.md")
+    let anderes = names.request(chapter: "01/b.md")
+    check(names.shown.isEmpty && names.latest == nil, "im anderen Kapitel ist die Karte weg")
+    check(!names.finish(generation: alt, chapter: "01/a.md", version: 0, names: gefunden),
+          "ein Ergebnis des Kapitels davor zählt nicht")
+    check(!names.finish(generation: anderes, chapter: "01/a.md", version: 0, names: gefunden),
+          "ein Ergebnis zählt nur für sein Kapitel")
+    check(names.finish(generation: anderes, chapter: "01/b.md", version: 0, names: gefunden),
+          "das Ergebnis des neuen Kapitels zählt")
+    names.cursor(keys: [merle.key], certain: true)
+    names.close()
+    check(names.shown.isEmpty && names.latest == nil && names.chapter == nil, "ohne Kapitel ist alles weg")
+    check(!names.finish(generation: anderes, chapter: "01/b.md", version: 0, names: gefunden),
+          "nach dem Schließen zählt kein Ergebnis von vorher")
 }
 
 if failures > 0 {

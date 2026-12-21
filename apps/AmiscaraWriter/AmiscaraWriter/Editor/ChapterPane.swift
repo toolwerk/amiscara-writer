@@ -49,6 +49,10 @@ struct ChapterPane: View {
         .onChange(of: session.review.decisionRevision) {
             Self.sendFindings(to: editor, from: session, keepingPlaces: true)
         }
+        .onChange(of: session.namesRevision) {
+            guard let latest = session.names.latest else { return }
+            editor.setNames(version: latest.version, names: latest.names)
+        }
         .onChange(of: session.lineJumpRevision) {
             Self.selectPendingLine(in: editor, of: session)
         }
@@ -221,6 +225,8 @@ struct ChapterPane: View {
         guard let text else { return }
         editor.load(text: text, cursor: session.cursor)
         editor.setReadOnly(!session.isWritable)
+        // The marks of the text before are gone; the names come for version 0.
+        session.scanNames(text: SeriesSession.surfaceText(text), version: 0, again: true)
         // The surface drops the marks with the text before.
         sendFindings(to: editor, from: session, keepingPlaces: false)
         selectPendingLine(in: editor, of: session)

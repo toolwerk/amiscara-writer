@@ -127,6 +127,21 @@ final class SeriesSession {
 
     /// The list of findings of the series.
     let review: FindingsReview
+    /// What the column beside the text shows when it is shown (`review.isShown`).
+    var inspectorTab: InspectorTab = .findings
+
+    /// The names of the almanac in the open chapter (`SeriesSession+Names.swift`).
+    var names = NameMarks()
+    /// Counts every result of names the surface should get.
+    var namesRevision = 0
+    /// Knows the names of the almanac; `nil` until read or if it failed.
+    @ObservationIgnored var nameScanner: NameScanner?
+    /// Counts every reading of the names; only the latest counts.
+    @ObservationIgnored var nameScannerRequest = 0
+    /// The scan under way.
+    @ObservationIgnored var nameTask: Task<Void, Never>?
+    /// The text last asked for, with its chapter and version.
+    @ObservationIgnored var lastNameInput: (chapter: ChapterRef, version: Int, text: String)?
     /// A line to put the cursor in once its chapter is shown (a finding).
     @ObservationIgnored private var pendingLine: (chapter: ChapterRef, line: UInt64)?
     /// Counts every wish for a line of the chapter already shown.
@@ -283,6 +298,7 @@ final class SeriesSession {
         self.editor = editor
         editor.onChanged = { [weak self] version in self?.editorChanged(version: version) }
         editor.onText = { [weak self] text in self?.editorText(text) }
+        editor.onCursorNames = { [weak self] keys, certain in self?.cursorNames(keys: keys, certain: certain) }
     }
 
     /// The surface is ready (again): the text it should show. After it lost
@@ -316,6 +332,7 @@ final class SeriesSession {
             chapterChangedSinceReview()
         }
         perform(saving.text(text))
+        scanNames(text: text.text, version: text.version)
     }
 
     private func perform(_ action: ChapterSaveAction) {
@@ -717,6 +734,8 @@ final class SeriesSession {
             savedAt = RecentChapters.kept(savedAt, afterLoadFrom: loadStart)
             loadError = nil
             outlineRevision += 1
+            // The almanac may have changed: its names are read anew.
+            openNameScanner()
             settleWritingLog()
             guard let selection else { return }
             if chapter(selection.chapter) == nil {
@@ -879,6 +898,7 @@ final class SeriesSession {
         // the text being saved or put aside.
         keptRecoveryFor = nil
         booking.closed()
+        closeNames()
     }
 
     /// Ends watching when the window closes.

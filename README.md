@@ -16,6 +16,8 @@ Vor jedem PR prüft `scripts/check.sh` Workflows, Format, die Proben der Prüfsk
 
 Die Swift-Anbindung der Mac-App baut `scripts/build-ffi.sh [debug|release]` aus `crates/writer-ffi` als XCFramework samt Swift-Bindings nach `apps/AmiscaraWriter/Generated/` (nicht eingecheckt). `scripts/ffi-smoke.sh` lädt danach die Testreihe aus Swift.
 
+`scripts/leistung.sh` misst, ob Writer bei einer großen Reihe flüssig bleibt: Es erzeugt eine Messreihe und vergleicht Öffnen, Blätter, Prüflauf, Schnappschuss und Tippen mit festen Grenzen. Es gehört nicht zu `scripts/check.sh`, weil Zeiten auf einem beschäftigten Rechner schwanken. Grenzen und Messwerte: [`docs/leistung.md`](docs/leistung.md).
+
 ## Mac-App
 
 Die Mac-App liegt in `apps/AmiscaraWriter/` (SwiftUI, macOS 27, Apple Silicon). Das Xcode-Projekt entsteht mit xcodegen aus `project.yml` und wird nicht eingecheckt; fehlt die Swift-Anbindung, baut xcodegen sie beim Erzeugen mit. Der Bau der App braucht Node wie die Editor-Fläche (unten): `scripts/build-editor.sh` baut die Fläche und der Bau legt sie ins App-Paket nach `Contents/Resources/Editor`.

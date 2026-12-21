@@ -29,7 +29,7 @@ use crate::series::{Series, read_series};
 use crate::stats::manuscript_words;
 use crate::story::story_date;
 use crate::wiki::{LinkSource, Resolution, WikiLink, links_in, resolve};
-use crate::yaml::{self, MAX_YAML_BYTES, shown};
+use crate::yaml::{MAX_YAML_BYTES, shown};
 
 /// Larger Markdown files are not read.
 pub const MAX_MARKDOWN_BYTES: u64 = 4 * 1024 * 1024;
@@ -155,11 +155,7 @@ pub(crate) fn printable_path(path: &Path) -> String {
         .components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect();
-    parts
-        .join("/")
-        .chars()
-        .map(|c| if yaml::invisible(c) { ' ' } else { c })
-        .collect()
+    crate::one_line(&parts.join("/"))
 }
 
 /// Why a folder cannot be loaded as a series at all.

@@ -1088,7 +1088,7 @@ Vorschau, nichts geändert. Mit --ausfuehren umwandeln.
 
 Was sich ändert:
 
-1. **Kopfdaten.** Nur in Kapiteln (`*.md` direkt in `manuskript/`), deren Front Matter Writer nicht lesen kann, setzt der Befehl die störenden Werte in Anführungszeichen: Werte ohne Anführungszeichen auf einer Zeile, die einen Doppelpunkt mit Leerzeichen enthalten, auf einen Doppelpunkt enden oder mit `%`, `@` oder `` ` `` beginnen. Aus `hinweis: Rahmen: Merle erzählt` wird `hinweis: "Rahmen: Merle erzählt"`. Ein Kommentar hinter dem Wert (` # ...`) bleibt Kommentar. Feldnamen und Inhalte bleiben, auch eigene Felder.
+1. **Kopfdaten.** Nur in Kapiteln (`*.md` direkt in `manuskript/`), deren Front Matter Writer nicht lesen kann, setzt der Befehl die störenden Werte in Anführungszeichen: Werte ohne Anführungszeichen auf einer Zeile, die einen Doppelpunkt mit Leerzeichen enthalten, auf einen Doppelpunkt enden oder mit `%`, `@` oder `` ` `` beginnen. Aus `hinweis: Rahmen: Merle erzählt` wird `hinweis: "Rahmen: Merle erzählt"`. Feldnamen und Inhalte bleiben, auch eigene Felder.
 2. **Banddateien** heißen danach `band.yml`, ihr Inhalt bleibt.
 3. **`reihe.yml`** entsteht mit dem Titel. Eine vorhandene bleibt, wie sie ist.
 4. **Der Ordner mit den Bänden** heißt danach `baende/`.
@@ -1097,9 +1097,13 @@ Der Text der Kapitel ändert sich nicht, jedes Byte hinter dem Front Matter blei
 
 Gibt es ein Problem, ändert der Befehl nichts, nennt jedes Problem und endet mit Exit-Code 1:
 
-- Kopfdaten, die auch mit Anführungszeichen nicht lesbar sind (mit Zeile, "Bitte von Hand ändern."),
+- Kopfdaten eines Kapitels oder eine Banddatei haben einen Fehler, den Anführungszeichen nicht beheben, zum Beispiel eine Liste, wo ein Text stehen muss (mit Zeile, "Bitte von Hand ändern."),
+- hinter einem störenden Wert steht ` #` (`titel: Ort: Zimmer #3`): Ob dort ein Kommentar beginnt, weiß nur der Autor,
+- der Name eines Feldes mit störendem Wert enthält ein Leerzeichen: Dann ist es vielleicht ein Satz in einem Text, der mit einer Trennlinie `---` beginnt,
+- ein Kapitel, dessen Kopfdaten sich ändern müssen, ist schreibgeschützt,
+- ein Band hat ein `manuskript/`, aber keine Banddatei,
 - `baende/` und der alte Ordner oder `band.yml` und die alte Banddatei liegen nebeneinander,
-- es gibt weder `baende/` noch den alten Ordner,
+- es gibt weder `baende/` noch den alten Ordner, der alte Ordner enthält keinen Band oder ist versteckt (`.git`),
 - `reihe.yml` fehlt und `--titel` auch,
 - ein Name unterscheidet sich nur in der Groß- und Kleinschreibung, zum Beispiel `Baende/`,
 - eine Verknüpfung liegt an einer Stelle, die der Befehl liest oder ändert; er folgt ihr nicht,

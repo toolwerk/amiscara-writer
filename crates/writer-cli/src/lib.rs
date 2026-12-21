@@ -71,7 +71,9 @@ where
     }
 }
 
-/// Writes a line. A closed pipe (`amiscara-writer ... | head`) is no reason to fail.
+/// Writes a line. Control characters, for example in the name of a folder, neither break
+/// it nor reach the terminal. A closed pipe (`amiscara-writer ... | head`) is no reason to
+/// fail.
 fn line(to: &mut dyn Write, text: impl std::fmt::Display) {
-    let _ = writeln!(to, "{text}");
+    let _ = writeln!(to, "{}", writer_model::one_line(&text.to_string()));
 }

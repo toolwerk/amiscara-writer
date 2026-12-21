@@ -80,6 +80,17 @@ fn wrong_arguments_are_named_in_german() {
 }
 
 #[test]
+fn control_characters_do_not_reach_the_terminal() {
+    for args in [
+        &["umwandeln", "fehlt\x1b[31m\nUmgewandelt."][..],
+        &["a\x1bb"],
+    ] {
+        let (_, _, err) = call(args);
+        assert!(!err.contains('\x1b') && !err.contains("\nUmg"), "{err:?}");
+    }
+}
+
+#[test]
 fn convert_shows_a_preview_first_and_converts_when_asked() {
     let dir = repo();
     let folder = path(dir.path());

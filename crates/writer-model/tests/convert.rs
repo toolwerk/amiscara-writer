@@ -8,7 +8,7 @@ use writer_model::convert::{ConvertError, ConvertPlan, ConvertStep, Source, appl
 use writer_model::{Severity, load_series};
 
 const TITLE: Option<&str> = Some("Die \"Küste\": Alles");
-const BROKEN: &str = "---\r\ntitel: Flut: Teil eins # Arbeitstitel\r\nkapitel: 1\r\nstatus: aktiv\r\nhinweis: Rahmen: Merle erzählt\r\n---\r\n\r\n# Flut: Teil eins\r\n\r\nhinweis: Das: bleibt.  \r\n---\r\nEnde";
+const BROKEN: &str = "---\r\ntitel: Flut: Teil eins\r\nkapitel: 1\r\nstatus: aktiv\r\nhinweis: Rahmen: Merle erzählt\r\n---\r\n\r\n# Flut: Teil eins\r\n\r\nhinweis: Das: bleibt.  \r\n---\r\nEnde";
 
 /// A repository with two books; the first chapter of the first one is no readable YAML.
 fn repo() -> tempfile::TempDir {
@@ -121,7 +121,7 @@ fn the_converted_folder_loads_without_errors_and_keeps_every_text() {
         "titel: \"Die \\\"Küste\\\": Alles\"\n".into(),
     );
     let text = BROKEN
-        .replacen("Flut: Teil eins #", "\"Flut: Teil eins\" #", 1)
+        .replacen("Flut: Teil eins", "\"Flut: Teil eins\"", 1)
         .replacen("Rahmen: Merle erzählt", "\"Rahmen: Merle erzählt\"", 1);
     wanted.insert("baende/band-1/manuskript/01-flut.md".into(), text.into());
     assert_eq!(files(dir.path()), wanted);
@@ -220,6 +220,8 @@ fn what_quotes_do_not_heal_stays_a_problem_with_its_line() {
         "liste: [a, b",
         "stand: A: B\nfeld: [offen",
         "titel: [a, b]",
+        "titel: Ort: Zimmer #3 im Turm",
+        "Merle sagte: Nein: nie wieder.",
     ] {
         let dir = repo();
         write(
@@ -237,6 +239,61 @@ fn what_quotes_do_not_heal_stays_a_problem_with_its_line() {
             assert!(problem.ends_with("Bitte von Hand ändern."), "{problem}");
         }
     }
+}
+
+#[test]
+fn a_book_file_with_errors_or_missing_is_a_problem() {
+    for (path, text, start) in [
+        (
+            "buecher/band-2/buch.yml",
+            "titel: A: B\n",
+            "buecher/band-2/buch.yml: Zeile 1",
+        ),
+        (
+            "buecher/band-3/manuskript/01-a.md",
+            "Text\n",
+            "buecher/band-3/buch.yml: Die Datei mit den Angaben des Bandes fehlt.",
+        ),
+    ] {
+        let dir = repo();
+        write(dir.path(), path, text);
+        let found = problems(dir.path(), TITLE);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with(start), "{found:?}");
+    }
+}
+
+#[test]
+fn a_folder_that_holds_no_books_is_not_renamed() {
+    let dir = repo();
+    write(dir.path(), ".git/objects/x", "x");
+    write(dir.path(), "web/apps/x", "x");
+    for books in [".git", "web"] {
+        let source = Source {
+            books: books.into(),
+            ..Source::default()
+        };
+        let plan = plan(dir.path(), &source, TITLE).expect("plan");
+        assert_eq!(plan.problems.len(), 1, "{books}: {:?}", plan.problems);
+        assert_eq!(plan.problems[0].path, Path::new(books));
+    }
+    // Also with a `reihe.yml`: a run with another name may have stopped before the end.
+    let dir = tempfile::tempdir().expect("temp");
+    write(dir.path(), "reihe.yml", "titel: Reihe\n");
+    write(dir.path(), "books/eins/buch.yml", "titel: Eins\n");
+    assert!(problems(dir.path(), None)[0].starts_with("buecher: Weder"));
+}
+
+#[test]
+fn a_write_protected_chapter_shows_in_the_preview() {
+    let dir = repo();
+    let chapter = dir.path().join("buecher/band-1/manuskript/01-flut.md");
+    let mut rights = fs::metadata(&chapter).expect("metadata").permissions();
+    rights.set_readonly(true);
+    fs::set_permissions(&chapter, rights).expect("rights");
+    let found = problems(dir.path(), TITLE);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("schreibgeschützt"), "{found:?}");
 }
 
 #[test]

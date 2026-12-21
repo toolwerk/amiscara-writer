@@ -18,14 +18,15 @@ use std::path::{Path, PathBuf};
 
 use writer_core::{DirEntryKind, OpenDir, OpenRefusal, ReplaceError};
 
+use crate::book::read_book;
 use crate::chapter::read_chapter;
-use crate::diagnostic::{Severity, write_located};
+use crate::diagnostic::{Diagnostic, Severity, write_located};
 use crate::folder::{
     BOOK_FILE, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, SERIES_FILE, natural, printable_path,
 };
 use crate::goal::split_comment;
 use crate::text::lines;
-use crate::yaml::{self, Value, quoted, shown};
+use crate::yaml::{self, MAX_YAML_BYTES, Value, quoted, shown};
 
 const NO_FOLDER: &str = "Unter diesem Pfad liegt kein Ordner.";
 const LINK: &str = "Verknüpfung, Writer ändert dort nichts.";
@@ -307,10 +308,7 @@ fn refusal(refusal: &OpenRefusal) -> String {
         OpenRefusal::SecondName => {
             "Zweiter Name einer Datei (harte Verknüpfung), Writer liest sie nicht.".into()
         }
-        OpenRefusal::TooLarge => format!(
-            "Die Datei ist größer als {} MB, Writer liest sie nicht.",
-            MAX_MARKDOWN_BYTES / 1024 / 1024
-        ),
+        OpenRefusal::TooLarge => "Die Datei ist zu groß.".into(),
         OpenRefusal::Unreadable(e) => format!("Nicht lesbar: {e}."),
     }
 }
@@ -328,6 +326,8 @@ fn check_writable(dir: &OpenDir, relative: &Path) -> Result<(), String> {
 struct Survey {
     plan: ConvertPlan,
     edits: Vec<Edit>,
+    /// Folders that look like a book.
+    books: usize,
 }
 
 impl Survey {
@@ -419,22 +419,34 @@ impl Survey {
         let Some(book) = self.list(&books.dir, &path, name) else {
             return;
         };
-        if source.book_file != BOOK_FILE {
-            let old = self.has_file(&path, &book.entries, &source.book_file);
-            let taken = self.named(&path, &book.entries, BOOK_FILE).is_some();
-            let old_path = path.join(&source.book_file);
-            if old && taken {
-                self.problem(
-                    &old_path,
-                    format!("Daneben liegt schon `{BOOK_FILE}`, eine der beiden Dateien muss weg."),
-                );
-            } else if old {
+        let old =
+            source.book_file != BOOK_FILE && self.has_file(&path, &book.entries, &source.book_file);
+        let new = self.has_file(&path, &book.entries, BOOK_FILE);
+        let manuscript = self.has_folder(&path, &book.entries, MANUSCRIPT);
+        self.books += usize::from(old || new || manuscript);
+        if old && new {
+            self.problem(
+                &path.join(&source.book_file),
+                format!("Daneben liegt schon `{BOOK_FILE}`, eine der beiden Dateien muss weg."),
+            );
+        } else if old || new {
+            let name = if old { &source.book_file } else { BOOK_FILE };
+            let file = path.join(name);
+            if let Some(text) = self.text(&book.dir, &file, name, MAX_YAML_BYTES as u64) {
+                self.errors(&file, read_book(&text).diagnostics);
+            }
+            if old {
                 self.plan
                     .steps
-                    .push(ConvertStep::RenameBookFile { path: old_path });
+                    .push(ConvertStep::RenameBookFile { path: file });
             }
+        } else if manuscript && !book.entries.iter().any(|(n, _)| is_book_file(n, source)) {
+            self.problem(
+                &path.join(&source.book_file),
+                "Die Datei mit den Angaben des Bandes fehlt.",
+            );
         }
-        if !self.has_folder(&path, &book.entries, MANUSCRIPT) {
+        if !manuscript {
             return;
         }
         let path = path.join(MANUSCRIPT);
@@ -458,12 +470,8 @@ impl Survey {
 
     fn chapter(&mut self, manuscript: &OpenDir, folder: &Path, file: &str) {
         let path = folder.join(file);
-        let bytes = match manuscript.read(file, MAX_MARKDOWN_BYTES) {
-            Ok(bytes) => bytes,
-            Err(e) => return self.problem(&path, refusal(&e)),
-        };
-        let Ok(before) = String::from_utf8(bytes) else {
-            return self.problem(&path, "Die Datei ist kein gültiges UTF-8.");
+        let Some(before) = self.text(manuscript, &path, file, MAX_MARKDOWN_BYTES) else {
+            return;
         };
         let errors = |text: &str| {
             let mut found = read_chapter(text).diagnostics;
@@ -477,6 +485,17 @@ impl Survey {
         if let Some((after, fields)) = quote_values(&before) {
             let still = errors(&after);
             if still.is_empty() {
+                // Found here and not when it is written: other steps are made by then.
+                if manuscript
+                    .open(file)
+                    .and_then(|f| f.metadata().map_err(OpenRefusal::Unreadable))
+                    .is_ok_and(|m| m.permissions().readonly())
+                {
+                    return self.problem(
+                        &path,
+                        "Die Datei ist schreibgeschützt, ihre Kopfdaten müssen sich ändern.",
+                    );
+                }
                 self.plan
                     .steps
                     .push(ConvertStep::QuoteFrontMatter { path, fields });
@@ -491,15 +510,51 @@ impl Survey {
             // Quotes heal a part: what is left is what the author has to change.
             left = still;
         }
-        for d in left {
-            self.plan.problems.push(ConvertProblem {
-                path: path.clone(),
-                line: Some(d.line),
-                field: d.field,
-                message: format!("{} Bitte von Hand ändern.", d.message),
-            });
+        self.errors(&path, left);
+    }
+
+    /// The text of the file `name` of `folder`; `path` is its place for a problem.
+    fn text(&mut self, folder: &OpenDir, path: &Path, name: &str, limit: u64) -> Option<String> {
+        match folder.read(name, limit).map(String::from_utf8) {
+            Ok(Ok(text)) => return Some(text),
+            Ok(Err(_)) => self.problem(path, "Die Datei ist kein gültiges UTF-8."),
+            Err(OpenRefusal::TooLarge) => {
+                let size = if limit < 1024 * 1024 {
+                    format!("{} KB", limit / 1024)
+                } else {
+                    format!("{} MB", limit / 1024 / 1024)
+                };
+                self.problem(
+                    path,
+                    format!("Die Datei ist größer als {size}, Writer liest sie nicht."),
+                );
+            }
+            Err(e) => self.problem(path, refusal(&e)),
+        }
+        None
+    }
+
+    /// The errors among `found` as problems the author has to solve.
+    fn errors(&mut self, path: &Path, found: Vec<Diagnostic>) {
+        for d in found {
+            if d.severity == Severity::Error {
+                self.plan.problems.push(ConvertProblem {
+                    path: path.to_owned(),
+                    line: Some(d.line),
+                    field: d.field,
+                    message: format!("{} Bitte von Hand ändern.", d.message),
+                });
+            }
         }
     }
+}
+
+/// Whether `name` stands for a book file in some case; what is wrong with it is a problem
+/// already.
+fn is_book_file(name: &str, source: &Source) -> bool {
+    [source.book_file.as_str(), BOOK_FILE]
+        .iter()
+        .any(|file| file.to_lowercase() == name.to_lowercase())
 }
 
 struct Listed {
@@ -518,8 +573,16 @@ fn survey(
     let mut s = Survey {
         plan: ConvertPlan::default(),
         edits: Vec::new(),
+        books: 0,
     };
     let here = Path::new("");
+    if source.books.starts_with('.') {
+        s.problem(
+            Path::new(&source.books),
+            "Ein versteckter Ordner enthält keine Bände.",
+        );
+        return Ok((s.plan, s.edits));
+    }
     let renames = source.books != BOOKS;
     let old = renames && s.has_folder(here, &entries, &source.books);
     let new = s.has_folder(here, &entries, BOOKS);
@@ -545,8 +608,17 @@ fn survey(
                     _ => {}
                 }
             }
+            if old && s.books == 0 && s.plan.problems.is_empty() {
+                s.problem(
+                    path,
+                    format!(
+                        "In keinem Unterordner liegt `{}` oder `{MANUSCRIPT}/`, hier liegen keine Bände.",
+                        source.book_file
+                    ),
+                );
+            }
         }
-    } else if s.plan.problems.is_empty() && !series {
+    } else if s.plan.problems.is_empty() {
         s.problem(
             Path::new(&source.books),
             format!("Weder dieser Ordner noch `{BOOKS}/` ist da, hier liegen keine Bände."),
@@ -630,7 +702,11 @@ fn quote_values(text: &str) -> Option<(String, Vec<String>)> {
 
 /// Key and value of a line `key: value` of the top level whose plain value cannot be read
 /// as YAML: it holds a colon with a blank, ends in a colon or starts with a character
-/// YAML keeps for itself. A comment behind the value does not belong to it.
+/// YAML keeps for itself.
+///
+/// Two lines are left to the author. With ` #` behind such a value nobody knows whether a
+/// comment starts there or the value goes on. And a key with a blank in it may be the
+/// start of a sentence: a text that begins with a rule `---` reads as front matter.
 fn unreadable_value(line: &str) -> Option<(&str, &str)> {
     let line = line.trim_end();
     if line.starts_with([
@@ -640,9 +716,12 @@ fn unreadable_value(line: &str) -> Option<(&str, &str)> {
     }
     let colon = [": ", ":\t"].iter().filter_map(|c| line.find(c)).min()?;
     let key = &line[..colon];
-    let (value, _) = split_comment(&line[colon + 1..]);
-    let value = value.trim();
-    if value.is_empty() || value.starts_with(['"', '\'', '[', '{', '|', '>', '&', '*', '!', '#']) {
+    let (value, comment) = split_comment(&line[colon + 1..]);
+    if value.is_empty()
+        || !comment.is_empty()
+        || key.contains([' ', '\t'])
+        || value.starts_with(['"', '\'', '[', '{', '|', '>', '&', '*', '!', '#'])
+    {
         return None;
     }
     let broken = value.contains(": ")

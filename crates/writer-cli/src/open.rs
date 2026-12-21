@@ -87,7 +87,10 @@ pub(crate) fn message_line(message: &Message) -> String {
     };
     text += &message.message;
     if let Some(field) = &message.field {
-        text += &format!(" (Feld `{field}`)");
+        // Some texts name the field themselves.
+        if !message.message.starts_with(&format!("Feld `{field}`")) {
+            text += &format!(" (Feld `{field}`)");
+        }
     }
     text
 }

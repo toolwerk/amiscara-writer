@@ -8,7 +8,7 @@ use writer_core::{OpenDir, OpenRefusal, WriteRefusal};
 use writer_export::{
     EpubOptions, Layout, ManuscriptOptions, export_book, export_chapter, export_epub,
 };
-use writer_model::folder::Message;
+use writer_model::folder::{BOOKS, MANUSCRIPT, Message, SERIES_FILE};
 use writer_model::{Severity, load_series};
 
 use crate::open::message_line;
@@ -158,13 +158,8 @@ pub(crate) fn run(args: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             export_epub(&series, &book.folder, &options).map(|epub| ("E-Book", epub.bytes))
         }
     };
-    let (kind, bytes) = match exported {
-        Ok(exported) => exported,
-        Err(e) => {
-            line(err, format_args!("{}: {e}", book.series.display()));
-            return FAILED;
-        }
-    };
+    // Also ahead of an error: a link in place of a folder is why a book or its chapters
+    // are missing.
     let chapter = match &args.format {
         Format::Manuskript(m) => m.chapter.as_deref(),
         Format::Ebook(_) => None,
@@ -174,6 +169,13 @@ pub(crate) fn run(args: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             line(err, message_line(message));
         }
     }
+    let (kind, bytes) = match exported {
+        Ok(exported) => exported,
+        Err(e) => {
+            line(err, format_args!("{}: {e}", book.series.display()));
+            return FAILED;
+        }
+    };
     if let Err(reason) = save(target, &bytes) {
         line(err, format_args!("{}: {reason}", target.display()));
         return FAILED;
@@ -186,20 +188,22 @@ pub(crate) fn run(args: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 }
 
 /// Whether the message says that something is missing in the export of the book: an error
-/// in `reihe.yml` or in the book, or a file passed over as a whole, for example a link in
+/// in `reihe.yml` or in the book, or a file or folder passed over, for example a link in
 /// place of a chapter. With `chapter` only this one counts among the chapters.
 fn changes_export(message: &Message, book: &str, chapter: Option<&str>) -> bool {
-    if message.severity != Severity::Error && message.line.is_some() {
+    // A hint about something passed over names neither line nor field.
+    let passed_over = message.line.is_none() && message.field.is_none();
+    if message.severity != Severity::Error && !passed_over {
         return false;
     }
-    let parts: Vec<_> = message.path.iter().filter_map(|p| p.to_str()).collect();
-    match parts.as_slice() {
-        ["reihe.yml" | "baende"] => true,
-        ["baende", folder, rest @ ..] if *folder == book => match (rest, chapter) {
-            (["manuskript", file], Some(chapter)) => *file == chapter,
-            _ => true,
-        },
-        _ => false,
+    if message.path == Path::new(SERIES_FILE) || message.path == Path::new(BOOKS) {
+        return true;
+    }
+    let folder = Path::new(BOOKS).join(book);
+    let manuscript = folder.join(MANUSCRIPT);
+    match (chapter, message.path.strip_prefix(&manuscript)) {
+        (Some(chapter), Ok(file)) => file == Path::new("") || file == Path::new(chapter),
+        _ => message.path.starts_with(&folder),
     }
 }
 

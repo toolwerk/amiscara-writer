@@ -70,6 +70,9 @@ final class AlmanacStore {
     /// Saving and loading, one at a time.
     @ObservationIgnored private let fileWork = SerialWork()
     @ObservationIgnored private var openRequest = 0
+    /// The file last read for the form; still known when the entry is gone
+    /// from the almanac.
+    @ObservationIgnored private var openedFile: String?
 
     init(path: String) {
         self.path = path
@@ -284,6 +287,7 @@ final class AlmanacStore {
         guard let entry = entry(ref), let form = form(of: ref.kind) else { return }
         let path = path
         let file = entry.file
+        openedFile = file
         let result = await Task.detached { () -> Result<(EntryDocument, EntryContent?), Error> in
             Result {
                 let document = try EntryDocument.open(seriesPath: path, kind: ref.kind, file: file)
@@ -467,6 +471,7 @@ final class AlmanacStore {
                 // Never drop input: it stays until it is discarded.
                 document = nil
                 problem = String(localized: "Den Eintrag gibt es nicht mehr. Die Eingabe im Formular lässt sich nicht sichern.")
+                await sayWhyGone(selection)
             } else {
                 select(nil)
             }
@@ -477,6 +482,24 @@ final class AlmanacStore {
             problem = nil
             await openDocument(of: selection, request: openRequest)
         }
+    }
+
+    /// Names the reason if the core refuses the file of an entry that is gone from the
+    /// almanac, e.g. a link or a file with a second name put in its place.
+    private func sayWhyGone(_ ref: EntryRef) async {
+        guard let file = openedFile else { return }
+        let path = path
+        let request = openRequest
+        let refusal = await Task.detached { () -> String? in
+            do {
+                _ = try EntryDocument.open(seriesPath: path, kind: ref.kind, file: file)
+                return nil
+            } catch {
+                return entryFailureText(error)
+            }
+        }.value
+        guard let refusal, request == openRequest, hasUnsavedInput else { return }
+        problem = String(localized: "\(refusal) Die Eingabe im Formular lässt sich nicht sichern.")
     }
 }
 

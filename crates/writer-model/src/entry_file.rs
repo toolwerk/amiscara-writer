@@ -198,7 +198,9 @@ impl EntryFile {
     /// in another case or as a link, [`EntryFileError::Exists`] if a Markdown file of the
     /// same name (in any case) is there, [`EntryFileError::Read`] if the folder cannot be
     /// opened or listed, [`EntryFileError::Write`] if the folder or file cannot be created
-    /// or written.
+    /// or written. Then no file stays behind. [`EntryFileError::Read`] also if something
+    /// else takes the new file away or changes it before it is read back; the draft may
+    /// stay then.
     pub fn create(root: &Path, kind: EntryKind, name: &str) -> Result<Self, EntryFileError> {
         let name = name.trim();
         let id = file_id(name).ok_or(EntryFileError::InvalidName)?;
@@ -239,12 +241,15 @@ impl EntryFile {
     }
 
     fn open_in(dir: OpenDir, kind: EntryKind, file: &str) -> Result<Self, EntryFileError> {
-        // Only for the kind of the error; reading keeps to the limit by itself.
-        if let Ok(Some(info)) = dir.info(file)
-            && info.kind == DirEntryKind::File
-            && info.len > MAX_MARKDOWN_BYTES
-        {
-            return Err(EntryFileError::TooLarge);
+        // Only for the kind of the error; reading checks for itself.
+        match dir.info(file) {
+            Ok(None) => {
+                return Err(EntryFileError::Read("Die Datei gibt es nicht mehr.".into()));
+            }
+            Ok(Some(info)) if info.kind == DirEntryKind::File && info.len > MAX_MARKDOWN_BYTES => {
+                return Err(EntryFileError::TooLarge);
+            }
+            _ => {}
         }
         let document = Document::open_in(dir, file, MAX_MARKDOWN_BYTES).map_err(|e| match e {
             DocumentError::Read(message) => EntryFileError::Read(message),

@@ -238,6 +238,34 @@ fn a_file_with_a_second_name_is_not_opened() {
     );
 }
 
+/// Another text under a second name counts as a change. The same text is saved, but as a
+/// new file: the other name keeps its file as it was.
+#[cfg(unix)]
+#[test]
+fn a_second_name_put_in_place_after_opening_never_changes_the_other_file() {
+    let text = "---\nname: Mole\n---\n";
+    for (private, saved) in [("---\nname: Geheim\n---\n", false), (text, true)] {
+        let root = tempfile::tempdir().expect("dir");
+        write(root.path(), "almanach/orte/mole.md", text);
+        let file = EntryFile::open(root.path(), EntryKind::Place, "mole.md").expect("open");
+        let other = root.path().join("privat.txt");
+        fs::write(&other, private).expect("write");
+        fs::remove_file(file.path()).expect("remove");
+        fs::hard_link(&other, file.path()).expect("link");
+        let found = file.set_field("art", FieldValue::Text("Kai".into()));
+        if saved {
+            assert_eq!(found, Ok(()));
+            assert_eq!(
+                fs::read_to_string(file.path()).expect("read"),
+                "---\nname: Mole\nart: Kai\n---\n"
+            );
+        } else {
+            assert_eq!(found, Err(EntryFileError::ChangedOnDisk));
+        }
+        assert_eq!(fs::read_to_string(&other).expect("read"), private);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn an_entry_in_a_linked_folder_is_not_opened() {

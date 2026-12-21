@@ -514,10 +514,14 @@ fn only_a_plain_file_name_is_opened() {
             Err(EntryFailure::Read { .. })
         ));
         // A folder that is missing is none to open a file in.
-        assert!(matches!(
-            EntryDocument::open(root.clone(), EntryType::Item, "fehlt.md".into()),
-            Err(EntryFailure::Read { .. })
-        ));
+        let missing = EntryDocument::open(root.clone(), EntryType::Item, "fehlt.md".into());
+        assert_eq!(
+            missing.err().map(|e| e.to_string()),
+            Some(format!(
+                "Die Datei konnte nicht gelesen werden: Der Ordner `{}` fehlt oder ist eine Verknüpfung, Writer ändert dort nichts.",
+                dir.path().join("almanach/gegenstaende").display()
+            ))
+        );
     }
 }
 

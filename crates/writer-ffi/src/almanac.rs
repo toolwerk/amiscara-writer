@@ -653,8 +653,8 @@ impl EntryDocument {
     ///
     /// # Errors
     ///
-    /// `InvalidName`, `Exists`, `UnusualFolder`, `Read` or `Write`; nothing stays behind
-    /// then.
+    /// `InvalidName`, `Exists`, `UnusualFolder`, `Read` or `Write`; no file stays
+    /// behind then, unless another program touches the new file right away (`Read`).
     #[uniffi::constructor]
     pub fn create(
         series_path: String,

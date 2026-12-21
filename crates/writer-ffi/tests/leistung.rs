@@ -236,6 +236,10 @@ fn measure_index(over: &mut Vec<String>, root: &Path, large_path: &Path, large: 
     let folder = writer_model::load_series(root).expect("series");
     let mut index = MentionIndex::open(cache.path(), root).expect("index");
     index.update(&folder).expect("update");
+    let _restore = Restore {
+        path: large_path,
+        text: large,
+    };
     // Only `update` counts; every run first saves the chapter with a change, as typing
     // and saving would.
     let mut times: Vec<f64> = (1..=RUNS)
@@ -248,7 +252,6 @@ fn measure_index(over: &mut Vec<String>, root: &Path, large_path: &Path, large: 
             began.elapsed().as_secs_f64()
         })
         .collect();
-    fs::write(large_path, large).expect("chapter as it was");
     report(
         over,
         "Erwähnungsindex nach dem Sichern eines Kapitels",
@@ -257,12 +260,36 @@ fn measure_index(over: &mut Vec<String>, root: &Path, large_path: &Path, large: 
     );
 }
 
+/// Writes the old text of a chapter back when dropped, also when a measurement fails.
+struct Restore<'a> {
+    path: &'a Path,
+    text: &'a str,
+}
+
+impl Drop for Restore<'_> {
+    fn drop(&mut self) {
+        // Nothing more to do if this fails too; the series is written anew for every run.
+        let _ = fs::write(self.path, self.text);
+    }
+}
+
+/// Tells the thread beside the measurement to stop when dropped.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Loading, the sheets and counting words once more, while another thread builds an index
 /// of the series anew, again and again. The same limits hold.
 fn measure_beside_index(over: &mut Vec<String>, root: &Path, path: &str, large: &str) {
     let stop = AtomicBool::new(false);
     let built = AtomicUsize::new(0);
     thread::scope(|scope| {
+        // Also when a measurement fails, else the scope waited for the thread forever.
+        let _stop = StopOnDrop(&stop);
         scope.spawn(|| {
             let cache = tempfile::tempdir().expect("cache folder");
             let folder = writer_model::load_series(root).expect("series");
@@ -299,7 +326,6 @@ fn measure_beside_index(over: &mut Vec<String>, root: &Path, path: &str, large: 
             KEY_LIMIT,
             || assert!(manuscript_word_count(large.to_owned()) > 0),
         );
-        stop.store(true, Ordering::Relaxed);
     });
     // Otherwise nothing was built beside the measurement.
     assert!(

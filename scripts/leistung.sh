@@ -48,16 +48,20 @@ if [ -f "$KAPITEL" ]; then
     # neu aufbaut, in einem eigenen Ordner statt im Cache des Benutzers.
     INDEX_ABLAGE="$(mktemp -d)"
     INDEX_PID=""
+    # Erst die Marke, dann den laufenden Aufbau beenden: Startet die Schleife danach doch
+    # noch einen, wartet `wait` ihn ab, bevor der Ordner gelöscht wird. Kein `kill` auf
+    # die Schleife selbst, sonst liefe ein gerade gestarteter Aufbau verwaist weiter.
     index_beenden() {
         if [ -n "$INDEX_PID" ]; then
+            : >"$INDEX_ABLAGE/stopp"
             pkill -P "$INDEX_PID" 2>/dev/null || true
-            kill "$INDEX_PID" 2>/dev/null || true
             wait "$INDEX_PID" 2>/dev/null || true
+            INDEX_PID=""
         fi
     }
     trap 'index_beenden; rm -rf "$INDEX_ABLAGE"' EXIT
     (
-        while :; do
+        while [ ! -e "$INDEX_ABLAGE/stopp" ]; do
             target/release/amiscara-writer index "$REIHE" --ablage "$INDEX_ABLAGE" >/dev/null ||
                 exit 1
             echo . >>"$INDEX_ABLAGE/laeufe"

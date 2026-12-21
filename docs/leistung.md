@@ -53,7 +53,7 @@ Unter dieser Last lagen einzelne Mediane knapp über 0,5 s (Zeitstrahl zweimal, 
 | Größtes Kapitel in den Editor | 0,0058 | 0,0027 | 0,1 | ok |
 | Tastendruck im Editor (95. Perzentil) | 0,0009 | 0,0009 | 0,016 | ok |
 
-Zwei Durchgänge direkt danach, bei noch mehr Last durch andere Bauten, lagen beim Laden (0,94 und 1,81 s) und beim Almanach (0,54 und 1,32 s) darüber, einer auch beim Zeitstrahl (0,55 s) und bei der Wortzählung (0,018 s). Eine Messung auf einem ruhigen Rechner steht noch aus.
+Zwei Durchgänge direkt danach, bei noch mehr Last durch andere Bauten, lagen beim Laden (0,94 und 1,81 s) und beim Almanach (0,54 und 1,32 s) darüber, einer auch beim Zeitstrahl (0,55 s) und bei der Wortzählung (0,018 s). In zwei späteren Durchgängen brauchte auch der Schnappschuss 3,1 und 4,1 s, während andere Bauten die Platte beschäftigten. Eine Messung auf einem ruhigen Rechner steht noch aus.
 
 Das Laden hat #40 nicht beschleunigt: Das Verzeichnis der Namen, das dabei rund zwei Drittel der Zeit spart, kam schon mit #226 in den Kern. In der Planung von #40 dauerte das Laden noch 0,93 bis 1,12 s.
 

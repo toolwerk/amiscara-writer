@@ -109,7 +109,7 @@ pub fn load_figure_register_in(
     cache_dir: Option<&Path>,
 ) -> Result<FigureRegister, SeriesError> {
     let folder = writer_model::load_series(Path::new(path))?;
-    let (mentions, problem) = match certain_mentions(&folder, cache_dir) {
+    let (mentions, problem) = match certain_mentions(&folder, cache_dir, true) {
         Ok(mentions) => (mentions, String::new()),
         Err(problem) => (Vec::new(), problem),
     };

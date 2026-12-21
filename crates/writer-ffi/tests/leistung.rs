@@ -4,12 +4,15 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 use std::time::Instant;
 
 use writer_ffi::{
     NameScanner, SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series,
     load_timeline_in, manuscript_word_count, review_series,
 };
+use writer_index::MentionIndex;
 
 const BOOKS: usize = 8;
 const CHAPTERS: usize = 30;
@@ -29,6 +32,8 @@ const SHEET_LIMIT: f64 = 0.5;
 const RUN_LIMIT: f64 = 3.0;
 /// One keystroke, for what the app computes on its main thread.
 const KEY_LIMIT: f64 = 0.016;
+/// Building the index of the mentions of the whole series anew, with loading it.
+const INDEX_LIMIT: f64 = 3.0;
 /// The names in a chapter, found in a pause of typing away from the main thread.
 const NAMES_LIMIT: f64 = 0.1;
 
@@ -202,6 +207,11 @@ fn measure(over: &mut Vec<String>, name: &str, limit: f64, mut measured: impl Fn
             began.elapsed().as_secs_f64()
         })
         .collect();
+    report(over, name, limit, &mut times);
+}
+
+/// Prints the median of `times` as a row of the table, see [`measure`].
+fn report(over: &mut Vec<String>, name: &str, limit: f64, times: &mut [f64]) {
     times.sort_by(f64::total_cmp);
     let median = times[RUNS / 2];
     let verdict = if median <= limit { "ok" } else { "über" };
@@ -212,6 +222,119 @@ fn measure(over: &mut Vec<String>, name: &str, limit: f64, mut measured: impl Fn
     if median > limit {
         over.push(format!("{name}: {median:.4} s, Grenze {limit} s"));
     }
+}
+
+/// The index of the mentions: built anew for the whole series, as `amiscara-writer index`
+/// does with loading it, and brought up to date after the largest chapter was saved. Each
+/// in a cache folder of its own; the chapter has its old text again afterwards.
+fn measure_index(over: &mut Vec<String>, root: &Path, large_path: &Path, large: &str) {
+    let cache = tempfile::tempdir().expect("cache folder");
+    measure(over, "Erwähnungsindex neu aufbauen", INDEX_LIMIT, || {
+        let folder = writer_model::load_series(root).expect("series");
+        let mut index = MentionIndex::open(cache.path(), root).expect("index");
+        index.rebuild(&folder).expect("rebuild");
+    });
+
+    let folder = writer_model::load_series(root).expect("series");
+    let mut index = MentionIndex::open(cache.path(), root).expect("index");
+    index.update(&folder).expect("update");
+    let _restore = Restore {
+        path: large_path,
+        text: large,
+    };
+    // Only `update` counts; every run first saves the chapter with a change, as typing
+    // and saving would.
+    let mut times: Vec<f64> = (1..=RUNS)
+        .map(|run| {
+            let changed = large.replacen("Am Kai", &format!("Am Kai {run}"), 1);
+            assert_ne!(changed, large);
+            fs::write(large_path, changed).expect("save chapter");
+            let began = Instant::now();
+            index.update(&folder).expect("update");
+            began.elapsed().as_secs_f64()
+        })
+        .collect();
+    report(
+        over,
+        "Erwähnungsindex nach dem Sichern eines Kapitels",
+        SHEET_LIMIT,
+        &mut times,
+    );
+}
+
+/// Writes the old text of a chapter back when dropped, also when a measurement fails.
+struct Restore<'a> {
+    path: &'a Path,
+    text: &'a str,
+}
+
+impl Drop for Restore<'_> {
+    fn drop(&mut self) {
+        // Nothing more to do if this fails too; the series is written anew for every run.
+        let _ = fs::write(self.path, self.text);
+    }
+}
+
+/// Tells the thread beside the measurement to stop when dropped.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Loading, the sheets and counting words once more, while another thread builds an index
+/// of the series anew, again and again. The same limits hold.
+fn measure_beside_index(over: &mut Vec<String>, root: &Path, path: &str, large: &str) {
+    let stop = AtomicBool::new(false);
+    let built = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        // Also when a measurement fails, else the scope waited for the thread forever.
+        let _stop = StopOnDrop(&stop);
+        scope.spawn(|| {
+            let cache = tempfile::tempdir().expect("cache folder");
+            let folder = writer_model::load_series(root).expect("series");
+            let mut index = MentionIndex::open(cache.path(), root).expect("index");
+            while !stop.load(Ordering::Relaxed) {
+                index.rebuild(&folder).expect("rebuild");
+                built.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let beside = " (Index im Hintergrund)";
+        // The timeline has its own index, up to date before the clock starts.
+        let cache = tempfile::tempdir().expect("cache folder");
+        load_timeline_in(path, Some(cache.path())).expect("timeline");
+        let before = built.load(Ordering::Relaxed);
+        measure(over, &format!("Reihe laden{beside}"), SHEET_LIMIT, || {
+            load_series(path.to_owned()).expect("series");
+        });
+        measure(over, &format!("Almanach{beside}"), SHEET_LIMIT, || {
+            load_almanac(path.to_owned()).expect("almanac");
+        });
+        measure(over, &format!("Zeitstrahl{beside}"), SHEET_LIMIT, || {
+            load_timeline_in(path, Some(cache.path())).expect("timeline");
+        });
+        measure(
+            over,
+            &format!("Figurenverlauf{beside}"),
+            SHEET_LIMIT,
+            || {
+                load_figure_course(path.to_owned(), Some("figur-0".to_owned())).expect("course");
+            },
+        );
+        measure(
+            over,
+            &format!("Wörter im größten Kapitel{beside}"),
+            KEY_LIMIT,
+            || assert!(manuscript_word_count(large.to_owned()) > 0),
+        );
+        // Otherwise nothing was built beside the measurement.
+        assert!(
+            built.load(Ordering::Relaxed) > before,
+            "kein Index neben der Messung fertig"
+        );
+    });
 }
 
 /// `LEISTUNG_ORDNER=<folder>` keeps the series in that folder, to open it in the app.
@@ -236,10 +359,10 @@ fn misst_grosse_reihe() {
             .all(|l| matches!(l.resolved, writer_model::Resolution::Entry { .. }))
     );
 
-    let large = root.join(format!(
+    let large_path = root.join(format!(
         "baende/{LARGE_BOOK:02}-band/manuskript/01-kapitel.md"
     ));
-    let large = fs::read_to_string(large).expect("largest chapter");
+    let large = fs::read_to_string(&large_path).expect("largest chapter");
 
     println!(
         "\n| Messpunkt | Median s | Schnellster s | Grenze s | Ergebnis |\n|---|---|---|---|---|"
@@ -256,6 +379,17 @@ fn misst_grosse_reihe() {
     measure(&mut over, "Zeitstrahl", SHEET_LIMIT, || {
         load_timeline_in(&path, Some(cache.path())).expect("timeline");
     });
+    // The first time, or after a new version of the recognition: the index is built anew.
+    measure(
+        &mut over,
+        "Zeitstrahl beim ersten Öffnen",
+        INDEX_LIMIT,
+        || {
+            let empty = tempfile::tempdir().expect("cache folder");
+            let timeline = load_timeline_in(&path, Some(empty.path())).expect("timeline");
+            assert_eq!(timeline.mention_problem, "");
+        },
+    );
     measure(&mut over, "Figurenverlauf", SHEET_LIMIT, || {
         let courses = load_figure_course(path.clone(), Some("figur-0".to_owned())).expect("course");
         assert_eq!(courses.course.expect("figure").lines.len(), 8);
@@ -275,6 +409,8 @@ fn misst_grosse_reihe() {
             assert!(!scanner.scan(large.clone()).marks.is_empty());
         },
     );
+    measure_index(&mut over, &root, &large_path, &large);
+    measure_beside_index(&mut over, &root, &path, &large);
     // Last, as it adds to the series.
     measure(&mut over, "Schnappschuss der Reihe", RUN_LIMIT, || {
         create_snapshot(path.clone(), SnapshotScope::Series, None).expect("snapshot");

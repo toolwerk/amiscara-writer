@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { EditorView } from "@codemirror/view";
 import { expect, test } from "vitest";
 import { createEditor } from "./editor";
@@ -10,6 +10,17 @@ import { createEditor } from "./editor";
 const kapitel = process.env.LEISTUNG_KAPITEL;
 // Zusatz hinter dem Namen jeder Zeile, etwa wenn nebenher ein Index entsteht.
 const zusatz = process.env.LEISTUNG_ZUSATZ ?? "";
+// Ordner, in dem scripts/leistung.sh nebenher den Index aufbaut: Die Schleife zählt dort
+// begonnene und fertige Aufbauten. Am Anfang und am Ende der Messung muss einer laufen.
+const aufbau = process.env.LEISTUNG_AUFBAU;
+
+function zeilen(datei: string): number {
+  return existsSync(datei) ? readFileSync(datei, "utf8").split("\n").length - 1 : 0;
+}
+
+function aufbauLaeuft(): boolean {
+  return !aufbau || zeilen(`${aufbau}/begonnen`) > zeilen(`${aufbau}/laeufe`);
+}
 
 const LAEUFE = 5;
 const TASTEN = 50;
@@ -29,6 +40,10 @@ test.skipIf(!kapitel)("das größte Kapitel bleibt beim Tippen flüssig", () => 
   const view = EditorView.findFromDOM(parent.querySelector<HTMLElement>(".cm-editor")!)!;
 
   const sortiert = (zeiten: number[]) => zeiten.sort((a, b) => a - b);
+  // Höchstens 5 s auf den nächsten Aufbau warten; zwischen zwei Aufbauten liegen nur
+  // Millisekunden.
+  for (const ende = Date.now() + 5000; !aufbauLaeuft() && Date.now() < ende; );
+  expect(aufbauLaeuft(), "kein Aufbau des Index zu Beginn der Messung").toBe(true);
   const laden = sortiert(
     Array.from({ length: LAEUFE }, () => {
       editor.setText("");
@@ -54,10 +69,30 @@ test.skipIf(!kapitel)("das größte Kapitel bleibt beim Tippen flüssig", () => 
   const tasten = sortiert(Array.from({ length: LAEUFE }, lauf));
   expect(editor.getText().length).toBe(text.length + LAEUFE * TASTEN);
 
+  // Mit einer Marke je Satz (jeder Satz der Messreihe hat einen Verweis) und vier
+  // gemerkten Ständen, die jeder Tastendruck mitführt.
+  editor.setText(text);
+  const marken = [...text.matchAll(/\[\[[^\]]+\]\]/g)].map((treffer, n) => ({
+    von: treffer.index,
+    bis: treffer.index + treffer[0].length,
+    eintraege: [`figure:figur-${n % 500}`],
+    sicher: n % 7 !== 0,
+  }));
+  expect(marken.length).toBeGreaterThan(1000);
+  editor.merkeStand(0);
+  editor.setNamen(0, marken, []);
+  for (let stand = 1; stand <= 3; stand++) editor.merkeStand(stand);
+  expect(parent.querySelector(".cm-name")).not.toBeNull();
+  const mitNamen = sortiert(Array.from({ length: LAEUFE }, lauf));
+  expect(parent.querySelector(".cm-name")).not.toBeNull();
+
+  expect(aufbauLaeuft(), "kein Aufbau des Index am Ende der Messung").toBe(true);
+
   const mittlerer = Math.floor(LAEUFE / 2);
   const zeilen: [string, number, number, number][] = [
     [`Größtes Kapitel in den Editor${zusatz}`, laden[mittlerer], laden[0], LADEN_MS],
     [`Tastendruck im Editor (95. Perzentil)${zusatz}`, tasten[mittlerer], tasten[0], TASTE_MS],
+    [`Tastendruck mit Namen im Text (95. Perzentil)${zusatz}`, mitNamen[mittlerer], mitNamen[0], TASTE_MS],
   ];
   const s = (ms: number) => (ms / 1000).toFixed(4);
   console.log(

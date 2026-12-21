@@ -16,7 +16,7 @@ Die Grenzen gelten auf einem Mac mit Apple Silicon für den Release-Bau. Eine im
 
 Während nebenher ein Erwähnungsindex aufgebaut wird, gelten für Tippen, Öffnen und Blätter dieselben Grenzen. Die Grenzen des Index hat der Maintainer am 2026-12-21 festgelegt (#302).
 
-Das größte Kapitel soll dazu in höchstens 0,1 s im Editor stehen.
+Das größte Kapitel soll dazu in höchstens 0,1 s im Editor stehen, und die Namen des Almanachs darin sollen in höchstens 0,1 s erkannt sein: Das läuft nach einer Tipp-Pause im Hintergrund, die Markierungen kommen also spätestens so viel nach der Pause.
 
 ## Messreihe und Aufruf
 
@@ -60,6 +60,18 @@ Unter dieser Last lagen einzelne Mediane knapp über 0,5 s (Zeitstrahl zweimal, 
 | Tastendruck im Editor (95. Perzentil) | 0,0009 | 0,0009 | 0,016 | ok |
 
 Zwei Durchgänge direkt danach, bei noch mehr Last durch andere Bauten, lagen beim Laden (0,94 und 1,81 s) und beim Almanach (0,54 und 1,32 s) darüber, einer auch beim Zeitstrahl (0,55 s) und bei der Wortzählung (0,018 s). In zwei späteren Durchgängen brauchte auch der Schnappschuss 3,1 und 4,1 s, während andere Bauten die Platte beschäftigten. Eine Messung auf einem ruhigen Rechner steht noch aus.
+
+### Erkannte Namen im Editor (#27)
+
+Zwei Messpunkte kamen dazu: "Namen im größten Kapitel erkennen" ist die Erkennung, die die App nach einer Tipp-Pause im Hintergrund startet (je Aufruf mit dem Almanach der Messreihe, 1500 Einträge, und allen Regeln). "Tastendruck mit Namen im Text" tippt wie der Tipp-Lauf oben, aber mit einer Marke je Satz im größten Kapitel (über 5000, jede siebte ein Vorschlag) und vier gemerkten Ständen, die jeder Tastendruck mitführt. Gemessen am 2026-12-21 auf demselben Mac, Release-Bau, Stand `809cb2d`, bei Last 12 bis 14:
+
+| Messpunkt | Median s | Schnellster s | Grenze s | Ergebnis |
+|---|---|---|---|---|
+| Namen im größten Kapitel erkennen | 0,0352 | 0,0345 | 0,1 | ok |
+| Tastendruck im Editor (95. Perzentil) | 0,0002 | 0,0002 | 0,016 | ok |
+| Tastendruck mit Namen im Text (95. Perzentil) | 0,0002 | 0,0002 | 0,016 | ok |
+
+Die übrigen Werte desselben Durchgangs blieben unter ihren Grenzen. Nicht gemessen ist das Übergeben der Marken an die Fläche auf dem Hauptfaden der App; es geschieht einmal je Tipp-Pause, nicht je Taste.
 
 Das Laden hat #40 nicht beschleunigt: Das Verzeichnis der Namen, das dabei rund zwei Drittel der Zeit spart, kam schon mit #226 in den Kern. In der Planung von #40 dauerte das Laden noch 0,93 bis 1,12 s.
 

@@ -63,15 +63,17 @@ if [ -f "$KAPITEL" ]; then
     trap 'index_beenden; rm -rf "$INDEX_ABLAGE"' EXIT
     (
         while [ ! -e "$INDEX_ABLAGE/stopp" ]; do
+            echo . >>"$INDEX_ABLAGE/begonnen"
             target/release/amiscara-writer index "$REIHE" --ablage "$INDEX_ABLAGE" >/dev/null ||
                 exit 1
             echo . >>"$INDEX_ABLAGE/laeufe"
         done
     ) &
     INDEX_PID=$!
-    # Erst messen, wenn der Aufbau läuft: Laden der Reihe vorher abwarten.
-    sleep 1
-    LEISTUNG_ZUSATZ=" (Index im Hintergrund)" LEISTUNG_KAPITEL="$KAPITEL" \
+    # Die Editor-Fläche prüft über die Zähler in der Ablage, dass am Anfang und am Ende
+    # ihrer Messung ein Aufbau läuft.
+    LEISTUNG_AUFBAU="$INDEX_ABLAGE" LEISTUNG_ZUSATZ=" (Index im Hintergrund)" \
+        LEISTUNG_KAPITEL="$KAPITEL" \
         npm --prefix editor test -- leistung --reporter=default ||
         { [ "$rc" -ne 0 ] || rc=1; }
     if ! kill -0 "$INDEX_PID" 2>/dev/null; then

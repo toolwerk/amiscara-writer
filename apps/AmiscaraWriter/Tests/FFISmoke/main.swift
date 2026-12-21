@@ -3,7 +3,7 @@
 // Änderung von außen und Konfliktkopie einer Kapiteldatei, Wortzahlen und Ziele,
 // das Umordnen von Kapiteln und Szenen, den Zeitstrahl, den Figurenverlauf und den Almanach (Formulare,
 // Beziehungen, Auftritte, Eintrag anlegen und ändern), den Import einer Tabelle,
-// die Fundliste mit "gewollt" und Annehmen und den Export. Aufruf über
+// die Fundliste mit "gewollt" und Annehmen, den Export und die erkannten Namen. Aufruf über
 // scripts/ffi-smoke.sh.
 import Foundation
 
@@ -438,6 +438,27 @@ do {
 }
 try? FileManager.default.removeItem(at: temp)
 
+// Erkannte Namen: Marken in UTF-16 des übergebenen Textes und die Karte des Eintrags.
+do {
+    let scanner = try NameScanner.open(path: seriesPath)
+    let text = "Ärger 😀 für Bernadette."
+    let names = scanner.scan(text: text)
+    let units = Array(text.utf16)
+    guard let mark = names.marks.first(where: { $0.entries.contains(EntryRef(kind: .figure, id: "bernadette")) }),
+        String(decoding: units[Int(mark.from)..<Int(mark.to)], as: UTF16.self) == "Bernadette", mark.certain
+    else {
+        fail("Name nicht erkannt: \(names.marks)")
+    }
+    guard let card = names.cards.first(where: { $0.entry.id == "bernadette" }), card.name == "Bernadette von Aktenberg",
+        card.stage == "importiert", card.fields.contains(CardField(label: "Beruf", value: "Reichsfinanzprüferin")),
+        card.summary?.hasPrefix("Bernadette arbeitet") == true
+    else {
+        fail("Karte weicht ab: \(names.cards)")
+    }
+} catch {
+    fail("Namen nicht geladen: \(error)")
+}
+
 // Zeitstrahl: Spuren je Figur und Strang, jedes Kapitel mit seinem Platz und seiner Datei.
 do {
     let timeline = try loadTimeline(path: seriesPath)
@@ -516,6 +537,24 @@ do {
     guard !message.isEmpty else { fail("leere Meldung beim Figurenverlauf eines fehlenden Ordners") }
 } catch {
     fail("Figurenverlauf: unerwarteter Fehler \(error)")
+}
+
+// Personenregister: alle Figuren mit Lebensdaten und den Kapiteln, die sie sicher nennen.
+do {
+    let register = try loadFigureRegister(path: seriesPath)
+    guard register.figures.count == 8, register.mentionProblem.isEmpty else {
+        fail("Personenregister: Figuren weichen ab: \(register.figures.map(\.id)), \(register.mentionProblem)")
+    }
+    guard let bernadette = register.figures.first(where: { $0.id == "bernadette" }),
+        bernadette.life == "* 1991-05-07"
+    else { fail("Personenregister: Lebensdaten weichen ab") }
+    guard register.figures.contains(where: { !$0.books.isEmpty }),
+        register.figures.allSatisfy({ figure in
+            figure.mentions == figure.books.flatMap(\.chapters).reduce(0) { $0 + $1.mentions }
+        })
+    else { fail("Personenregister: Kapitel weichen ab") }
+} catch {
+    fail("Personenregister nicht geladen: \(error)")
 }
 
 // Import: was das Blatt anbieten darf, kommt aus dem Kern.

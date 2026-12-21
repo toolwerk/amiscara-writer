@@ -1,5 +1,5 @@
 /** Version der Brücke zwischen Editor-Fläche und Hülle. */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 /** Zulässige Werte der Typografie-Regeln einer Reihe. */
 export const ANFUEHRUNGSZEICHEN = ["aus", "deutsch", "franzoesisch", "schweizerisch"] as const;
@@ -41,6 +41,38 @@ export type Fund = {
 /** Mehr Funde nimmt die Fläche in einer Nachricht nicht an. */
 export const MAX_FUNDE = 1000;
 
+/** Eine Stelle im Text, die einen Eintrag des Almanachs nennt. */
+export type NamenMarke = {
+  /** Anfang in UTF-16-Einheiten des Textes, zu dem die Nachricht gehört. */
+  von: number;
+  /** Ende in UTF-16-Einheiten, ausschließlich. */
+  bis: number;
+  /** Schlüssel `<art>:<id>` der Einträge, die gemeint sein können, mindestens einer. */
+  eintraege: string[];
+  /** Genau ein Eintrag ist gemeint; sonst ein Vorschlag. */
+  sicher: boolean;
+};
+
+/** Eine Zeile einer Karteikarte: ein ausgefülltes Feld des Eintrags. */
+export type KartenZeile = { label: string; wert: string };
+
+/** Was die Karteikarte eines Eintrags zeigt. */
+export type NamenKarte = {
+  /** `<art>:<id>`, wie in `NamenMarke.eintraege`. */
+  schluessel: string;
+  name: string;
+  /** Typ des Eintrags für den Autor, etwa „Figur“. */
+  art: string;
+  /** Der Eintrag ist ein Entwurf. */
+  entwurf?: boolean;
+  zeilen: KartenZeile[];
+  /** Anfang des Freitexts. */
+  text?: string;
+};
+
+/** Mehr Marken und mehr Karten nimmt die Fläche in einer Nachricht nicht an. */
+export const MAX_NAMEN = 20000;
+
 /** Nachrichten der Hülle an die Editor-Fläche. */
 export type HostMessage =
   /** Neuer Text mit leerem Verlauf. `cursor`: Stelle in UTF-16-Einheiten (Standard: Anfang). */
@@ -65,7 +97,12 @@ export type HostMessage =
    * `schreibgeschuetzt`: Der Text lässt sich lesen, durchsuchen und kopieren, aber nicht ändern.
    * `schreibmodus`: Fokus und Schreibmaschine, auch hier bleiben fehlende Felder.
    */
-  | { type: "settings"; typografie?: Partial<Typografie>; schreibgeschuetzt?: boolean; schreibmodus?: Partial<Schreibmodus> };
+  | { type: "settings"; typografie?: Partial<Typografie>; schreibgeschuetzt?: boolean; schreibmodus?: Partial<Schreibmodus> }
+  /**
+   * Erkannte Namen im Text der Version `version` (aus `text` oder 0 nach `load`). Ersetzt die
+   * bisherigen Marken; seither getippte Änderungen verschieben sie, berührte entfallen.
+   */
+  | { type: "names"; version: number; marken: NamenMarke[]; karten: NamenKarte[] };
 
 /** Nachrichten der Editor-Fläche an die Hülle. */
 export type EditorMessage =
@@ -73,7 +110,9 @@ export type EditorMessage =
   | { type: "changed"; version: number }
   /** `cursor` ist der Kopf, `anchor` der Anker der Hauptauswahl, in UTF-16-Einheiten. */
   | { type: "text"; version: number; text: string; cursor: number; anchor: number }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  /** Der Cursor steht in oder an einem erkannten Namen mit anderen Einträgen als zuletzt gemeldet. */
+  | { type: "cursorNames"; eintraege: string[]; sicher: boolean };
 
 export type ParseResult = { message: HostMessage } | { error: string };
 
@@ -90,7 +129,7 @@ export function parseHostMessage(raw: unknown): ParseResult {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { error: "Nachricht ist kein Objekt" };
   }
-  const { type, text, cursor, version, typografie, schreibgeschuetzt, schreibmodus, funde, zeile, behalten } =
+  const { type, text, cursor, version, typografie, schreibgeschuetzt, schreibmodus, funde, zeile, behalten, marken, karten } =
     value as Record<string, unknown>;
   if (typeof type !== "string") {
     return { error: "Nachricht braucht das Feld type als String" };
@@ -155,6 +194,14 @@ export function parseHostMessage(raw: unknown): ParseResult {
       }
       return { message };
     }
+    case "names": {
+      if (!isInteger(version) || version < 0) {
+        return { error: "names braucht version als ganze Zahl ab 0" };
+      }
+      const gelesen = parseNamen(marken, karten);
+      if ("error" in gelesen) return gelesen;
+      return { message: { type, version, ...gelesen } };
+    }
     default:
       return { error: `Unbekannter Typ: ${type}` };
   }
@@ -189,6 +236,64 @@ function parseFunde(value: unknown): { funde: Fund[] } | { error: string } {
     funde.push({ zeile, text, verborgen });
   }
   return { funde };
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((eintrag) => typeof eintrag === "string");
+}
+
+function parseNamen(
+  marken: unknown,
+  karten: unknown,
+): { marken: NamenMarke[]; karten: NamenKarte[] } | { error: string } {
+  if (!Array.isArray(marken) || !Array.isArray(karten)) {
+    return { error: "names braucht marken und karten als Liste" };
+  }
+  if (marken.length > MAX_NAMEN || karten.length > MAX_NAMEN) {
+    return { error: `names nimmt höchstens ${MAX_NAMEN} Marken und Karten` };
+  }
+  const gelesen: NamenMarke[] = [];
+  for (const marke of marken as unknown[]) {
+    if (!isObject(marke)) return { error: "names braucht jede Marke als Objekt" };
+    const { von, bis, eintraege, sicher } = marke;
+    if (!isInteger(von) || !isInteger(bis) || von < 0 || bis <= von) {
+      return { error: "names braucht von und bis als ganze Zahlen mit 0 ≤ von < bis" };
+    }
+    if (!isStringList(eintraege) || eintraege.length === 0) {
+      return { error: "names braucht eintraege als nicht leere Liste von Strings" };
+    }
+    if (typeof sicher !== "boolean") return { error: "names braucht sicher als Boolean" };
+    gelesen.push({ von, bis, eintraege: [...eintraege], sicher });
+  }
+  const gelesenKarten: NamenKarte[] = [];
+  for (const karte of karten as unknown[]) {
+    if (!isObject(karte)) return { error: "names braucht jede Karte als Objekt" };
+    const { schluessel, name, art, entwurf, zeilen, text } = karte;
+    if (typeof schluessel !== "string" || typeof name !== "string" || typeof art !== "string") {
+      return { error: "names braucht schluessel, name und art einer Karte als String" };
+    }
+    if (entwurf !== undefined && typeof entwurf !== "boolean") {
+      return { error: "names braucht entwurf als Boolean" };
+    }
+    if (text !== undefined && typeof text !== "string") return { error: "names braucht text als String" };
+    if (!Array.isArray(zeilen)) return { error: "names braucht zeilen als Liste" };
+    const gelesenZeilen: KartenZeile[] = [];
+    for (const zeile of zeilen as unknown[]) {
+      if (!isObject(zeile) || typeof zeile.label !== "string" || typeof zeile.wert !== "string") {
+        return { error: "names braucht jede Zeile mit label und wert als String" };
+      }
+      gelesenZeilen.push({ label: zeile.label, wert: zeile.wert });
+    }
+    const gelesenKarte: NamenKarte = { schluessel, name, art, zeilen: gelesenZeilen };
+    if (entwurf !== undefined) gelesenKarte.entwurf = entwurf;
+    if (text !== undefined) gelesenKarte.text = text;
+    gelesenKarten.push(gelesenKarte);
+  }
+  return { marken: gelesen, karten: gelesenKarten };
 }
 
 function parseTypografie(value: unknown): { typografie: Partial<Typografie> } | { error: string } {

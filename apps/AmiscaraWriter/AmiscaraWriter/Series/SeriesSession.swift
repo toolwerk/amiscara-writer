@@ -90,12 +90,16 @@ final class SeriesSession {
     /// Whether the sheet with the course of the figures is open
     /// (`SeriesSession+FigureCourse.swift`).
     var showsFigureCourse = false
+    /// Whether the sheet with the register of the figures is open
+    /// (`SeriesSession+FigureRegister.swift`).
+    var showsFigureRegister = false
     /// Whether the sheet that exports a book or a chapter is open
     /// (`SeriesSession+Export.swift`).
     var showsExport = false
     /// Whether a sheet of the window is open; only one at a time.
     var hasOpenSheet: Bool {
-        versionsSheet != nil || showsTimeline || showsFigureCourse || showsImport || showsExport
+        versionsSheet != nil || showsTimeline || showsFigureCourse || showsFigureRegister || showsImport
+            || showsExport
     }
     /// The reason the last choice in a conflict or about a missing file failed.
     private(set) var choiceError: String?
@@ -127,6 +131,27 @@ final class SeriesSession {
 
     /// The list of findings of the series.
     let review: FindingsReview
+    /// What the column beside the text shows when it is shown (`review.isShown`).
+    var inspectorTab: InspectorTab = .findings
+
+    /// The names of the almanac in the open chapter (`SeriesSession+Names.swift`).
+    var names = NameMarks()
+    /// Counts every result of names the surface should get.
+    var namesRevision = 0
+    /// Knows the names of the almanac; `nil` until read or if it failed.
+    @ObservationIgnored var nameScanner: NameScanner?
+    /// Counts every reading of the names; only the latest counts.
+    @ObservationIgnored var nameScannerRequest = 0
+    /// The scan under way.
+    @ObservationIgnored var nameTask: Task<Void, Never>?
+    /// The text last asked for, with the open file it belongs to (`nameDocument`) and its version.
+    @ObservationIgnored var lastNameInput: (document: Int, version: Int, text: String)?
+    /// Counts every chapter file opened or closed: the names belong to one
+    /// open file, also if reordering renames it.
+    @ObservationIgnored var nameDocument = 0
+    /// The open chapter is let go to be opened again while reordering: its
+    /// card stays beside the text.
+    @ObservationIgnored var keepNameCard = false
     /// A line to put the cursor in once its chapter is shown (a finding).
     @ObservationIgnored private var pendingLine: (chapter: ChapterRef, line: UInt64)?
     /// Counts every wish for a line of the chapter already shown.
@@ -283,6 +308,7 @@ final class SeriesSession {
         self.editor = editor
         editor.onChanged = { [weak self] version in self?.editorChanged(version: version) }
         editor.onText = { [weak self] text in self?.editorText(text) }
+        editor.onCursorNames = { [weak self] keys, certain in self?.cursorNames(keys: keys, certain: certain) }
     }
 
     /// The surface is ready (again): the text it should show. After it lost
@@ -316,6 +342,7 @@ final class SeriesSession {
             chapterChangedSinceReview()
         }
         perform(saving.text(text))
+        scanNames(text: text.text, version: text.version)
     }
 
     private func perform(_ action: ChapterSaveAction) {
@@ -717,6 +744,8 @@ final class SeriesSession {
             savedAt = RecentChapters.kept(savedAt, afterLoadFrom: loadStart)
             loadError = nil
             outlineRevision += 1
+            // The almanac may have changed: its names are read anew.
+            openNameScanner()
             settleWritingLog()
             guard let selection else { return }
             if chapter(selection.chapter) == nil {
@@ -802,7 +831,10 @@ final class SeriesSession {
         }
         chapterRequest += 1
         let request = chapterRequest
+        // Only the chapter let go while reordering keeps its card.
+        if selection?.chapter != openSelection?.chapter { keepNameCard = false }
         closeDocument()
+        keepNameCard = false
         guard let selection else {
             // No chapter is open any more: the bar below shows no book.
             openSelection = nil
@@ -879,6 +911,7 @@ final class SeriesSession {
         // the text being saved or put aside.
         keptRecoveryFor = nil
         booking.closed()
+        closeNames()
     }
 
     /// Ends watching when the window closes.
@@ -1163,6 +1196,7 @@ final class SeriesSession {
     func releaseOpenChapter(inBook bookFolder: String) {
         guard document != nil, openSelection?.chapter.bookFolder == bookFolder else { return }
         chapterRequest += 1
+        keepNameCard = true
         closeDocument()
     }
 

@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Instant;
 
 use writer_ffi::{
-    SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series,
+    NameScanner, SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series,
     load_timeline_in, manuscript_word_count, review_series,
 };
 use writer_index::MentionIndex;
@@ -34,6 +34,8 @@ const RUN_LIMIT: f64 = 3.0;
 const KEY_LIMIT: f64 = 0.016;
 /// Building the index of the mentions of the whole series anew, with loading it.
 const INDEX_LIMIT: f64 = 3.0;
+/// The names in a chapter, found in a pause of typing away from the main thread.
+const NAMES_LIMIT: f64 = 0.1;
 
 /// Invented sentences around one wiki-link; `{}` is the name of the figure.
 const SENTENCES: [&str; 6] = [
@@ -303,6 +305,7 @@ fn measure_beside_index(over: &mut Vec<String>, root: &Path, path: &str, large: 
         // The timeline has its own index, up to date before the clock starts.
         let cache = tempfile::tempdir().expect("cache folder");
         load_timeline_in(path, Some(cache.path())).expect("timeline");
+        let before = built.load(Ordering::Relaxed);
         measure(over, &format!("Reihe laden{beside}"), SHEET_LIMIT, || {
             load_series(path.to_owned()).expect("series");
         });
@@ -326,12 +329,12 @@ fn measure_beside_index(over: &mut Vec<String>, root: &Path, path: &str, large: 
             KEY_LIMIT,
             || assert!(manuscript_word_count(large.to_owned()) > 0),
         );
+        // Otherwise nothing was built beside the measurement.
+        assert!(
+            built.load(Ordering::Relaxed) > before,
+            "kein Index neben der Messung fertig"
+        );
     });
-    // Otherwise nothing was built beside the measurement.
-    assert!(
-        built.load(Ordering::Relaxed) > 0,
-        "kein Index im Hintergrund fertig"
-    );
 }
 
 /// `LEISTUNG_ORDNER=<folder>` keeps the series in that folder, to open it in the app.
@@ -398,6 +401,15 @@ fn misst_grosse_reihe() {
     measure(&mut over, "Wörter im größten Kapitel", KEY_LIMIT, || {
         assert!(manuscript_word_count(large.clone()) > 0);
     });
+    let scanner = NameScanner::open(path.clone()).expect("scanner");
+    measure(
+        &mut over,
+        "Namen im größten Kapitel erkennen",
+        NAMES_LIMIT,
+        || {
+            assert!(!scanner.scan(large.clone()).marks.is_empty());
+        },
+    );
     measure_index(&mut over, &root, &large_path, &large);
     measure_beside_index(&mut over, &root, &path, &large);
     // Last, as it adds to the series.

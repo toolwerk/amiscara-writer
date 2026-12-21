@@ -6,7 +6,8 @@
 # Fassungen, das Export-Blatt, die Reihenübersicht, das Umordnen in der Gliederung, die Lage
 # der Einträge auf dem Zeitstrahl, den Figurenverlauf, Liste und Formular
 # des Almanachs samt der Warteschlange für Sichern und Laden, die Zuordnung beim Import von Dateien, die Fundliste, die
-# Einstellungen und die Notkopien für die Wiederherstellung, auch die ohne Reihe), mit einem
+# Einstellungen, die Notkopien für die Wiederherstellung, auch die ohne Reihe, und
+# welche Erkennung von Namen zählt), mit einem
 # kleinen Testprogramm.
 set -euo pipefail
 
@@ -35,9 +36,11 @@ swiftc -swift-version 6 \
     "$APP/AmiscaraWriter/Series/RenumberedTimes.swift" \
     "$APP/AmiscaraWriter/Series/Timeline.swift" \
     "$APP/AmiscaraWriter/Series/FigureCourse.swift" \
+    "$APP/AmiscaraWriter/Series/FigureRegister.swift" \
     "$APP/AmiscaraWriter/Series/Recovery.swift" \
     "$APP/AmiscaraWriter/Series/OrphanedTexts.swift" \
     "$APP/AmiscaraWriter/Series/FindingList.swift" \
+    "$APP/AmiscaraWriter/Series/NameMarks.swift" \
     "$APP/AmiscaraWriter/Settings/SettingsRules.swift" \
     "$APP/Tests/AppLogic/main.swift" \
     -o "$OUT/app-logic"

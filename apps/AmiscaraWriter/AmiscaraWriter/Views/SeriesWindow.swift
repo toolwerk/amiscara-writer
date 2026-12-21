@@ -3,8 +3,8 @@ import SwiftUI
 /// The window of one series with its two screens, switched in the toolbar:
 /// "Schreiben" with the outline on the left and the chosen chapter on the
 /// right, "Almanach" with the list of entries on the left and the form of
-/// the chosen one on the right. Beside either, the list of findings if the
-/// author shows it. The title is the title of the series, else the folder
+/// the chosen one on the right. Beside either, the card of the name under
+/// the cursor or the list of findings if the author shows them. The title is the title of the series, else the folder
 /// name.
 struct SeriesWindow: View {
     let library: SeriesLibrary
@@ -37,6 +37,24 @@ struct SeriesWindow: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ChapterPane(session: session)
+        }
+    }
+
+    /// The column beside the text: the card of the name under the cursor or
+    /// the list of findings, one at a time.
+    @ViewBuilder private var inspector: some View {
+        VStack(spacing: 0) {
+            Picker("Seitenleiste", selection: $session.inspectorTab) {
+                Text("Karteikarte").tag(InspectorTab.card)
+                Text("Fundliste").tag(InspectorTab.findings)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding([.horizontal, .top], 12)
+            switch session.inspectorTab {
+            case .card: NameCardPanel(session: session)
+            case .findings: FindingsPanel(session: session, review: session.review)
+            }
         }
     }
 
@@ -84,19 +102,29 @@ struct SeriesWindow: View {
             }
         }
         .inspector(isPresented: $review.isShown) {
-            FindingsPanel(session: session, review: session.review)
+            inspector
                 .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
         }
         .toolbar {
             ToolbarItem {
                 Button {
-                    review.isShown.toggle()
+                    session.toggleInspector(.card)
+                } label: {
+                    Label("Karteikarte", systemImage: "person.text.rectangle")
+                }
+                .help("Karteikarte des Namens unter dem Cursor ein- oder ausblenden")
+            }
+            ToolbarItem {
+                Button {
+                    session.toggleInspector(.findings)
                 } label: {
                     Label("Fundliste", systemImage: "checklist")
                 }
                 .help("Fundliste ein- oder ausblenden")
             }
         }
+        // A run shows its findings.
+        .onChange(of: session.review.runRevision) { session.inspectorTab = .findings }
         .navigationTitle(session.title)
         .sheet(item: $session.versionsSheet) { sheet in
             switch sheet {
@@ -112,6 +140,9 @@ struct SeriesWindow: View {
         }
         .sheet(isPresented: $session.showsFigureCourse) {
             FigureCourseSheet(session: session)
+        }
+        .sheet(isPresented: $session.showsFigureRegister) {
+            FigureRegisterSheet(session: session)
         }
         .sheet(isPresented: $session.showsExport) {
             ExportSheet(session: session)

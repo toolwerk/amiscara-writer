@@ -50,6 +50,7 @@ pub mod import;
 pub mod mention;
 pub mod name_forms;
 pub mod prose;
+pub mod register;
 pub mod reorder;
 pub mod scene;
 pub mod series;
@@ -93,6 +94,9 @@ pub use history::{
     MAX_HISTORY_LINES, StateLine, history_line, history_rows, read_history, state_at,
 };
 pub use mention::{MAX_MENTION_WORDS, MentionRules, STANDARD_TITLES};
+pub use register::{
+    FigureRegister, MAX_REGISTER_TITLE, RegisterBook, RegisterChapter, RegisterFigure, register_key,
+};
 pub use reorder::{
     ChapterMove, ExpectedChapter, KeptSource, MoveUndone, NumberChange, Renumbered, ReorderError,
     Reordered, SceneAt, Stage, TextStep, move_chapter, move_chapter_with, move_scene,

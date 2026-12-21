@@ -22,7 +22,7 @@ fn load_in(root: &Path, cache: &tempfile::TempDir) -> Result<SeriesTimeline, Ser
 /// The certain mentions the index in `cache` holds for the series in `root`.
 fn mentions(root: &Path, cache: &Path) -> Vec<ChapterMention> {
     let index = MentionIndex::open(cache, root).expect("index");
-    index.certain_names().expect("places")
+    index.certain_names().expect("names")
 }
 
 #[test]

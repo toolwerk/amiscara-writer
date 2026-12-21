@@ -400,22 +400,37 @@ impl MentionIndex {
         Ok(found)
     }
 
-    /// Every name, alias or part of a name that surely means one entry, with that entry, in
-    /// the order of the series and by line, as the timeline takes them
-    /// ([`SeriesFolder::timeline_with`]). Suggestions are left out, and so are wiki-links:
-    /// whoever loads the series reads them already ([`SeriesFolder::links`]). Empty for an
-    /// empty index.
+    /// Every certain mention, wiki-links included, with its entry, in the order of the
+    /// series and by line, as the register of the figures takes them
+    /// ([`SeriesFolder::figure_register`]). Suggestions are left out. Empty for an empty
+    /// index.
+    ///
+    /// # Errors
+    ///
+    /// If the index cannot be read.
+    pub fn certain_places(&self) -> Result<Vec<ChapterMention>, IndexError> {
+        self.certain_from(LINK)
+    }
+
+    /// Like [`MentionIndex::certain_places`], but without wiki-links, as the timeline takes
+    /// them ([`SeriesFolder::timeline_with`]): whoever loads the series reads the links
+    /// already ([`SeriesFolder::links`]), and on a large series they are most of the rows.
     ///
     /// # Errors
     ///
     /// If the index cannot be read.
     pub fn certain_names(&self) -> Result<Vec<ChapterMention>, IndexError> {
+        self.certain_from(LINK + 1)
+    }
+
+    /// The certain mentions from the certainty `first` on.
+    fn certain_from(&self, first: usize) -> Result<Vec<ChapterMention>, IndexError> {
         let mut statement = self.db.prepare_cached(&format!(
             "SELECT c.kind, c.entry, ch.book, ch.file, m.line
              FROM mention m
              JOIN chapter ch ON ch.id = m.chapter
              JOIN candidate c ON c.mention = m.id
-             WHERE m.certainty > {LINK} AND m.certainty < {FIRST_SUGGESTION}
+             WHERE m.certainty >= {first} AND m.certainty < {FIRST_SUGGESTION}
              ORDER BY ch.position, m.line, m.start, c.rank"
         ))?;
         let mut rows = statement.query([])?;

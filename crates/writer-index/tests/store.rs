@@ -161,8 +161,8 @@ fn certain_names_leave_out_the_suggestions() {
     let certainties: Vec<_> = left_out.iter().map(|m| m.certainty).collect();
     assert_eq!(certainties, [Certainty::Compound, Certainty::Link]);
 
-    let places = index.certain_names().expect("read");
-    let found: Vec<_> = places
+    let names = index.certain_names().expect("read");
+    let found: Vec<_> = names
         .iter()
         .map(|m| {
             (
@@ -184,6 +184,15 @@ fn certain_names_leave_out_the_suggestions() {
             (EntryKind::Place, "hafen", "band-2", "01-c.md", 1),
             (EntryKind::Figure, "greta", "band-2", "01-c.md", 3),
         ]
+    );
+
+    // The register reads the links from the index as well, after them in the chapter.
+    let places = index.certain_places().expect("read");
+    assert_eq!(places.len(), names.len() + 1);
+    let link = places.last().expect("link");
+    assert_eq!(
+        (link.id.as_str(), link.chapter.as_str(), link.line),
+        ("jost", "02-d.md", 3)
     );
 }
 

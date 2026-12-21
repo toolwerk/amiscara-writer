@@ -1097,17 +1097,19 @@ Der Text der Kapitel ändert sich nicht, jedes Byte hinter dem Front Matter blei
 
 Gibt es ein Problem, ändert der Befehl nichts, nennt jedes Problem und endet mit Exit-Code 1:
 
-- Kopfdaten eines Kapitels oder eine Banddatei haben einen Fehler, den Anführungszeichen nicht beheben, zum Beispiel eine Liste, wo ein Text stehen muss (mit Zeile, "Bitte von Hand ändern."),
+- Kopfdaten eines Kapitels, eine Banddatei oder eine vorhandene `reihe.yml` haben einen Fehler, den Anführungszeichen nicht beheben, zum Beispiel eine Liste, wo ein Text stehen muss (mit Zeile, "Bitte von Hand ändern."),
 - hinter einem störenden Wert steht ` #` (`titel: Ort: Zimmer #3`): Ob dort ein Kommentar beginnt, weiß nur der Autor,
-- der Name eines Feldes mit störendem Wert enthält ein Leerzeichen: Dann ist es vielleicht ein Satz in einem Text, der mit einer Trennlinie `---` beginnt,
-- ein Kapitel, dessen Kopfdaten sich ändern müssen, ist schreibgeschützt,
+- die störenden Kopfdaten sind vielleicht Text: Beginnt ein Kapitel mit einer Trennlinie `---`, liest Writer bis zur nächsten alles als Kopfdaten. Steht dort kein Feld eines Kapitels (`titel`, `kapitel`, `stand`, `pov`, `erzaehlzeit`, `buch`, `status`, `date`, `tags`, `typ`, `wortzahl`) oder enthält der Name des störenden Feldes ein Leerzeichen, ändert der Befehl nichts,
+- ein Kapitel, dessen Kopfdaten sich ändern müssen, oder eine Banddatei ist schreibgeschützt,
 - ein Band hat ein `manuskript/`, aber keine Banddatei,
 - `baende/` und der alte Ordner oder `band.yml` und die alte Banddatei liegen nebeneinander,
 - es gibt weder `baende/` noch den alten Ordner, der alte Ordner enthält keinen Band oder ist versteckt (`.git`),
 - `reihe.yml` fehlt und `--titel` auch,
-- ein Name unterscheidet sich nur in der Groß- und Kleinschreibung, zum Beispiel `Baende/`,
+- ein Name unterscheidet sich nur in der Groß- und Kleinschreibung oder in der Speicherform der Umlaute, zum Beispiel `Baende/`,
 - eine Verknüpfung liegt an einer Stelle, die der Befehl liest oder ändert; er folgt ihr nicht,
 - ein Kapitel ist größer als 4 MB, kein gültiges UTF-8 oder hat einen zweiten Namen (harte Verknüpfung).
+
+Ein Unterordner ohne Banddatei und ohne `manuskript/` hält nichts auf. Die Vorschau nennt ihn als Hinweis, weil Writer ihn danach als Band ohne Angaben zeigt und einen Fehler meldet.
 
 Nach dem Ausführen lädt der Befehl die Reihe, nennt jeden Fehler (siehe "Meldungen beim Laden des Reihenordners") und die Zahl der Bände, Fehler und Hinweise. Bleibt ein Fehler, ist der Exit-Code 1, die Umwandlung ist trotzdem geschehen.
 

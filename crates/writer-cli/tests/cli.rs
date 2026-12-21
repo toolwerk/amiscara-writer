@@ -130,7 +130,7 @@ fn convert_names_problems_and_changes_nothing() {
         "--titel",
         "R",
         "--baende-ordner",
-        "buecher/",
+        "./buecher/",
     ];
     assert_eq!(call(&args).0, OK);
 
@@ -150,13 +150,11 @@ fn convert_names_problems_and_changes_nothing() {
 fn convert_reports_errors_of_the_converted_series() {
     let dir = repo();
     fs::create_dir(dir.path().join("buecher/ohne-datei")).expect("folder");
-    let (code, out, err) = call(&[
-        "umwandeln",
-        path(dir.path()),
-        "--titel",
-        "R",
-        "--ausfuehren",
-    ]);
+    let folder = path(dir.path());
+    let (code, _, err) = call(&["umwandeln", folder, "--titel", "R"]);
+    assert_eq!(code, OK);
+    assert!(err.starts_with("Hinweis: buecher/ohne-datei: "), "{err}");
+    let (code, out, err) = call(&["umwandeln", folder, "--titel", "R", "--ausfuehren"]);
     assert_eq!(code, FAILED);
     assert!(out.contains("2 Bänden, 1 Fehlern"), "{out}");
     assert!(

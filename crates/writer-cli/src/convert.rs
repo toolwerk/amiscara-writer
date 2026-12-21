@@ -48,8 +48,12 @@ pub(crate) struct Args {
 
 pub(crate) fn run(args: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let source = Source {
-        // The shell completes a folder with `/`.
-        books: args.books.trim_end_matches('/').to_owned(),
+        // The shell completes a folder with `/`, and many write `./` in front.
+        books: args
+            .books
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_owned(),
         book_file: args.book_file.clone(),
     };
     let title = args.title.as_deref();
@@ -63,6 +67,9 @@ pub(crate) fn run(args: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     };
     if !args.apply || !planned.problems.is_empty() {
         steps(out, &planned.steps);
+        for note in &planned.notes {
+            line(err, format_args!("Hinweis: {note}"));
+        }
         for problem in &planned.problems {
             line(err, format_args!("Problem: {problem}"));
         }

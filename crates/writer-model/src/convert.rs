@@ -13,9 +13,11 @@
 //! on from there. Rules for authors: `docs/format.md`, section "Buch-Repo umwandeln".
 
 use std::fmt;
+use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use unicode_normalization::UnicodeNormalization;
 use writer_core::{DirEntryKind, OpenDir, OpenRefusal, ReplaceError};
 
 use crate::book::read_book;
@@ -24,12 +26,30 @@ use crate::diagnostic::{Diagnostic, Severity, write_located};
 use crate::folder::{
     BOOK_FILE, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, SERIES_FILE, natural, printable_path,
 };
-use crate::goal::split_comment;
+use crate::goal::{after_key, split_comment};
+use crate::series::read_series;
 use crate::text::lines;
 use crate::yaml::{self, MAX_YAML_BYTES, Value, quoted, shown};
 
 const NO_FOLDER: &str = "Unter diesem Pfad liegt kein Ordner.";
+const LOCKED: &str = "Die Datei ist schreibgeschützt, Writer kann sie nicht ändern.";
 const LINK: &str = "Verknüpfung, Writer ändert dort nichts.";
+
+/// Fields that tell the front matter of a chapter from text between two rules: those Writer
+/// reads and those it knows from existing chapters (see [`crate::chapter`]).
+const CHAPTER_FIELDS: [&str; 11] = [
+    "titel",
+    "kapitel",
+    "stand",
+    "pov",
+    "erzaehlzeit",
+    "buch",
+    "status",
+    "date",
+    "tags",
+    "typ",
+    "wortzahl",
+];
 
 /// How the repository names what a series folder calls `baende/` and `band.yml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +137,8 @@ impl fmt::Display for ConvertProblem {
 pub struct ConvertPlan {
     pub steps: Vec<ConvertStep>,
     pub problems: Vec<ConvertProblem>,
+    /// What the series will complain about afterwards; does not stop the conversion.
+    pub notes: Vec<ConvertProblem>,
 }
 
 /// Why the folder was not converted. Unless it is [`ConvertError::Stopped`], nothing was
@@ -340,8 +362,9 @@ impl Survey {
         });
     }
 
-    /// What lies at exactly `name` among `entries`. A name that differs only in case is a
-    /// problem: it is another name to Writer, and on many disks the same file.
+    /// What lies at exactly `name` among `entries`. A name that differs only in case or in
+    /// the way its umlauts are stored is a problem: it is another name to Writer, and on
+    /// many disks the same file.
     fn named(
         &mut self,
         parent: &Path,
@@ -351,10 +374,7 @@ impl Survey {
         if let Some((_, kind)) = entries.iter().find(|(n, _)| n == name) {
             return Some(*kind);
         }
-        if let Some((other, _)) = entries
-            .iter()
-            .find(|(n, _)| n.to_lowercase() == name.to_lowercase())
-        {
+        if let Some((other, _)) = entries.iter().find(|(n, _)| folded(n) == folded(name)) {
             self.problem(
                 &parent.join(other),
                 format!("Anders geschrieben als `{name}`, bitte von Hand umbenennen."),
@@ -435,7 +455,9 @@ impl Survey {
             if let Some(text) = self.text(&book.dir, &file, name, MAX_YAML_BYTES as u64) {
                 self.errors(&file, read_book(&text).diagnostics);
             }
-            if old {
+            if old && is_locked(&book.dir, name) {
+                self.problem(&file, LOCKED);
+            } else if old {
                 self.plan
                     .steps
                     .push(ConvertStep::RenameBookFile { path: file });
@@ -445,6 +467,16 @@ impl Survey {
                 &path.join(&source.book_file),
                 "Die Datei mit den Angaben des Bandes fehlt.",
             );
+        } else if !manuscript {
+            self.plan.notes.push(ConvertProblem {
+                path: path.clone(),
+                line: None,
+                field: None,
+                message: format!(
+                    "Hier liegt weder `{}` noch `{MANUSCRIPT}/`, Writer zeigt den Ordner als Band ohne Angaben.",
+                    source.book_file
+                ),
+            });
         }
         if !manuscript {
             return;
@@ -485,16 +517,8 @@ impl Survey {
         if let Some((after, fields)) = quote_values(&before) {
             let still = errors(&after);
             if still.is_empty() {
-                // Found here and not when it is written: other steps are made by then.
-                if manuscript
-                    .open(file)
-                    .and_then(|f| f.metadata().map_err(OpenRefusal::Unreadable))
-                    .is_ok_and(|m| m.permissions().readonly())
-                {
-                    return self.problem(
-                        &path,
-                        "Die Datei ist schreibgeschützt, ihre Kopfdaten müssen sich ändern.",
-                    );
+                if is_locked(manuscript, file) {
+                    return self.problem(&path, LOCKED);
                 }
                 self.plan
                     .steps
@@ -554,7 +578,22 @@ impl Survey {
 fn is_book_file(name: &str, source: &Source) -> bool {
     [source.book_file.as_str(), BOOK_FILE]
         .iter()
-        .any(|file| file.to_lowercase() == name.to_lowercase())
+        .any(|file| folded(file) == folded(name))
+}
+
+/// `name` for comparing names whatever their case and the form of their umlauts.
+fn folded(name: &str) -> String {
+    name.nfc().flat_map(char::to_lowercase).collect()
+}
+
+/// Whether the file `name` of `folder` can be opened for writing. Asked before anything is
+/// changed, because other steps are made by the time it is written; nothing is written
+/// here, so going by path does no harm.
+fn is_locked(folder: &OpenDir, name: &str) -> bool {
+    OpenOptions::new()
+        .write(true)
+        .open(folder.path().join(name))
+        .is_err()
 }
 
 struct Listed {
@@ -587,6 +626,16 @@ fn survey(
     let old = renames && s.has_folder(here, &entries, &source.books);
     let new = s.has_folder(here, &entries, BOOKS);
     let series = s.has_file(here, &entries, SERIES_FILE);
+    if series
+        && let Some(text) = s.text(
+            dir,
+            Path::new(SERIES_FILE),
+            SERIES_FILE,
+            MAX_YAML_BYTES as u64,
+        )
+    {
+        s.errors(Path::new(SERIES_FILE), read_series(&text).diagnostics);
+    }
     if old && new {
         s.problem(
             Path::new(&source.books),
@@ -629,7 +678,7 @@ fn survey(
         .steps
         .sort_by_key(|step| !matches!(step, ConvertStep::QuoteFrontMatter { .. }));
     // Anything else at the name is a problem already.
-    if !series && !entries.iter().any(|(n, _)| n.to_lowercase() == SERIES_FILE) {
+    if !series && !entries.iter().any(|(n, _)| folded(n) == SERIES_FILE) {
         match title.map(str::trim).filter(|t| !t.is_empty()) {
             Some(title) => s.plan.steps.push(ConvertStep::CreateSeries {
                 title: title.to_owned(),
@@ -654,6 +703,16 @@ fn survey(
 fn quote_values(text: &str) -> Option<(String, Vec<String>)> {
     let span = yaml::fields_span(text)?;
     let front: Vec<&str> = lines(&text[span.clone()]).collect();
+    // A text that begins with a rule `---` reads as front matter too, for example a
+    // dialogue `Merle: Komm: jetzt.`: without a field of a chapter it stays as it is.
+    let known = |line: &&str| {
+        CHAPTER_FIELDS
+            .iter()
+            .any(|key| after_key(line, key).is_some())
+    };
+    if !front.iter().any(known) {
+        return None;
+    }
     let mut changed = String::with_capacity(text.len() + 32);
     changed.push_str(&text[..span.start]);
     let mut fields = Vec::new();

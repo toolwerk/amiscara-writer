@@ -285,15 +285,64 @@ fn a_folder_that_holds_no_books_is_not_renamed() {
 }
 
 #[test]
-fn a_write_protected_chapter_shows_in_the_preview() {
+fn a_write_protected_file_shows_in_the_preview() {
+    for path in [
+        "buecher/band-1/manuskript/01-flut.md",
+        "buecher/band-2/buch.yml",
+    ] {
+        let dir = repo();
+        let file = dir.path().join(path);
+        let mut rights = fs::metadata(&file).expect("metadata").permissions();
+        rights.set_readonly(true);
+        fs::set_permissions(&file, rights).expect("rights");
+        if fs::OpenOptions::new().write(true).open(&file).is_ok() {
+            return; // Runs as root, where no right is missing.
+        }
+        let found = problems(dir.path(), TITLE);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with(path) && found[0].contains("schreibgeschützt"));
+    }
+}
+
+#[test]
+fn text_between_two_rules_is_no_front_matter_to_change() {
     let dir = repo();
-    let chapter = dir.path().join("buecher/band-1/manuskript/01-flut.md");
-    let mut rights = fs::metadata(&chapter).expect("metadata").permissions();
-    rights.set_readonly(true);
-    fs::set_permissions(&chapter, rights).expect("rights");
+    let text = "---\nMerle: Komm: jetzt.\nTom: Nein: nie.\n---\nWeiter im Text.\n";
+    write(dir.path(), "buecher/band-1/manuskript/03-c.md", text);
+    let found = problems(dir.path(), TITLE);
+    assert!(
+        found[0].starts_with("buecher/band-1/manuskript/03-c.md: Zeile 2"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_series_file_with_errors_is_a_problem_and_a_folder_of_other_things_a_note() {
+    let dir = repo();
+    write(dir.path(), "reihe.yml", "");
     let found = problems(dir.path(), TITLE);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].contains("schreibgeschützt"), "{found:?}");
+    assert!(found[0].starts_with("reihe.yml: Zeile 1"), "{found:?}");
+
+    let dir = repo();
+    write(dir.path(), "buecher/material/karte.txt", "x");
+    let plan = planned(dir.path());
+    assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+    assert_eq!(plan.notes.len(), 1);
+    assert_eq!(plan.notes[0].path, Path::new("buecher/material"));
+}
+
+#[test]
+fn a_name_in_another_case_or_form_is_named() {
+    let dir = repo();
+    fs::rename(dir.path().join("buecher"), dir.path().join("Bu\u{308}cher")).expect("rename");
+    let source = Source {
+        books: "b\u{fc}cher".into(),
+        ..Source::default()
+    };
+    let plan = plan(dir.path(), &source, TITLE).expect("plan");
+    assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+    assert!(plan.problems[0].message.starts_with("Anders geschrieben"));
 }
 
 #[test]

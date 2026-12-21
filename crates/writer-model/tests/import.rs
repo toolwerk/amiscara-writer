@@ -279,7 +279,7 @@ fn the_plan_shows_entries_numbers_and_what_is_left_out() {
     assert!(
         found.entries[2]
             .text
-            .contains("name: Tomke\naliase: [Tom]\n")
+            .contains("name: Tomke\naliase: [Tom]\naliases: [Tomke, Tom]\n")
     );
 
     // Two sources, two ages: the first stays, both are shown with their place.

@@ -584,7 +584,8 @@ Das Feld `aliases` lässt andere Markdown-Programme Verweise per Name auflösen 
 - Es enthält zuerst `name`, dann die Werte aus `aliase`. Ändern sich diese beiden, folgt es mit derselben Änderung, und ein Name, den der Eintrag nicht mehr trägt, fällt heraus.
 - Eigene Werte des Autors in `aliases` bleiben und stehen dahinter. Für Writer sind sie keine Namen des Eintrags; wer sie dort braucht, trägt sie in `aliase` ein.
 - Sind alle Namen schon enthalten, ändert Writer das Feld nicht, auch nicht die Reihenfolge.
-- Ließe sich das Feld nicht ohne Verlust ändern, bleibt es stehen und Writer sichert nur die eigentliche Änderung: bei einem Kommentar in einer mehrzeiligen Liste, mehreren Namen mit Komma ohne Klammern (`aliases: Merle, die Fanholt`) oder einem Wert, der keine Liste von Texten ist.
+- Ließe sich das Feld nicht ohne Verlust ändern, bleibt es stehen und Writer sichert nur die eigentliche Änderung: bei einem Kommentar in einer mehrzeiligen Liste, mehreren Namen mit Komma ohne Klammern (`aliases: Merle, die Fanholt`) oder einem Wert, der keine Liste von Texten ist. Dasselbe gilt, wenn es ein Zeichen eines Namens in der Kodierung der Datei nicht gibt.
+- Namen, die ein anderes Programm für eine Zahl, ein Datum oder `true` und `false` halten könnte, stehen in Anführungszeichen, etwa `"007"` oder `"yes"`.
 - Wer die Zeile löscht, bekommt sie mit der nächsten Änderung im Formular wieder.
 
 ### Typen und ihre Felder
@@ -936,7 +937,7 @@ stand: entwurf
 - Writer ändert nur Felder des Formulars und führt `aliases` nach (siehe "Felder aller Typen"). `typ` und eigene Felder bleiben, wie sie sind.
 - Ein geändertes Feld bleibt an seiner Stelle. Ein Kommentar hinter dem Feldnamen und Wert auf derselben Zeile, etwa `art: Robbenvolk # vorläufig` oder `beruf: | # Notiz`, bleibt stehen. Kommentarzeilen, die am Zeilenanfang beginnen, gehören zum nächsten Feld und bleiben ebenfalls. Nur Kommentare innerhalb eines mehrzeiligen Werts, etwa hinter einzelnen Listenpunkten oder hinter seiner letzten Zeile, fallen beim Ändern dieses Felds mit dem alten Wert weg. In einem Textblock mit `|` oder `>` ist eine Zeile mit `#` Text, kein Kommentar. Würde eine Änderung einen anderen Kommentar entfernen oder lässt sich nicht sicher sagen, ob hinter dem Feldnamen ein Kommentar steht, speichert Writer nichts und meldet das.
 - Steht in einem Feld des Formulars ein Wert anderer Art, etwa eine Tabelle, wo das Formular Text erwartet, ändert Writer das Feld nicht und meldet das, statt den Wert zu überschreiben.
-- Ein neues Feld kommt hinter das letzte vorhandene Feld, das im Formular davor steht, sonst vor das erste vorhandene, das im Formular danach steht, und vor die Kommentarzeilen direkt darüber.
+- Ein neues Feld kommt hinter das letzte vorhandene Feld, das im Formular davor steht, sonst vor das erste vorhandene, das im Formular danach steht, und vor die Kommentarzeilen direkt darüber. `aliases` zählt dabei wie ein Feld direkt hinter `aliase`.
 - Ein geleertes Feld verschwindet samt seiner Zeilen und dem Kommentar dahinter. `name` lässt sich nicht leeren.
 - Ein geänderter Name ändert nur die Felder `name` und `aliases`. Die Datei behält ihren Namen, er ist die Kennung des Eintrags. Verweise auf den alten Namen ändert Writer nicht mit.
 - Werte schreibt Writer ohne Anführungszeichen, wo sie so gelesen werden wie eingegeben, sonst in doppelten Anführungszeichen, zum Beispiel `"Reichszinnstraße: Ost"` oder `"true"` als Text.

@@ -322,13 +322,20 @@ impl EntryFile {
     }
 
     /// Writes `changed` with its names in `aliases` (see [`entry_edit::with_aliases`])
-    /// unless it equals `text`, never over a change from outside.
+    /// unless it equals `text`, never over a change from outside. If the encoding of the
+    /// file lacks a character of a name (written there as an escape), only `changed` is
+    /// written.
     fn save(&self, text: &str, changed: &str) -> Result<(), EntryFileError> {
         if changed == text {
             return Ok(());
         }
-        let changed = entry_edit::with_aliases(self.kind, Some(text), changed);
-        Ok(self.document.save(&changed, false)?)
+        let named = entry_edit::with_aliases(self.kind, Some(text), changed);
+        match self.document.save(&named, false) {
+            Err(DocumentError::Unencodable { .. }) if named != changed => {
+                Ok(self.document.save(changed, false)?)
+            }
+            saved => Ok(saved?),
+        }
     }
 }
 

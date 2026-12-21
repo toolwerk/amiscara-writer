@@ -692,7 +692,8 @@ impl EntryDocument {
     }
 
     /// Sets the field `key` and saves; `Empty`, an empty text or an empty list removes
-    /// the field. Everything else in the file stays as it is.
+    /// the field. Everything else in the file stays as it is, but for `aliases`: every
+    /// change through this object brings it up to date with the names of the entry.
     ///
     /// # Errors
     ///

@@ -424,6 +424,19 @@ fn encodings_stay() {
     assert!(matches!(found, Err(EntryFileError::Write(_))), "{found:?}");
     assert_eq!(fs::read(&path).expect("read"), before);
 
+    // Nor does a name written as an escape keep the change from being saved.
+    let path = folder.join("escape.md");
+    let latin: &[u8] =
+        b"---\nname: M\xfchle\naliase: [\"\\u4e2d\"]\n---\nAm \xf6stlichen Ufer, gro\xdf.\n";
+    fs::write(&path, latin).expect("write");
+    let file = EntryFile::open(root.path(), EntryKind::Place, "escape.md").expect("open");
+    file.set_field("art", FieldValue::Text("Mole".into()))
+        .expect("field");
+    assert_eq!(
+        fs::read(&path).expect("read"),
+        b"---\nname: M\xfchle\naliase: [\"\\u4e2d\"]\nart: Mole\n---\nAm \xf6stlichen Ufer, gro\xdf.\n"
+    );
+
     // UTF-8 with a byte order mark keeps it.
     let path = folder.join("kai.md");
     fs::write(&path, b"\xef\xbb\xbf---\nname: Kai\n---\n").expect("write");

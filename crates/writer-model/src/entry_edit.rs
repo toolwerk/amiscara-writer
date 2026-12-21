@@ -672,6 +672,11 @@ fn render(
         FieldValue::Text(t) => format!("{key}: {}{comment}\n", scalar(t)),
         FieldValue::Flag(b) => format!("{key}: {b}{comment}\n"),
         FieldValue::List(items) => {
+            let list_item = if key == ALIASES.key {
+                alias_item
+            } else {
+                list_item
+            };
             if let Some((lines, range)) = &old
                 && let Some(indent) = block_indent(key, lines, range.clone())
             {
@@ -868,6 +873,16 @@ fn list_item(text: &str) -> String {
             }
         });
     if plain { text.to_owned() } else { quoted(text) }
+}
+
+/// `text` as an item of `aliases`, which other programs read: in quotes also where they
+/// could take it for a number, a date or `true` and `false` (`007`, `1984`, `yes`).
+fn alias_item(text: &str) -> String {
+    let word = text.starts_with(char::is_alphabetic)
+        && !["yes", "no", "on", "off"]
+            .iter()
+            .any(|w| text.eq_ignore_ascii_case(w));
+    if word { list_item(text) } else { quoted(text) }
 }
 
 /// Whether two values are equal, whatever their place in the text.
@@ -1121,6 +1136,11 @@ mod tests {
                 "aliases: [N, Eigen] # meins\nname: N\n",
             ),
             ("aliases:\nname: N\n", "aliases: [N]\nname: N\n"),
+            // No other program takes a name for a number, a date or a flag.
+            (
+                "name: 1984\naliases: [\"007\", \"yes\", 2020-01-01]\n",
+                "name: 1984\naliases: [\"1984\", \"007\", \"yes\", \"2020-01-01\"]\n",
+            ),
             // Complete already, in any order.
             (
                 "name: N\naliase: [A]\naliases: [Eigen, A, N]\n",

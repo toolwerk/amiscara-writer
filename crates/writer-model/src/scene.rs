@@ -228,7 +228,7 @@ pub fn scene_bodies(markdown: &str) -> Vec<Range<usize>> {
 
 /// The start of the line of `at` in `markdown` if only blanks and tabs stand between them,
 /// else `at`.
-fn line_start(markdown: &str, at: usize) -> usize {
+pub(crate) fn line_start(markdown: &str, at: usize) -> usize {
     let before = &markdown[..at];
     let line = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
     if before[line..].bytes().all(|b| b == b' ' || b == b'\t') {

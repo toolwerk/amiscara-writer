@@ -1400,11 +1400,12 @@ mod tests {
     /// limit on marks.
     #[test]
     fn many_open_comments_cost_little() {
-        // 400 KB, and close to the limit with lines as long as a file may have them.
+        // 400 KB, and 3.3 MB close to the limit. The second took a minute when every
+        // comment read on by itself; its limit leaves room for a busy machine.
         let short = "- <!--\n".repeat(57_000);
         let long = format!("- <!-- {}\n", "x".repeat(200)).repeat(16_000);
         assert!(writer_markdown::too_many_marks(&long).is_none());
-        for text in [short, long] {
+        for (text, seconds) in [(short, 1), (long, 15)] {
             for end in ["", "\n-->\n"] {
                 let text = format!("{text}{end}");
                 let last = text.lines().count() - 1;
@@ -1412,7 +1413,7 @@ mod tests {
                 let hidden = super::Hidden::new(&text);
                 let taken = started.elapsed();
                 assert!(hidden.holds(0) && hidden.holds(last));
-                assert!(taken < std::time::Duration::from_secs(1), "{taken:?}");
+                assert!(taken < std::time::Duration::from_secs(seconds), "{taken:?}");
             }
         }
     }

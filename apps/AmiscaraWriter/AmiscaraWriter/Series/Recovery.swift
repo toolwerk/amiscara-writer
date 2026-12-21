@@ -2,7 +2,8 @@ import Foundation
 
 /// Text of a chapter that could not be written to its file, kept on this
 /// Mac until it is saved, put aside as a copy or discarded. After a crash
-/// or a forced quit the window of the series offers it again.
+/// or a forced quit the window of the series offers it again, or the start
+/// window if the series folder is gone (`OrphanedTexts`).
 ///
 /// Foundation only, so `scripts/app-logic-test.sh` tests it without the app.
 struct RecoveryEntry: Codable, Equatable, Sendable {
@@ -137,8 +138,15 @@ final class RecoveryStore: Sendable {
 
     /// Removes an entry found before; gone already is fine.
     func drop(_ find: RecoveryFind) {
+        try? remove(find)
+    }
+
+    /// Like `drop(_:)`, for a step of the author that has to say why it failed.
+    func remove(_ find: RecoveryFind) throws {
         guard let folder, Self.isPlainName(find.name) else { return }
-        try? FileManager.default.removeItem(at: folder.appendingPathComponent(find.name))
+        do {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(find.name))
+        } catch CocoaError.fileNoSuchFile {}
     }
 
     /// The entries of the series in the folder at `path`, oldest first.
@@ -146,21 +154,43 @@ final class RecoveryStore: Sendable {
     /// `maxBytes` are skipped and stay, and so are entries whose book or
     /// file is not a plain name: the file is data from disk and must not
     /// lead to a place outside the series.
+    ///
+    /// An entry also belongs to the series if its own path leads there by
+    /// now: the folder was renamed only in upper and lower case, or a link
+    /// lies in its old place.
     func entries(forSeriesAt path: String) -> [RecoveryFind] {
+        let series = Self.key(path)
+        return allEntries().filter { $0.entry.series == series || Self.key($0.entry.series) == series }
+    }
+
+    /// The entries whose series is gone, oldest first: no folder with a
+    /// `reihe.yml` at their path, so no window can offer them. The series
+    /// `openSeries` have a window that still keeps its copies itself.
+    func orphans(openSeries: [String]) -> [RecoveryFind] {
+        let open = Set(openSeries.map(Self.key))
+        return allEntries().filter { find in
+            let series = Self.key(find.entry.series)
+            var isFolder: ObjCBool = false
+            let hasFile = FileManager.default.fileExists(atPath: series + "/reihe.yml", isDirectory: &isFolder)
+            return !open.contains(series) && !open.contains(find.entry.series)
+                && (!hasFile || isFolder.boolValue)
+        }
+    }
+
+    /// Every entry `entries(forSeriesAt:)` would take for its series, oldest first.
+    private func allEntries() -> [RecoveryFind] {
         guard let folder,
             let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
         else { return [] }
-        let series = Self.key(path)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var found: [RecoveryFind] = []
         for name in names where name.hasSuffix(".json") {
             guard let data = Self.plainFile(at: folder.appendingPathComponent(name)),
                 let entry = try? decoder.decode(RecoveryEntry.self, from: data),
-                entry.series == series,
                 Self.isPlainName(entry.bookFolder), Self.isPlainName(entry.file),
                 // A file under another name is not one of the store.
-                name.hasPrefix(Self.prefix(series: series, bookFolder: entry.bookFolder, file: entry.file) + "-")
+                name.hasPrefix(Self.prefix(series: entry.series, bookFolder: entry.bookFolder, file: entry.file) + "-")
             else { continue }
             found.append(RecoveryFind(name: name, entry: entry))
         }
@@ -203,6 +233,23 @@ enum RecoveryRule {
     static func isObsolete(_ entry: RecoveryEntry, fileText: String?) -> Bool {
         guard let fileText else { return false }
         return normalized(fileText) == normalized(entry.text)
+    }
+
+    /// The name of the volume the folder at `path` lies on, if it is not
+    /// connected right now; `nil` for a folder elsewhere.
+    static func missingVolume(
+        of path: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard path.hasPrefix("/"), parts.count > 1, parts[0] == "Volumes", !exists("/Volumes/\(parts[1])")
+        else { return nil }
+        return String(parts[1])
+    }
+
+    /// The file name offered to save the text of `entry` elsewhere: not that
+    /// of the chapter, so it is not replaced by mistake.
+    static func suggestedName(for entry: RecoveryEntry) -> String {
+        (entry.file as NSString).deletingPathExtension + "-notkopie.md"
     }
 
     /// Without byte order mark, as the editor holds a text.

@@ -18,8 +18,9 @@ use writer_model::{
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
-use crate::prose::{MASK, chapter_prose, chapters_findings};
+use crate::prose::chapters_findings;
 use crate::review::ReviewScope;
+use writer_model::prose::{MASK, chapter_prose};
 
 /// Digits a number of a jump may have; a longer one is no jump.
 const MAX_DIGITS: usize = 3;

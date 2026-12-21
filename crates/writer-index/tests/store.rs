@@ -1,0 +1,319 @@
+//! The index over a series on disk.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use writer_index::{Certainty, IndexError, MentionIndex, Place};
+use writer_model::{EntryKind, SeriesFolder, load_series, testdaten};
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+    fs::write(path, text).expect("write");
+}
+
+/// A series with two books in `dir/reihe`.
+fn series(dir: &Path) -> PathBuf {
+    let root = dir.join("reihe");
+    write(&root, "reihe.yml", "titel: Hafen\n");
+    write(
+        &root,
+        "almanach/figuren/greta.md",
+        "---\nname: Greta Tann\n---\n",
+    );
+    write(
+        &root,
+        "almanach/figuren/jost.md",
+        "---\nname: Jost Tann\n---\n",
+    );
+    write(
+        &root,
+        "almanach/orte/hafen.md",
+        "---\nname: Alter Hafen\n---\n",
+    );
+    write(&root, "baende/band-1/band.yml", "band: 1\ntitel: Eins\n");
+    write(
+        &root,
+        "baende/band-1/manuskript/01-a.md",
+        "Niemand.\n\nGreta kam.\nGreta ging.\n",
+    );
+    write(&root, "baende/band-1/manuskript/02-b.md", "Tann schwieg.\n");
+    write(&root, "baende/band-2/band.yml", "band: 2\ntitel: Zwei\n");
+    write(
+        &root,
+        "baende/band-2/manuskript/01-c.md",
+        "Am Alten Hafen.\n\nDort stand Greta.\n",
+    );
+    root
+}
+
+fn load(root: &Path) -> SeriesFolder {
+    load_series(root).expect("series")
+}
+
+fn place(book: &str, file: &str, line: usize) -> Option<Place> {
+    Some(Place {
+        book: book.to_owned(),
+        file: file.to_owned(),
+        line,
+    })
+}
+
+/// Everything the index says, to compare two of them.
+fn all(index: &MentionIndex, folder: &SeriesFolder) -> String {
+    let chapters: Vec<_> = folder
+        .books
+        .iter()
+        .flat_map(|b| b.chapters.iter().map(|c| (&b.folder, &c.file)))
+        .map(|(b, c)| index.chapter(b, c).expect("chapter"))
+        .collect();
+    let register = index.register().expect("register");
+    format!(
+        "{register:?} {chapters:?} {:?}",
+        index.books().expect("books")
+    )
+}
+
+/// Every file below `root` with its content.
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut open = vec![root.to_path_buf()];
+    while let Some(folder) = open.pop() {
+        for item in fs::read_dir(folder).expect("folder") {
+            let path = item.expect("item").path();
+            if path.is_dir() {
+                found.insert(path.clone(), Vec::new());
+                open.push(path);
+            } else {
+                found.insert(path.clone(), fs::read(&path).expect("read"));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn appearances_per_book_and_chapter_with_the_first_and_the_last() {
+    let dir = tempfile::tempdir().expect("temp");
+    let folder = load(&series(dir.path()));
+    let mut index = MentionIndex::open(&dir.path().join("cache"), &folder.root).expect("open");
+    index.update(&folder).expect("update");
+
+    let greta = index.appearances(EntryKind::Figure, "greta").expect("read");
+    let counts: Vec<_> = greta
+        .chapters
+        .iter()
+        .map(|c| (c.book.as_str(), c.file.as_str(), c.certain, c.suggested))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("band-1", "01-a.md", 2, 0),
+            ("band-1", "02-b.md", 0, 1),
+            ("band-2", "01-c.md", 1, 0),
+        ]
+    );
+    assert_eq!(greta.first, place("band-1", "01-a.md", 3));
+    assert_eq!(greta.last, place("band-2", "01-c.md", 3));
+
+    // Only a suggestion: no first and no last place.
+    let jost = index.appearances(EntryKind::Figure, "jost").expect("read");
+    assert_eq!(
+        (jost.chapters.len(), jost.first, jost.last),
+        (1, None, None)
+    );
+    let none = index.appearances(EntryKind::Place, "jost").expect("read");
+    assert!(none.chapters.is_empty());
+
+    let register = index.register().expect("read");
+    let ids: Vec<_> = register.iter().map(|(e, _)| e.id.as_str()).collect();
+    assert_eq!(ids, ["greta", "jost", "hafen"]);
+    let chapter = index.chapter("band-1", "02-b.md").expect("read");
+    assert_eq!(chapter.len(), 1);
+    assert_eq!(chapter[0].bytes, 0..4);
+    assert_eq!(chapter[0].certainty, Certainty::Ambiguous);
+    assert_eq!(chapter[0].entries.len(), 2);
+    let books = index.books().expect("read");
+    let books: Vec<_> = books
+        .iter()
+        .map(|b| (b.book.as_str(), b.chapters, b.certain, b.suggested))
+        .collect();
+    assert_eq!(books, [("band-1", 2, 2, 1), ("band-2", 1, 2, 0)]);
+}
+
+#[test]
+fn an_update_follows_the_files_like_a_new_index() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let cache = dir.path().join("cache");
+    let mut index = MentionIndex::open(&cache, &root).expect("open");
+    index.update(&load(&root)).expect("update");
+
+    let steps: [&dyn Fn(); 5] = [
+        &|| {
+            write(
+                &root,
+                "baende/band-1/manuskript/01-a.md",
+                "Greta.\n\nJost.\n",
+            )
+        },
+        &|| write(&root, "baende/band-1/manuskript/00-neu.md", "Jost.\n"),
+        &|| fs::remove_file(root.join("baende/band-1/manuskript/02-b.md")).expect("remove"),
+        &|| {
+            write(
+                &root,
+                "almanach/figuren/jost.md",
+                "---\nname: Hanna Krug\n---\n",
+            )
+        },
+        &|| {
+            write(
+                &root,
+                "reihe.yml",
+                "titel: Hafen\nerwaehnungen:\n  ausnahmen: [Greta]\n",
+            )
+        },
+    ];
+    for (n, step) in steps.iter().enumerate() {
+        let before = all(&index, &load(&root));
+        step();
+        let folder = load(&root);
+        index.update(&folder).expect("update");
+        let mut fresh =
+            MentionIndex::open(&dir.path().join(format!("neu-{n}")), &root).expect("open");
+        fresh.rebuild(&folder).expect("rebuild");
+        let now = all(&index, &folder);
+        assert_eq!(now, all(&fresh, &folder), "step {n}");
+        assert_ne!(now, before, "step {n}");
+    }
+}
+
+#[test]
+fn a_lost_or_damaged_index_is_built_anew_and_the_series_stays() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path().join("reich");
+    copy(&testdaten::reihe_pfad(), &root);
+    let before = files(&root);
+    let folder = load(&root);
+    let cache = dir.path().join("cache");
+    let mut index = MentionIndex::open(&cache, &root).expect("open");
+    index.rebuild(&folder).expect("rebuild");
+    let expected = all(&index, &folder);
+    assert!(!index.register().expect("read").is_empty());
+    let path = index.path().to_path_buf();
+    drop(index);
+
+    let whole = fs::read(&path).expect("read");
+    let mut torn = whole.clone();
+    torn[4096..].fill(0x55);
+    // Gone, empty, no database, torn in the middle, of another version.
+    let mut other = whole.clone();
+    other[60..64].copy_from_slice(&99_u32.to_be_bytes());
+    for damaged in [
+        None,
+        Some(Vec::new()),
+        Some(b"x".repeat(5000)),
+        Some(torn),
+        Some(other),
+    ] {
+        match damaged {
+            None => fs::remove_file(&path).expect("remove"),
+            Some(bytes) => fs::write(&path, bytes).expect("write"),
+        }
+        let mut index = MentionIndex::open(&cache, &root).expect("open");
+        assert!(index.register().expect("read").is_empty());
+        index.update(&folder).expect("update");
+        assert_eq!(all(&index, &folder), expected);
+    }
+    // Opened again without a change it still knows everything.
+    let index = MentionIndex::open(&cache, &root).expect("open");
+    assert_eq!(all(&index, &folder), expected);
+    assert!(files(&root) == before, "the series was changed");
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("folder");
+    for item in fs::read_dir(from).expect("folder") {
+        let path = item.expect("item").path();
+        let target = to.join(path.file_name().expect("name"));
+        if path.is_dir() {
+            copy(&path, &target);
+        } else {
+            fs::copy(&path, &target).expect("copy");
+        }
+    }
+}
+
+#[test]
+fn the_index_never_lies_in_the_series() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let before = files(&root);
+    let mut places = vec![
+        root.clone(),
+        root.join("cache/tief"),
+        root.join("baende/../x"),
+    ];
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&root, &link).expect("link");
+        places.push(link.join("cache"));
+        places.push(dir.path().join("neu/../reihe/cache"));
+    }
+    // The same folder under its other path; not every Mac has the temporary folder there.
+    let other = Path::new("/System/Volumes/Data").join(
+        root.canonicalize()
+            .expect("path")
+            .strip_prefix("/")
+            .unwrap_or(&root),
+    );
+    if other.exists() {
+        places.push(other.join("cache"));
+    }
+    for place in places {
+        assert!(
+            matches!(
+                MentionIndex::open(&place, &root),
+                Err(IndexError::Location(_))
+            ),
+            "{}",
+            place.display()
+        );
+    }
+    assert!(files(&root) == before);
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let cache = dir.path().join("cache");
+    let path = MentionIndex::open(&cache, &root)
+        .expect("open")
+        .path()
+        .to_path_buf();
+    fs::remove_file(&path).expect("remove");
+    let target = root.join("reihe.yml");
+    std::os::unix::fs::symlink(&target, &path).expect("link");
+    let before = fs::read(&target).expect("read");
+    assert!(matches!(
+        MentionIndex::open(&cache, &root),
+        Err(IndexError::Location(_))
+    ));
+    assert_eq!(fs::read(&target).expect("read"), before);
+}
+
+#[test]
+fn a_chapter_that_cannot_be_read_leaves_the_index() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let mut index = MentionIndex::open(&dir.path().join("cache"), &root).expect("open");
+    index.update(&load(&root)).expect("update");
+    fs::write(root.join("baende/band-2/manuskript/01-c.md"), b"Greta \xff").expect("write");
+    index.update(&load(&root)).expect("update");
+    assert!(index.chapter("band-2", "01-c.md").expect("read").is_empty());
+    assert_eq!(index.books().expect("read").len(), 1);
+}

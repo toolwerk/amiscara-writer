@@ -69,4 +69,4 @@ Das Laden hat #40 nicht beschleunigt: Das Verzeichnis der Namen, das dabei rund 
 
 ### Nach #26
 
-Den Erwähnungsindex gibt es noch nicht. Wenn er steht, kommen zwei Messpunkte dazu: ihn für die ganze Reihe aufbauen und ihn nach dem Sichern eines Kapitels nachziehen, beides im Hintergrund, während die Grenzen oben weiter gelten (#302).
+Den Erwähnungsindex gibt es im Kern (`docs/format.md`, Abschnitt "Erwähnungen"). Es fehlen noch zwei Messpunkte: ihn für die ganze Reihe aufbauen und ihn nach dem Sichern eines Kapitels nachziehen, beides im Hintergrund, während die Grenzen oben weiter gelten (#302).

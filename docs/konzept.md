@@ -87,7 +87,7 @@ Technisch: Aussagen als Zeilen mit `ab:`/`bis:` im Front Matter oder in einem Ab
 
 ### Erwähnungen
 
-Writer erkennt Namen und Aliase im Manuskript (Wortliste aus dem Almanach) und führt einen Index: wo kommt wer vor, wann zum ersten Mal, wann zuletzt. Das ist die Grundlage für Personenregister, Cameo-Planung und Konsistenzprüfung. Erkennung ist Vorschlag, der Autor bestätigt Treffer, damit "Stempel" nicht zum Ort wird.
+Writer erkennt Namen und Aliase im Manuskript (Wortliste aus dem Almanach) und führt einen Index: wo kommt wer vor, wann zum ersten Mal, wann zuletzt. Das ist die Grundlage für Personenregister, Cameo-Planung und Konsistenzprüfung. Eindeutige Treffer zählen von selbst: bei über tausend Figuren-Erwähnungen je Band wäre es nicht zu leisten, jede zu bestätigen (`docs/spikes/erwaehnungen.md`). Mehrdeutige Namen und Namen in Wörtern mit Bindestrich sind Vorschläge, die der Autor bestätigt (#339). Wörter wie "Stempel" nimmt eine Ausnahmeliste je Reihe aus. Regeln: `docs/format.md`, Abschnitt "Erwähnungen".
 
 ## Funktionen
 

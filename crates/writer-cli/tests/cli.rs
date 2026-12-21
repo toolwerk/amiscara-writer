@@ -36,10 +36,14 @@ fn path(dir: &Path) -> &str {
 #[test]
 fn help_and_version_are_german() {
     for (args, names) in [
-        (&["--help"][..], &["oeffnen", "export", "umwandeln"][..]),
+        (
+            &["--help"][..],
+            &["oeffnen", "export", "index", "umwandeln"][..],
+        ),
         (&["umwandeln", "--help"], &["--titel", "--ausfuehren"]),
         (&["oeffnen", "--help"], &["<REIHE>"]),
         (&["export", "--help"], &["manuskript", "ebook"]),
+        (&["index", "--help"], &["<REIHE>", "--ablage <ORDNER>"]),
         (
             &["export", "manuskript", "--help"],
             &["--kapitel", "--layout", "--autor"],
@@ -516,4 +520,54 @@ fn a_missing_folder_is_named() {
         missing.display()
     );
     assert_eq!(err, wanted);
+}
+
+#[test]
+fn index_counts_the_mentions_and_changes_nothing_in_the_series() {
+    let dir = tempfile::tempdir().expect("temp");
+    let series = dir.path().join("reihe");
+    for (file, text) in [
+        ("reihe.yml", "titel: Hafen\n"),
+        ("almanach/figuren/greta.md", "---\nname: Greta Tann\n---\n"),
+        ("almanach/orte/krumm.md", "Ohne Kopf.\n"),
+        ("baende/band-1/band.yml", "band: 1\ntitel: Eins\n"),
+        (
+            "baende/band-1/manuskript/01-a.md",
+            "Greta und die Greta-Akte.\n",
+        ),
+        ("baende/band-2/band.yml", "band: 2\ntitel: Zwei\n"),
+        ("baende/band-2/manuskript/01-b.md", "Greta Tann.\n"),
+    ] {
+        let path = series.join(file);
+        fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+        fs::write(path, text).expect("write");
+    }
+    let place = dir.path().join("ablage");
+    let args = ["index", path(&series), "--ablage", path(&place)];
+    // A second run replaces the index.
+    for _ in 0..2 {
+        let (code, out, err) = call(&args);
+        assert_eq!(code, OK, "{err}");
+        let lines: Vec<_> = out.lines().collect();
+        assert_eq!(
+            lines[..3],
+            [
+                "band-1  1 Kapitel  1 Erwähnungen  1 Vorschläge",
+                "band-2  1 Kapitel  1 Erwähnungen  0 Vorschläge",
+                "2 Erwähnungen, 1 Vorschläge",
+            ]
+        );
+        assert!(lines[3].starts_with("Index: "), "{out}");
+        assert!(err.contains("almanach/orte/krumm.md"), "{err}");
+    }
+    assert_eq!(fs::read_dir(&place).expect("folder").count(), 1);
+
+    let inside = series.join("cache");
+    let (code, out, err) = call(&["index", path(&series), "--ablage", path(&inside)]);
+    assert_eq!((code, out.as_str()), (FAILED, ""));
+    assert!(err.contains("nicht im Ordner der Reihe"), "{err}");
+    assert!(!inside.exists());
+    let (code, _, err) = call(&["index", path(&place), "--ablage", path(&place)]);
+    assert_eq!(code, FAILED);
+    assert!(!err.is_empty());
 }

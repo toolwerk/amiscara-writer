@@ -63,6 +63,8 @@ amiscara-writer --help
 
 `amiscara-writer oeffnen <reihe>` zeigt Bände, Kapitel, Wörter und alle Meldungen einer Reihe. `amiscara-writer export manuskript <reihe> <band> <ziel.rtf>` schreibt das Manuskript eines Bandes, `amiscara-writer export ebook <reihe> <band> <ziel.epub>` ein E-Book.
 
+`amiscara-writer index <reihe>` findet, wo Einträge des Almanachs in den Kapiteln vorkommen, und baut den Index dazu neu auf. Er liegt im Cache-Ordner des Benutzers, nie in der Reihe.
+
 `amiscara-writer umwandeln <ordner>` macht aus einem vorhandenen Buch-Repo mit eigenem Aufbau einen Reihenordner. Der Befehl zeigt zuerst nur, was er ändern würde, und wandelt erst mit `--ausfuehren` um. Regeln und Exit-Codes: [`docs/format.md`](docs/format.md), Abschnitt "Befehl".
 
 ## Logo und App-Icon

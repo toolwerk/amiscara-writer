@@ -112,7 +112,7 @@ Je ein Issue, Label `spike`, Bericht in `docs/spikes/`.
 - Einstellungen (Schreiben, Almanach-Typen, Ordner).
 - Fehlerfälle, leere Zustände, Wiederherstellung, Leistung bei großen Reihen (8 Bände, über 1 Mio. Zeichen Almanach).
 - Release: signieren, notarisieren, Sparkle-Feed, `scripts/release.sh`.
-- Befehl `amiscara-writer` mit den ersten Unterbefehlen (öffnen, Export als Manuskript und E-Book). Den Index neu aufzubauen kommt mit dem Erwähnungsindex (#26).
+- Befehl `amiscara-writer` mit den ersten Unterbefehlen (öffnen, Export als Manuskript und E-Book). Den Erwähnungsindex baut `amiscara-writer index` neu auf (#26).
 
 **Fertig, wenn** der Maintainer das Reich damit im Alltag pflegt.
 

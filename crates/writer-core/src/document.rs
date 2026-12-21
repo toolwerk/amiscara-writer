@@ -184,6 +184,7 @@ fn shown_size(bytes: u64) -> String {
 
 const FOLDER_GONE: &str = "Der Ordner der Datei ist nicht mehr der, in dem sie geöffnet wurde (verschoben, ersetzt oder neu angelegt); Writer schreibt nicht an den neuen Ort.";
 const FILE_GONE: &str = "Die Datei ist nicht mehr da.";
+const NO_SAVE_THROUGH_LINK: &str = "Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein.";
 
 fn hash(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -509,14 +510,16 @@ impl Document {
 
     /// Writes `text` in the format of the file and keeps it as the current
     /// text. Without `overwrite`, a file changed from outside since it was
-    /// last read or saved is left alone.
+    /// last read or saved is left alone. A symbolic link at the path is never
+    /// followed, also if the document was opened through it.
     ///
     /// # Errors
     ///
     /// [`DocumentError::ChangedOnDisk`] without `overwrite` if the file
     /// changed, [`DocumentError::Unencodable`] if the encoding lacks a
-    /// character, [`DocumentError::Write`] if writing fails. The file and
-    /// the document stay unchanged then.
+    /// character, [`DocumentError::Write`] if writing fails or a link lies at
+    /// the path (in an open folder without `overwrite` that counts as a
+    /// change). The file and the document stay unchanged then.
     pub fn save(&self, text: &str, overwrite: bool) -> Result<(), DocumentError> {
         self.save_in(text, overwrite, None)
     }
@@ -538,8 +541,15 @@ impl Document {
         encoding: Option<&'static Encoding>,
     ) -> Result<(), DocumentError> {
         let mut inner = self.lock();
-        if inner.place.is_none() && !overwrite && inner.check_disk()?.is_some() {
-            return Err(DocumentError::ChangedOnDisk);
+        if inner.place.is_none() {
+            // Before the comparison, which reads through the link: the author learns the
+            // reason, not only that something changed.
+            if is_link(&inner.path) {
+                return Err(DocumentError::Write(NO_SAVE_THROUGH_LINK.to_owned()));
+            }
+            if !overwrite && inner.check_disk()?.is_some() {
+                return Err(DocumentError::ChangedOnDisk);
+            }
         }
         let mut format = inner.format;
         if let Some(encoding) = encoding {
@@ -561,16 +571,7 @@ impl Document {
                     place
                         .dir
                         .write(&place.name, &bytes)
-                        .map_err(|refusal| match refusal {
-                            WriteRefusal::Link => DocumentError::Write(
-                                "Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein."
-                                    .to_owned(),
-                            ),
-                            WriteRefusal::NotPlainFile => DocumentError::Write(
-                                "Die Datei ist keine gewöhnliche Datei.".to_owned(),
-                            ),
-                            WriteRefusal::Failed(e) => DocumentError::Write(e.to_string()),
-                        })?;
+                        .map_err(|refusal| write_error(&refusal))?;
                 } else if inner.disk == Fingerprint::Missing {
                     // Known as gone: the file is created anew, a file back meanwhile
                     // stays untouched.
@@ -585,7 +586,7 @@ impl Document {
                     replace_unchanged(&place.dir, &place.name, &bytes, inner.disk)?;
                 }
             }
-            None => write_atomic(&inner.path, &bytes)?,
+            None => put_at(&inner.path, &bytes)?,
         }
         inner.disk = Fingerprint::of(&bytes);
         inner.format = format;
@@ -946,8 +947,7 @@ fn resolve(path: &Path) -> PathBuf {
     let mut current = path.to_path_buf();
     // Follow a chain of links by hand, with a limit against loops.
     for _ in 0..32 {
-        let is_link = fs::symlink_metadata(&current).is_ok_and(|m| m.file_type().is_symlink());
-        if !is_link {
+        if !is_link(&current) {
             break;
         }
         let Ok(link) = fs::read_link(&current) else {
@@ -961,41 +961,55 @@ fn resolve(path: &Path) -> PathBuf {
     current
 }
 
-/// Replaces the file at `path` with `bytes` through a temporary file in
-/// the same folder. A symbolic link stays and its target is replaced. On
-/// macOS and Linux the folder of the target is opened once and the file
-/// written there with [`OpenDir::write`]; elsewhere the same rules apply by
-/// path. Rights lose setuid, setgid and sticky bit.
+/// Whether a symbolic link lies at `path`.
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// The error of a save for what [`OpenDir::write`] refused.
+fn write_error(refusal: &WriteRefusal) -> DocumentError {
+    DocumentError::Write(match refusal {
+        WriteRefusal::Link => NO_SAVE_THROUGH_LINK.to_owned(),
+        WriteRefusal::NotPlainFile => "Die Datei ist keine gewöhnliche Datei.".to_owned(),
+        WriteRefusal::Failed(e) => e.to_string(),
+    })
+}
+
+/// Replaces the file at `path` with `bytes` as [`put_at`], but a symbolic link stays and
+/// its target is replaced: for files of the app itself, not for those of an author.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
-    let target = resolve(path);
+    put_at(&resolve(path), bytes)
+}
+
+/// Replaces the file at `path` with `bytes` through a temporary file in the same folder; a
+/// symbolic link at `path` is refused. On macOS and Linux the folder is opened once and the
+/// file written there with [`OpenDir::write`]; elsewhere the same rules apply by path.
+/// Rights lose setuid, setgid and sticky bit.
+fn put_at(path: &Path, bytes: &[u8]) -> Result<(), DocumentError> {
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     {
-        use crate::open::WriteRefusal;
-
-        let write_error = |reason: String| DocumentError::Write(reason);
-        let folder = match target.parent() {
+        let failed = |reason: String| DocumentError::Write(reason);
+        let folder = match path.parent() {
             Some(folder) if !folder.as_os_str().is_empty() => folder,
             _ => Path::new("."),
         };
-        let name = target
+        let name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .ok_or_else(|| write_error("Der Dateiname ist kein gültiger Text.".to_owned()))?;
+            .ok_or_else(|| failed("Der Dateiname ist kein gültiger Text.".to_owned()))?;
         let dir = OpenDir::below(folder, Path::new("")).map_err(|refusal| match refusal {
-            OpenRefusal::Unreadable(e) => write_error(e.to_string()),
-            _ => write_error("Der Ordner der Datei ist kein Ordner.".to_owned()),
+            OpenRefusal::Unreadable(e) => failed(e.to_string()),
+            _ => failed("Der Ordner der Datei ist kein Ordner.".to_owned()),
         })?;
-        dir.write(name, bytes).map_err(|refusal| match refusal {
-            WriteRefusal::Link => write_error("Die Datei ist eine Verknüpfung.".to_owned()),
-            WriteRefusal::NotPlainFile => {
-                write_error("Die Datei ist keine gewöhnliche Datei.".to_owned())
-            }
-            WriteRefusal::Failed(e) => write_error(e.to_string()),
-        })
+        dir.write(name, bytes)
+            .map_err(|refusal| write_error(&refusal))
     }
     #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
     {
-        crate::dir::put_by_path(&target, bytes).map_err(|e| DocumentError::Write(e.to_string()))
+        if is_link(path) {
+            return Err(write_error(&WriteRefusal::Link));
+        }
+        crate::dir::put_by_path(path, bytes).map_err(|e| DocumentError::Write(e.to_string()))
     }
 }
 
@@ -1307,8 +1321,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn save_keeps_permissions_and_symlink() {
-        use std::os::unix::fs::{PermissionsExt as _, symlink};
+    fn save_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
 
         let dir = TempDir::new("permissions");
         let path = dir.file("notiz.md", b"alt\n");
@@ -1317,18 +1331,6 @@ mod tests {
         doc.save("neu\n", false).expect("save");
         let mode = fs::metadata(&path).expect("meta").permissions().mode();
         assert_eq!(mode & 0o777, 0o640);
-
-        let link = dir.0.join("link.md");
-        symlink(&path, &link).expect("symlink");
-        let linked = Document::open(&link).expect("open link");
-        linked.save("über den Link\n", false).expect("save link");
-        assert!(
-            fs::symlink_metadata(&link)
-                .expect("meta")
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(fs::read_to_string(&path).expect("read"), "über den Link\n");
         assert!(leftovers(&dir.0).is_empty());
     }
 
@@ -1351,24 +1353,81 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn link_with_missing_target_stays_a_link() {
+    fn saving_refuses_a_link_put_in_place_of_the_file() {
         use std::os::unix::fs::symlink;
 
-        let dir = TempDir::new("dangling");
+        // The target reads like the file, differs from it or is missing.
+        for target in [Some("alt\n"), Some("fremd\n"), None] {
+            let dir = TempDir::new("link-instead");
+            let outside = TempDir::new("link-target");
+            let path = dir.file("notiz.md", b"alt\n");
+            let away = outside.0.join("privat.md");
+            let doc = Document::open(&path).expect("open");
+            if let Some(text) = target {
+                fs::write(&away, text).expect("write");
+            }
+            fs::remove_file(&path).expect("remove");
+            symlink(&away, &path).expect("symlink");
+
+            let refused = Err(DocumentError::Write(super::NO_SAVE_THROUGH_LINK.to_owned()));
+            for overwrite in [false, true] {
+                assert_eq!(doc.save("neu\n", overwrite), refused, "{target:?}");
+                assert_eq!(doc.save_as_utf8("neu\n", overwrite), refused, "{target:?}");
+            }
+            // Also right after the state on disk was taken as known.
+            doc.acknowledge_disk().expect("acknowledge");
+            assert_eq!(doc.save("neu\n", false), refused, "{target:?}");
+            // The way behind the first check refuses the link as well.
+            assert_eq!(super::put_at(&path, b"neu\n"), refused, "{target:?}");
+
+            assert_eq!(fs::read_to_string(&away).ok().as_deref(), target);
+            assert!(super::is_link(&path));
+            assert_eq!(doc.text(), "alt\n");
+            assert!(leftovers(&dir.0).is_empty() && leftovers(&outside.0).is_empty());
+
+            // With an ordinary file back in place it saves again.
+            fs::remove_file(&path).expect("remove link");
+            fs::write(&path, "alt\n").expect("write");
+            doc.save("neu\n", true).expect("save");
+            assert_eq!(fs::read(&path).expect("read"), b"neu\n");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_document_opened_through_a_link_is_read_but_not_saved() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new("open-link");
         let path = dir.file("ziel.md", b"alt\n");
         let link = dir.0.join("link.md");
         symlink("ziel.md", &link).expect("symlink");
         let doc = Document::open(&link).expect("open link");
+        assert_eq!(doc.text(), "alt\n");
+        assert!(matches!(
+            doc.save("neu\n", true),
+            Err(DocumentError::Write(_))
+        ));
+        assert_eq!(fs::read(&path).expect("read"), b"alt\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_of_the_app_keep_their_link() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new("app-link");
+        let path = dir.file("ziel.json", b"alt");
+        let link = dir.0.join("link.json");
+        symlink("ziel.json", &link).expect("symlink");
+        super::write_atomic(&link, b"neu").expect("write");
+        assert!(super::is_link(&link));
+        assert_eq!(fs::read(&path).expect("read"), b"neu");
+        // A link whose target is gone stays as well.
         fs::remove_file(&path).expect("remove target");
-        doc.acknowledge_disk().expect("acknowledge");
-        doc.save("neu\n", false).expect("save");
-        assert!(
-            fs::symlink_metadata(&link)
-                .expect("meta")
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(fs::read(&path).expect("read"), b"neu\n");
+        super::write_atomic(&link, b"wieder").expect("write");
+        assert!(super::is_link(&link));
+        assert_eq!(fs::read(&path).expect("read"), b"wieder");
     }
 
     #[cfg(unix)]

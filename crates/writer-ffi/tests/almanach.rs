@@ -419,6 +419,30 @@ fn a_file_changed_from_outside_is_not_overwritten() {
     assert!(!file.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn an_entry_swapped_for_a_link_is_not_saved_through_it() {
+    let dir = small_series();
+    let file = dir.path().join("almanach/orte/mole.md");
+    let place = EntryDocument::open(path_string(dir.path()), EntryType::Place, "mole.md".into())
+        .expect("open");
+    // The target reads exactly like the entry, so only the link gives it away.
+    let outside = tempfile::tempdir().expect("tempdir");
+    let target = outside.path().join("privat.md");
+    let before = fs::read(&file).expect("file");
+    fs::write(&target, &before).expect("target");
+    fs::remove_file(&file).expect("remove");
+    std::os::unix::fs::symlink(&target, &file).expect("link");
+    let refused = place
+        .set_field("art".into(), text("Hafen"))
+        .expect_err("refused");
+    assert!(
+        matches!(&refused, EntryFailure::Write { reason } if reason.contains("Verknüpfung")),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read(&target).expect("target"), before);
+}
+
 #[test]
 fn only_a_plain_file_name_is_opened() {
     let dir = small_series();

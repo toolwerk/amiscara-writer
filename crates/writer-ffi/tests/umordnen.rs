@@ -142,7 +142,7 @@ fn a_chapter_goes_into_another_book_and_back() {
         "01-anfang.md".into(),
         "02-band".into(),
         vec!["01-ebbe.md".into()],
-        0,
+        Some(0),
     )
     .expect("move");
     assert_eq!(done.to_file, "01-anfang.md");

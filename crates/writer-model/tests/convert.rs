@@ -1,0 +1,365 @@
+//! Converting a book repository into a series folder, only in temporary folders.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use writer_model::convert::{ConvertError, ConvertPlan, ConvertStep, Source, apply, plan};
+use writer_model::{Severity, load_series};
+
+const TITLE: Option<&str> = Some("Die \"Küste\": Alles");
+const BROKEN: &str = "---\r\ntitel: Flut: Teil eins # Arbeitstitel\r\nkapitel: 1\r\nstatus: aktiv\r\nhinweis: Rahmen: Merle erzählt\r\n---\r\n\r\n# Flut: Teil eins\r\n\r\nhinweis: Das: bleibt.  \r\n---\r\nEnde";
+
+/// A repository with two books; the first chapter of the first one is no readable YAML.
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    write(
+        root,
+        "buecher/band-1/buch.yml",
+        "band: \"1\"\ntitel: \"Flut\"\nakzentfarbe: \"#102030\" # Umschlag\n",
+    );
+    write(root, "buecher/band-1/manuskript/01-flut.md", BROKEN);
+    write(
+        root,
+        "buecher/band-1/manuskript/02-ebbe.md",
+        "---\ntitel: Ebbe #2\n---\nText: hier.\n",
+    );
+    write(root, "buecher/band-1/umschlag/rueckseite.tex", "x");
+    write(
+        root,
+        "buecher/band-2/buch.yml",
+        "band: \"2\"\ntitel: Ebbe\n",
+    );
+    write(
+        root,
+        "buecher/band-2/manuskript/01-a.md",
+        "Ohne Kopfdaten.\n",
+    );
+    write(root, "README.md", "buecher/\n");
+    dir
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+    fs::write(path, text).expect("write");
+}
+
+/// Every path below `root` with the bytes of the files.
+fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, at: &Path, found: &mut BTreeMap<String, Vec<u8>>) {
+        for item in fs::read_dir(at).expect("read dir") {
+            let path = item.expect("item").path();
+            if path.is_dir() {
+                walk(root, &path, found);
+            } else {
+                let name = path.strip_prefix(root).expect("below").to_string_lossy();
+                found.insert(name.into_owned(), fs::read(&path).unwrap_or_default());
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    walk(root, root, &mut found);
+    found
+}
+
+fn planned(root: &Path) -> ConvertPlan {
+    plan(root, &Source::default(), TITLE).expect("plan")
+}
+
+fn convert(root: &Path) -> Vec<ConvertStep> {
+    apply(root, &Source::default(), TITLE, &planned(root)).expect("convert")
+}
+
+fn problems(root: &Path, title: Option<&str>) -> Vec<String> {
+    let before = files(root);
+    let plan = plan(root, &Source::default(), title).expect("plan");
+    let result = apply(root, &Source::default(), title, &plan);
+    assert_eq!(result, Err(ConvertError::Problems));
+    assert_eq!(files(root), before, "nothing changed");
+    plan.problems.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn the_preview_names_every_step_and_changes_nothing() {
+    let dir = repo();
+    let before = files(dir.path());
+    let plan = planned(dir.path());
+    let steps: Vec<String> = plan.steps.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        steps,
+        [
+            "buecher/band-1/manuskript/01-flut.md: Kopfdaten in Anführungszeichen setzen (`titel`, `hinweis`)",
+            "buecher/band-1/buch.yml: umbenennen in `band.yml`",
+            "buecher/band-2/buch.yml: umbenennen in `band.yml`",
+            "reihe.yml: anlegen mit dem Titel \"Die \\\"Küste\\\": Alles\"",
+            "buecher/: umbenennen in `baende/`",
+        ]
+    );
+    assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+    assert_eq!(files(dir.path()), before);
+}
+
+#[test]
+fn the_converted_folder_loads_without_errors_and_keeps_every_text() {
+    let dir = repo();
+    let before = files(dir.path());
+    assert_eq!(convert(dir.path()).len(), 5);
+
+    let mut wanted: BTreeMap<String, Vec<u8>> = before
+        .into_iter()
+        .map(|(name, bytes)| {
+            let name = name
+                .replace("buecher/", "baende/")
+                .replace("buch.yml", "band.yml");
+            (name, bytes)
+        })
+        .collect();
+    wanted.insert(
+        "reihe.yml".into(),
+        "titel: \"Die \\\"Küste\\\": Alles\"\n".into(),
+    );
+    let text = BROKEN
+        .replacen("Flut: Teil eins #", "\"Flut: Teil eins\" #", 1)
+        .replacen("Rahmen: Merle erzählt", "\"Rahmen: Merle erzählt\"", 1);
+    wanted.insert("baende/band-1/manuskript/01-flut.md".into(), text.into());
+    assert_eq!(files(dir.path()), wanted);
+
+    let series = load_series(dir.path()).expect("series");
+    let errors: Vec<_> = series
+        .messages
+        .iter()
+        .filter(|m| m.severity == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        series.series.expect("reihe.yml").title,
+        "Die \"Küste\": Alles"
+    );
+    assert_eq!(series.books.len(), 2);
+    assert_eq!(
+        series.books[0].chapters[0].chapter.title.as_deref(),
+        Some("Flut: Teil eins")
+    );
+}
+
+#[test]
+fn a_second_run_has_nothing_to_do() {
+    let dir = repo();
+    convert(dir.path());
+    let plan = plan(dir.path(), &Source::default(), None).expect("plan");
+    assert_eq!(plan, ConvertPlan::default());
+}
+
+#[test]
+fn a_run_goes_on_where_another_stopped() {
+    let dir = repo();
+    fs::rename(
+        dir.path().join("buecher/band-1/buch.yml"),
+        dir.path().join("buecher/band-1/band.yml"),
+    )
+    .expect("rename");
+    write(dir.path(), "reihe.yml", "titel: Vorhanden\n");
+    assert_eq!(convert(dir.path()).len(), 3);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("reihe.yml")).expect("read"),
+        "titel: Vorhanden\n"
+    );
+    assert_eq!(planned(dir.path()), ConvertPlan::default());
+}
+
+#[test]
+fn other_names_of_folder_and_file() {
+    let dir = tempfile::tempdir().expect("temp");
+    write(dir.path(), "books/eins/info.yml", "band: 1\ntitel: Eins\n");
+    let source = Source {
+        books: "books".into(),
+        book_file: "info.yml".into(),
+    };
+    let plan = plan(dir.path(), &source, TITLE).expect("plan");
+    apply(dir.path(), &source, TITLE, &plan).expect("convert");
+    assert!(dir.path().join("baende/eins/band.yml").is_file());
+}
+
+#[test]
+fn both_folders_or_both_book_files_are_a_problem() {
+    let dir = repo();
+    write(dir.path(), "baende/x/band.yml", "titel: X\n");
+    let found = problems(dir.path(), TITLE);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("buecher: Daneben liegt schon"));
+
+    let dir = repo();
+    write(dir.path(), "buecher/band-2/band.yml", "titel: X\n");
+    let found = problems(dir.path(), TITLE);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("buecher/band-2/buch.yml: Daneben liegt schon"));
+}
+
+#[test]
+fn a_missing_title_and_a_folder_without_books_are_a_problem() {
+    let dir = repo();
+    for title in [None, Some("  ")] {
+        let found = problems(dir.path(), title);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with("reihe.yml: Die Datei fehlt."));
+    }
+    let empty = tempfile::tempdir().expect("temp");
+    assert!(problems(empty.path(), TITLE)[0].starts_with("buecher: Weder"));
+    let missing = plan(&empty.path().join("nix"), &Source::default(), TITLE);
+    assert!(matches!(missing, Err(ConvertError::Folder(_))));
+}
+
+#[test]
+fn what_quotes_do_not_heal_stays_a_problem_with_its_line() {
+    for front in [
+        "titel: \"offen",
+        "titel: \"A\" und: B",
+        "titel: A: B\n  weiter",
+        "liste: [a, b",
+        "stand: A: B\nfeld: [offen",
+        "titel: [a, b]",
+    ] {
+        let dir = repo();
+        write(
+            dir.path(),
+            "buecher/band-1/manuskript/03-c.md",
+            &format!("---\nkapitel: 3\n{front}\n---\nText\n"),
+        );
+        let found = problems(dir.path(), TITLE);
+        assert!(!found.is_empty(), "{front}");
+        for problem in found {
+            assert!(
+                problem.starts_with("buecher/band-1/manuskript/03-c.md: Zeile "),
+                "{problem}"
+            );
+            assert!(problem.ends_with("Bitte von Hand ändern."), "{problem}");
+        }
+    }
+}
+
+#[test]
+fn readable_front_matter_stays_as_it_is() {
+    let dir = repo();
+    let text = "---\ntitel: 'A: B'\nnotiz: 12:30 # um: vier\nblock: |\n  a: b: c\nadresse: http://x\n---\n";
+    write(dir.path(), "buecher/band-1/manuskript/03-c.md", text);
+    assert_eq!(convert(dir.path()).len(), 5);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("baende/band-1/manuskript/03-c.md")).expect("read"),
+        text
+    );
+}
+
+#[test]
+fn a_folder_changed_since_the_preview_is_left_alone() {
+    let dir = repo();
+    let plan = planned(dir.path());
+    write(dir.path(), "buecher/band-3/buch.yml", "titel: Neu\n");
+    let before = files(dir.path());
+    let result = apply(dir.path(), &Source::default(), TITLE, &plan);
+    assert_eq!(result, Err(ConvertError::Changed));
+    assert_eq!(files(dir.path()), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_are_not_followed() {
+    use std::os::unix::fs::symlink;
+
+    let outside = tempfile::tempdir().expect("temp");
+    write(outside.path(), "manuskript/01-a.md", BROKEN);
+    write(outside.path(), "buch.yml", "titel: Fremd\n");
+    let untouched = files(outside.path());
+    for (at, target) in [
+        ("buecher/fremd", ""),
+        ("buecher/band-2/manuskript/02-b.md", "manuskript/01-a.md"),
+        ("reihe.yml", "buch.yml"),
+        ("baende", ""),
+    ] {
+        let dir = repo();
+        symlink(outside.path().join(target), dir.path().join(at)).expect("link");
+        let plan = planned(dir.path());
+        assert!(
+            plan.problems.iter().any(|p| p.path == Path::new(at)),
+            "{at}: {:?}",
+            plan.problems
+        );
+        let result = apply(dir.path(), &Source::default(), TITLE, &plan);
+        assert_eq!(result, Err(ConvertError::Problems));
+    }
+    let dir = repo();
+    fs::remove_dir_all(dir.path().join("buecher")).expect("remove");
+    symlink(outside.path(), dir.path().join("buecher")).expect("link");
+    assert!(!planned(dir.path()).problems.is_empty());
+    assert_eq!(files(outside.path()), untouched);
+}
+
+#[cfg(unix)]
+#[test]
+fn without_the_right_to_create_files_nothing_is_changed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = repo();
+    let locked = dir.path().join("buecher/band-2");
+    let before = files(dir.path());
+    let plan = planned(dir.path());
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).expect("lock");
+    let writable = fs::write(locked.join("probe"), "").is_ok();
+    let result = apply(dir.path(), &Source::default(), TITLE, &plan);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock");
+    if writable {
+        return; // Runs as root, where no right is missing.
+    }
+    assert!(
+        matches!(&result, Err(ConvertError::NotWritable { path, .. }) if path == Path::new("buecher/band-2")),
+        "{result:?}"
+    );
+    assert_eq!(files(dir.path()), before);
+}
+
+/// Prints only numbers about a real repository. Give a copy, it is converted:
+/// `WRITER_CONVERT_PROBE=<copy> cargo test -p writer-model --test convert -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a copy of a book repository in WRITER_CONVERT_PROBE"]
+fn probe_of_book_repo() {
+    let root = std::env::var_os("WRITER_CONVERT_PROBE").expect("WRITER_CONVERT_PROBE");
+    let root = Path::new(&root);
+    let before = files(root);
+    let plan = planned(root);
+    println!(
+        "{} Schritte, {} Probleme",
+        plan.steps.len(),
+        plan.problems.len()
+    );
+    let quoted = plan
+        .steps
+        .iter()
+        .filter(|s| matches!(s, ConvertStep::QuoteFrontMatter { .. }))
+        .count();
+    apply(root, &Source::default(), TITLE, &plan).expect("convert");
+    let after = files(root);
+    let changed = before
+        .iter()
+        .filter(|(name, bytes)| {
+            let new = match name.strip_prefix("buecher/") {
+                Some(rest) => format!("baende/{}", rest.replace("buch.yml", "band.yml")),
+                None => (*name).clone(),
+            };
+            after.get(&new) != Some(bytes)
+        })
+        .count();
+    assert_eq!(changed, quoted, "only the chapters named change");
+    let series = load_series(root).expect("series");
+    let errors = series
+        .messages
+        .iter()
+        .filter(|m| m.severity == Severity::Error)
+        .count();
+    println!(
+        "{} Bände, {errors} Fehler, {} Meldungen",
+        series.books.len(),
+        series.messages.len()
+    );
+    assert_eq!(errors, 0);
+}

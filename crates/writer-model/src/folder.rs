@@ -140,23 +140,26 @@ pub struct Message {
 /// `path: Zeile 3, Feld `titel`: text`, without a line `path: text`.
 impl fmt::Display for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let parts: Vec<_> = self
-            .path
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect();
-        // A file name must not break the line or change the direction of the text.
-        let path: String = parts
-            .join("/")
-            .chars()
-            .map(|c| if yaml::invisible(c) { ' ' } else { c })
-            .collect();
-        write!(f, "{path}: ")?;
+        write!(f, "{}: ", printable_path(&self.path))?;
         match self.line {
             Some(line) => write_located(f, line, self.field.as_deref(), &self.message),
             None => f.write_str(&self.message),
         }
     }
+}
+
+/// `path` as shown in a message, with `/` between its parts. A file name must not break
+/// the line or change the direction of the text.
+pub(crate) fn printable_path(path: &Path) -> String {
+    let parts: Vec<_> = path
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    parts
+        .join("/")
+        .chars()
+        .map(|c| if yaml::invisible(c) { ' ' } else { c })
+        .collect()
 }
 
 /// Why a folder cannot be loaded as a series at all.

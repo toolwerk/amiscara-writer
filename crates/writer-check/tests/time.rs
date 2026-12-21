@@ -103,10 +103,14 @@ fn a_chapter_outside_its_book_is_found() {
 
 #[test]
 fn a_book_with_one_date_is_open_to_the_other_side() {
-    let root = series(&[("2025-12-31", "Text."), ("2026-05-01", "Text.")]);
+    let root = series(&[
+        ("2025-12-30", "Text."),
+        ("2026-01-02", "Text."),
+        ("2026-05-01", "Text."),
+    ]);
     for (time, number, written) in [
         ("beginn: 2026-01-01", 1, "ab 2026-01-01"),
-        ("ende: 2025-12-31", 2, "bis 2025-12-31"),
+        ("ende: 2026-04-30", 3, "bis 2026-04-30"),
     ] {
         write(
             root.path(),
@@ -270,13 +274,9 @@ fn books_are_not_compared_with_each_other() {
     assert_eq!(findings(root.path()), Vec::new());
 }
 
-#[test]
-fn units_follow_the_calendar_of_the_series() {
-    let root = series(&[
-        ("0001-01-01", "Text."),
-        ("0001-02-01", "Einen Monat später."),
-        ("0001-02-21", "Zwei Wochen später."),
-    ]);
+/// The findings of `chapters` with the calendar whose fields are `calendar`.
+fn with_calendar(calendar: &str, chapters: &[(&str, &str)]) -> Vec<Finding> {
+    let root = series(chapters);
     write(
         root.path(),
         "reihe.yml",
@@ -287,51 +287,90 @@ fn units_follow_the_calendar_of_the_series() {
         "baende/01-erster/band.yml",
         "band: 1\ntitel: Erster\n",
     );
-    // Months of 80 days and a week of ten.
-    let days: Vec<String> = (1..=10).map(|n| format!("    - name: Tag{n}\n")).collect();
     write(
         root.path(),
         "almanach/zeit/kalender.md",
-        &format!(
-            "---\nname: Lang\nmonate:\n  - {{ name: Eins, tage: 80 }}\n  - {{ name: Zwei, tage: 80 }}\nwoche:\n  tage:\n{}  anker: {{ datum: 0001-01-01, tag: Tag1 }}\n---\n",
-            days.concat()
-        ),
+        &format!("---\nname: Eigener\n{calendar}---\n"),
     );
     let folder = load_series(root.path()).expect("series");
     assert!(folder.calendar.is_some(), "{:?}", folder.messages);
-    assert_eq!(check_time(&folder), Vec::new());
+    check_time(&folder)
+}
+
+/// `count` months of `days` days each.
+fn months(count: usize, days: usize) -> String {
+    let months: String = (1..=count)
+        .map(|n| format!("  - {{ name: Monat{n}, tage: {days} }}\n"))
+        .collect();
+    format!("monate:\n{months}")
 }
 
 #[test]
-fn leap_days_and_days_of_no_month_leave_room() {
-    let root = series(&[
-        ("0004-01-01", "Text."),
-        ("0005-01-01", "Elf Monate später."),
-    ]);
-    write(
-        root.path(),
-        "reihe.yml",
-        "titel: Testreihe\nsprache: de\nkalender: almanach/zeit/kalender.md\n",
+fn units_follow_the_calendar_of_the_series() {
+    // Two months of 80 days and a week of ten: each jump would be a finding with the
+    // lengths everybody knows.
+    let days: String = (1..=10).map(|n| format!("    - name: Tag{n}\n")).collect();
+    let calendar = format!(
+        "{}woche:\n  tage:\n{days}  anker: {{ datum: 0001-01-01, tag: Tag1 }}\n",
+        months(2, 80)
     );
-    write(
-        root.path(),
-        "baende/01-erster/band.yml",
-        "band: 1\ntitel: Erster\n",
+    let found = with_calendar(
+        &calendar,
+        &[
+            ("0001-01-01", "Text."),
+            ("0001-02-01", "Einen Monat später."),
+            ("0001-02-26", "Zwei Wochen später."),
+            ("0004-02-26", "Drei Jahre später."),
+        ],
     );
-    let months: String = (1..=12)
-        .map(|n| format!("  - {{ name: Monat{n}, tage: 30 }}\n"))
-        .collect();
-    write(
-        root.path(),
-        "almanach/zeit/kalender.md",
-        &format!(
-            "---\nname: Gleich\nmonate:\n{months}schaltregel:\n  tag_am_ende_von_monat: 12\n  teilbar:\n    - {{ durch: 4, schalt: true }}\n---\n"
-        ),
+    assert_eq!(found, Vec::new());
+}
+
+#[test]
+fn a_leap_day_leaves_room() {
+    let calendar = format!(
+        "{}schaltregel:\n  tag_am_ende_von_monat: 12\n  teilbar:\n    - {{ durch: 4, schalt: true }}\n",
+        months(12, 30)
     );
-    let folder = load_series(root.path()).expect("series");
-    let calendar = folder.calendar.as_ref().expect("calendar");
-    assert_eq!(calendar.year_length(4), 361);
-    assert_eq!(check_time(&folder), Vec::new());
+    // Twelve months of 361 days in all.
+    let found = with_calendar(
+        &calendar,
+        &[
+            ("0004-01-01", "Text."),
+            ("0005-01-01", "Elf Monate später."),
+        ],
+    );
+    assert_eq!(found, Vec::new());
+}
+
+#[test]
+fn days_of_no_month_leave_room() {
+    let calendar = format!(
+        "{}zusatztage:\n  - {{ name: Zwischentage, nach_monat: 2, anzahl: 5 }}\n",
+        months(2, 30)
+    );
+    // Two months and the five days between them.
+    let found = with_calendar(
+        &calendar,
+        &[
+            ("0001-02-01", "Text."),
+            ("0002-02-01", "Einen Monat später."),
+        ],
+    );
+    assert_eq!(found, Vec::new());
+}
+
+#[test]
+fn days_between_never_count_below_zero() {
+    assert_eq!(
+        messages(&[
+            ("2026-05-20", "Text."),
+            ("2026-05", "Zehn Monate später war es still.")
+        ]),
+        [
+            "Der Text sagt „Zehn Monate später“, zwischen dem vorigen Kapitel und diesem liegen 0 bis 11 Tage."
+        ]
+    );
 }
 
 #[test]

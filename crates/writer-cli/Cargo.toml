@@ -10,3 +10,14 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "amiscara-writer"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+writer-model = { path = "../writer-model" }
+
+[dev-dependencies]
+tempfile = "3"

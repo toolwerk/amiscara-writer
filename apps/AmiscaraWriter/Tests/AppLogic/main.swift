@@ -886,16 +886,17 @@ do {
     var history = ReorderHistory()
     check(history.isEmpty && history.last == nil, "am Anfang gibt es keinen Schritt")
     history.push(.scene(chapter: ChapterRef(bookFolder: "01", file: "01-a.md"), from: 1, to: 2, textAfter: "t"))
-    history.push(.chapters(bookFolder: "01", previousOrder: ["01-a.md", "02-b.md"]))
+    let left = [SourceLeft(path: "almanach/orte/mole.md", name: "Mole", index: 0, source: "Band 1, 1")]
+    history.push(.chapters(bookFolder: "01", previousOrder: ["01-a.md", "02-b.md"], left: left))
     history.push(.chapters(bookFolder: "02", previousOrder: ["01-a.md"]))
     history.renamed(inBook: "01", names)
     check(history.steps == [
         .scene(chapter: ChapterRef(bookFolder: "01", file: "02-a.md"), from: 1, to: 2, textAfter: "t"),
-        .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]),
+        .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"], left: left),
         .chapters(bookFolder: "02", previousOrder: ["01-a.md"]),
     ], "ältere Schritte sollen die neuen Dateinamen nennen")
     history.dropLast()
-    check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"]), "der neueste Schritt geht zuerst")
+    check(history.last == .chapters(bookFolder: "01", previousOrder: ["02-a.md", "01-b.md"], left: left), "der neueste Schritt geht zuerst")
     history.dropLast()
     history.dropLast()
     history.dropLast()
@@ -905,6 +906,11 @@ do {
     }
     check(history.steps.count == ReorderHistory.limit, "der Stapel soll begrenzt bleiben")
     check(history.steps.first == .chapters(bookFolder: "5", previousOrder: []), "die ältesten Schritte fallen weg")
+
+    check(SourceLeft.names([]) == nil, "ohne Quelle nennt die Meldung nichts")
+    check(SourceLeft.names(left + left) == "„Mole“", "ein Eintrag mit zwei Quellen steht einmal da")
+    let many = (1...7).map { SourceLeft(path: "\($0)", name: "E\($0)", index: 0, source: "") }
+    check(SourceLeft.names(many) == "„E1“, „E2“, „E3“, „E4“, „E5“ und 2 weitere", "viele Einträge werden gezählt")
 }
 
 // Umordnen: Szenen in ein anderes Kapitel ziehen
@@ -1787,6 +1793,20 @@ do {
     boldFile.content = .markdown(bold)
     guard case .markdown(let untypedBold) = ImportRules.settled(boldFile, kinds: kinds).content else { fatalError() }
     check(!untypedBold.groups[0].asEntries, "ohne Typ sind die Absätze keine Einträge")
+
+    // Beschriftete Absätze: ein eigener Schalter, ebenfalls nur mit Typ.
+    var labelled = ImportFile.Markdown(
+        level: 3, headingCounts: [0, 1, 1, 0, 0, 0],
+        groups: [ImportGroupRow(title: "Lexikon", entries: 1, kind: "figuren", labelled: 4, labelledAsEntries: true)],
+        labels: [], textBlocks: 0)
+    var labelledFile = ImportFile(path: "/lexikon.md", name: "lexikon.md", fingerprint: "l", content: .markdown(labelled))
+    guard case .markdown(let typedLabelled) = ImportRules.settled(labelledFile, kinds: kinds).content else { fatalError() }
+    check(typedLabelled.groups[0].labelledAsEntries && !typedLabelled.groups[0].asEntries,
+          "der Schalter für beschriftete Absätze steht für sich")
+    labelled.groups[0].kind = nil
+    labelledFile.content = .markdown(labelled)
+    guard case .markdown(let untypedLabelled) = ImportRules.settled(labelledFile, kinds: kinds).content else { fatalError() }
+    check(!untypedLabelled.groups[0].labelledAsEntries, "ohne Typ sind beschriftete Absätze keine Einträge")
     markdown.labels[0].choice = .field("liegt_in")
     file.content = .markdown(markdown)
     guard case .markdown(let open) = ImportRules.settled(file, kinds: kinds).content else { fatalError() }

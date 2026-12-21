@@ -55,8 +55,8 @@ fn many_marks_bind_bounded_memory() {
     };
 
     // Very many short and empty lines, one long line of emphasis, very many link
-    // definitions.
-    for unit in ["x\n", "\n", "*a* ", "[a]: b\n"] {
+    // definitions, and a run of `w`, each of which could start an address.
+    for unit in ["x\n", "\n", "*a* ", "[a]: b\n", "w"] {
         let text = chapter(unit);
         assert!(writer_markdown::too_many_marks(&text).is_some());
 

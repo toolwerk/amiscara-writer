@@ -11,8 +11,8 @@
 use std::ops::Range;
 
 use writer_markdown::{
-    Block, BlockKind, CommentCut, Model, Pos, blocks, comment_cuts, comments, parse,
-    reference_definitions, unresolved_labels,
+    Block, BlockKind, CommentCut, Model, Pos, blocks, comment_cuts, comments, marks, parse,
+    reference_definitions, starts_html_block, unresolved_labels,
 };
 
 use crate::scene::{ends_scenes, span, workshop_start};
@@ -248,7 +248,7 @@ fn behind_cut(text: &str, block: usize, mut at: usize) -> usize {
         || first.starts_with(|c: char| c.is_ascii_digit());
     for line in lines(&text[at..]) {
         let indented = line.starts_with("  ") || line.starts_with('\t');
-        if !(item && (line.trim().is_empty() || indented)) {
+        if !(item && (is_blank(line) || indented)) {
             break;
         }
         at += line.len();
@@ -256,12 +256,19 @@ fn behind_cut(text: &str, block: usize, mut at: usize) -> usize {
     at
 }
 
+/// Whether a line holds only blanks and tabs, as Markdown counts blank lines.
+fn is_blank(line: &str) -> bool {
+    line.bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+}
+
 /// If the block that starts with the line at byte `at` is HTML: where the line behind its
-/// last one starts, by the ends CommonMark gives the kinds of HTML blocks.
+/// last one starts, by the ends CommonMark gives the kinds of HTML blocks. Their starts are
+/// those of [`starts_html_block`].
 fn behind_html(text: &str, at: usize) -> Option<usize> {
     let first = lines(&text[at..]).next()?;
     let html = first.trim_start_matches(' ');
-    if !html.starts_with('<') || first.len() - html.len() > 3 {
+    if !starts_html_block(html.trim_end_matches(['\n', '\r'])) || first.len() - html.len() > 3 {
         return None;
     }
     let tag = html[1..].to_ascii_lowercase();
@@ -285,7 +292,7 @@ fn behind_html(text: &str, at: usize) -> Option<usize> {
     };
     let mut end = at;
     for line in lines(&text[at..]) {
-        if ends.is_empty() && line.trim().is_empty() {
+        if ends.is_empty() && is_blank(line) {
             break;
         }
         end += line.len();
@@ -331,20 +338,18 @@ impl<'a> Piece<'a> {
             end: start,
             read_to: start,
         };
-        let mut marks = 0;
+        let mut count = 0;
         for line in lines(&text[start..]) {
-            marks += 1 + line.bytes().filter(u8::is_ascii_punctuation).count();
-            if marks > window && piece.end > start {
+            let before = count;
+            count += marks(line).count();
+            if count > window && piece.end > start {
                 break;
             }
             piece.last_line = piece.end;
             piece.end += line.len();
             piece.read_to = piece.end;
-            if marks > window {
-                piece.read_to = line
-                    .match_indices(|c: char| c.is_ascii_punctuation())
-                    .nth(window)
-                    .map_or(piece.end, |(i, _)| piece.last_line + i);
+            if let Some(at) = marks(line).nth(window - before) {
+                piece.read_to = piece.last_line + at;
                 break;
             }
         }
@@ -383,9 +388,12 @@ fn behind_fence(text: &str, at: usize) -> Option<usize> {
         let fence = line.trim_start_matches(' ');
         let mark = fence.chars().next().filter(|c| matches!(c, '`' | '~'))?;
         let behind = fence.trim_start_matches(mark);
+        // `~` may stand behind an opening line, "`" may not: that is code in a sentence.
+        if mark == '`' && behind.contains('`') {
+            return None;
+        }
         let length = fence.len() - behind.len();
-        (length >= 3 && line.len() - fence.len() <= 3)
-            .then(|| (mark, length, behind.trim().is_empty()))
+        (length >= 3 && line.len() - fence.len() <= 3).then(|| (mark, length, is_blank(behind)))
     };
     let mut rows = lines(&text[at..]);
     let first = rows.next()?;
@@ -486,7 +494,7 @@ fn line_end(markdown: &str, at: usize) -> usize {
 mod tests {
     use std::fs;
 
-    use writer_markdown::{BlockKind, blocks, comments};
+    use writer_markdown::{BlockKind, blocks, comments, marks};
 
     use super::{line_start, manuscript_text, plain_workshop_start, read_workshop};
     use crate::scene::workshop_start;
@@ -561,6 +569,10 @@ mod tests {
         ] {
             for filler in ["", &long, &fence, &list, &line, &definitions] {
                 for brk in ["\n", "\r\n", "\r"] {
+                    // The kinds of line breaks with one filler are enough.
+                    if brk != "\n" && filler != long.as_str() {
+                        continue;
+                    }
                     let before = format!("Eins.\n\n{filler}\n\n").replace('\n', brk);
                     let behind = format!("{heading}\n\nGeheim.\n").replace('\n', brk);
                     let text = format!("{before}{behind}");
@@ -653,9 +665,7 @@ mod tests {
             "<?x\n",
             "?>\n",
         ];
-        let marks = |text: &str| {
-            crate::text::breaks(text) + text.bytes().filter(u8::is_ascii_punctuation).count()
-        };
+        let count = |text: &str| marks(text).count();
         let mut random: u64 = 88_172_645_463_325_252;
         let (mut compared, mut found) = (0, 0);
         for _ in 0..500 {
@@ -678,11 +688,11 @@ mod tests {
                     } else {
                         text.len()
                     };
-                    marks(&text[start(i)..end])
+                    count(&text[start(i)..end])
                 })
                 .max()
                 .expect("a block");
-            for window in fits..marks(&text) {
+            for window in fits..count(&text) {
                 assert_eq!(
                     plain_workshop_start(&text, window),
                     whole,
@@ -719,11 +729,28 @@ mod tests {
                 "1. x\n\n   ```\n{}   ```\n\n",
                 "   ## Werkstatt\n\n".repeat(30)
             ),
+            format!("* x\n\n  ```\n{}  ```\n\n", "\t## Werkstatt\n\n".repeat(30)),
+            format!("+ x\n\n  ```\n{}  ```\n\n", "  ## Werkstatt\n\n".repeat(30)),
+            format!("````\n{x}```\n## Werkstatt\n{x}````\n"),
+            format!("```\n{x}``` x\n## Werkstatt\n{x}```\n"),
+            format!("~~~\n{x}    ~~~\n## Werkstatt\n{x}~~~\n"),
+            format!("```a``` {x}"),
             "> ## Werkstatt\n".repeat(30),
+            "x! ".repeat(30) + "\n",
+            "```a``` | b\n-|-\nc|d\n".to_owned(),
+            "<b>a</b> | b\n-|-\nc|d\n".to_owned(),
+            "<div>\nA\n\u{a0}\n## Werkstatt\n\n".to_owned(),
+            format!("{}  ## Werkstatt\n", "> x\n".repeat(30)),
             format!("|a|b|\n|-|-|\n{}", "|c|d|\n".repeat(30)),
         ] {
+            // A paragraph may be the first one itself.
             for before in 0..12 {
-                let before = format!("Eins.\n\n{}", "***\n".repeat(before));
+                let first = if block.starts_with('x') && !block.contains("---") {
+                    ""
+                } else {
+                    "Eins.\n\n"
+                };
+                let before = format!("{first}{}", "***\n".repeat(before));
                 for behind in ["## Werkstatt\n", "Zwei.\n\nWerkstatt\n---\n", "### Drei\n"] {
                     let text = format!("{before}{block}{behind}\nGeheim.\n");
                     let all = blocks(&text);

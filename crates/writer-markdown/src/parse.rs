@@ -115,31 +115,29 @@ pub const MAX_MARKS: usize = 100_000;
 ///
 /// A line break is `\n`, `\r\n` or a single `\r` and counts once; it belongs to the line
 /// it ends. Every byte for which `u8::is_ascii_punctuation` holds counts too: all that
-/// comrak reads as markup starts with a line or such a mark.
+/// comrak reads as markup starts with a line or such a mark. So does a `w` behind a `w`:
+/// looking for `www.`, comrak keeps a node for each of a run of them.
 #[must_use]
 pub fn too_many_marks(text: &str) -> Option<usize> {
-    let (mut marks, mut line) = (0usize, 1usize);
-    let mut bytes = text.bytes().peekable();
-    while let Some(b) = bytes.next() {
-        let brk = match b {
-            b'\n' => true,
-            b'\r' => {
-                bytes.next_if_eq(&b'\n');
-                true
-            }
-            _ => false,
+    let before = &text[..marks(text).nth(MAX_MARKS)?];
+    let open = !before.is_empty() && !before.ends_with(['\n', '\r']);
+    Some(Lines::new(before).count() + usize::from(!open))
+}
+
+/// Where the marks of `text` stand that [`too_many_marks`] counts, in bytes; for `\r\n`
+/// the `\r`.
+pub fn marks(text: &str) -> impl Iterator<Item = usize> {
+    let mut before = 0;
+    text.bytes().enumerate().filter_map(move |(at, b)| {
+        let counts = match b {
+            b'\n' => before != b'\r',
+            b'\r' => true,
+            b'w' => before == b'w',
+            _ => b.is_ascii_punctuation(),
         };
-        if brk || b.is_ascii_punctuation() {
-            marks += 1;
-            if marks > MAX_MARKS {
-                return Some(line);
-            }
-        }
-        if brk {
-            line += 1;
-        }
-    }
-    None
+        before = b;
+        counts.then_some(at)
+    })
 }
 
 /// [`options`] for reading `text`: without tables if `text` may give more than

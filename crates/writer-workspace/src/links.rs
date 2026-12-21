@@ -779,7 +779,7 @@ fn note_text(text: &str, anchor: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{LONG_LINE_LIMIT, TempDir};
+    use crate::test_support::{TempDir, assert_linear_time};
     use std::time::SystemTime;
 
     fn open(dir: &TempDir) -> Workspace {
@@ -1028,14 +1028,15 @@ mod tests {
         // plain text without links.
         let count = 160_000 / "ä [[Ziel]] ".len();
         let text = "ä [[Ziel]] ".repeat(count);
-        let start = std::time::Instant::now();
         let found = text_links(&text);
-        let took = start.elapsed();
         assert_eq!(found.len(), count);
         let last = &found[count - 1];
         assert_eq!((last.line, last.start), (1, 11 * (count - 1) + 2));
         assert!(Arc::ptr_eq(&found[0].line_text, &last.line_text));
-        assert!(took < LONG_LINE_LIMIT, "took {took:?}");
+        assert_linear_time(
+            |bytes| "ä [[Ziel]] ".repeat(bytes / "ä [[Ziel]] ".len()),
+            |text| drop(text_links(&text)),
+        );
     }
 
     #[test]
@@ -1046,15 +1047,19 @@ mod tests {
         let count = 160_000 / "[[Ziel]] ".len();
         dir.write("Von.md", "[[Ziel]] ".repeat(count));
         let ws = open(&dir);
-        let start = std::time::Instant::now();
         let found = ws.backlinks(Path::new("Ziel.md"));
-        let took = start.elapsed();
         assert_eq!(found.len(), count);
         assert!(Arc::ptr_eq(
             &found[0].line_text,
             &found[count - 1].line_text
         ));
-        assert!(took < LONG_LINE_LIMIT, "took {took:?}");
+        assert_linear_time(
+            |bytes| {
+                dir.write("Von.md", "[[Ziel]] ".repeat(bytes / "[[Ziel]] ".len()));
+                open(&dir)
+            },
+            |ws| drop(ws.backlinks(Path::new("Ziel.md"))),
+        );
     }
 
     #[test]

@@ -190,11 +190,35 @@ type EntryMap = HashMap<PathBuf, EntryKind>;
 pub(crate) mod test_support {
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
-    /// Limit of the tests with very long lines: far above what linear time
-    /// needs in a debug build, far below what quadratic time takes there.
-    pub const LONG_LINE_LIMIT: Duration = Duration::from_secs(2);
+    /// Checks that `work` takes linear time: one input of 160 KB made by `input` may take
+    /// at most 4 times as long as 8 inputs of 20 KB one after the other. Linear time takes
+    /// about as long for both, quadratic time 8 times as long.
+    ///
+    /// The two are compared, not held against a fixed time, because a busy machine slows
+    /// both down. Of each only the shortest run counts, since other work makes a run
+    /// longer, never shorter, and more runs follow while the comparison fails.
+    pub fn assert_linear_time<T>(input: impl Fn(usize) -> T, work: impl Fn(T)) {
+        let time = |count: usize, bytes: usize| -> Duration {
+            let run = || {
+                let input = input(bytes);
+                let began = Instant::now();
+                work(input);
+                began.elapsed()
+            };
+            (0..count).map(|_| run()).sum()
+        };
+        let (mut parts, mut whole) = (Duration::MAX, Duration::MAX);
+        for round in 1..=10 {
+            parts = parts.min(time(8, 20_000));
+            whole = whole.min(time(1, 160_000));
+            if round >= 3 && whole < parts * 4 {
+                return;
+            }
+        }
+        panic!("8 times 20 KB took {parts:?}, 160 KB at once {whole:?}");
+    }
 
     /// Temporary folder that is removed on drop.
     pub struct TempDir(pub PathBuf);

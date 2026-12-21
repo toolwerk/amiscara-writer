@@ -12,6 +12,7 @@ use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -280,9 +281,20 @@ pub struct Document {
     inner: Arc<Mutex<Inner>>,
 }
 
-/// Watches the file of a [`Document`]; dropping it ends watching.
+/// Watches the file of a [`Document`]. Watching ends when it is dropped: nothing that
+/// happens to the file from then on is reported. A call already running when the watch is
+/// dropped still finishes.
 pub struct Watch {
+    stopped: Arc<AtomicBool>,
     _debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // The debouncer's own drop only flags its thread to stop and may still deliver a
+        // pending bundle; this flag holds that back.
+        self.stopped.store(true, Ordering::SeqCst);
+    }
 }
 
 impl fmt::Debug for Watch {
@@ -718,6 +730,8 @@ impl Document {
         let dir = fs::canonicalize(parent).map_err(|e| DocumentError::Watch(e.to_string()))?;
 
         let weak: Weak<Mutex<Inner>> = Arc::downgrade(&self.inner);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let handler_stopped = Arc::clone(&stopped);
         let mut debouncer = new_debouncer(
             Duration::from_millis(200),
             None,
@@ -738,6 +752,9 @@ impl Document {
                 let change = {
                     let mut guard = lock(&inner);
                     match guard.check_disk() {
+                        // Asked after reading the file, so what was read before the end
+                        // was there before it. An unreported state stays unreported.
+                        _ if handler_stopped.load(Ordering::SeqCst) => None,
                         Ok(Some((change, state))) if guard.reported != Some(state) => {
                             guard.reported = Some(state);
                             Some(change)
@@ -755,6 +772,7 @@ impl Document {
             .watch(&dir, RecursiveMode::NonRecursive)
             .map_err(|e| DocumentError::Watch(e.to_string()))?;
         Ok(Watch {
+            stopped,
             _debouncer: debouncer,
         })
     }
@@ -1504,6 +1522,18 @@ mod tests {
         }
     }
 
+    /// How long a test waits for a change it expects: how soon the system tells of one is
+    /// its own affair, on a busy machine it takes seconds.
+    const TOLD_WITHIN: Duration = Duration::from_secs(60);
+
+    /// Puts `bytes` at `path` at once, like most programs save: `fs::write` empties the
+    /// file first, and on a busy machine a watcher sees and reports that as well.
+    fn write_at_once(path: &Path, bytes: &[u8]) {
+        let new = path.with_extension("neu");
+        fs::write(&new, bytes).expect("write");
+        fs::rename(&new, path).expect("rename");
+    }
+
     #[test]
     fn watcher_reports_changes_from_outside_only() {
         let dir = TempDir::new("watch");
@@ -1524,20 +1554,46 @@ mod tests {
         fs::write(&other, b"y\n").expect("write other");
         assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
 
-        fs::write(&path, b"von aussen\n").expect("write");
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)),
-            Ok(DiskChange::Modified)
-        );
+        write_at_once(&path, b"von aussen\n");
+        assert_eq!(rx.recv_timeout(TOLD_WITHIN), Ok(DiskChange::Modified));
         // The same state is reported once.
-        fs::write(&path, b"von aussen\n").expect("write again");
+        write_at_once(&path, b"von aussen\n");
         assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
 
         fs::remove_file(&path).expect("remove");
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)),
-            Ok(DiskChange::Removed)
-        );
+        assert_eq!(rx.recv_timeout(TOLD_WITHIN), Ok(DiskChange::Removed));
+    }
+
+    #[test]
+    fn nothing_that_happens_after_dropping_the_watch_is_reported() {
+        // A bundle already on its way when the watch is dropped is the delicate one. When
+        // it is, nobody can tell from outside, so several watches are dropped at
+        // different times after the change.
+        let watches: Vec<_> = (0..24)
+            .map(|step| {
+                std::thread::spawn(move || {
+                    let dir = TempDir::new(&format!("watch-dropped-{step}"));
+                    let path = dir.file("notiz.md", b"alt\n");
+                    let doc = Document::open(&path).expect("open");
+                    let (tx, rx) = mpsc::channel();
+                    let watch = doc
+                        .watch(move |change| {
+                            let _ = tx.send(change);
+                        })
+                        .expect("watch");
+                    std::thread::sleep(Duration::from_millis(300));
+                    fs::write(&path, b"von aussen\n").expect("write");
+                    std::thread::sleep(Duration::from_millis(100 + 10 * step));
+                    drop(watch);
+                    fs::remove_file(&path).expect("remove");
+                    std::thread::sleep(Duration::from_millis(500));
+                    rx.try_iter().any(|change| change == DiskChange::Removed)
+                })
+            })
+            .collect();
+        for (step, watch) in watches.into_iter().enumerate() {
+            assert!(!watch.join().expect("no panic"), "watch {step}");
+        }
     }
 
     #[test]
@@ -1789,7 +1845,7 @@ mod tests {
             assert!(made.success());
             // Removed may come first; the pipe is reported as a change in time.
             let mut seen = Vec::new();
-            while let Ok(change) = rx.recv_timeout(Duration::from_secs(5)) {
+            while let Ok(change) = rx.recv_timeout(super::TOLD_WITHIN) {
                 seen.push(change);
                 if change == DiskChange::Modified {
                     break;

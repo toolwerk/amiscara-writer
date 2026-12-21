@@ -3,6 +3,7 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, type StateCommand } from "@codemirror/state";
 import { describe, expect, test } from "vitest";
 import { findeFussnoten, fuegeFussnoteEin, fussnotenMarkdown, springeZuFussnote } from "./fussnoten";
+import { erwarteLineareZeit } from "./testzeit";
 
 /** `|` im Text markiert den Cursor. */
 function zustand(text: string): EditorState {
@@ -89,11 +90,9 @@ describe("Verweise", () => {
   });
 
   test("ein langer Absatz aus `[^` ohne Schluss parst in linearer Zeit", () => {
-    const text = "[^".repeat(100_000);
-    const start = performance.now();
-    expect(knoten(text, "FootnoteReference")).toEqual([]);
-    // Quadratisch wären es viele Sekunden.
-    expect(performance.now() - start).toBeLessThan(2000);
+    erwarteLineareZeit(32_000, (anzahl) => {
+      expect(knoten("[^".repeat(anzahl), "FootnoteReference")).toEqual([]);
+    });
   });
 
   test("findeFussnoten liefert Labels und den Anfang des Fußnotentexts", () => {

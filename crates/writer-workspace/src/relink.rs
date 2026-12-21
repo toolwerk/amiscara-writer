@@ -651,7 +651,7 @@ fn file_name(path: &Path, with_ending: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{LONG_LINE_LIMIT, TempDir};
+    use crate::test_support::{TempDir, assert_linear_time};
 
     fn open(dir: &TempDir) -> Workspace {
         Workspace::open(dir.path()).expect("open")
@@ -679,9 +679,7 @@ mod tests {
         let count = 160_000 / "[[Ziel]] ".len();
         dir.write("Von.md", "[[Ziel]] ".repeat(count) + "\n[[Ziel]]\n");
         let ws = open(&dir);
-        let start = std::time::Instant::now();
         let (preview, outcomes) = rename(&ws, "Ziel.md", "Neu.md");
-        let took = start.elapsed();
         assert_eq!(preview.link_count(), count + 1);
         let changes = &preview.files[0].changes;
         assert_eq!((changes[count - 1].line, changes[count].line), (1, 2));
@@ -690,7 +688,16 @@ mod tests {
             read(&dir, "Von.md"),
             "[[Neu]] ".repeat(count) + "\n[[Neu]]\n"
         );
-        assert!(took < LONG_LINE_LIMIT, "took {took:?}");
+        assert_linear_time(
+            |bytes| {
+                let dir = TempDir::new("relink-linear");
+                dir.write("Ziel.md", "");
+                let links = "[[Ziel]] ".repeat(bytes / "[[Ziel]] ".len());
+                dir.write("Von.md", links + "\n[[Ziel]]\n");
+                (open(&dir), dir)
+            },
+            |(ws, _dir)| drop(rename(&ws, "Ziel.md", "Neu.md")),
+        );
     }
 
     #[test]

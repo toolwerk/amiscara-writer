@@ -175,6 +175,29 @@ fn a_chapter_goes_into_another_book_and_back() {
 }
 
 #[test]
+fn without_a_place_a_chapter_goes_before_the_one_without_a_number() {
+    let dir = series();
+    let root = dir.path();
+    let other = root.join("baende/02-band");
+    fs::create_dir_all(other.join("manuskript")).expect("folders");
+    fs::write(other.join("band.yml"), "titel: Zwei\nband: 2\n").expect("band.yml");
+    for file in ["01-ebbe.md", "anhang.md"] {
+        fs::write(other.join("manuskript").join(file), "Text.\n").expect("chapter");
+    }
+    let done = move_chapter(
+        path_string(root),
+        BOOK.into(),
+        "01-anfang.md".into(),
+        "02-band".into(),
+        vec!["01-ebbe.md".into(), "anhang.md".into()],
+        None,
+    )
+    .expect("move");
+    assert_eq!(done.to_files, ["01-ebbe.md", "02-anfang.md", "anhang.md"]);
+    assert_eq!(done.to_renames, []);
+}
+
+#[test]
 fn the_outline_shows_the_new_order_of_the_scenes() {
     let dir = series();
     let root = dir.path();

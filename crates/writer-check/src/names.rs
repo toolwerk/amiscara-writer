@@ -42,7 +42,7 @@ const ENDINGS: [&str; 8] = ["s", "es", "n", "en", "ns", "e", "er", "em"];
 const CASE_ENDINGS: [&str; 5] = ["e", "en", "er", "es", "em"];
 
 /// Letters before such an ending, so that "der" and "den" are not the same.
-const MIN_STEM_LETTERS: usize = 4;
+const MIN_STEM_LETTERS: usize = 3;
 
 /// Words of names others are compared with at most, and spellings close to one that a run
 /// keeps; far more than a series needs, but a made-up one cannot fill the memory.

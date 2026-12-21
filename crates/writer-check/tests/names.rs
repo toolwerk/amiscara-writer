@@ -108,11 +108,13 @@ fn a_name_in_another_case_is_no_misspelling() {
     let root = series(&[
         "Goldener Hirsch, Goldener Hirsch, Goldener Hirsch. Im Goldenen Hirsch, zum Hirsche.",
         "Das Formular, ein Formular, viele Formulare. Der Unversicherte, ein Unversicherter, der Unversicherte.",
+        "Alter Wald, Alter Wald, im Alten Wald.",
         "Goldenes, Goldene, Goldenem und Formularen, Goldenar.",
     ]);
     for (id, name) in [
         ("hirsch", "Goldener Hirsch"),
         ("a38", "Formular A38"),
+        ("wald", "Alter Wald"),
         ("fafnir", "Fafnir der Unversicherte"),
     ] {
         write(

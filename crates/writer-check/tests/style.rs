@@ -572,10 +572,13 @@ fn a_long_paragraph_of_brackets_and_comments_is_read_in_linear_time() {
         }],
         ..StyleRules::default()
     };
-    let mut text = "[^".repeat(200_000);
-    text.push_str("[[".repeat(200_000).as_str());
+    // Just below the limit on marks, above which the text is plain text without
+    // paragraphs to check.
+    let mut text = "[^".repeat(20_000);
+    text.push_str("[[".repeat(20_000).as_str());
     text.push_str(" quasi ]\n\n");
-    text.push_str(&"Wort <!-- x --> mehr.\n\n".repeat(20_000));
+    text.push_str(&"Wort <!-- x --> mehr.\n\n".repeat(1_500));
+    assert_eq!(writer_markdown::too_many_marks(&text), None);
     let started = std::time::Instant::now();
     let found = check_chapter_style(&text, &rules, &HashSet::new(), Path::new("k.md"));
     assert_eq!(found.len(), 1);

@@ -194,7 +194,7 @@ pub(crate) mod test_support {
 
     /// Limit of the tests with very long lines: far above what linear time
     /// needs in a debug build, far below what quadratic time takes there.
-    pub const LONG_LINE_LIMIT: Duration = Duration::from_secs(10);
+    pub const LONG_LINE_LIMIT: Duration = Duration::from_secs(2);
 
     /// Temporary folder that is removed on drop.
     pub struct TempDir(pub PathBuf);

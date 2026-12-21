@@ -33,15 +33,15 @@ mod section;
 pub mod toc;
 
 pub use blocks::{Block, BlockKind, blocks};
-pub use comments::{CommentCut, comment_cuts, comments};
+pub use comments::{CommentCut, comment_cuts, comments, starts_html_block};
 pub use format::{Bullet, FormatOutcome, FormatRule, FormatRules, HeadingStyle, format};
 pub use hidden::{HiddenBlock, hidden_blocks};
 pub use lint::{LintHint, LintRule, LintRules, lint};
 pub use meta::front_matter_title;
 pub use model::{Alignment, Footnote, FrontMatter, Heading, Link, LinkKind, Model, Table};
 pub use parse::{
-    MAX_TABLE_CELLS, fields_start, options, options_for, parse, too_many_table_cells,
-    trim_closing_line,
+    MAX_MARKS, MAX_TABLE_CELLS, fields_start, marks, options, options_for, parse, too_many_marks,
+    too_many_table_cells, trim_closing_line,
 };
 pub use position::{Pos, Span};
 pub use references::{reference_definitions, unresolved_labels};

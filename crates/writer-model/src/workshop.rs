@@ -8,12 +8,15 @@
 //! uses stay part of the manuscript text.
 //! Writer only reads the workshop, it never writes it.
 
+use std::ops::Range;
+
 use writer_markdown::{
-    CommentCut, Model, Pos, blocks, comment_cuts, comments, parse, reference_definitions,
-    unresolved_labels,
+    Block, BlockKind, CommentCut, Model, Pos, blocks, comment_cuts, comments, marks, parse,
+    reference_definitions, starts_html_block, unresolved_labels,
 };
 
-use crate::scene::{span, workshop_start};
+use crate::scene::{ends_scenes, span, workshop_start};
+use crate::text::lines;
 
 /// The workshop of a chapter.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -47,7 +50,8 @@ pub fn read_workshop(markdown: &str) -> Workshop {
 /// line: footnote definitions that the text before the workshop or a footnote kept this
 /// way refers to, in their order in the file and without comments, then the definitions
 /// of the reference links in all of it, as the parser reads them, written anew as
-/// `[label]: <target> "title"`. Never fails.
+/// `[label]: <target> "title"`. Above [`writer_markdown::MAX_MARKS`], where the text is
+/// plain text, the comments are cut as text and nothing is written anew. Never fails.
 #[must_use]
 pub fn manuscript_text(markdown: &str) -> String {
     let workshop = read_workshop(markdown);
@@ -72,6 +76,9 @@ pub fn manuscript_text(markdown: &str) -> String {
             .map_or(0, str::len);
         body_start = end + blanks + brk;
         cut.push(leave_out(front.pos.bytes.start..body_start));
+    }
+    if writer_markdown::too_many_marks(markdown).is_some() {
+        return plain_manuscript(&markdown[body_start..]);
     }
     let Some(section) = workshop.section else {
         cut.extend(comments);
@@ -117,6 +124,288 @@ pub fn manuscript_text(markdown: &str) -> String {
         out.push_str(brk);
     }
     out
+}
+
+/// The manuscript text of the body of a chapter file above [`writer_markdown::MAX_MARKS`]:
+/// up to the workshop, which starts at the same heading as below the limit
+/// ([`plain_workshop_start`]), and without comments, each from `<!--` to its end by
+/// [`plain_comments`]. The workshop is looked for first: a `<!--` that is text to Markdown
+/// must not take its heading along. All else stays as it is.
+fn plain_manuscript(body: &str) -> String {
+    let body = &body[..plain_workshop_start(body, WINDOW_MARKS).unwrap_or(body.len())];
+    let mut out = String::with_capacity(body.len());
+    let mut at = 0;
+    for comment in plain_comments(body) {
+        out.push_str(&body[at..comment.start]);
+        at = comment.end;
+    }
+    out.push_str(&body[at..]);
+    out
+}
+
+/// The comments of a text that is read without Markdown, in bytes: each reaches from
+/// `<!--` to the next `-->` or to the end of the text, wherever it stands.
+pub(crate) fn plain_comments(text: &str) -> impl Iterator<Item = Range<usize>> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let start = from + text[from..].find("<!--")?;
+        let behind = start + "<!--".len();
+        from = text[behind..]
+            .find("-->")
+            .map_or(text.len(), |i| behind + i + "-->".len());
+        Some(start..from)
+    })
+}
+
+/// The most marks [`plain_workshop_start`] reads as Markdown at once, some 15 MB.
+const WINDOW_MARKS: usize = 20_000;
+
+/// Where the workshop of a text above the limit on marks starts, in bytes: at the heading
+/// [`workshop_start`] finds, read as Markdown piece by piece with at most `window` marks
+/// each, so that the memory stays bounded.
+///
+/// Each piece ends behind a line. All its blocks but the last are complete, and the next
+/// piece starts with the last one unless that is complete too. Only a block that fills a
+/// piece of its own is not read as a whole: a paragraph that starts like the heading of a
+/// workshop then counts as one, code and HTML are passed over up to where they end, and
+/// any other block is read on behind it by [`behind_cut`]. A reference in the heading may
+/// be defined anywhere, so its text counts without looking for the definition.
+fn plain_workshop_start(text: &str, window: usize) -> Option<usize> {
+    let mut seen_paragraph = false;
+    let mut at = 0;
+    // Whether `at` is on a line of a paragraph that started before it.
+    let mut inside = false;
+    while at < text.len() {
+        let piece = Piece::new(text, at, window);
+        let found = piece.blocks();
+        let Some(((last_at, last), before)) = found.split_last() else {
+            // Nothing but blank lines and definitions.
+            (at, inside) = (piece.end, false);
+            continue;
+        };
+        let last_at = *last_at;
+        let last_line = line_start(text, at + last.pos.bytes.end.saturating_sub(1));
+        // Where code or HTML ends, wherever the piece does.
+        let known = matches!(last.kind, BlockKind::Other)
+            .then(|| behind_fence(text, last_at).or_else(|| behind_html(text, last_at)))
+            .flatten();
+        let complete = piece.end == text.len()
+            || known.is_some()
+            || match last.kind {
+                BlockKind::Heading { .. } | BlockKind::ThematicBreak => true,
+                BlockKind::Paragraph { .. } => last_line < piece.last_line,
+                // A list may go on behind blank lines.
+                BlockKind::Other => false,
+            };
+        let whole = if complete { &found[..] } else { before };
+        for (start, block) in whole {
+            // The rest of a paragraph, maybe with a line of `-` below, whose start was
+            // looked at before.
+            let rest = inside && *start == at && !text[at..].trim_start().starts_with('#');
+            match &block.kind {
+                BlockKind::Paragraph { .. } => seen_paragraph = true,
+                BlockKind::Heading { level: 2, text }
+                    if seen_paragraph && !rest && opens_workshop(text) =>
+                {
+                    return Some(*start);
+                }
+                _ => {}
+            }
+        }
+        if complete {
+            // Behind it, not behind the piece: definitions there may belong to a paragraph
+            // that goes on.
+            let end = known.unwrap_or_else(|| line_end(text, last_line));
+            (at, inside) = (end, false);
+        } else if last_at > at {
+            (at, inside) = (last_at, false);
+        } else if let BlockKind::Paragraph { text: words } = &last.kind {
+            if seen_paragraph && !inside && opens_workshop(words) {
+                return Some(at);
+            }
+            seen_paragraph = true;
+            inside = true;
+            // With its last line, so that a line behind it is not taken for a new start.
+            at = if piece.last_line > at {
+                piece.last_line
+            } else {
+                piece.end
+            };
+        } else {
+            (at, inside) = (behind_cut(text, at, piece.end), false);
+        }
+    }
+    None
+}
+
+/// Where to read on behind a list, footnote, quote or table from the line at byte `block`
+/// on that goes on at the line at byte `at`: in a list item or footnote a line of three
+/// "`" may close a code block and must not open one. Such lines are indented.
+fn behind_cut(text: &str, block: usize, mut at: usize) -> usize {
+    let first = text[block..].trim_start();
+    let item = first.starts_with(['-', '+', '*'])
+        || first.starts_with("[^")
+        || first.starts_with(|c: char| c.is_ascii_digit());
+    for line in lines(&text[at..]) {
+        let indented = line.starts_with("  ") || line.starts_with('\t');
+        if !(item && (is_blank(line) || indented)) {
+            break;
+        }
+        at += line.len();
+    }
+    at
+}
+
+/// Whether a line holds only blanks and tabs, as Markdown counts blank lines.
+fn is_blank(line: &str) -> bool {
+    line.bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+}
+
+/// If the block that starts with the line at byte `at` is HTML: where the line behind its
+/// last one starts, by the ends CommonMark gives the kinds of HTML blocks. Their starts are
+/// those of [`starts_html_block`].
+fn behind_html(text: &str, at: usize) -> Option<usize> {
+    let first = lines(&text[at..]).next()?;
+    let html = first.trim_start_matches(' ');
+    if !starts_html_block(html.trim_end_matches(['\n', '\r'])) || first.len() - html.len() > 3 {
+        return None;
+    }
+    let tag = html[1..].to_ascii_lowercase();
+    let raw = ["pre", "script", "style", "textarea"].iter().any(|name| {
+        tag.strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with(|c: char| c == '>' || c.is_ascii_whitespace()))
+    });
+    let ends: &[&str] = if raw {
+        &["</pre>", "</script>", "</style>", "</textarea>"]
+    } else if tag.starts_with("!--") {
+        &["-->"]
+    } else if tag.starts_with('?') {
+        &["?>"]
+    } else if tag.starts_with("![cdata[") {
+        &["]]>"]
+    } else if tag.starts_with('!') {
+        &[">"]
+    } else {
+        // Up to a blank line.
+        &[]
+    };
+    let mut end = at;
+    for line in lines(&text[at..]) {
+        if ends.is_empty() && is_blank(line) {
+            break;
+        }
+        end += line.len();
+        let low = line.to_ascii_lowercase();
+        if ends.iter().any(|mark| low.contains(mark)) {
+            break;
+        }
+    }
+    Some(end)
+}
+
+/// Whether the text of a heading of level 2 above the limit on marks opens the workshop:
+/// as [`ends_scenes`], but passing over what is left of references at its start whose
+/// definitions are not known here.
+fn opens_workshop(heading: &str) -> bool {
+    let mut text = heading.trim_start();
+    while let Some(rest) = text.strip_prefix("[^") {
+        let Some((_, behind)) = rest.split_once(']') else {
+            break;
+        };
+        text = behind.trim_start();
+    }
+    ends_scenes(text.trim_start_matches(['!', '[']))
+}
+
+/// The lines of a text from one on that are read as Markdown at once.
+struct Piece<'a> {
+    text: &'a str,
+    /// Where it starts, where its last line starts and where that line ends.
+    start: usize,
+    last_line: usize,
+    end: usize,
+    /// Where reading stops: `end`, or within a first line of too many marks.
+    read_to: usize,
+}
+
+impl<'a> Piece<'a> {
+    fn new(text: &'a str, start: usize, window: usize) -> Self {
+        let mut piece = Self {
+            text,
+            start,
+            last_line: start,
+            end: start,
+            read_to: start,
+        };
+        let mut count = 0;
+        for line in lines(&text[start..]) {
+            let before = count;
+            count += marks(line).count();
+            if count > window && piece.end > start {
+                break;
+            }
+            piece.last_line = piece.end;
+            piece.end += line.len();
+            piece.read_to = piece.end;
+            if let Some(at) = marks(line).nth(window - before) {
+                piece.read_to = piece.last_line + at;
+                break;
+            }
+        }
+        piece
+    }
+
+    /// Its blocks, each with the start of its first line in the whole text, and with
+    /// positions from the start of the piece on.
+    fn blocks(&self) -> Vec<(usize, Block)> {
+        // Behind a line break a first line `---` opens no front matter.
+        let read = format!("\n{}", &self.text[self.start..self.read_to]);
+        blocks(&read)
+            .into_iter()
+            .map(|mut block| {
+                block.pos.bytes.start -= 1;
+                block.pos.bytes.end -= 1;
+                let start = line_start(self.text, self.start + block.pos.bytes.start);
+                (start, block)
+            })
+            .collect()
+    }
+}
+
+/// The start of the line that holds byte `at` of `text`.
+fn line_start(text: &str, at: usize) -> usize {
+    text.as_bytes()[..at]
+        .iter()
+        .rposition(|b| matches!(b, b'\n' | b'\r'))
+        .map_or(0, |i| i + 1)
+}
+
+/// If the line at byte `at` opens a fenced code block directly below the document: where
+/// the line behind its closing line starts, or the end of the text.
+fn behind_fence(text: &str, at: usize) -> Option<usize> {
+    let run = |line: &str| {
+        let fence = line.trim_start_matches(' ');
+        let mark = fence.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let behind = fence.trim_start_matches(mark);
+        // `~` may stand behind an opening line, "`" may not: that is code in a sentence.
+        if mark == '`' && behind.contains('`') {
+            return None;
+        }
+        let length = fence.len() - behind.len();
+        (length >= 3 && line.len() - fence.len() <= 3).then(|| (mark, length, is_blank(behind)))
+    };
+    let mut rows = lines(&text[at..]);
+    let first = rows.next()?;
+    let (mark, length, _) = run(first)?;
+    let mut end = at + first.len();
+    for line in rows {
+        end += line.len();
+        if run(line).is_some_and(|(m, l, bare)| m == mark && l >= length && bare) {
+            break;
+        }
+    }
+    Some(end)
 }
 
 /// `markdown[from..to]` with the ranges in `cut` replaced by what they insert. A cut that
@@ -205,9 +494,10 @@ fn line_end(markdown: &str, at: usize) -> usize {
 mod tests {
     use std::fs;
 
-    use writer_markdown::{BlockKind, blocks, comments};
+    use writer_markdown::{BlockKind, blocks, comments, marks};
 
-    use super::{manuscript_text, read_workshop};
+    use super::{line_start, manuscript_text, plain_workshop_start, read_workshop};
+    use crate::scene::workshop_start;
     use crate::testdaten::reihe_pfad;
 
     #[test]
@@ -221,6 +511,271 @@ mod tests {
         );
         assert_eq!(w.comments.len(), 1);
         assert_eq!(&text[w.comments[0].bytes.start..][..10], "<!-- a -->");
+    }
+
+    #[test]
+    fn beyond_the_limit_on_marks_comments_and_workshop_stay_out_too() {
+        let lines = "x\n".repeat(writer_markdown::MAX_MARKS);
+        let text = format!(
+            "---\ntitel: A\n---\n# T\n\nEins <!-- a --> zwei <!--\nNotiz\n--> drei.\n\n{lines}  ## *Werkstatt* intern\n\nGeheim.\n"
+        );
+        assert_eq!(
+            manuscript_text(&text),
+            format!("# T\n\nEins  zwei  drei.\n\n{lines}")
+        );
+        // An open comment reaches to the end.
+        let text = format!("Eins.\n{lines}<!-- offen\nGeheim.\n");
+        assert_eq!(manuscript_text(&text), format!("Eins.\n{lines}"));
+    }
+
+    /// Below and above the limit on marks the same heading opens the workshop.
+    #[test]
+    fn beyond_the_limit_on_marks_the_same_heading_opens_the_workshop() {
+        let long = "x\n".repeat(writer_markdown::MAX_MARKS);
+        let fence = format!("```\n{long}\n## Werkstatt\n```\n");
+        // The paragraph ends the list, which would hold an indented heading.
+        let list = format!("{}\nZwei.\n", "- x\n".repeat(writer_markdown::MAX_MARKS));
+        let line = "*a* ".repeat(writer_markdown::MAX_MARKS);
+        let definitions = "[^9]: x\n\n".repeat(writer_markdown::MAX_MARKS / 4);
+        for (heading, opens) in [
+            ("## Werkstatt", true),
+            ("  ## *Werkstatt* intern", true),
+            ("## **WERKSTATT**", true),
+            ("## [Anmerkungen](x.md)", true),
+            ("## `Werkstatt`", true),
+            ("## <b>Werkstatt</b>", true),
+            ("## \u{a0}Werkstatt ##", true),
+            ("## Werk*statt*", true),
+            ("## &#87;erkstatt", true),
+            ("## Werk<!-- -->statt", true),
+            ("Werkstatt\n---", true),
+            ("Werkstatt\nund Notizen\n  -----  ", true),
+            ("# Mehr\nWerkstatt\n---", true),
+            ("***\n## Werkstatt", true),
+            ("---\n## Werkstatt\n---", true),
+            ("```\nx\n```\n## Werkstatt", true),
+            ("- a\n  ```\n  b\n\n## Werkstatt", true),
+            ("## Zurück in die Werkstatt", false),
+            ("In der\nWerkstatt\n---", false),
+            ("### Werkstatt", false),
+            ("#Werkstatt", false),
+            ("Werkstatt\n===", false),
+            ("Werkstatt\n- - -", false),
+            ("Werkstatt\n\n---", false),
+            ("    ## Werkstatt", false),
+            ("> ## Werkstatt", false),
+            ("```\n\n## Werkstatt\n\n```", false),
+            ("~~~~\n~~~\n\n## Werkstatt\n\n~~~~", false),
+        ] {
+            for filler in ["", &long, &fence, &list, &line, &definitions] {
+                for brk in ["\n", "\r\n", "\r"] {
+                    // The kinds of line breaks with one filler are enough.
+                    if brk != "\n" && filler != long.as_str() {
+                        continue;
+                    }
+                    let before = format!("Eins.\n\n{filler}\n\n").replace('\n', brk);
+                    let behind = format!("{heading}\n\nGeheim.\n").replace('\n', brk);
+                    let text = format!("{before}{behind}");
+                    assert_eq!(
+                        writer_markdown::too_many_marks(&text).is_some(),
+                        !filler.is_empty()
+                    );
+                    let found = manuscript_text(&text);
+                    let name = &filler[..filler.len().min(6)];
+                    assert_eq!(
+                        found.contains("Geheim"),
+                        !opens,
+                        "{heading:?} behind {name:?} with {brk:?}"
+                    );
+                    if opens && !filler.is_empty() {
+                        assert!(found.starts_with(&before), "{heading:?} behind {name:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn beyond_the_limit_on_marks_the_workshop_is_found_at_the_edges() {
+        let long = "x\n".repeat(writer_markdown::MAX_MARKS);
+        // Right below a paragraph of any length `##` opens it, a line of `-` makes the
+        // whole paragraph a heading, wherever the pieces end.
+        for more in 0..4 {
+            let long = format!("{}{long}", "x\n".repeat(more));
+            assert_eq!(
+                manuscript_text(&format!("{long}## Werkstatt\nGeheim.\n")),
+                long
+            );
+            let text = format!("{long}Werkstatt\n---\nZwei.\n");
+            assert!(manuscript_text(&text) == text);
+        }
+        // As below the limit it needs a paragraph before it.
+        let text = format!("# T\n\n## Werkstatt\n\n{long}");
+        assert!(manuscript_text(&text) == text);
+        // The definition of a reference may stand anywhere.
+        for heading in ["## [Werkstatt]", "## [Werkstatt][a]", "## [^1]Werkstatt"] {
+            let text = format!("Eins.\n\n{heading}\n\n{long}\n[Werkstatt]: x\n[a]: x\n[^1]: x\n");
+            assert_eq!(manuscript_text(&text), "Eins.\n\n", "{heading}");
+        }
+        // A heading of too many marks of its own.
+        let marks = "*a* ".repeat(writer_markdown::MAX_MARKS);
+        for heading in [
+            format!("## Werkstatt {marks}"),
+            format!("Werkstatt\n{long}---"),
+        ] {
+            let text = format!("Eins.\n\n{heading}\n\nGeheim.\n");
+            assert!(manuscript_text(&text) == "Eins.\n\n");
+        }
+    }
+
+    /// Texts put together from lines at random, read in pieces that end anywhere: as long
+    /// as every block fits a piece, the workshop starts where it does for the whole text.
+    #[test]
+    fn read_in_pieces_the_workshop_starts_at_the_same_heading() {
+        let lines = [
+            "Text\n",
+            "Werkstatt\n",
+            "## Werkstatt\n",
+            "  ## Werkstatt\n",
+            "\n",
+            "\n",
+            "\n",
+            "---\n",
+            "```\n",
+            "~~~\n",
+            "- a\n",
+            "  b\n",
+            "  ```\n",
+            "1. c\n",
+            "> z\n",
+            "# H\n",
+            "***\n",
+            "    code\n",
+            "|a|b|\n",
+            "|-|-|\n",
+            "[^1]: n\n",
+            "[a]: b\n",
+            "===\n",
+            "<div>\n",
+            "<pre>\n",
+            "</pre>\n",
+            "<!--\n",
+            "-->\n",
+            "Text[^1] <!--\n",
+            "<?x\n",
+            "?>\n",
+        ];
+        let count = |text: &str| marks(text).count();
+        let mut random: u64 = 88_172_645_463_325_252;
+        let (mut compared, mut found) = (0, 0);
+        for _ in 0..500 {
+            let mut text = String::from("Eins.\n\n");
+            for _ in 0..40 {
+                random ^= random << 13;
+                random ^= random >> 7;
+                random ^= random << 17;
+                let pick = usize::try_from(random >> 40).expect("small") % lines.len();
+                text.push_str(lines[pick]);
+            }
+            let all = blocks(&text);
+            let start = |i: usize| line_start(&text, all[i].pos.bytes.start);
+            let whole = workshop_start(&all).map(start);
+            // Two blocks beside each other with all between them fit a piece.
+            let fits = (0..all.len())
+                .map(|i| {
+                    let end = if i + 2 < all.len() {
+                        start(i + 2)
+                    } else {
+                        text.len()
+                    };
+                    count(&text[start(i)..end])
+                })
+                .max()
+                .expect("a block");
+            for window in fits..count(&text) {
+                assert_eq!(
+                    plain_workshop_start(&text, window),
+                    whole,
+                    "{window} {text:?}"
+                );
+                compared += 1;
+            }
+            found += usize::from(whole.is_some());
+        }
+        assert!(compared > 1000 && found > 100, "{compared} {found}");
+    }
+
+    /// Blocks longer than a piece: what they hold opens no workshop, the heading behind
+    /// them does, wherever the pieces end.
+    #[test]
+    fn blocks_longer_than_a_piece_hide_what_they_hold() {
+        let x = "x\n".repeat(30);
+        let inner = format!("{x}\n```\n\n## Werkstatt\n\n{x}");
+        for block in [
+            x.clone(),
+            format!("{x}Werkstatt\n---\n"),
+            format!("{x}# H\n{x}## Zwei\n"),
+            format!("~~~\n{inner}~~~\n"),
+            format!("<!--\n{inner}-->\n"),
+            format!("<pre>\n{inner}</pre>\n"),
+            format!("  <SCRIPT x>\n{inner}</script>\n"),
+            format!("<?php\n{inner}?>\n"),
+            format!("<!X\n{inner}>\n"),
+            format!("<![CDATA[\n{inner}]]>\n"),
+            format!("<div>\n{x}```\n## Werkstatt\n{x}\n"),
+            "- x\n".repeat(30),
+            format!("- x\n\n  ```\n{}  ```\n\n", "  x\n\n".repeat(30)),
+            format!(
+                "1. x\n\n   ```\n{}   ```\n\n",
+                "   ## Werkstatt\n\n".repeat(30)
+            ),
+            format!("* x\n\n  ```\n{}  ```\n\n", "\t## Werkstatt\n\n".repeat(30)),
+            format!("+ x\n\n  ```\n{}  ```\n\n", "  ## Werkstatt\n\n".repeat(30)),
+            format!("````\n{x}```\n## Werkstatt\n{x}````\n"),
+            format!("```\n{x}``` x\n## Werkstatt\n{x}```\n"),
+            format!("~~~\n{x}    ~~~\n## Werkstatt\n{x}~~~\n"),
+            format!("```a``` {x}"),
+            "> ## Werkstatt\n".repeat(30),
+            "x! ".repeat(30) + "\n",
+            "```a``` | b\n-|-\nc|d\n".to_owned(),
+            "<b>a</b> | b\n-|-\nc|d\n".to_owned(),
+            "<div>\nA\n\u{a0}\n## Werkstatt\n\n".to_owned(),
+            format!("{}  ## Werkstatt\n", "> x\n".repeat(30)),
+            format!("|a|b|\n|-|-|\n{}", "|c|d|\n".repeat(30)),
+        ] {
+            // A paragraph may be the first one itself.
+            for before in 0..12 {
+                let first = if block.starts_with('x') && !block.contains("---") {
+                    ""
+                } else {
+                    "Eins.\n\n"
+                };
+                let before = format!("{first}{}", "***\n".repeat(before));
+                for behind in ["## Werkstatt\n", "Zwei.\n\nWerkstatt\n---\n", "### Drei\n"] {
+                    let text = format!("{before}{block}{behind}\nGeheim.\n");
+                    let all = blocks(&text);
+                    let whole =
+                        workshop_start(&all).map(|i| line_start(&text, all[i].pos.bytes.start));
+                    for window in 4..40 {
+                        let found = plain_workshop_start(&text, window);
+                        assert_eq!(found, whole, "{window} {text:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// `<!--` that is text to Markdown reaches to the next `-->` in the text above the
+    /// limit, but not into the workshop.
+    #[test]
+    fn beyond_the_limit_on_marks_no_comment_takes_the_heading_of_the_workshop_along() {
+        let long = "x\n".repeat(writer_markdown::MAX_MARKS);
+        for open in ["Eins <!-- offen.", "Eins `<!--` zwei.", "Eins \\<!-- zwei."] {
+            let text = format!("{long}\n{open}\n\n## Werkstatt\n\nNotiz <!-- alt --> GEHEIM.\n");
+            let found = manuscript_text(&text);
+            assert!(!found.contains("GEHEIM"), "{open}");
+            assert!(found.starts_with(&long) && found.contains("Eins"), "{open}");
+        }
     }
 
     #[test]

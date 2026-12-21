@@ -535,8 +535,16 @@ fn the_check_stops_at_the_limit_and_reads_a_large_paragraph_in_linear_time() {
     assert_eq!(found.len(), MAX_FINDINGS);
     // Nothing here is a finding, so all of it is read: long runs of hyphens, quotes in
     // one endless word, apostrophes, and marks of the series.
-    for part in ["---", "„a“ ", "a’b", "x\\\"", "https://a--b'c ", "ab-cd "] {
-        let text = part.repeat(3 * 1024 * 1024 / part.len());
+    for part in ["-", "„a“ ", "a’b", "x\\\"", "https://a--b'c ", "ab-cd "] {
+        // At most 3 MB, and below the limit on marks, above which nothing would be checked.
+        let marks = part.bytes().filter(u8::is_ascii_punctuation).count();
+        let most = (writer_markdown::MAX_MARKS - 1)
+            .checked_div(marks)
+            .unwrap_or(usize::MAX);
+        // A letter before it keeps a run of hyphens from being a break.
+        let first = if part == "-" { "a" } else { "" };
+        let text = first.to_owned() + &part.repeat(most.min(3 * 1024 * 1024 / part.len()));
+        assert_eq!(writer_markdown::too_many_marks(&text), None, "{part}");
         let start = Instant::now();
         let found = check(&text, GERMAN);
         assert_eq!(found, Vec::new(), "{part}");

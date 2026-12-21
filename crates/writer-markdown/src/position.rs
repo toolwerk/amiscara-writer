@@ -1,5 +1,7 @@
 //! Positions in the text, in bytes and in editor units.
 
+use std::cell::{Cell, RefCell};
+
 /// Half-open range `start..end`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
@@ -16,6 +18,7 @@ pub struct Pos {
     pub editor: Span,
 }
 
+#[derive(Debug, Clone, Copy)]
 struct Line {
     start: usize,
     content_end: usize,
@@ -30,7 +33,10 @@ pub(crate) struct LineIndex<'a> {
     body: &'a str,
     byte_base: usize,
     editor_base: usize,
-    lines: Vec<Line>,
+    /// The lines found so far, see [`LineIndex::find_lines`].
+    lines: RefCell<Vec<Line>>,
+    /// Start and editor offset of the next line to find; `None` once all are found.
+    next: Cell<Option<(usize, usize)>>,
     /// UTF-16 code units before byte 0, `STEP`, `2 * STEP`, ... of `body`, so
     /// that counting within a long line does not start at its beginning.
     marks: Vec<usize>,
@@ -40,34 +46,6 @@ impl<'a> LineIndex<'a> {
     /// `body` is the text without byte order mark; `has_bom` tells whether one was cut off.
     pub(crate) fn new(body: &'a str, has_bom: bool) -> Self {
         let bytes = body.as_bytes();
-        let mut lines = Vec::new();
-        let mut start = 0;
-        let mut editor_start = 0;
-        let mut i = 0;
-        while i < bytes.len() {
-            let terminator = match bytes[i] {
-                b'\n' => 1,
-                b'\r' if bytes.get(i + 1) == Some(&b'\n') => 2,
-                b'\r' => 1,
-                _ => {
-                    i += 1;
-                    continue;
-                }
-            };
-            lines.push(Line {
-                start,
-                content_end: i,
-                editor_start,
-            });
-            editor_start += utf16_len(&body[start..i]) + 1;
-            i += terminator;
-            start = i;
-        }
-        lines.push(Line {
-            start,
-            content_end: bytes.len(),
-            editor_start,
-        });
         let mut marks = vec![0];
         let mut units = 0;
         for chunk in bytes.as_chunks::<STEP>().0 {
@@ -78,9 +56,62 @@ impl<'a> LineIndex<'a> {
             body,
             byte_base: if has_bom { '\u{feff}'.len_utf8() } else { 0 },
             editor_base: usize::from(has_bom),
-            lines,
+            lines: RefCell::new(Vec::new()),
+            next: Cell::new(Some((0, 0))),
             marks,
         }
+    }
+
+    /// Finds lines until `enough` holds for those found or all are found. Lines are only
+    /// found when asked for, so that a text read without Markdown, whose positions are
+    /// asked for at most in its front matter, keeps nothing per line (#272).
+    fn find_lines(&self, enough: impl Fn(&[Line]) -> bool) {
+        let mut lines = self.lines.borrow_mut();
+        while let Some((start, editor_start)) = self.next.get() {
+            if enough(&lines) {
+                return;
+            }
+            let rest = &self.body.as_bytes()[start..];
+            let Some(at) = rest.iter().position(|&b| b == b'\n' || b == b'\r') else {
+                lines.push(Line {
+                    start,
+                    content_end: self.body.len(),
+                    editor_start,
+                });
+                self.next.set(None);
+                return;
+            };
+            let i = start + at;
+            let terminator = if rest[at..].starts_with(b"\r\n") {
+                2
+            } else {
+                1
+            };
+            lines.push(Line {
+                start,
+                content_end: i,
+                editor_start,
+            });
+            self.next.set(Some((
+                i + terminator,
+                editor_start + utf16_len(&self.body[start..i]) + 1,
+            )));
+        }
+    }
+
+    /// The line with index `index`, if there is one.
+    fn line(&self, index: usize) -> Option<Line> {
+        self.find_lines(|lines| lines.len() > index);
+        self.lines.borrow().get(index).copied()
+    }
+
+    /// The index of the line containing `byte`, a character boundary in `body`, and the
+    /// line.
+    fn line_of(&self, byte: usize) -> (usize, Line) {
+        self.find_lines(|lines| lines.last().is_some_and(|l| l.start > byte));
+        let lines = self.lines.borrow();
+        let index = lines.partition_point(|l| l.start <= byte) - 1;
+        (index, lines[index])
     }
 
     /// UTF-16 code units of `body` before a character boundary.
@@ -91,7 +122,7 @@ impl<'a> LineIndex<'a> {
 
     /// Byte offset in `body` of a 1-based line and column (column in bytes).
     pub(crate) fn byte_at(&self, line: usize, column: usize) -> usize {
-        match self.lines.get(line.saturating_sub(1)) {
+        match self.line(line.saturating_sub(1)) {
             Some(l) => (l.start + column.saturating_sub(1)).min(self.body.len()),
             None => self.body.len(),
         }
@@ -109,8 +140,7 @@ impl<'a> LineIndex<'a> {
     /// Editor offset (relative to `body`) of a byte offset in `body`.
     fn editor_at(&self, byte: usize) -> usize {
         let byte = self.floor(byte);
-        let index = self.lines.partition_point(|l| l.start <= byte) - 1;
-        let line = &self.lines[index];
+        let (_, line) = self.line_of(byte);
         let inside = byte.min(line.content_end);
         line.editor_start + self.units_before(inside) - self.units_before(line.start)
             + usize::from(byte > line.content_end)
@@ -149,8 +179,7 @@ impl<'a> LineIndex<'a> {
     /// it starts on; a byte order mark counts on the first line, as in [`Pos`].
     pub(crate) fn place(&self, start: usize, end: usize) -> (usize, usize, usize) {
         let start = self.floor(start);
-        let index = self.lines.partition_point(|l| l.start <= start) - 1;
-        let line = &self.lines[index];
+        let (index, line) = self.line_of(start);
         let base = if index == 0 { self.editor_base } else { 0 };
         let from = self.editor_at(start) - line.editor_start;
         let end = self.floor(end).min(line.content_end).max(start);
@@ -161,7 +190,7 @@ impl<'a> LineIndex<'a> {
     /// Start of the line containing a byte offset in `body`.
     pub(crate) fn line_start(&self, byte: usize) -> usize {
         let byte = self.floor(byte);
-        self.lines[self.lines.partition_point(|l| l.start <= byte) - 1].start
+        self.line_of(byte).1.start
     }
 
     pub(crate) fn body(&self) -> &'a str {

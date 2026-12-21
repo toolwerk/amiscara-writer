@@ -46,7 +46,8 @@ fn dates_are_read_in_the_calendar_and_errors_name_their_line() {
         <!-- datum: 1488-05-01; ende: 1488-05-03 -->\nZwei.\n\n---\n\n\
         <!-- ort: Kai; datum: 1488-13-01 -->\nDrei.\n\n---\n\n\
         <!-- ende: Ende Band 1 -->\nVier.\n\n---\n\n\
-        <!-- datum: 1488-05-03; ende: 1488-05-01 -->\nFünf.\n\n---\n\nSechs.\n";
+        <!-- datum: 1488-05-03; ende: 1488-05-01 -->\nFünf.\n\n---\n\nSechs.\n\n---\n\n\
+        <!-- datum: 1488-05-01; ende: 1488-05-32 -->\nSieben.\n";
     let (_dir, folder) = series(chapter);
     let calendar = folder.calendar.as_ref().expect("calendar");
     let anchors = folder.anchors();
@@ -68,6 +69,7 @@ fn dates_are_read_in_the_calendar_and_errors_name_their_line() {
             "1. Juni 1488 - 30. Juni 1488",
             "Unreadable",
             "Missing",
+            "Unreadable",
         ]
     );
     let messages: Vec<_> = folder
@@ -75,7 +77,13 @@ fn dates_are_read_in_the_calendar_and_errors_name_their_line() {
         .iter()
         .map(|m| (m.severity, m.line, m.field.as_deref()))
         .collect();
-    assert_eq!(messages, [(Severity::Hint, Some(15), Some("datum"))]);
+    assert_eq!(
+        messages,
+        [
+            (Severity::Hint, Some(15), Some("datum")),
+            (Severity::Hint, Some(34), Some("ende")),
+        ]
+    );
     let shown = folder.messages[0].to_string();
     assert!(
         shown.starts_with("baende/01-eins/manuskript/01-hafen.md: Zeile 15, Feld `datum`: "),
@@ -108,6 +116,15 @@ fn a_file_with_many_unreadable_dates_has_a_limited_number_of_messages() {
         folder.messages[100].message,
         "Weitere Meldungen zu dieser Datei werden ausgelassen."
     );
+    // The other hints about the file count too.
+    let head = "---\ntitel: Hafen\nerzaehlzeit:\n  beginn: 1488-13\n  ende: 1488-14\n---\n";
+    for (scenes, messages) in [(48, 98), (49, 100), (50, 101), (80, 101)] {
+        let (_dir, folder) = series(&format!("{head}{}", scene.repeat(scenes)));
+        assert_eq!(folder.messages.len(), messages, "{scenes}");
+        let of_book = |field: &str| field.starts_with("erzaehlzeit");
+        let fields = folder.messages.iter().filter_map(|m| m.field.as_deref());
+        assert_eq!(fields.filter(|field| of_book(field)).count(), 2);
+    }
 }
 
 const CHAPTER: &str = "---\ntitel: Hafen\n---\n\n# Hafen\n\n> Motto\n\n\
@@ -133,6 +150,15 @@ fn the_line_moves_with_its_scene_within_the_chapter() {
         let back = move_scene_in(&moved, to, from).expect("back");
         assert_eq!(back, CHAPTER, "{from} -> {to}");
     }
+}
+
+#[test]
+fn a_line_right_below_the_motto_needs_a_blank_line_to_move() {
+    let chapter = |blank: &str| {
+        format!("# Hafen\n\n> Motto\n{blank}<!-- ort: Kai -->\nEins.\n\n---\n\nZwei.\n")
+    };
+    assert_eq!(move_scene_in(&chapter(""), 1, 2), Err(ReorderError::Scenes));
+    assert!(move_scene_in(&chapter("\n"), 1, 2).is_ok());
 }
 
 #[test]
@@ -207,6 +233,8 @@ fn the_calendar_knows_every_form_of_a_date() {
             calendar.parse_date(date, &folder.anchors()).is_ok(),
             "{date}"
         );
-        assert!(date.contains(|c: char| c.is_ascii_digit()));
+        let text = format!("<!-- datum: {date} -->\nEins.\n");
+        let info = read_scenes(&text).remove(0).info.expect("info");
+        assert_eq!(info.story_time.start.as_deref(), Some(date));
     }
 }

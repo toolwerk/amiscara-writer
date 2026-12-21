@@ -53,6 +53,9 @@ struct NameMarks {
     private(set) var shown: [NameCard] = []
     /// Whether the shown cards are those of a certain mark; if not, a suggestion.
     private(set) var shownCertain = true
+    /// The open chapter was let go to be opened again (reordering): the
+    /// next request keeps the shown cards although its key is new.
+    private var keepShown = false
 
     /// A new request for the text of `chapter`, a key of the open chapter
     /// file; returns its generation. In
@@ -61,9 +64,12 @@ struct NameMarks {
         if chapter != self.chapter {
             self.chapter = chapter
             latest = nil
-            shown = []
-            shownCertain = true
+            if !keepShown {
+                shown = []
+                shownCertain = true
+            }
         }
+        keepShown = false
         generation += 1
         return generation
     }
@@ -97,5 +103,16 @@ struct NameMarks {
         latest = nil
         shown = []
         shownCertain = true
+        keepShown = false
+    }
+
+    /// The open chapter is let go to be opened again, as while reordering:
+    /// nothing asked before counts, but the side keeps its cards until the
+    /// text of the chapter is asked for again.
+    mutating func release() {
+        generation += 1
+        chapter = nil
+        latest = nil
+        keepShown = true
     }
 }

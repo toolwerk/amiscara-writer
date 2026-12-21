@@ -116,7 +116,7 @@ extension SeriesSession {
         nameTask?.cancel()
         nameTask = nil
         lastNameInput = nil
-        names.close()
+        if keepNameCard { names.release() } else { names.close() }
     }
 
     private nonisolated static func key(_ entry: EntryRef) -> String {

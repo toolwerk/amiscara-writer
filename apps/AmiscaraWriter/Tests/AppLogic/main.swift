@@ -2755,6 +2755,23 @@ do {
     check(names.shown.isEmpty && names.latest == nil && names.chapter == nil, "ohne Kapitel ist alles weg")
     check(!names.finish(generation: anderes, chapter: "01/b.md", version: 0, names: gefunden),
           "nach dem Schließen zählt kein Ergebnis von vorher")
+    // Umordnen gibt das offene Kapitel frei und öffnet es neu: die Karte bleibt.
+    let vorher = names.request(chapter: "3")
+    check(names.finish(generation: vorher, chapter: "3", version: 0, names: gefunden), "das Kapitel hat Namen")
+    names.cursor(keys: [merle.key], certain: true)
+    names.release()
+    check(names.shown == [merle] && names.latest == nil && names.chapter == nil,
+          "beim Freigeben bleibt die Karte, sonst zählt nichts mehr")
+    check(!names.finish(generation: vorher, chapter: "3", version: 0, names: gefunden),
+          "nach dem Freigeben zählt kein Ergebnis von vorher")
+    names.release()
+    let wieder = names.request(chapter: "4")
+    check(names.shown == [merle], "das neu geöffnete Kapitel behält die Karte")
+    check(names.finish(generation: wieder, chapter: "4", version: 0, names: ScannedNames(marks: [], cards: [neu])),
+          "das Ergebnis des neu geöffneten Kapitels zählt")
+    check(names.shown == [neu], "die behaltene Karte zeigt den neuen Stand")
+    _ = names.request(chapter: "5")
+    check(names.shown.isEmpty, "danach leert ein anderes Kapitel die Karte wieder")
 }
 
 if failures > 0 {

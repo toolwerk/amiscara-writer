@@ -145,6 +145,9 @@ final class SeriesSession {
     /// Counts every chapter file opened or closed: the names belong to one
     /// open file, also if reordering renames it.
     @ObservationIgnored var nameDocument = 0
+    /// The open chapter is let go to be opened again while reordering: its
+    /// card stays beside the text.
+    @ObservationIgnored var keepNameCard = false
     /// A line to put the cursor in once its chapter is shown (a finding).
     @ObservationIgnored private var pendingLine: (chapter: ChapterRef, line: UInt64)?
     /// Counts every wish for a line of the chapter already shown.
@@ -824,7 +827,10 @@ final class SeriesSession {
         }
         chapterRequest += 1
         let request = chapterRequest
+        // Only the chapter let go while reordering keeps its card.
+        if selection?.chapter != openSelection?.chapter { keepNameCard = false }
         closeDocument()
+        keepNameCard = false
         guard let selection else {
             // No chapter is open any more: the bar below shows no book.
             openSelection = nil
@@ -1186,6 +1192,7 @@ final class SeriesSession {
     func releaseOpenChapter(inBook bookFolder: String) {
         guard document != nil, openSelection?.chapter.bookFolder == bookFolder else { return }
         chapterRequest += 1
+        keepNameCard = true
         closeDocument()
     }
 

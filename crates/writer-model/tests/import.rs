@@ -1722,6 +1722,165 @@ fn a_block_of_chosen_paragraphs_is_no_text_without_entry() {
     assert!(!found.skipped.iter().any(|s| s.what.contains("Ada")));
 }
 
+/// The additions to the lexicon with the switch for paragraphs with a label.
+fn additions(labelled: bool) -> MappedSource {
+    let path = notes("nachtraege.md");
+    let mut mapping = inspect(&path, None).expect("inspect").suggestion;
+    mapping.labelled = vec![labelled; mapping.groups.len()];
+    MappedSource { path, mapping }
+}
+
+fn entry_text<'a>(plan: &'a ImportPlan, name: &str) -> &'a str {
+    let entry = plan.entries.iter().find(|e| e.name == name).expect(name);
+    &entry.text
+}
+
+#[test]
+fn paragraphs_with_a_label_are_offered_but_stay_with_their_entry() {
+    let outline = inspect(&notes("nachtraege.md"), None).expect("inspect");
+    let OutlineContent::Markdown(markdown) = &outline.content else {
+        panic!("Markdown");
+    };
+    let groups: Vec<_> = markdown
+        .groups
+        .iter()
+        .map(|g| (g.title.as_str(), g.entries, g.paragraphs, g.labelled))
+        .collect();
+    assert_eq!(groups, [("Lexikon", 2, 0, 5)]);
+    assert_eq!(outline.suggestion.labelled, [false]);
+
+    let root = series();
+    let found = plan(root.path(), &[additions(false)]).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [
+            ("Ebbegeld", false),
+            ("Nachträge aus dem zweiten Band", false)
+        ]
+    );
+    let text = entry_text(&found, "Nachträge aus dem zweiten Band");
+    assert!(text.contains("**Hafenbuch**:\nDas Verzeichnis"), "{text}");
+    // The switch for a bold start is another one.
+    let mut source = additions(false);
+    source.mapping.paragraphs = vec![true];
+    let other = plan(root.path(), &[source]).expect("plan");
+    assert_eq!(names_and_stages(&other), names_and_stages(&found));
+    // Without a choice at all none is taken.
+    let mut source = additions(false);
+    source.mapping.labelled.clear();
+    assert_eq!(
+        plan(root.path(), &[source]).expect("plan").fingerprint,
+        found.fingerprint
+    );
+}
+
+#[test]
+fn chosen_paragraphs_with_a_label_become_drafts_with_their_words() {
+    let root = series();
+    let found = plan(root.path(), &[additions(true)]).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [
+            ("Ebbegeld", false),
+            ("Art", true),
+            ("Siehe auch", true),
+            ("Begleitete Überfahrt (Hafenordnung)", true),
+            ("Hafenbuch", true),
+            ("Molenrecht", true),
+        ]
+    );
+    // One entry with all of its text, whatever stands in bold in it.
+    let text = entry_text(&found, "Begleitete Überfahrt (Hafenordnung)");
+    assert!(
+        text.contains(
+            "**Begleitete Überfahrt (Hafenordnung):** Eine Fahrt mit Lotsin \u{b7} **immer** bei Nacht."
+        ),
+        "{text}"
+    );
+    assert!(text.contains("kategorie: Lexikon"), "{text}");
+    let text = entry_text(&found, "Hafenbuch");
+    assert!(
+        text.contains("**Hafenbuch**:\nDas Verzeichnis aller Schiffe,\ngeführt seit 1450."),
+        "{text}"
+    );
+    assert!(
+        entry_text(&found, "Molenrecht").contains("**Molenrecht** (alt): gilt nur an Markttagen.")
+    );
+    let ebbegeld = entry_text(&found, "Ebbegeld");
+    assert!(ebbegeld.contains("Zahlt, wer bei Ebbe anlegt."));
+    assert!(!ebbegeld.contains("Siehe auch"), "{ebbegeld}");
+    // The heading over nothing but such paragraphs is no entry of its own.
+    assert!(
+        found
+            .skipped
+            .iter()
+            .any(|s| s.what == "Nachträge aus dem zweiten Band")
+    );
+}
+
+#[test]
+fn a_label_with_a_target_stays_with_its_entry() {
+    let root = series();
+    let text = "## Figuren\n\n### Merle\n\n**Beruf:** Lotsin\n\n**Rolle in der Reihe:** Heldin\n\n### Kai\n\n**Beruf:** Fischer\nseit dem Sturm\n\nText.\n";
+    let path = write(root.path(), "quellen/figuren.md", text);
+    let mut mapping = inspect(&path, Some(3)).expect("inspect").suggestion;
+    assert!(mapping.labels.iter().any(|l| l.label == "Beruf"));
+    mapping.labelled = vec![true];
+    let source = MappedSource { path, mapping };
+    let found = plan(root.path(), std::slice::from_ref(&source)).expect("plan");
+    assert_eq!(
+        names_and_stages(&found),
+        [
+            ("Merle", false),
+            ("Rolle in der Reihe", true),
+            ("Kai", false)
+        ]
+    );
+    assert!(entry_text(&found, "Merle").contains("beruf: Lotsin"));
+    assert!(entry_text(&found, "Kai").contains("**Beruf:** Fischer\nseit dem Sturm"));
+
+    // Left in the prose, it is an entry like the others.
+    let mut source = source;
+    source.mapping.labels.clear();
+    let found = plan(root.path(), &[source]).expect("plan");
+    assert!(found.entries.iter().any(|e| e.name == "Beruf"));
+}
+
+#[test]
+fn a_choice_of_labelled_paragraphs_must_fit_the_sections_and_the_limit() {
+    let root = series();
+    let mut source = additions(true);
+    source.mapping.labelled.push(true);
+    assert!(matches!(
+        plan(root.path(), &[source]),
+        Err(ImportError::Mapping { .. })
+    ));
+    // A section without kind takes none.
+    let mut source = additions(true);
+    source.mapping.groups = vec![None];
+    assert!(
+        plan(root.path(), &[source])
+            .expect("plan")
+            .entries
+            .is_empty()
+    );
+
+    let many = |n: usize| {
+        let mut text = String::from("## Lexikon\n\n### Nachträge\n\n");
+        for i in 0..n {
+            text.push_str(&format!("**N{i}:** x\n\n"));
+        }
+        let mut source = paragraphs_of(root.path(), "quellen/viele.md", &text, &[true]);
+        source.mapping.labelled = vec![true];
+        plan(root.path(), &[source])
+    };
+    assert_eq!(many(3000).expect("plan").entries.len(), 3000);
+    assert!(matches!(
+        many(MAX_IMPORT_ENTRIES + 1),
+        Err(ImportError::TooManyEntries)
+    ));
+}
+
 fn links_source() -> MappedSource {
     let path = notes("verweise.md");
     let mapping = inspect(&path, None).expect("inspect").suggestion;

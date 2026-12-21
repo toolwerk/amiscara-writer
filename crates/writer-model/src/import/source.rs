@@ -2,6 +2,7 @@
 //! entries and field lines, a CSV file into columns. Nothing here decides what becomes
 //! of them, [`super::plan`] does.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read as _;
 use std::path::Path;
@@ -191,11 +192,11 @@ impl<'a> Document<'a> {
         self.parts_taking(level, None)
     }
 
-    /// Like [`Self::parts`], but keeps the paragraphs with a bold start only of the
-    /// sections chosen in `take`, by index of the section; `None` keeps those of all.
-    pub(crate) fn parts_taking(&self, level: u8, take: Option<&[bool]>) -> Parts<'a> {
+    /// Like [`Self::parts`], but keeps only the paragraphs that `take` chooses; `None`
+    /// keeps all.
+    pub(crate) fn parts_taking(&self, level: u8, take: Option<Take>) -> Parts<'a> {
         let mut parts = Parts {
-            take: take.map(<[bool]>::to_vec),
+            take,
             ..Parts::default()
         };
         // Row of the nearest heading above with a lower level, and its group once it has one.
@@ -289,10 +290,10 @@ impl<'a> Document<'a> {
             let group = parts.group_of(self, above, group_of_above);
             block.group = Some(group);
             parts.add_paragraphs(
+                Start::Name,
                 group,
                 None,
-                line,
-                self.first_line + unit[unit.len() - 1],
+                (line, self.first_line + unit[unit.len() - 1]),
                 found,
             );
         }
@@ -309,8 +310,8 @@ impl<'a> Document<'a> {
         }
     }
 
-    /// The paragraphs with a bold start in the text of the entry at `index`; field lines
-    /// are none.
+    /// The paragraphs with a bold start in the text of the entry at `index`: those with a
+    /// label, among them every field line, and the others.
     fn bold_in_entry(&self, entry: &RawEntry<'a>, index: usize, parts: &mut Parts<'a>) {
         let first_row = entry.line + 1 - self.first_line;
         let rows: Vec<usize> = entry
@@ -320,20 +321,32 @@ impl<'a> Document<'a> {
             .filter(|(_, line)| line.field.is_none())
             .map(|(i, _)| first_row + i)
             .collect();
-        for unit in self.units(&rows) {
-            // Within an entry `**Name:** value` is a note of the entry, even where it
-            // is no field line because text follows or the value begins on the next line.
-            if label_start(self.rows[unit[0]]) {
-                continue;
-            }
-            let found = self.bold_unit(&unit);
+        let mut units = self.units(&rows);
+        // A field line ends with its value, so it is a paragraph of its own.
+        units.extend(
+            entry
+                .body
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.field.is_some())
+                .map(|(i, _)| vec![first_row + i]),
+        );
+        for unit in units {
+            // Within an entry `**Name:** value` is a note of the entry unless the author
+            // says otherwise, even where it is no field line because text follows or the
+            // value begins on the next line.
+            let (start, found) = if label_start(self.rows[unit[0]]) {
+                (Start::Label, self.labelled_unit(&unit))
+            } else {
+                (Start::Name, self.bold_unit(&unit))
+            };
             if !found.is_empty() {
                 let (first, last) = (unit[0], unit[unit.len() - 1]);
                 parts.add_paragraphs(
+                    start,
                     entry.group,
                     Some(index),
-                    self.first_line + first,
-                    self.first_line + last,
+                    (self.first_line + first, self.first_line + last),
                     found,
                 );
             }
@@ -372,16 +385,36 @@ impl<'a> Document<'a> {
         units
     }
 
+    /// The text of `unit`; `None` for a hidden row or a heading.
+    fn unit_text(&self, unit: &[usize]) -> Option<String> {
+        if unit.iter().any(|row| self.apart(*row)) {
+            return None;
+        }
+        let rows: Vec<&str> = unit.iter().map(|row| self.rows[*row]).collect();
+        Some(rows.join("\n"))
+    }
+
+    /// The name of the label `unit` begins with and all of its text, as one part: what
+    /// follows a label is running text, not a list of names.
+    fn labelled_unit(&self, unit: &[usize]) -> Vec<(usize, String, String)> {
+        let Some(text) = self.unit_text(unit) else {
+            return Vec::new();
+        };
+        let body = list_item(&text).unwrap_or(text.trim_start()).trim_end();
+        let name = body
+            .strip_prefix("**")
+            .and_then(|inner| inner.find("**").map(|end| label_name(&inner[..end])))
+            .filter(|name| !name.is_empty() && !name.contains('*'));
+        name.map(|name| (0, name, body.to_owned()))
+            .into_iter()
+            .collect()
+    }
+
     /// The names and their parts of `unit`, if it begins with a bold name.
     fn bold_unit(&self, unit: &[usize]) -> Vec<(usize, String, String)> {
-        if unit.iter().any(|row| self.apart(*row)) {
+        let Some(text) = self.unit_text(unit) else {
             return Vec::new();
-        }
-        let text = unit
-            .iter()
-            .map(|row| self.rows[*row])
-            .collect::<Vec<_>>()
-            .join("\n");
+        };
         let start = text.len() - text.trim_start().len();
         let body = list_item(&text).unwrap_or(&text[start..]);
         if !body.starts_with("**") {
@@ -438,6 +471,11 @@ fn field_line(line: &str) -> Option<(&str, &str)> {
         && name.chars().count() <= MAX_LABEL_CHARS
         && !value.is_empty();
     fits.then_some((name, value))
+}
+
+/// The name in the bold text `bold`, without the colon of a label.
+pub(crate) fn label_name(bold: &str) -> String {
+    crate::one_line(bold.trim().trim_end_matches(':').trim())
 }
 
 /// Whether `line` begins with a label `**Name:**`, `**Name**:` or `**Name** (…):`, also
@@ -497,9 +535,9 @@ fn split_bold(paragraph: &str) -> Vec<(usize, String, String)> {
             })
         });
         if at_start || before.ends_with('\u{b7}') || after_name {
-            let name = paragraph[i + 2..end].trim().trim_end_matches(':').trim();
+            let name = label_name(&paragraph[i + 2..end]);
             if !name.is_empty() && !name.contains('*') {
-                starts.push((i, crate::one_line(name)));
+                starts.push((i, name));
             }
         }
         from = end + 2;
@@ -554,6 +592,27 @@ pub(crate) struct Block {
     pub rest: Option<(usize, String)>,
 }
 
+/// How a paragraph with a bold start begins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// With a name: `**Ada** (cat)`; outside the entries also with a label.
+    Name,
+    /// In the text of an entry, with a label: `**Name:** value`.
+    Label,
+}
+
+/// Which paragraphs with a bold start become entries, by index of their section.
+#[derive(Default)]
+pub(crate) struct Take {
+    /// Those that begin with a name, see [`Mapping::paragraphs`].
+    pub named: Vec<bool>,
+    /// Those that begin with a label, see [`Mapping::labelled`].
+    pub labelled: Vec<bool>,
+    /// The labels that have a field or section, as [`label_name`] gives them: their
+    /// paragraphs stay with the entry and are not counted.
+    pub mapped: HashSet<String>,
+}
+
 /// A name with its part of a paragraph with a bold start.
 pub(crate) struct BoldParagraph {
     /// Index in [`Parts::groups`].
@@ -587,8 +646,8 @@ pub(crate) struct Parts<'a> {
     /// By section, the number of blocks beyond those listed that hold nothing but
     /// paragraphs with a bold start.
     pub unlisted_paragraphs_only: Vec<usize>,
-    /// The sections whose paragraphs are kept; `None` for all.
-    take: Option<Vec<bool>>,
+    /// The paragraphs that are kept; `None` for all.
+    take: Option<Take>,
 }
 
 impl<'a> Parts<'a> {
@@ -620,6 +679,7 @@ impl<'a> Parts<'a> {
                 line: above.map(|row| document.first_line + row),
                 entries: 0,
                 paragraphs: 0,
+                labelled: 0,
             });
             self.groups.len() - 1
         })
@@ -627,17 +687,28 @@ impl<'a> Parts<'a> {
 
     fn add_paragraphs(
         &mut self,
+        start: Start,
         group: usize,
         inside: Option<usize>,
-        line: usize,
-        last_line: usize,
-        found: Vec<(usize, String, String)>,
+        (line, last_line): (usize, usize),
+        mut found: Vec<(usize, String, String)>,
     ) {
-        self.groups[group].paragraphs += found.len();
-        let kept = self
-            .take
-            .as_ref()
-            .is_none_or(|take| take.get(group) == Some(&true));
+        if let (Start::Label, Some(take)) = (start, &self.take) {
+            found.retain(|(_, name, _)| !take.mapped.contains(name));
+        }
+        let outline = &mut self.groups[group];
+        let (count, chosen) = match start {
+            Start::Name => (
+                &mut outline.paragraphs,
+                self.take.as_ref().map(|t| &t.named),
+            ),
+            Start::Label => (
+                &mut outline.labelled,
+                self.take.as_ref().map(|t| &t.labelled),
+            ),
+        };
+        *count += found.len();
+        let kept = chosen.is_none_or(|chosen| chosen.get(group) == Some(&true));
         for (breaks, name, text) in found {
             if kept && self.paragraphs.len() <= MAX_IMPORT_ENTRIES {
                 self.paragraphs.push(BoldParagraph {
@@ -821,6 +892,7 @@ pub(crate) fn outline(
         entry_level: 0,
         groups: Vec::new(),
         paragraphs: Vec::new(),
+        labelled: Vec::new(),
         labels: Vec::new(),
         csv_kind: None,
         columns: Vec::new(),
@@ -886,6 +958,7 @@ pub(crate) fn outline(
             .collect();
         // Paragraphs with a bold start become entries only when the author says so.
         suggestion.paragraphs = vec![false; parts.groups.len()];
+        suggestion.labelled = vec![false; parts.groups.len()];
         let kinds = kinds_or_all(suggestion.groups.iter().copied());
         suggestion.labels = labels
             .iter()
@@ -1080,7 +1153,13 @@ mod tests {
             .map(|b| (b.line, b.shown.as_str(), b.group))
             .collect();
         assert_eq!(blocks, [(6, "Vorwort.", None), (11, "Zur Gruppe.", None)]);
-        assert!(parts.paragraphs.is_empty());
+        let found: Vec<_> = parts
+            .paragraphs
+            .iter()
+            .map(|p| (p.name.as_str(), p.line))
+            .collect();
+        assert_eq!(found.first().map(|p| p.0), Some("Beruf"), "{found:?}");
+        assert!(parts.groups.iter().all(|g| g.paragraphs == 0));
     }
 
     #[test]
@@ -1134,8 +1213,29 @@ mod tests {
     fn a_label_in_an_entry_is_no_paragraph_entry() {
         let text = "## Figuren\n\n### Merle\n\nText.\n\n**Rolle in der Reihe**:\nLotsin der Mole.\n\n**Eigenarten** (alt): pfeift.\n\n- **Hafen:** seit Band 1\n  und weiter\n\n**Ada** (Katze) \u{b7} **Bo**\n";
         let parts = Document::new(text).parts(3);
-        let names: Vec<_> = parts.paragraphs.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["Ada", "Bo"]);
+        assert_eq!(
+            (parts.groups[0].paragraphs, parts.groups[0].labelled),
+            (2, 3)
+        );
+        let names = |named: bool, labelled: bool, mapped: &[&str]| {
+            let take = super::Take {
+                named: vec![named],
+                labelled: vec![labelled],
+                mapped: mapped.iter().map(|m| (*m).to_owned()).collect(),
+            };
+            let parts = Document::new(text).parts_taking(3, Some(take));
+            let names: Vec<_> = parts.paragraphs.iter().map(|p| p.name.clone()).collect();
+            (names.join(", "), parts.groups[0].labelled)
+        };
+        assert_eq!(names(true, false, &[]), ("Ada, Bo".to_owned(), 3));
+        assert_eq!(
+            names(false, true, &[]),
+            ("Rolle in der Reihe, Eigenarten, Hafen".to_owned(), 3)
+        );
+        assert_eq!(
+            names(true, true, &["Eigenarten"]),
+            ("Rolle in der Reihe, Hafen, Ada, Bo".to_owned(), 2)
+        );
         assert!(!label_start("**Bo** (Hund, siehe: oben) bellt"));
     }
 
@@ -1157,6 +1257,7 @@ mod tests {
         assert_eq!(
             found,
             [
+                ("Beruf", 0, Some(0), 4, 4),
                 ("Ada", 0, Some(1), 10, 10),
                 ("Bo", 0, Some(1), 10, 10),
                 ("Cy", 0, Some(1), 12, 13),
@@ -1164,7 +1265,7 @@ mod tests {
             ]
         );
         // The marker of the list item is no part of the text.
-        assert_eq!(parts.paragraphs[2].text, "**Cy** wacht\n  am Tor");
+        assert_eq!(parts.paragraphs[3].text, "**Cy** wacht\n  am Tor");
         let blocks: Vec<_> = parts
             .blocks
             .iter()

@@ -667,22 +667,38 @@ fn markdown(
             "Die Zuordnung nennt keine Ebene für die Einträge.",
         ));
     }
-    if !mapping.paragraphs.is_empty() && mapping.paragraphs.len() != mapping.groups.len() {
-        return Err(mapping_error(
-            &source.file,
-            "Die Zuordnung passt nicht zu den Abschnitten der Datei.",
-        ));
+    for chosen in [&mapping.paragraphs, &mapping.labelled] {
+        if !chosen.is_empty() && chosen.len() != mapping.groups.len() {
+            return Err(mapping_error(
+                &source.file,
+                "Die Zuordnung passt nicht zu den Abschnitten der Datei.",
+            ));
+        }
     }
-    // The kind of the entries of the paragraphs with a bold start of a section, if they
-    // are entries.
-    let bold = |group: usize| {
-        mapping.groups[group].filter(|_| mapping.paragraphs.get(group) == Some(&true))
+    let targets = Targets::new(mapping);
+    // Paragraphs are entries only in a section with a kind.
+    let with_kind = |chosen: &[bool]| -> Vec<bool> {
+        mapping
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(group, kind)| kind.is_some() && chosen.get(group) == Some(&true))
+            .collect()
     };
-    let take: Vec<bool> = (0..mapping.groups.len())
-        .map(|group| bold(group).is_some())
-        .collect();
+    let named = with_kind(&mapping.paragraphs);
+    let labelled = with_kind(&mapping.labelled);
+    let take = source::Take {
+        named: named.clone(),
+        labelled: labelled.clone(),
+        mapped: targets
+            .lines
+            .iter()
+            .filter(|(_, target)| !matches!(target, Target::Prose))
+            .map(|(label, _)| source::label_name(label))
+            .collect(),
+    };
     let document = Document::new(&source.text);
-    let parts = document.parts_taking(mapping.entry_level, Some(&take));
+    let parts = document.parts_taking(mapping.entry_level, Some(take));
     source::check_groups(source, &parts)?;
     if parts.groups.len() != mapping.groups.len() {
         return Err(mapping_error(
@@ -693,9 +709,13 @@ fn markdown(
     if parts.entries_total > MAX_IMPORT_ENTRIES {
         return Err(ImportError::TooManyEntries);
     }
-    let chosen: usize = (0..parts.groups.len())
-        .filter(|group| bold(*group).is_some())
-        .map(|group| parts.groups[group].paragraphs)
+    let chosen: usize = parts
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, group)| {
+            usize::from(named[i]) * group.paragraphs + usize::from(labelled[i]) * group.labelled
+        })
         .sum();
     if chosen > MAX_IMPORT_ENTRIES {
         return Err(ImportError::TooManyEntries);
@@ -707,14 +727,15 @@ fn markdown(
             .unlisted_paragraphs_only
             .iter()
             .enumerate()
-            .filter(|(group, _)| bold(*group).is_some())
+            .filter(|(group, _)| named[*group])
             .map(|(_, n)| n)
             .sum::<usize>();
     summary.text_blocks = unlisted;
     for block in &parts.blocks {
-        let shown = match (block.group.and_then(bold), &block.rest) {
-            (None, _) => Some((block.line, &block.shown)),
-            (Some(_), rest) => rest.as_ref().map(|(line, start)| (*line, start)),
+        let shown = if block.group.is_some_and(|group| named[group]) {
+            block.rest.as_ref().map(|(line, start)| (*line, start))
+        } else {
+            Some((block.line, &block.shown))
         };
         if let Some((line, start)) = shown {
             summary.text_blocks += 1;
@@ -727,31 +748,25 @@ fn markdown(
         }
     }
     run.skipped_total += unlisted;
-    let targets = Targets::new(mapping);
     let mut seen = HashSet::new();
     let mut added = false;
-    // The paragraphs with a bold start that are entries, in the order of the file.
-    let mut paragraphs = parts
-        .paragraphs
-        .iter()
-        .filter_map(|p| bold(p.group).map(|kind| (p, kind)))
-        .peekable();
+    let draft_of = |p: &source::BoldParagraph| {
+        mapping.groups[p.group]
+            .map(|kind| paragraph_draft(p, kind, index, &source.file, &parts.groups[p.group].title))
+    };
+    // The paragraphs that are entries and not yet taken, in the order of the file.
+    let mut paragraphs = &parts.paragraphs[..];
     for (index_of_raw, raw) in parts.entries.iter().enumerate() {
-        while let Some((p, kind)) = paragraphs.next_if(|(p, _)| p.line < raw.line) {
-            added |= run.take(
-                paragraph_draft(p, kind, index, &source.file, &parts.groups[p.group].title),
-                p.line,
-                &mut seen,
-                summary,
-            )?;
+        let (before, rest) = paragraphs.split_at(paragraphs.partition_point(|p| p.line < raw.line));
+        for p in before {
+            if let Some(draft) = draft_of(p) {
+                added |= run.take(draft, p.line, &mut seen, summary)?;
+            }
         }
-        // Lines of paragraphs that become entries of their own leave this one.
-        let inner: Vec<(usize, usize)> = parts
-            .paragraphs
-            .iter()
-            .filter(|p| p.inside == Some(index_of_raw) && bold(p.group).is_some())
-            .map(|p| (p.line, p.last_line))
-            .collect();
+        // Lines of paragraphs that become entries of their own leave this one. They come
+        // first of the rest: loose text has no place before the next heading.
+        let (inner, rest) = rest.split_at(rest.partition_point(|p| p.inside == Some(index_of_raw)));
+        paragraphs = rest;
         let Some(kind) = mapping.groups[raw.group] else {
             summary.left_out += 1;
             run.skip(
@@ -790,10 +805,9 @@ fn markdown(
         // Whether a line was taken out since the last one kept.
         let mut gap = false;
         for line in &raw.body {
-            if inner
-                .iter()
-                .any(|(first, last)| (*first..=*last).contains(&line.line))
-            {
+            // The first paragraph that does not end before the line.
+            let next = inner.partition_point(|p| p.last_line < line.line);
+            if inner.get(next).is_some_and(|p| p.line <= line.line) {
                 gap = true;
                 continue;
             }
@@ -873,22 +887,16 @@ fn markdown(
                     .or_insert(found);
             }
         }
-        while let Some((p, kind)) = paragraphs.next_if(|(p, _)| p.inside == Some(index_of_raw)) {
-            added |= run.take(
-                paragraph_draft(p, kind, index, &source.file, &parts.groups[p.group].title),
-                p.line,
-                &mut seen,
-                summary,
-            )?;
+        for p in inner {
+            if let Some(draft) = draft_of(p) {
+                added |= run.take(draft, p.line, &mut seen, summary)?;
+            }
         }
     }
-    for (p, kind) in paragraphs {
-        added |= run.take(
-            paragraph_draft(p, kind, index, &source.file, &parts.groups[p.group].title),
-            p.line,
-            &mut seen,
-            summary,
-        )?;
+    for p in paragraphs {
+        if let Some(draft) = draft_of(p) {
+            added |= run.take(draft, p.line, &mut seen, summary)?;
+        }
     }
     Ok(added)
 }

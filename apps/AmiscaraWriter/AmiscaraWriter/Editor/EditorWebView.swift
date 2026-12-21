@@ -10,7 +10,7 @@ import WebKit
 @Observable
 final class EditorController {
     /// Protocol version of the surface this app speaks.
-    static let expectedProtocol = 6
+    static let expectedProtocol = 7
 
     enum Status: Equatable {
         case loading
@@ -26,6 +26,9 @@ final class EditorController {
     @ObservationIgnored var onChanged: ((Int) -> Void)?
     /// `text` with version and whole text, for the text loaded last.
     @ObservationIgnored var onText: ((EditorText) -> Void)?
+    /// `cursorNames`: the cursor came to a name with these entries (keys
+    /// `<kind>:<id>`), certain or a suggestion.
+    @ObservationIgnored var onCursorNames: (([String], Bool) -> Void)?
     /// `load` calls not yet finished: what arrives meanwhile belongs to the
     /// text before (`editor/README.md`, Ablauf 2) and is dropped.
     @ObservationIgnored private var pendingLoads = 0
@@ -121,6 +124,28 @@ final class EditorController {
         send(["type": "selectLine", "zeile": line])
     }
 
+    /// Marks the names found in the text of `version`; the surface moves
+    /// them over what was typed since and drops those of a version it no
+    /// longer knows. The text stays.
+    func setNames(version: Int, names: ScannedNames) {
+        send([
+            "type": "names",
+            "version": version,
+            "marken": names.marks.map {
+                ["von": $0.from, "bis": $0.to, "eintraege": $0.keys, "sicher": $0.certain] as [String: Any]
+            },
+            "karten": names.cards.map { card in
+                var value: [String: Any] = [
+                    "schluessel": card.key, "name": card.name, "art": card.kind,
+                    "zeilen": card.fields.map { ["label": $0.label, "wert": $0.value] },
+                ]
+                if card.draft { value["entwurf"] = true }
+                if let summary = card.summary { value["text"] = summary }
+                return value
+            },
+        ])
+    }
+
     /// `done` runs once the surface handled the message (also if it failed).
     private func send(_ message: [String: Any], done: (@MainActor () -> Void)? = nil) {
         guard status == .ready, let view else {
@@ -168,6 +193,11 @@ final class EditorController {
                 let text = message["text"] as? String
             else { return }
             onText?(EditorText(version: version, text: text))
+        case "cursorNames":
+            guard pendingLoads == 0, let keys = message["eintraege"] as? [String],
+                let certain = message["sicher"] as? Bool
+            else { return }
+            onCursorNames?(keys, certain)
         default:
             break
         }

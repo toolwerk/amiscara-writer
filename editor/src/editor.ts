@@ -8,6 +8,7 @@ import { absatzsatz } from "./absatz";
 import { auszeichnungEingabe, fett, kursiv } from "./auszeichnung";
 import type { BridgeEditor } from "./bridge";
 import { funde, fundStelle, setzeFunde } from "./funde";
+import { merkeStand, namen, setzeNamen } from "./namen";
 import { fuegeFussnoteEin, fussnotenMarkdown, fussnoteTag, springeZuFussnote } from "./fussnoten";
 import { type Schreibmodus, SCHREIBMODUS_AUS, type Typografie, TYPOGRAFIE_AUS } from "./protocol";
 import { ohneZentrieren, schreibmodus, schreibmodusConfig, zentriere } from "./schreibmodus";
@@ -55,6 +56,7 @@ const schreibschutzFilter = EditorState.transactionFilter.of((tr) =>
 
 export function createEditor(parent: HTMLElement): BridgeEditor {
   let onDocChange = () => {};
+  let onCursorNames: (eintraege: readonly string[], sicher: boolean) => void = () => {};
   // Die Regeln der Reihe gelten auch nach `setText`, das einen neuen State baut.
   let typografieStand: Typografie = TYPOGRAFIE_AUS;
   const typografieFach = new Compartment();
@@ -85,6 +87,7 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     absatzsatz(),
     schreibmodus(),
     funde(),
+    namen((eintraege, sicher) => onCursorNames(eintraege, sicher)),
     schreibschutzFilter,
     EditorView.lineWrapping,
     syntaxHighlighting(markdownHighlight),
@@ -165,6 +168,15 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     focus: () => view.focus(),
     onChange(listener) {
       onDocChange = listener;
+    },
+    merkeStand(version) {
+      view.dispatch({ effects: merkeStand.of(version) });
+    },
+    setNamen(version, marken, karten) {
+      view.dispatch({ effects: setzeNamen.of({ version, marken, karten }) });
+    },
+    onCursorNames(listener) {
+      onCursorNames = listener;
     },
   };
 }

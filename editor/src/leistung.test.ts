@@ -52,10 +52,28 @@ test.skipIf(!kapitel)("das größte Kapitel bleibt beim Tippen flüssig", () => 
   const tasten = sortiert(Array.from({ length: LAEUFE }, lauf));
   expect(editor.getText().length).toBe(text.length + LAEUFE * TASTEN);
 
+  // Mit einer Marke je Satz (jeder Satz der Messreihe hat einen Verweis) und vier
+  // gemerkten Ständen, die jeder Tastendruck mitführt.
+  editor.setText(text);
+  const marken = [...text.matchAll(/\[\[[^\]]+\]\]/g)].map((treffer, n) => ({
+    von: treffer.index,
+    bis: treffer.index + treffer[0].length,
+    eintraege: [`figure:figur-${n % 500}`],
+    sicher: n % 7 !== 0,
+  }));
+  expect(marken.length).toBeGreaterThan(1000);
+  editor.merkeStand(0);
+  editor.setNamen(0, marken, []);
+  for (let stand = 1; stand <= 3; stand++) editor.merkeStand(stand);
+  expect(parent.querySelector(".cm-name")).not.toBeNull();
+  const mitNamen = sortiert(Array.from({ length: LAEUFE }, lauf));
+  expect(parent.querySelector(".cm-name")).not.toBeNull();
+
   const mittlerer = Math.floor(LAEUFE / 2);
   const zeilen: [string, number, number, number][] = [
     ["Größtes Kapitel in den Editor", laden[mittlerer], laden[0], LADEN_MS],
     ["Tastendruck im Editor (95. Perzentil)", tasten[mittlerer], tasten[0], TASTE_MS],
+    ["Tastendruck mit Namen im Text (95. Perzentil)", mitNamen[mittlerer], mitNamen[0], TASTE_MS],
   ];
   const s = (ms: number) => (ms / 1000).toFixed(4);
   console.log(

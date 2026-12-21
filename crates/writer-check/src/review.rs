@@ -27,8 +27,8 @@ use yaml_rust2::scanner::TScalarStyle;
 
 use crate::consistency::{MAX_FINDINGS, check_consistency};
 use crate::finding::{Finding, Origin, Suggestion};
-use crate::style::check_style;
-use crate::typography::{check_chapter_typography, check_typography};
+use crate::style::check_style_in;
+use crate::typography::{check_chapter_typography, check_typography_in};
 
 /// Folder of the series that holds what the author decided about findings.
 pub const REVIEW_FOLDER: &str = "pruefung";
@@ -130,23 +130,100 @@ impl fmt::Display for ReviewError {
 
 impl std::error::Error for ReviewError {}
 
+/// The part of the series a run is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewScope {
+    /// Every chapter and the almanac.
+    Series,
+    /// The files of one book, given by the name of its folder under `baende/`.
+    Book(String),
+    /// One chapter: the folder of its book and its file name in `manuskript/`.
+    Chapter { book: String, file: String },
+}
+
+impl ReviewScope {
+    /// Whether `folder` has the book or the chapter of the scope.
+    #[must_use]
+    pub fn is_in(&self, folder: &SeriesFolder) -> bool {
+        let book = |name: &String| folder.books.iter().find(|book| book.folder == *name);
+        match self {
+            ReviewScope::Series => true,
+            ReviewScope::Book(name) => book(name).is_some(),
+            ReviewScope::Chapter { book: name, file } => {
+                book(name).is_some_and(|book| book.chapters.iter().any(|c| c.file == *file))
+            }
+        }
+    }
+
+    /// Whether the file at `path`, relative to the series folder, belongs to the scope.
+    #[must_use]
+    pub fn contains(&self, path: &Path) -> bool {
+        match self {
+            ReviewScope::Series => true,
+            ReviewScope::Book(book) => path.starts_with(Path::new(BOOKS).join(book)),
+            ReviewScope::Chapter { book, file } => {
+                path == Path::new(BOOKS).join(book).join(MANUSCRIPT).join(file)
+            }
+        }
+    }
+}
+
+/// What a run checks: a part of the series and the checks to run on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewRun {
+    pub scope: ReviewScope,
+    /// The checks to run; their order and repetitions do not matter. Without any there
+    /// are no findings.
+    pub checks: Vec<Origin>,
+}
+
+impl ReviewRun {
+    /// Every check on the whole series.
+    #[must_use]
+    pub fn everything() -> Self {
+        Self {
+            scope: ReviewScope::Series,
+            checks: Origin::ALL.to_vec(),
+        }
+    }
+}
+
 /// The findings of every check on `folder`: consistency, then style, then typography, as
 /// long as there is room. Sorted by path, then by line, findings about a file as a whole
 /// first, those of an earlier check before those of a later one at the same place; at
 /// most [`MAX_FINDINGS`].
 #[must_use]
 pub fn all_findings(folder: &SeriesFolder) -> Vec<Finding> {
-    let mut findings = check_consistency(folder);
-    findings.truncate(MAX_FINDINGS);
-    if findings.len() < MAX_FINDINGS {
+    run_findings(folder, &ReviewRun::everything())
+}
+
+/// The findings of the checks of `run` in the files of its scope, in the order and with
+/// the limit of [`all_findings`]. A finding about an entry of the almanac belongs to the
+/// whole series only; the checks still read the whole almanac.
+#[must_use]
+pub fn run_findings(folder: &SeriesFolder, run: &ReviewRun) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    // Typography last: an old text has a finding at every quotation mark, and they shall
+    // not take the room of the others.
+    for origin in Origin::ALL {
         let room = MAX_FINDINGS - findings.len();
-        findings.extend(check_style(folder).into_iter().take(room));
-    }
-    // Last: an old text has a finding at every quotation mark, and they shall not take the
-    // room of the others.
-    if findings.len() < MAX_FINDINGS {
-        let room = MAX_FINDINGS - findings.len();
-        findings.extend(check_typography(folder).into_iter().take(room));
+        if room == 0 {
+            break;
+        }
+        if !run.checks.contains(&origin) {
+            continue;
+        }
+        let found = match origin {
+            Origin::Consistency => check_consistency(folder),
+            Origin::Style => check_style_in(folder, &run.scope),
+            Origin::Typography => check_typography_in(folder, &run.scope),
+        };
+        findings.extend(
+            found
+                .into_iter()
+                .filter(|finding| run.scope.contains(&finding.path))
+                .take(room),
+        );
     }
     // Stable: the order of the checks holds at the same place.
     findings.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
@@ -157,6 +234,12 @@ pub fn all_findings(folder: &SeriesFolder) -> Vec<Finding> {
 /// is and whether the author marked it as intended. Writes nothing.
 #[must_use]
 pub fn review(root: &Path, folder: &SeriesFolder) -> Review {
+    review_run(root, folder, &ReviewRun::everything())
+}
+
+/// Like [`review`], but only with the checks of `run` in the files of its scope.
+#[must_use]
+pub fn review_run(root: &Path, folder: &SeriesFolder, run: &ReviewRun) -> Review {
     let (intended, note) = match read_store(root) {
         Ok(marks) => (marks, None),
         Err(reason) => (
@@ -169,7 +252,7 @@ pub fn review(root: &Path, folder: &SeriesFolder) -> Review {
     let intended: std::collections::HashSet<IntendedMark> = intended.into_iter().collect();
     // The findings are sorted by path, so each file is read once.
     let mut file: Option<(PathBuf, Option<String>)> = None;
-    let findings = all_findings(folder)
+    let findings = run_findings(folder, run)
         .into_iter()
         .map(|finding| {
             let line = finding.line.and_then(|number| {

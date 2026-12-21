@@ -21,6 +21,7 @@ use writer_model::{
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::{Finding, FindingKind};
 use crate::prose::{MASK, chapter_prose, chapters_findings};
+use crate::review::ReviewScope;
 
 /// Letters a word needs to count as a repetition; shorter words repeat all the time.
 const MIN_REPEATED_LETTERS: usize = 5;
@@ -41,6 +42,12 @@ const HINT_CHARS: usize = 200;
 /// [`MAX_FINDINGS`].
 #[must_use]
 pub fn check_style(folder: &SeriesFolder) -> Vec<Finding> {
+    check_style_in(folder, &ReviewScope::Series)
+}
+
+/// Like [`check_style`], but only in the chapters of `scope`; no other is read.
+#[must_use]
+pub fn check_style_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
     let Some(series) = &folder.series else {
         return Vec::new();
     };
@@ -49,7 +56,7 @@ pub fn check_style(folder: &SeriesFolder) -> Vec<Finding> {
     }
     let names = name_words(folder);
     let rules = Rules::new(&series.style, &names);
-    chapters_findings(folder, |text, path, limit| {
+    chapters_findings(folder, scope, |text, path, limit| {
         chapter_findings(text, &rules, path, limit)
     })
 }

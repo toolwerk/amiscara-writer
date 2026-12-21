@@ -25,6 +25,22 @@ fn mentions(root: &Path, cache: &Path) -> Vec<ChapterMention> {
     index.certain_names().expect("names")
 }
 
+/// The timeline leaves the wiki-links of the index out, as loading reads them already; with
+/// them it would be the same.
+#[test]
+fn the_links_of_the_index_change_nothing_on_the_timeline() {
+    let root = reihe_pfad();
+    let cache = tempfile::tempdir().expect("cache");
+    load_in(&root, &cache).expect("wrapper");
+    let index = MentionIndex::open(cache.path(), &root).expect("index");
+    let names = index.certain_names().expect("names");
+    let places = index.certain_places().expect("places");
+    assert!(places.len() > names.len(), "the series has links");
+    let folder = writer_model::load_series(&root).expect("core");
+    let timeline = folder.timeline_with(&names);
+    assert_eq!(timeline, folder.timeline_with(&places));
+}
+
 #[test]
 fn the_timeline_matches_the_core() {
     let root = reihe_pfad();

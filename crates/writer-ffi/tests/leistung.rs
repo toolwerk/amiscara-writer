@@ -359,10 +359,9 @@ fn misst_grosse_reihe() {
             .all(|l| matches!(l.resolved, writer_model::Resolution::Entry { .. }))
     );
 
-    let large = root.join(format!(
+    let large_path = root.join(format!(
         "baende/{LARGE_BOOK:02}-band/manuskript/01-kapitel.md"
     ));
-    let large_path = large;
     let large = fs::read_to_string(&large_path).expect("largest chapter");
 
     println!(

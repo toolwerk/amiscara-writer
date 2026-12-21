@@ -54,8 +54,7 @@ if [ -f "$KAPITEL" ]; then
     index_beenden() {
         if [ -n "$INDEX_PID" ]; then
             : >"$INDEX_ABLAGE/stopp"
-            # SIGINT statt SIGTERM: Die Schleife meldet sonst "Terminated" wie einen Fehler.
-            pkill -INT -P "$INDEX_PID" 2>/dev/null || true
+            pkill -P "$INDEX_PID" 2>/dev/null || true
             wait "$INDEX_PID" 2>/dev/null || true
             INDEX_PID=""
         fi
@@ -68,7 +67,9 @@ if [ -f "$KAPITEL" ]; then
                 exit 1
             echo . >>"$INDEX_ABLAGE/laeufe"
         done
-    ) &
+        # Meldungen in eine Datei: Beim Beenden meldet die Schleife sonst "Terminated" wie
+        # einen Fehler. Bricht der Aufbau vorher ab, kommt die Datei unten heraus.
+    ) 2>"$INDEX_ABLAGE/fehler" &
     INDEX_PID=$!
     # Die Editor-Fläche prüft über die Zähler in der Ablage, dass am Anfang und am Ende
     # ihrer Messung ein Aufbau läuft.
@@ -78,6 +79,7 @@ if [ -f "$KAPITEL" ]; then
         { [ "$rc" -ne 0 ] || rc=1; }
     if ! kill -0 "$INDEX_PID" 2>/dev/null; then
         echo "leistung.sh: Der Aufbau des Index im Hintergrund ist abgebrochen." >&2
+        cat "$INDEX_ABLAGE/fehler" >&2
         [ "$rc" -ne 0 ] || rc=1
     fi
     index_beenden

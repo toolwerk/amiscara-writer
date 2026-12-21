@@ -260,7 +260,8 @@ pub fn finding_checks() -> Vec<FindingCheck> {
 ///
 /// # Errors
 ///
-/// If `path` is not a folder, cannot be read or has no `reihe.yml`.
+/// If `path` is not a folder, cannot be read or has no `reihe.yml`, or if the book or
+/// chapter of `scope` is not there: no findings would then say that all is well.
 #[uniffi::export]
 pub fn review_series_run(
     path: String,
@@ -277,6 +278,9 @@ pub fn review_series_run(
 fn run_on(path: &str, run: &ReviewRun) -> Result<SeriesReview, SeriesError> {
     let root = Path::new(path);
     let folder = writer_model::load_series(root)?;
+    if !run.scope.is_in(&folder) {
+        return Err(SeriesError::ScopeGone);
+    }
     let review = writer_check::review_run(root, &folder, run);
     Ok(SeriesReview {
         findings: review.findings.into_iter().map(Into::into).collect(),

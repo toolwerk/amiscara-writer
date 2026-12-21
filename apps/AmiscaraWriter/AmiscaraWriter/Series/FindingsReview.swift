@@ -106,10 +106,10 @@ final class FindingsReview {
         // An entry open in the form of the almanac as well.
         let entrySaved = await session?.almanac.flush() ?? true
         let saved = await session?.flush() ?? true
+        // Overtaken while saving: `underway` and what changed belong to the newer run.
+        guard run == runs else { return }
         changedDuringRun = []
         renamedDuringRun = false
-        // Overtaken while saving: `underway` is that of the newer run.
-        guard run == runs else { return }
         let current = underway ?? wanted
         let path = path
         let scope = FindingScope(current.scope)

@@ -142,6 +142,19 @@ pub enum ReviewScope {
 }
 
 impl ReviewScope {
+    /// Whether `folder` has the book or the chapter of the scope.
+    #[must_use]
+    pub fn is_in(&self, folder: &SeriesFolder) -> bool {
+        let book = |name: &String| folder.books.iter().find(|book| book.folder == *name);
+        match self {
+            ReviewScope::Series => true,
+            ReviewScope::Book(name) => book(name).is_some(),
+            ReviewScope::Chapter { book: name, file } => {
+                book(name).is_some_and(|book| book.chapters.iter().any(|c| c.file == *file))
+            }
+        }
+    }
+
     /// Whether the file at `path`, relative to the series folder, belongs to the scope.
     #[must_use]
     pub fn contains(&self, path: &Path) -> bool {

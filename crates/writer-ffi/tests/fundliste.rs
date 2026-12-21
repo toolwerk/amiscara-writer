@@ -196,6 +196,20 @@ fn a_run_takes_a_scope_and_the_names_of_checks() {
         .is_empty()
     );
     assert!(run(FindingScope::Series, &[]).is_empty());
+    // A book or chapter renamed outside is an error, not a clean bill.
+    for scope in [
+        FindingScope::Book {
+            book_folder: "02-weg".to_owned(),
+        },
+        FindingScope::Chapter {
+            book_folder: "01-erster".to_owned(),
+            file: "09-weg.md".to_owned(),
+        },
+    ] {
+        let error = review_series_run(path.clone(), scope, all.clone()).expect_err("gone");
+        assert_eq!(error, SeriesError::ScopeGone);
+        assert!(error.to_string().contains("neu laden"));
+    }
     assert_eq!(
         review_series_run("/gibt/es/nicht".to_owned(), FindingScope::Series, all),
         Err(SeriesError::NotAFolder)

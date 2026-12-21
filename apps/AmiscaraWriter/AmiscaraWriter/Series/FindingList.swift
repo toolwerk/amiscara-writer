@@ -102,6 +102,9 @@ struct FindingRun: Equatable, Sendable {
         FindingRun(scope: scope.renamed(inBook: bookFolder, names), checks: checks)
     }
 
+    /// The name of the whole series as a part to check.
+    static var seriesName: String { String(localized: "Ganze Reihe") }
+
     /// The parts to choose from: the open chapter if there is one, every
     /// book, the whole series.
     static func choices(books: [(folder: String, name: String)], openChapter: (ref: ChapterRef, name: String)?) -> [RunScopeChoice] {
@@ -111,7 +114,7 @@ struct FindingRun: Equatable, Sendable {
                 scope: .chapter(openChapter.ref), name: String(localized: "Offenes Kapitel: \(openChapter.name)")))
         }
         choices += books.map { RunScopeChoice(scope: .book(folder: $0.folder), name: $0.name) }
-        choices.append(RunScopeChoice(scope: .series, name: String(localized: "Ganze Reihe")))
+        choices.append(RunScopeChoice(scope: .series, name: seriesName))
         return choices
     }
 

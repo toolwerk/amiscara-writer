@@ -129,7 +129,7 @@ struct FindingsPanel: View {
 
     private func name(of scope: RunScope) -> String {
         switch scope {
-        case .series: String(localized: "Ganze Reihe")
+        case .series: FindingRun.seriesName
         case .book(let folder): session.book(folder: folder).map(bookName) ?? folder
         case .chapter(let chapter): chapterName(chapter)
         }

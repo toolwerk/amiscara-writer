@@ -158,10 +158,13 @@ fn the_line_moves_with_its_scene_into_another_chapter() {
     assert_eq!(places(&target), [some("Kai")]);
     // A line prepared for a scene still to be written does not count for the moved one.
     for from in [1, 3] {
-        assert_eq!(
-            move_scene_out(CHAPTER, from, "# Leer\n\n<!-- ort: Turm -->\n", 1),
-            Err(ReorderError::PlannedScene)
-        );
+        for place in ["Turm", "Kai"] {
+            let planned = format!("# Leer\n\n<!-- ort: {place} -->\n");
+            assert_eq!(
+                move_scene_out(CHAPTER, from, &planned, 1),
+                Err(ReorderError::PlannedScene)
+            );
+        }
     }
 }
 

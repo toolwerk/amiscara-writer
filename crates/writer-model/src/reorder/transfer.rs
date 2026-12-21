@@ -114,8 +114,10 @@ pub fn move_scene_out(
     if target_bodies.is_empty()
         && let Some(info) = read_scenes(&new_target).into_iter().find_map(|s| s.info)
     {
-        let line = &new_target[info.pos.bytes.start..info.pos.bytes.end];
-        if target.contains(line) && !moved.contains(line) {
+        // The line is the one of `target` if it stands before the place of the scene.
+        let same = |(a, b): &(u8, u8)| a == b;
+        let kept = new_target.bytes().zip(target.bytes()).take_while(same);
+        if info.pos.bytes.end <= kept.count() {
             return Err(ReorderError::PlannedScene);
         }
     }

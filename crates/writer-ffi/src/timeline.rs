@@ -1,9 +1,13 @@
 //! The timeline of a series for the Mac app: chapters, scenes and events on tracks per
 //! figure and thread, with their days in the calendar and their slots in the order of
-//! publication. The rules stay in `writer_model::timeline`; this only loads the folder
-//! and passes the values on. Writes nothing.
+//! publication. The rules stay in `writer_model::timeline`; this only loads the folder,
+//! brings the index of the mentions up to date and passes the values on. Writes nothing in
+//! the series folder.
 
 use std::path::Path;
+
+use writer_index::MentionIndex;
+use writer_model::{ChapterMention, SeriesFolder};
 
 use crate::SeriesError;
 
@@ -20,6 +24,8 @@ pub struct SeriesTimeline {
     pub slots: u32,
     /// Marks for the axis of the story time, by day.
     pub ticks: Vec<TimelineTick>,
+    /// Why the mentions of the index are missing, for the author; empty if they are there.
+    pub mention_problem: String,
 }
 
 /// What a track stands for, mirrors `writer_model::TrackKind`.
@@ -80,6 +86,8 @@ pub struct TimelineItem {
     pub slot_parts: u32,
     /// Indexes into `SeriesTimeline::tracks`, ascending; never empty.
     pub tracks: Vec<u32>,
+    /// The tracks of `tracks` it lies on only because it mentions their entry, ascending.
+    pub mentioned_only: Vec<u32>,
 }
 
 /// A book on the axis of the order of publication.
@@ -146,6 +154,7 @@ impl From<writer_model::Timeline> for SeriesTimeline {
                     label: tick.label,
                 })
                 .collect(),
+            mention_problem: String::new(),
         }
     }
 }
@@ -180,18 +189,63 @@ impl From<writer_model::TimelineItem> for TimelineItem {
             slot_part: count(item.slot_part),
             slot_parts: count(item.slot_parts),
             tracks: item.tracks.into_iter().map(count).collect(),
+            mentioned_only: item.mentioned_only.into_iter().map(count).collect(),
         }
     }
 }
 
-/// Loads the series folder at `path` and returns its timeline. Writes nothing.
+/// Loads the series folder at `path` and returns its timeline with the certain mentions of
+/// the index in the cache folder of the user, which is brought up to date first. Writes
+/// nothing in the series folder.
 ///
 /// # Errors
 ///
-/// If `path` is not a folder, cannot be read or has no `reihe.yml`.
+/// If `path` is not a folder, cannot be read or has no `reihe.yml`. An index that cannot be
+/// used is no error: the timeline comes without mentions and says why in `mention_problem`.
 #[uniffi::export]
 pub fn load_timeline(path: String) -> Result<SeriesTimeline, SeriesError> {
-    Ok(writer_model::load_series(Path::new(&path))?
-        .timeline()
-        .into())
+    load_timeline_in(&path, writer_index::cache_dir().as_deref())
+}
+
+/// [`load_timeline`] with the index in `cache_dir`; `None` stands for a system that names no
+/// cache folder. For tests, which must not write in the cache folder of the user.
+///
+/// # Errors
+///
+/// Like [`load_timeline`].
+#[doc(hidden)]
+pub fn load_timeline_in(
+    path: &str,
+    cache_dir: Option<&Path>,
+) -> Result<SeriesTimeline, SeriesError> {
+    let folder = writer_model::load_series(Path::new(path))?;
+    let (mentions, problem) = match certain_mentions(&folder, cache_dir) {
+        Ok(mentions) => (mentions, String::new()),
+        Err(problem) => (Vec::new(), problem),
+    };
+    let mut timeline: SeriesTimeline = folder.timeline_with(&mentions).into();
+    timeline.mention_problem = problem;
+    Ok(timeline)
+}
+
+/// The certain mentions of the series after updating its index, or why there are none.
+fn certain_mentions(
+    folder: &SeriesFolder,
+    cache_dir: Option<&Path>,
+) -> Result<Vec<ChapterMention>, String> {
+    let cache_dir =
+        cache_dir.ok_or_else(|| "Das System nennt keinen Ordner für den Index.".to_owned())?;
+    let mut index = MentionIndex::open(cache_dir, &folder.root).map_err(|e| e.to_string())?;
+    index.update(folder).map_err(|e| e.to_string())?;
+    let places = index.certain_places().map_err(|e| e.to_string())?;
+    Ok(places
+        .into_iter()
+        .map(|(entry, place)| ChapterMention {
+            book: place.book,
+            chapter: place.file,
+            line: place.line,
+            kind: entry.kind,
+            id: entry.id,
+        })
+        .collect())
 }

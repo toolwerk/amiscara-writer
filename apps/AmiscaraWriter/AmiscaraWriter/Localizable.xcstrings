@@ -132,6 +132,8 @@
     "Keine Quelle nennt ein Kapitel, kein Sprung möglich.": {},
     "Nicht auf dieser Achse: %lld ohne lesbares Datum.": {},
     "Nicht auf dieser Achse: %lld ohne Platz in einem Band.": {},
+    "Nur erwähnt, ohne Angabe im Kapitel": {},
+    "Erwähnungen fehlen: %@": {},
     "Das offene Kapitel ist nicht gesichert. Der Zeitstrahl zeigt es, wie es in der Datei steht.": {},
     "Anführungszeichen:": {},
     "Beim Start die zuletzt offenen Reihen wieder öffnen": {},

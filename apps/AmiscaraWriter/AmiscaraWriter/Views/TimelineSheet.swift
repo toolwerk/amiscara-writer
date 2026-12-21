@@ -202,6 +202,11 @@ private struct TimelineChart: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            if !timeline.mentionProblem.isEmpty {
+                Text("Erwähnungen fehlen: \(timeline.mentionProblem)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -276,6 +281,10 @@ private struct TimelineChart: View {
         let entry = entries[bar.entry]
         let canJump = session.canJump(to: entry)
         let color: Color = item.kind == .event ? .orange : .accentColor
+        // Only mentioned: dashed and paler, so it stands apart from what the author wrote down.
+        let fill = (canJump ? 0.3 : 0.15) * (bar.mentionedOnly ? 0.5 : 1)
+        let stroke = bar.mentionedOnly ? StrokeStyle(lineWidth: 1, dash: [3, 2]) : StrokeStyle(lineWidth: 1)
+        let text = help(item, mentionedOnly: bar.mentionedOnly)
         return Button {
             session.jump(to: entry)
         } label: {
@@ -285,14 +294,14 @@ private struct TimelineChart: View {
                 .truncationMode(.tail)
                 .padding(.horizontal, 4)
                 .frame(width: max(bar.width * width - 2, 6), height: Self.barHeight, alignment: .leading)
-                .background(color.opacity(canJump ? 0.3 : 0.15), in: RoundedRectangle(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(color.opacity(0.6)))
+                .background(color.opacity(fill), in: RoundedRectangle(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(color.opacity(0.6), style: stroke))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!canJump)
-        .help(help(item))
-        .accessibilityLabel(help(item))
+        .help(text)
+        .accessibilityLabel(text)
     }
 
     /// Labels above the axis with their place, 0...1.
@@ -315,14 +324,15 @@ private struct TimelineChart: View {
         }
     }
 
-    private func help(_ item: TimelineItem) -> String {
+    private func help(_ item: TimelineItem, mentionedOnly: Bool) -> String {
         let kind = switch item.kind {
         case .chapter: String(localized: "Kapitel")
         case .scene: String(localized: "Szene")
         case .event: String(localized: "Ereignis")
         }
         let told = item.toldIn.isEmpty ? "" : String(localized: "erzählt in \(item.toldIn)")
-        let text = TimelineText.help(name: "\(item.name) (\(kind))", date: item.dateText, toldIn: told)
+        let note = mentionedOnly ? String(localized: "Nur erwähnt, ohne Angabe im Kapitel") : ""
+        let text = TimelineText.help(name: "\(item.name) (\(kind))", date: item.dateText, toldIn: told, note: note)
         // Only an item whose sources name no chapter says so; one that cannot be opened right now does not.
         guard TimelineLayout.target(of: TimelineEntry(item)) == nil else { return text }
         return text + "\n" + String(localized: "Keine Quelle nennt ein Kapitel, kein Sprung möglich.")

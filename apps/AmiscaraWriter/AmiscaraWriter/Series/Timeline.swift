@@ -29,6 +29,9 @@ struct TimelineEntry: Equatable, Sendable {
     /// has: the scenes of a chapter share its slot.
     var slotPart = 0
     var slotParts = 1
+    /// The tracks of `tracks` it lies on only because it mentions their
+    /// entry, without anything written down for it.
+    var mentionedOnly: Set<Int> = []
 }
 
 /// One item on one track.
@@ -42,6 +45,8 @@ struct TimelineBar: Equatable, Sendable {
     let start: Double
     /// Width as a share of the axis; `start + width` is at most 1.
     let width: Double
+    /// The entry lies on this track only because it mentions its entry.
+    var mentionedOnly = false
 }
 
 /// The bars of one view.
@@ -144,7 +149,8 @@ struct TimelineLayout: Equatable, Sendable {
                 }
                 busy[track].insert(RowEnd(end: span.start + span.width, row: row))
                 rows[track] = max(rows[track], row + 1)
-                bars.append(TimelineBar(entry: span.entry, track: track, row: row, start: span.start, width: span.width))
+                bars.append(TimelineBar(entry: span.entry, track: track, row: row, start: span.start, width: span.width,
+                                        mentionedOnly: entries[span.entry].mentionedOnly.contains(track)))
             }
         }
         bars.sort { ($0.track, $0.start, $0.entry) < ($1.track, $1.start, $1.entry) }
@@ -338,9 +344,10 @@ struct TimelinePlacements<Value> {
 
 /// Texts of the timeline that need no app.
 enum TimelineText {
-    /// What the pointer over an item shows: name, date and where it is told,
-    /// one per line; empty parts are left out.
-    static func help(name: String, date: String, toldIn: String) -> String {
-        [name, date, toldIn].filter { !$0.isEmpty }.joined(separator: "\n")
+    /// What the pointer over an item shows: name, date, where it is told and
+    /// a note such as that it is only mentioned, one per line; empty parts are
+    /// left out.
+    static func help(name: String, date: String, toldIn: String, note: String = "") -> String {
+        [name, date, toldIn, note].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

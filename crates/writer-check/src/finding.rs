@@ -13,6 +13,13 @@ pub enum FindingKind {
     /// A figure appears before its birth or after its death, or its dates of birth and
     /// death do not fit.
     Lifetime,
+    /// A chapter plays before the chapter that comes earlier in its book.
+    Chronology,
+    /// A chapter plays outside the story time of its book.
+    StoryFrame,
+    /// A jump in time told at the start of a chapter does not fit the days since the
+    /// chapter before.
+    TimeJump,
     /// A word stands again within the distance the style rules allow.
     Repetition,
     /// A filler word of the style rules.
@@ -36,6 +43,9 @@ impl FindingKind {
         match self {
             FindingKind::Age => "alter",
             FindingKind::Lifetime => "lebenszeit",
+            FindingKind::Chronology => "chronologie",
+            FindingKind::StoryFrame => "erzaehlzeit",
+            FindingKind::TimeJump => "zeitsprung",
             FindingKind::Repetition => "wortwiederholung",
             FindingKind::Filler => "fuellwort",
             FindingKind::SentenceLength => "satzlaenge",
@@ -51,6 +61,9 @@ impl FindingKind {
     pub fn origin(self) -> Origin {
         match self {
             FindingKind::Age | FindingKind::Lifetime => Origin::Consistency,
+            FindingKind::Chronology | FindingKind::StoryFrame | FindingKind::TimeJump => {
+                Origin::Time
+            }
             FindingKind::Repetition
             | FindingKind::Filler
             | FindingKind::SentenceLength
@@ -66,6 +79,8 @@ impl FindingKind {
 pub enum Origin {
     /// Ages and lifetimes, see [`crate::consistency`].
     Consistency,
+    /// The order of the story times and the time between them, see [`crate::time`].
+    Time,
     /// The style rules of the series, see [`crate::style`].
     Style,
     /// The quotation marks and the dash of the series, see [`crate::typography`].
@@ -74,7 +89,12 @@ pub enum Origin {
 
 impl Origin {
     /// Every check, in the order in which they run and share the room in the list.
-    pub const ALL: [Origin; 3] = [Origin::Consistency, Origin::Style, Origin::Typography];
+    pub const ALL: [Origin; 4] = [
+        Origin::Consistency,
+        Origin::Time,
+        Origin::Style,
+        Origin::Typography,
+    ];
 
     /// The check with the stable name `id` ([`Origin::id`]).
     #[must_use]
@@ -87,6 +107,7 @@ impl Origin {
     pub fn id(self) -> &'static str {
         match self {
             Origin::Consistency => "konsistenz",
+            Origin::Time => "zeit",
             Origin::Style => "stil",
             Origin::Typography => "typografie",
         }
@@ -97,6 +118,7 @@ impl Origin {
     pub fn label(self) -> &'static str {
         match self {
             Origin::Consistency => "Konsistenz",
+            Origin::Time => "Zeit",
             Origin::Style => "Stil",
             Origin::Typography => "Typografie",
         }
@@ -201,6 +223,12 @@ mod tests {
         assert_eq!(FindingKind::Dash.origin(), Origin::Typography);
         assert_eq!(Origin::Typography.id(), "typografie");
         assert_eq!(Origin::Typography.label(), "Typografie");
+        assert_eq!(FindingKind::Chronology.id(), "chronologie");
+        assert_eq!(FindingKind::StoryFrame.id(), "erzaehlzeit");
+        assert_eq!(FindingKind::TimeJump.id(), "zeitsprung");
+        assert_eq!(FindingKind::TimeJump.origin(), Origin::Time);
+        assert_eq!(Origin::from_id("zeit"), Some(Origin::Time));
+        assert_eq!(Origin::Time.label(), "Zeit");
         assert_eq!(FindingKind::Filler.origin(), Origin::Style);
         assert_eq!(Origin::Style.id(), "stil");
         assert_eq!(Origin::Style.label(), "Stil");

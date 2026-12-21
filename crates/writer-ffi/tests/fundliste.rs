@@ -188,13 +188,23 @@ fn a_run_takes_a_scope_and_the_names_of_checks() {
         assert_eq!(found.len(), 1);
         assert!(found[0].chapter.is_some());
     }
-    assert!(
-        run(
-            FindingScope::Series,
-            &["stil".to_owned(), "gibt-es-nicht".to_owned()]
-        )
-        .is_empty()
+    // An unknown name is passed over, the one beside it counts.
+    write(
+        root.path(),
+        "reihe.yml",
+        "titel: Testreihe\nsprache: de\nstil:\n  fuellwoerter: [eigentlich]\ntypografie:\n  anfuehrungszeichen: deutsch\n",
     );
+    write(
+        root.path(),
+        "baende/01-erster/manuskript/02-markt.md",
+        "# Markt\n\nEs war eigentlich leer. \"Ja.\"\n",
+    );
+    let style = run(
+        FindingScope::Series,
+        &["stil".to_owned(), "gibt-es-nicht".to_owned()],
+    );
+    let origins: Vec<_> = style.iter().map(|f| f.origin.as_str()).collect();
+    assert_eq!(origins, ["Stil"]);
     assert!(run(FindingScope::Series, &[]).is_empty());
     // A book or chapter renamed outside is an error, not a clean bill.
     for scope in [

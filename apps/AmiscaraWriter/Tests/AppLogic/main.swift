@@ -1308,7 +1308,6 @@ do {
         check(other.items == found, "ein anderer Band oder keine Umbenennung ändert die Funde")
     }
 
-    // Die Fläche nimmt höchstens 1000 Markierungen.
     // Umfang und Prüfungen eines Laufs
     let books = [(folder: "01-erster", name: "Band 1: Erster"), (folder: "02-zweiter", name: "Zweiter")]
     check(FindingRun.choices(books: books, openChapter: (markt, "2 Markt")).map(\.name)
@@ -1342,6 +1341,7 @@ do {
         timeZone: TimeZone(secondsFromGMT: 0)!)
     check(zeile == "Letzter Lauf: Band 1: Erster · Konsistenz, Typografie · 09:30", "Zeile zum letzten Lauf falsch: \(zeile)")
 
+    // Die Fläche nimmt höchstens 1000 Markierungen.
     var many = FindingList()
     many.replace(with: (0..<1200).map { item($0, chapter: markt, line: UInt64($0 + 1), message: "Fund \($0)") })
     check(many.marks(for: markt).count == FindingList.maxMarks, "mehr Markierungen als die Fläche nimmt")

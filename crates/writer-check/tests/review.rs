@@ -1150,3 +1150,25 @@ fn a_run_uses_only_the_chosen_checks() {
         review(root.path(), &folder)
     );
 }
+
+#[test]
+fn findings_outside_the_scope_take_no_room() {
+    let root = scoped_series();
+    write(
+        root.path(),
+        "baende/01-erster/manuskript/00-prolog.md",
+        &format!(
+            "# Prolog\n\n{}\n",
+            "eigentlich \"Ja.\" ".repeat(MAX_FINDINGS)
+        ),
+    );
+    let annex = "baende/01-erster-anhang/manuskript/02-markt.md".to_owned();
+    assert_eq!(
+        run_places(
+            root.path(),
+            ReviewScope::Book("01-erster-anhang".to_owned()),
+            &Origin::ALL
+        ),
+        [(annex.clone(), Origin::Style), (annex, Origin::Typography)]
+    );
+}

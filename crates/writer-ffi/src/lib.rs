@@ -67,8 +67,9 @@ pub use reorder::{
     move_scene_to, reorder_chapters, undo_text_steps,
 };
 pub use review::{
-    FindingChapter, FindingMark, FindingSuggestion, ReviewFailure, ReviewFinding, SeriesReview,
-    apply_finding_suggestion, review_series, set_finding_intended,
+    FindingChapter, FindingCheck, FindingMark, FindingScope, FindingSuggestion, ReviewFailure,
+    ReviewFinding, SeriesReview, apply_finding_suggestion, finding_checks, review_series,
+    review_series_run, set_finding_intended,
 };
 pub use settings::{SettingFailure, set_series_calendar, set_series_typography};
 pub use timeline::{

@@ -13,6 +13,7 @@ use writer_model::{
 
 use crate::consistency::MAX_FINDINGS;
 use crate::finding::Finding;
+use crate::review::ReviewScope;
 
 /// Bytes within which inline code, a link target, an HTML tag or the label of a footnote
 /// marker must end to be passed over; no search runs to the end of a long paragraph.
@@ -67,6 +68,7 @@ pub(crate) fn chapter_prose(markdown: &str) -> (String, Vec<(usize, usize)>) {
 /// further chapter is read.
 pub(crate) fn chapters_findings(
     folder: &SeriesFolder,
+    scope: &ReviewScope,
     mut check: impl FnMut(&str, &Path, usize) -> Vec<Finding>,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -81,6 +83,9 @@ pub(crate) fn chapters_findings(
                 .join(&book.folder)
                 .join(MANUSCRIPT)
                 .join(&chapter.file);
+            if !scope.contains(&path) {
+                continue;
+            }
             // Read the way loading reads: no link on any part of the path, so a folder
             // that became a link since loading is not followed either, and no pipe.
             let Some(text) = read_text(&folder.root, &path, MAX_MARKDOWN_BYTES.min(budget)).ok()

@@ -73,6 +73,15 @@ pub enum Origin {
 }
 
 impl Origin {
+    /// Every check, in the order in which they run and share the room in the list.
+    pub const ALL: [Origin; 3] = [Origin::Consistency, Origin::Style, Origin::Typography];
+
+    /// The check with the stable name `id` ([`Origin::id`]).
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Origin> {
+        Self::ALL.into_iter().find(|origin| origin.id() == id)
+    }
+
     /// Stable name of the origin.
     #[must_use]
     pub fn id(self) -> &'static str {

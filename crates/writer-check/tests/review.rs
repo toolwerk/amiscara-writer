@@ -5,7 +5,8 @@ use std::path::Path;
 
 use writer_check::{
     FindingKind, INTENDED_FILE, IntendedMark, MAX_FINDINGS, MAX_INTENDED, Origin, REVIEW_FOLDER,
-    Review, ReviewError, Suggestion, apply_suggestion, review, set_intended,
+    Review, ReviewError, ReviewRun, ReviewScope, Suggestion, apply_suggestion, review, review_run,
+    set_intended,
 };
 use writer_model::load_series;
 
@@ -1041,4 +1042,111 @@ fn a_line_ended_by_a_carriage_return_alone_is_shown_without_it() {
     )]);
     // The same line counts as the same place, whatever ends it.
     assert_eq!(age.mark.place, run(unix.path()).findings[0].mark.place);
+}
+
+/// Merle's series with filler words and old quotation marks in two chapters of book 1 and
+/// one of book 2, whose folder name begins like that of book 1.
+fn scoped_series() -> tempfile::TempDir {
+    let root = merle_series();
+    write(
+        root.path(),
+        "reihe.yml",
+        "titel: Testreihe\nsprache: de\nstil:\n  fuellwoerter: [eigentlich]\ntypografie:\n  anfuehrungszeichen: deutsch\n",
+    );
+    let text = "# Markt\n\nEs war eigentlich leer. \"Ja.\"\n";
+    write(root.path(), "baende/01-erster/manuskript/02-markt.md", text);
+    write(
+        root.path(),
+        "baende/01-erster-anhang/band.yml",
+        "band: 2\ntitel: Anhang\n",
+    );
+    write(
+        root.path(),
+        "baende/01-erster-anhang/manuskript/02-markt.md",
+        text,
+    );
+    root
+}
+
+/// Path and check of every finding of a run.
+fn run_places(root: &Path, scope: ReviewScope, checks: &[Origin]) -> Vec<(String, Origin)> {
+    let run = ReviewRun {
+        scope,
+        checks: checks.to_vec(),
+    };
+    let mut places: Vec<_> = review_run(root, &load_series(root).expect("series"), &run)
+        .findings
+        .into_iter()
+        .map(|f| (f.mark.path, f.origin))
+        .collect();
+    places.dedup();
+    places
+}
+
+#[test]
+fn a_run_shows_only_the_findings_of_its_scope() {
+    let root = scoped_series();
+    let market = "baende/01-erster/manuskript/02-markt.md";
+    let annex = "baende/01-erster-anhang/manuskript/02-markt.md";
+    let places = |scope| {
+        run_places(root.path(), scope, &Origin::ALL)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let own = |path: &str, origin| (path.to_owned(), origin);
+    let chapter = |book: &str, file: &str| ReviewScope::Chapter {
+        book: book.to_owned(),
+        file: file.to_owned(),
+    };
+    assert_eq!(
+        places(ReviewScope::Series),
+        [
+            own(MERLE, Origin::Consistency),
+            own(CHAPTER, Origin::Consistency),
+            own(market, Origin::Style),
+            own(market, Origin::Typography),
+            own(annex, Origin::Style),
+            own(annex, Origin::Typography),
+        ]
+    );
+    // No finding about the almanac, and none of the book with the longer name.
+    assert_eq!(
+        places(ReviewScope::Book("01-erster".to_owned())),
+        [
+            own(CHAPTER, Origin::Consistency),
+            own(market, Origin::Style),
+            own(market, Origin::Typography),
+        ]
+    );
+    assert_eq!(
+        places(chapter("01-erster", "01-ankunft.md")),
+        [own(CHAPTER, Origin::Consistency)]
+    );
+    assert_eq!(
+        places(chapter("01-erster-anhang", "02-markt.md")),
+        [own(annex, Origin::Style), own(annex, Origin::Typography),]
+    );
+    assert_eq!(places(chapter("01-erster", "09-fehlt.md")), []);
+}
+
+#[test]
+fn a_run_uses_only_the_chosen_checks() {
+    let root = scoped_series();
+    let checks = |checks: &[Origin]| {
+        let mut origins: Vec<_> = run_places(root.path(), ReviewScope::Series, checks)
+            .into_iter()
+            .map(|(_, origin)| origin)
+            .collect();
+        origins.dedup();
+        origins
+    };
+    assert_eq!(checks(&[Origin::Style]), [Origin::Style]);
+    assert_eq!(checks(&[Origin::Consistency]), [Origin::Consistency]);
+    assert_eq!(checks(&[]), []);
+    // Every check on the whole series is what `review` does.
+    let folder = load_series(root.path()).expect("series");
+    assert_eq!(
+        review_run(root.path(), &folder, &ReviewRun::everything()),
+        review(root.path(), &folder)
+    );
 }

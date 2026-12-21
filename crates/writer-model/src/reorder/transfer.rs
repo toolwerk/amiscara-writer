@@ -95,7 +95,7 @@ pub fn move_scene_out(
     let stay = merged(stay);
     let scene_cut = scene_cut(source, &bodies, index).ok_or(ReorderError::Scenes)?;
     let mut cuts = difference(&scene_cut, &stay);
-    cuts.extend(notes.carried.iter().map(|def| block_cut(source, def)));
+    cuts.extend(notes.carried.iter().map(|def| definition_cut(source, def)));
     let cuts = merged(cuts);
     let new_source = without(source, 0..source.len(), &cuts);
 
@@ -138,6 +138,9 @@ pub fn move_scene_out(
     }
     kept.remove(index);
     let mut wanted = texts(target);
+    if wanted.len() != target_bodies.len() {
+        return Err(ReorderError::Scenes);
+    }
     wanted.insert(place, without_definitions(&moved).trim().to_owned());
     // All words of the files, also of the workshop: a chapter without text gets its first
     // paragraph before a workshop heading, which only then counts as workshop.
@@ -314,6 +317,30 @@ fn block_cut(text: &str, range: &Range<usize>) -> Range<usize> {
     start..range.end
 }
 
+/// The definition of a footnote at `range` with the blank lines before it. If the next line
+/// is not blank, the end of the line before them stays, so that the text around does not
+/// grow together: a paragraph right above `---` would become a heading.
+fn definition_cut(text: &str, range: &Range<usize>) -> Range<usize> {
+    let mut cut = block_cut(text, range);
+    let end_of_line = |text: &str| -> Option<usize> {
+        let blanks = text.len() - text.trim_start_matches([' ', '\t']).len();
+        match &text.as_bytes()[blanks..] {
+            [b'\r', b'\n', ..] => Some(blanks + 2),
+            [b'\r' | b'\n', ..] => Some(blanks + 1),
+            _ => None,
+        }
+    };
+    let below = &text[range.end..];
+    if let Some(next) = end_of_line(below).map(|end| &below[end..])
+        && !next.is_empty()
+        && end_of_line(next).is_none()
+        && let Some(kept) = end_of_line(&text[cut.clone()])
+    {
+        cut.start += kept;
+    }
+    cut
+}
+
 /// `range` without `holes` (in order, not overlapping), as the pieces left.
 fn difference(range: &Range<usize>, holes: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut pieces = Vec::new();
@@ -340,7 +367,7 @@ fn without_definitions(text: &str) -> String {
         .footnotes
         .iter()
         .map(|note| {
-            block_cut(
+            definition_cut(
                 text,
                 &(note.definition.bytes.start..note.definition.bytes.end),
             )
@@ -583,6 +610,8 @@ pub fn take_back_texts(root: &Path, steps: &[TextStep]) -> Result<(), ReorderErr
 #[cfg(test)]
 mod tests {
     use super::{ReorderError, move_scene_out};
+    use crate::reorder::move_scene_in;
+    use crate::scene::scene_bodies;
 
     const SOURCE: &str = "---\ntitel: Quelle\n---\n# Flutmarke\n\n> Motto\n\nEins.\n\n---\n\nZwei.\n\n---\n\nDrei.\n\n## Werkstatt\n\n- Notiz\n";
     const TARGET: &str = "# Abschied\n\nHafen.\n\n***\n\nLetztes Mal.\n\n## Werkstatt\n\n- Rest\n";
@@ -739,6 +768,31 @@ mod tests {
     }
 
     #[test]
+    fn a_footnote_right_above_a_break_does_not_stop_the_move() {
+        let target = "Hier.[^1]\n\n[^1]: Note.\n---\n\nDa.\n";
+        for (to, wanted) in [
+            (1, "Zwei.\n\n---\n\nHier.[^1]\n\n[^1]: Note.\n---\n\nDa.\n"),
+            (3, "Hier.[^1]\n\n[^1]: Note.\n---\n\nDa.\n\n---\n\nZwei.\n"),
+        ] {
+            let (rest, moved) = move_scene_out(SOURCE, 2, target, to).expect("move");
+            assert_eq!(moved, wanted);
+            assert!(rest.contains("Eins.\n\n---\n\nDrei."));
+            // Also with the line ends of Windows.
+            let crlf = |text: &str| text.replace('\n', "\r\n");
+            let (_, moved) = move_scene_out(&crlf(SOURCE), 2, &crlf(target), to).expect("move");
+            assert_eq!(moved.replace("\r\n", "\n"), wanted);
+        }
+    }
+
+    #[test]
+    fn a_footnote_taken_from_right_above_a_break_leaves_a_blank_line() {
+        let source = "Eins.[^1]\n\n---\n\nZwei.\n\n[^1]: Note.\n---\n\nDrei.\n";
+        let (rest, target) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.\n\n---\n\nDrei.\n");
+        assert_eq!(target, "Hier.\n\n---\n\nEins.[^1]\n\n[^1]: Note.\n");
+    }
+
+    #[test]
     fn a_footnote_name_the_other_chapter_has_gets_a_free_one() {
         let source = "Eins.\n\n---\n\nZwei.[^1] und[^Note]\n\n[^1]: Mit.\n\n[^note]: Auch.\n";
         let target =
@@ -758,5 +812,84 @@ mod tests {
             move_scene_out(source, 1, TARGET, 1),
             Err(ReorderError::Scenes)
         );
+    }
+
+    /// Chapters built from pieces that stand close to each other in every way; the same
+    /// ones on every run.
+    struct Pieces(u64);
+
+    impl Pieces {
+        fn below(&mut self, n: usize) -> usize {
+            // xorshift64
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 >> 33).expect("fits") % n
+        }
+
+        fn chapter(&mut self) -> String {
+            const PIECES: [&str; 26] = [
+                "Text.",
+                "Mehr Text.[^1]",
+                "Noch einer.[^2] und[^1]",
+                "Wort[^a]",
+                "[^1]: Note.",
+                "[^2]: Zweite.",
+                "[^a]: Dritte[^1].",
+                "[^A]: Doppelt.",
+                "[^1]: Note\n    mit zweitem Absatz.",
+                "[^2]:\n    - Liste",
+                "---",
+                "---",
+                "---",
+                "***",
+                "- - -",
+                "===",
+                "# Titel",
+                "### Zwischen",
+                "## Werkstatt",
+                "<!-- Notiz -->",
+                "<!-- ort: Hafen; datum: 1488-04-02 -->",
+                "<!-- offen",
+                "- Punkt[^2]",
+                "> Zitat[^1]",
+                "```\n---\n[^1]: Code\n```",
+                "    eingerückt",
+            ];
+            const GAPS: [&str; 6] = ["\n", "\n", "\n\n", "\n\n", "\n\n\n", "\n \n"];
+            let mut text = String::new();
+            for _ in 0..=self.below(11) {
+                text.push_str(PIECES[self.below(PIECES.len())]);
+                text.push_str(GAPS[self.below(GAPS.len())]);
+            }
+            if self.below(8) == 0 {
+                text = text.replace('\n', "\r\n");
+            }
+            text
+        }
+    }
+
+    #[test]
+    fn scenes_of_built_chapters_move_or_are_refused_without_a_panic() {
+        let mut pieces = Pieces(0x326);
+        let (mut moved, mut refused) = (0, 0);
+        let mut count = |result: Result<(), ReorderError>| match result {
+            Ok(()) => moved += 1,
+            Err(_) => refused += 1,
+        };
+        for _ in 0..10_000 {
+            let (source, target) = (pieces.chapter(), pieces.chapter());
+            let scenes = |text: &str| u32::try_from(scene_bodies(text).len()).expect("few");
+            for from in 1..=scenes(&source) {
+                for to in 1..=scenes(&target) + 1 {
+                    count(move_scene_out(&source, from, &target, to).map(drop));
+                }
+                for to in 1..=scenes(&source) {
+                    count(move_scene_in(&source, from, to).map(drop));
+                }
+            }
+        }
+        // Both ways out are taken often, else the pieces no longer say anything.
+        assert!(moved > 500 && refused > 500, "{moved} moved, {refused} not");
     }
 }

@@ -681,8 +681,11 @@ final class SeriesSession {
 
     /// Loads the folder again in the background, after saving the open
     /// chapter. The chosen chapter stays only if it still exists; its file
-    /// is then compared with what the editor knows.
-    func reload(whileReordering: Bool = false) async {
+    /// is then compared with what the editor knows. With `loaded` (a new
+    /// window, see `SeriesHandover`) the folder is not read once more.
+    func reload(
+        whileReordering: Bool = false, loaded: SeriesHandover<SeriesOutline>.Loaded? = nil
+    ) async {
         // A reordering loads the folder itself once the files are in place.
         guard !isLoading, whileReordering || !isReordering else { return }
         isLoading = true
@@ -691,8 +694,13 @@ final class SeriesSession {
         await almanac.flush()
         almanacWritesSeen = almanac.writes
         let path = path
-        let loadStart = Date()
-        let result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
+        let loadStart = loaded?.started ?? Date()
+        let result: Result<SeriesOutline, Error>
+        if let loaded {
+            result = .success(loaded.series)
+        } else {
+            result = await Task.detached { Result(catching: { try loadSeries(path: path) }) }.value
+        }
         await almanac.refresh()
         if case .success = result { await loadRecovered() }
         switch result {

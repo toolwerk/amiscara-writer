@@ -103,8 +103,8 @@ fn seen(root: &Path) -> Vec<String> {
     to.into_iter().map(|(file, _)| file).collect()
 }
 
-fn go(root: &Path, file: &str, at: usize) -> Result<ChapterMove, ReorderError> {
-    move_chapter(root, (FROM, file), TO, &seen(root), at)
+fn go(root: &Path, file: &str, at: impl Into<Option<usize>>) -> Result<ChapterMove, ReorderError> {
+    move_chapter(root, (FROM, file), TO, &seen(root), at.into())
 }
 
 fn entry(root: &Path, path: &str) -> String {
@@ -254,6 +254,43 @@ fn sources_of_a_chapter_in_a_book_without_a_number_are_named() {
 }
 
 #[test]
+fn a_chapter_without_a_number_at_the_end_stays_in_both_books() {
+    let feast = "---\nname: Fest\nquelle: [\"Band 2, Kapitel 3\"]\n---\n";
+    let dir = series(
+        &[("01-a.md", "1"), ("02-b.md", "2"), ("anhang.md", "Anhang")],
+        &[("01-x.md", "1"), ("02-y.md", "2"), ("dank.md", "3")],
+        &[("ereignisse/fest.md", feast)],
+    );
+    let root = dir.path();
+    let before = files(root);
+    // Behind it there is no place, and nothing is written.
+    assert_eq!(
+        go(root, "01-a.md", 3),
+        Err(ReorderError::NoNumber("dank.md".into()))
+    );
+    assert_eq!(files(root), before);
+    let left = list(&[("01-b.md", "1"), ("anhang.md", "Anhang")]);
+    for (at, right) in [
+        (None, [("01-x.md", "1"), ("02-y.md", "2"), ("03-a.md", "3")]),
+        (
+            Some(0),
+            [("01-a.md", "1"), ("02-x.md", "2"), ("03-y.md", "3")],
+        ),
+    ] {
+        let done = go(root, "01-a.md", at).expect("move");
+        // Its whole number in `kapitel` goes on with the others, its name stays.
+        let right = list(&[&right[..], &[("dank.md", "4")]].concat());
+        assert_eq!(outline(root), [left.clone(), right]);
+        assert_eq!(
+            entry(root, "ereignisse/fest.md"),
+            feast.replace("Kapitel 3", "Kapitel 4")
+        );
+        assert_eq!(undo_move_chapter(root, &done), Ok(vec![]));
+        assert_eq!(files(root), before);
+    }
+}
+
+#[test]
 fn a_taken_name_moves_nothing() {
     // A folder is no chapter, so the outline does not show it.
     let dir = usual(&[]);
@@ -275,7 +312,7 @@ fn an_outline_older_than_the_books_moves_nothing() {
     write(root, "baende/02-band/manuskript/01a-neu.md", "Neu.\n");
     let before = files(root);
     assert_eq!(
-        move_chapter(root, (FROM, "01-ankunft.md"), TO, &old, 1),
+        move_chapter(root, (FROM, "01-ankunft.md"), TO, &old, Some(1)),
         Err(ReorderError::Changed)
     );
     assert_eq!(files(root), before);
@@ -291,7 +328,7 @@ fn a_chapter_or_book_that_is_not_there_moves_nothing() {
     };
     let go = |from: (&str, &str), to: &str, at| {
         let seen = now(usize::from(to == TO));
-        move_chapter(root, from, to, &seen, at)
+        move_chapter(root, from, to, &seen, Some(at))
     };
     assert_eq!(
         go((FROM, "01-ankunft.md"), TO, 3),
@@ -333,12 +370,16 @@ fn a_failure_in_the_middle_takes_both_books_and_the_almanac_back() {
         let mut before = files(root);
         let to = seen(root);
         let foreign = manuscript(root, folder).join(taken);
-        let result =
-            move_chapter_with(root, (FROM, "02-abschied.md"), (TO, &to, 1), &mut |stage| {
+        let result = move_chapter_with(
+            root,
+            (FROM, "02-abschied.md"),
+            (TO, &to, Some(1)),
+            &mut |stage| {
                 if stage == Stage::Saved {
                     fs::write(&foreign, "Fremd.\n").expect("write");
                 }
-            });
+            },
+        );
         assert_eq!(result, Err(ReorderError::Taken(taken.into())), "{taken}");
         before.insert(foreign, b"Fremd.\n".to_vec());
         assert_eq!(files(root), before, "{taken}");
@@ -365,11 +406,16 @@ fn names_that_moved_on_one_by_one_go_back_in_the_other_order() {
     let to = seen(root);
     // The other book has made room and the chapter is there when the last step fails.
     let foreign = manuscript(root, FROM).join("02-kapitel.md");
-    let result = move_chapter_with(root, (FROM, "02-abschied.md"), (TO, &to, 1), &mut |stage| {
-        if stage == Stage::Saved {
-            fs::write(&foreign, "Fremd.\n").expect("write");
-        }
-    });
+    let result = move_chapter_with(
+        root,
+        (FROM, "02-abschied.md"),
+        (TO, &to, Some(1)),
+        &mut |stage| {
+            if stage == Stage::Saved {
+                fs::write(&foreign, "Fremd.\n").expect("write");
+            }
+        },
+    );
     assert_eq!(result, Err(ReorderError::Taken("02-kapitel.md".into())));
     before.insert(foreign, b"Fremd.\n".to_vec());
     assert_eq!(files(root), before);
@@ -406,11 +452,16 @@ fn a_chapter_changed_from_outside_meanwhile_takes_everything_back() {
     let mut before = files(root);
     let to = seen(root);
     let changed = manuscript(root, TO).join("02-sturm.md");
-    let result = move_chapter_with(root, (FROM, "02-abschied.md"), (TO, &to, 1), &mut |stage| {
-        if stage == Stage::Planned {
-            fs::write(&changed, "Von außen.\n").expect("write");
-        }
-    });
+    let result = move_chapter_with(
+        root,
+        (FROM, "02-abschied.md"),
+        (TO, &to, Some(1)),
+        &mut |stage| {
+            if stage == Stage::Planned {
+                fs::write(&changed, "Von außen.\n").expect("write");
+            }
+        },
+    );
     // Both books may have a file of that name, so the message says which.
     assert_eq!(
         result,
@@ -501,7 +552,7 @@ fn links_and_locked_folders_are_refused_before_any_write() {
     fs::remove_dir_all(manuscript(root, TO)).expect("remove");
     symlink(other.path(), manuscript(root, TO)).expect("link");
     assert_eq!(
-        move_chapter(root, (FROM, "02-abschied.md"), TO, &[], 0),
+        move_chapter(root, (FROM, "02-abschied.md"), TO, &[], Some(0)),
         Err(ReorderError::Link("manuskript".into()))
     );
     assert_eq!(fs::read_dir(other.path()).expect("read dir").count(), 0);

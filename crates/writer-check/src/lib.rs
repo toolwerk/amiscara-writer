@@ -4,8 +4,9 @@
 //! [`Finding`]s: places where the text or the almanac contradicts itself or breaks the
 //! rules of the series. A check writes nothing. [`consistency`] compares ages and
 //! lifetimes of figures with their history, the chapters that link them and the events
-//! they take part in. [`time`] compares the story times of the chapters with each other,
-//! with that of their book and with the jumps in time the text tells. [`names`] finds
+//! they take part in. [`time`] compares the story times of the chapters and the dates of
+//! their scenes with each other, with that of their book or chapter and with the jumps in
+//! time the text tells. [`names`] finds
 //! spellings close to the names of the almanac. [`style`] applies the style rules of the
 //! series to the prose of its chapters: repeated words, filler words, long sentences, the
 //! share of dialogue and the

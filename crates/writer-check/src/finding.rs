@@ -13,12 +13,13 @@ pub enum FindingKind {
     /// A figure appears before its birth or after its death, or its dates of birth and
     /// death do not fit.
     Lifetime,
-    /// A chapter plays before the chapter that comes earlier in its book.
+    /// A chapter or scene plays before what comes earlier in its book.
     Chronology,
-    /// A chapter plays outside the story time of its book.
+    /// A chapter plays outside the story time of its book, or a scene outside that of its
+    /// chapter.
     StoryFrame,
-    /// A jump in time told at the start of a chapter does not fit the days since the
-    /// chapter before.
+    /// A jump in time told at the start of a chapter or scene does not fit the days since
+    /// what comes right before.
     TimeJump,
     /// A word of the text is almost a name of the almanac.
     NameVariant,

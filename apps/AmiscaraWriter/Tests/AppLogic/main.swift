@@ -1843,6 +1843,20 @@ do {
     boldFile.content = .markdown(bold)
     guard case .markdown(let untypedBold) = ImportRules.settled(boldFile, kinds: kinds).content else { fatalError() }
     check(!untypedBold.groups[0].asEntries, "ohne Typ sind die Absätze keine Einträge")
+
+    // Beschriftete Absätze: ein eigener Schalter, ebenfalls nur mit Typ.
+    var labelled = ImportFile.Markdown(
+        level: 3, headingCounts: [0, 1, 1, 0, 0, 0],
+        groups: [ImportGroupRow(title: "Lexikon", entries: 1, kind: "figuren", labelled: 4, labelledAsEntries: true)],
+        labels: [], textBlocks: 0)
+    var labelledFile = ImportFile(path: "/lexikon.md", name: "lexikon.md", fingerprint: "l", content: .markdown(labelled))
+    guard case .markdown(let typedLabelled) = ImportRules.settled(labelledFile, kinds: kinds).content else { fatalError() }
+    check(typedLabelled.groups[0].labelledAsEntries && !typedLabelled.groups[0].asEntries,
+          "der Schalter für beschriftete Absätze steht für sich")
+    labelled.groups[0].kind = nil
+    labelledFile.content = .markdown(labelled)
+    guard case .markdown(let untypedLabelled) = ImportRules.settled(labelledFile, kinds: kinds).content else { fatalError() }
+    check(!untypedLabelled.groups[0].labelledAsEntries, "ohne Typ sind beschriftete Absätze keine Einträge")
     markdown.labels[0].choice = .field("liegt_in")
     file.content = .markdown(markdown)
     guard case .markdown(let open) = ImportRules.settled(file, kinds: kinds).content else { fatalError() }

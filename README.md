@@ -48,6 +48,17 @@ cd editor && npm ci && npm run build && npm test
 
 Entwickeln, Einbinden und die Brücke zur Mac-App beschreibt [`editor/README.md`](editor/README.md).
 
+## Befehl
+
+`amiscara-writer` arbeitet im Terminal und in Skripten an Reihenordnern (`crates/writer-cli`):
+
+```sh
+cargo install --path crates/writer-cli
+amiscara-writer --help
+```
+
+`amiscara-writer umwandeln <ordner>` macht aus einem vorhandenen Buch-Repo mit eigenem Aufbau einen Reihenordner. Der Befehl zeigt zuerst nur, was er ändern würde, und wandelt erst mit `--ausfuehren` um. Regeln und Exit-Codes: [`docs/format.md`](docs/format.md), Abschnitt "Befehl".
+
 ## Logo und App-Icon
 
 Vorlage, Icon-Dateien und Farben liegen in [`design/icon/`](design/icon/README.md). `scripts/icon.sh` baut sie auf dem Mac neu.

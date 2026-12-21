@@ -36,7 +36,7 @@ Solange kein Kapitel gewählt ist, steht rechts die Reihenübersicht: die Bände
 
 Unter dem Editor steht die Statistik: die Wörter des Kapitels und seines Bandes (ohne Front Matter, Werkstatt und Kommentare), dazu die in dieser Sitzung und heute geschriebenen. "Statistik" öffnet die Ziele und den Verlauf der letzten 14 Tage. Das Tagesziel steht als `tagesziel_woerter` in der `reihe.yml`, der Ziel-Umfang als `ziel_woerter` in der `band.yml`; den Verlauf merkt sich die App auf dem Mac unter `~/Library/Application Support/AmiscaraWriter/schreibverlauf.json`, nicht im Reihenordner. Regeln der Zählung: [`docs/format.md`](docs/format.md), Abschnitt "Wortzahl und Ziele".
 
-"Darstellung > Zeitstrahl" (⇧⌘T) zeigt die Kapitel und Ereignisse der Reihe auf Spuren je Figur und Strang, nach erzählter Zeit oder in der Erscheinungsreihenfolge; ein Klick öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Zeitstrahl".
+"Darstellung > Zeitstrahl" (⇧⌘T) zeigt die Kapitel, die Szenen mit eigenen Angaben und die Ereignisse der Reihe auf Spuren je Figur und Strang, nach erzählter Zeit oder in der Erscheinungsreihenfolge; ein Klick öffnet das Kapitel oder springt an den Anfang der Szene. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Zeitstrahl".
 
 "Darstellung > Figurenverlauf" (⇧⌘L) zeigt für eine Figur eine Linie durch alle Bände: ihre Auftritte als Punkte und je Band, was aus ihrem Verlauf zu Beginn des Bandes gilt und was sich im Band ändert; ein Klick auf einen Auftritt öffnet das Kapitel. Regeln: [`docs/format.md`](docs/format.md), Abschnitt "Figurenverlauf".
 

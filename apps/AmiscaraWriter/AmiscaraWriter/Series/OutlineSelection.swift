@@ -85,6 +85,15 @@ struct OutlineExpansion: Equatable, Sendable {
         }
     }
 
+    /// Opens the rows above `selection`, so its own row is seen. Only for a
+    /// scene: a chapter is chosen without opening anything.
+    mutating func reveal(_ selection: OutlineSelection) {
+        guard selection.scene != nil else { return }
+        seriesExpanded = true
+        setExpanded(true, book: selection.chapter.bookFolder)
+        setExpanded(true, chapter: selection.chapter)
+    }
+
     /// Chapters got the new names `names`: open chapters stay open under them.
     mutating func renamed(_ names: ChapterNames) {
         expandedChapters = Set(expandedChapters.map { $0.renamed(names) })

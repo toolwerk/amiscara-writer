@@ -1,5 +1,5 @@
-//! The timeline of a series for the Mac app: chapters and events on tracks per figure
-//! and thread, with their days in the calendar and their slots in the order of
+//! The timeline of a series for the Mac app: chapters, scenes and events on tracks per
+//! figure and thread, with their days in the calendar and their slots in the order of
 //! publication. The rules stay in `writer_model::timeline`; this only loads the folder
 //! and passes the values on. Writes nothing.
 
@@ -7,12 +7,12 @@ use std::path::Path;
 
 use crate::SeriesError;
 
-/// The chapters and events of a series on tracks, mirrors `writer_model::Timeline`.
+/// The chapters, scenes and events of a series on tracks, mirrors `writer_model::Timeline`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SeriesTimeline {
     /// Figures, then threads, then the track for the rest; only tracks with items.
     pub tracks: Vec<TimelineTrack>,
-    /// The chapters in the order of the books, then the events.
+    /// The chapters or their scenes in the order of the books, then the events.
     pub items: Vec<TimelineItem>,
     /// The books with their slots, in the order of the outline.
     pub books: Vec<TimelineBook>,
@@ -45,14 +45,16 @@ pub struct TimelineTrack {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum TimelineItemKind {
     Chapter,
+    /// A scene of a chapter whose scenes say who tells them or when they play.
+    Scene,
     Event,
 }
 
-/// A chapter or an event on the timeline.
+/// A chapter, a scene or an event on the timeline.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TimelineItem {
     pub kind: TimelineItemKind,
-    /// Title of the chapter or name of the event.
+    /// Title of the chapter, for a scene with its number, or name of the event.
     pub name: String,
     /// First day of its period in the calendar; `None` without a readable date.
     pub first_day: Option<i64>,
@@ -66,10 +68,16 @@ pub struct TimelineItem {
     /// File name in `manuskript/` of the chapter that tells it; `None` if only the book
     /// is known.
     pub chapter_file: Option<String>,
+    /// Number of the scene in its chapter, only for a scene.
+    pub scene: Option<u32>,
     /// Where it is told, for the author; empty for an event without a source.
     pub told_in: String,
     /// Place in the order of publication, from 0.
     pub slot: Option<u32>,
+    /// The part of the slot it takes, from 0: the scenes of a chapter share its slot.
+    pub slot_part: u32,
+    /// Number of parts of the slot; 1 for everything but a scene.
+    pub slot_parts: u32,
     /// Indexes into `SeriesTimeline::tracks`, ascending; never empty.
     pub tracks: Vec<u32>,
 }
@@ -146,6 +154,7 @@ impl From<writer_model::ItemKind> for TimelineItemKind {
     fn from(kind: writer_model::ItemKind) -> Self {
         match kind {
             writer_model::ItemKind::Chapter => Self::Chapter,
+            writer_model::ItemKind::Scene => Self::Scene,
             writer_model::ItemKind::Event => Self::Event,
         }
     }
@@ -165,8 +174,11 @@ impl From<writer_model::TimelineItem> for TimelineItem {
             date_text: item.date_text,
             book_folder,
             chapter_file,
+            scene: item.scene,
             told_in: item.told_in,
             slot: item.slot.map(count),
+            slot_part: count(item.slot_part),
+            slot_parts: count(item.slot_parts),
             tracks: item.tracks.into_iter().map(count).collect(),
         }
     }

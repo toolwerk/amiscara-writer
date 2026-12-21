@@ -39,6 +39,11 @@ fn the_timeline_matches_the_core() {
         assert_eq!(item.date_text, core_item.date_text);
         assert_eq!(item.told_in, core_item.told_in);
         assert_eq!(item.slot.map(|s| s as usize), core_item.slot);
+        assert_eq!(item.scene, core_item.scene);
+        assert_eq!(
+            (item.slot_part as usize, item.slot_parts as usize),
+            (core_item.slot_part, core_item.slot_parts)
+        );
         assert_eq!(
             item.tracks.iter().map(|&t| t as usize).collect::<Vec<_>>(),
             core_item.tracks
@@ -82,6 +87,35 @@ fn the_timeline_matches_the_core() {
     for (tick, core_tick) in timeline.ticks.iter().zip(&core.ticks) {
         assert_eq!((tick.day, &tick.label), (core_tick.day, &core_tick.label));
     }
+}
+
+#[test]
+fn a_scene_names_its_number_and_its_part_of_the_slot() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    let book = dir.path().join("baende/01-eins");
+    std::fs::create_dir_all(book.join("manuskript")).expect("book folder");
+    std::fs::write(dir.path().join("reihe.yml"), "titel: R\n").expect("reihe.yml");
+    std::fs::write(book.join("band.yml"), "band: 1\ntitel: Eins\n").expect("band.yml");
+    std::fs::write(
+        book.join("manuskript/01.md"),
+        "Eins.\n\n---\n\n<!-- datum: 2026-06-20 -->\nZwei.\n",
+    )
+    .expect("chapter");
+    let timeline = load_timeline(path_string(dir.path())).expect("timeline");
+    let scenes: Vec<_> = timeline
+        .items
+        .iter()
+        .map(|i| (i.kind, i.scene, i.slot, i.slot_part, i.slot_parts))
+        .collect();
+    assert_eq!(
+        scenes,
+        [
+            (TimelineItemKind::Scene, Some(1), Some(0), 0, 2),
+            (TimelineItemKind::Scene, Some(2), Some(0), 1, 2),
+        ]
+    );
+    assert_eq!(timeline.items[0].first_day, None);
+    assert!(timeline.items[1].first_day.is_some());
 }
 
 #[test]

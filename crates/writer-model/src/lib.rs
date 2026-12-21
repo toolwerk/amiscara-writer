@@ -21,9 +21,10 @@
 //! [`folder`] loads a whole series folder; [`wiki`] resolves its wiki-links `[[Name]]` to
 //! entries, so that every entry knows the places that refer to it. [`entry_edit`] changes the text of an entry
 //! field by field, [`entry_file`] creates entry files and saves those changes. [`reorder`]
-//! puts the chapters of a book and the scenes of a chapter into another order. These two
-//! and [`import`], which creates entries from Markdown and CSV files an author already
-//! has, are the only modules that write files. Layout and fields are described for authors in
+//! puts the chapters of a book and the scenes of a chapter into another order. These two,
+//! [`import`], which creates entries from Markdown and CSV files an author already has, and
+//! [`convert`], which turns an existing book repository into a series folder, are the only
+//! modules that write files. Layout and fields are described for authors in
 //! `docs/format.md`.
 //!
 //! Identifiers are English, YAML keys and messages German.
@@ -31,6 +32,7 @@
 pub mod book;
 pub mod calendar;
 pub mod chapter;
+pub mod convert;
 pub mod course;
 pub mod diagnostic;
 pub mod entry;
@@ -84,9 +86,9 @@ pub use history::{
     MAX_HISTORY_LINES, StateLine, history_line, history_rows, read_history, state_at,
 };
 pub use reorder::{
-    ExpectedChapter, ReorderError, SceneAt, Stage, TextStep, move_scene, move_scene_out,
-    move_scene_to, move_scene_to_with, move_scene_with, reorder_chapters, reorder_chapters_with,
-    take_back_texts,
+    ExpectedChapter, KeptSource, ReorderError, Reordered, SceneAt, Stage, TextStep, move_scene,
+    move_scene_out, move_scene_to, move_scene_to_with, move_scene_with, reorder_chapters,
+    reorder_chapters_back, reorder_chapters_with, take_back_texts,
 };
 pub use scene::{Scene, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};

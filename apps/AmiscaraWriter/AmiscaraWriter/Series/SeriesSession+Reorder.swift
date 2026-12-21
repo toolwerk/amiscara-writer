@@ -17,9 +17,17 @@ extension SeriesSession {
         guard let files = book(folder: bookFolder)?.chapters.map(\.file) else { return }
         let order = OutlineReorder.moved(files, from: offsets, to: destination)
         guard order != files else { return }
-        if case .done = await orderChapters(order, in: bookFolder, undoing: false) {
-            info = String(localized: "Kapitel verschoben. Zurück über Bearbeiten > Umordnen rückgängig.")
+        if case .done(let left) = await orderChapters(order, in: bookFolder) {
+            info = withSourcesLeft(
+                left, String(localized: "Kapitel verschoben. Zurück über Bearbeiten > Umordnen rückgängig."))
         }
+    }
+
+    /// `text`, followed by the entries whose sources the author has to put
+    /// right.
+    private func withSourcesLeft(_ left: [SourceLeft], _ text: String) -> String {
+        guard let names = SourceLeft.names(left) else { return text }
+        return String(localized: "\(text) Quellen im Almanach nicht angepasst, bitte prüfen: \(names).")
     }
 
     /// Puts the scene at `offsets` of the chapter before the one at
@@ -92,8 +100,8 @@ extension SeriesSession {
         guard let step = reorderHistory.last else { return }
         let outcome: ReorderOutcome
         switch step {
-        case .chapters(let bookFolder, let previousOrder):
-            outcome = await orderChapters(previousOrder, in: bookFolder, undoing: true)
+        case .chapters(let bookFolder, let previousOrder, let left):
+            outcome = await orderChapters(previousOrder, in: bookFolder, takingBack: left)
         case .scene(let chapter, let from, let to, let textAfter):
             outcome = await applySceneMove(in: chapter, from: to, to: from, expected: .text(textAfter))
         case .sceneTransfer(let source, let scene, let target, let place, let changes):
@@ -105,9 +113,9 @@ extension SeriesSession {
             }
         }
         switch outcome {
-        case .done:
+        case .done(let left):
             dropLastReorderStep()
-            info = String(localized: "Umordnen zurückgenommen.")
+            info = withSourcesLeft(left, String(localized: "Umordnen zurückgenommen."))
         case .notStarted:
             break
         case .failed(let text, let final):
@@ -125,7 +133,7 @@ extension SeriesSession {
     private func isGone(_ step: ReorderStep) -> Bool {
         guard outline != nil else { return false }
         switch step {
-        case .chapters(let bookFolder, let previousOrder):
+        case .chapters(let bookFolder, let previousOrder, _):
             // Also a book that lost its chapters, e.g. with its folder `manuskript`.
             guard let files = book(folder: bookFolder)?.chapters.map(\.file) else { return true }
             return !previousOrder.isEmpty && Set(files).isDisjoint(with: previousOrder)
@@ -134,7 +142,8 @@ extension SeriesSession {
     }
 
     private enum ReorderOutcome {
-        case done
+        /// `left` are the sources that no longer name their chapter.
+        case done(left: [SourceLeft])
         /// Not tried: busy, or the open chapter is not saved. `info` says why.
         case notStarted
         /// The core refused or failed, `info` shows `text`; `final` if trying
@@ -142,21 +151,33 @@ extension SeriesSession {
         case failed(text: String, final: Bool)
     }
 
-    /// Saves the open chapter and marks the reordering as running. `false`
-    /// if something else runs or the chapter cannot be saved.
-    private func startReorder() async -> Bool {
+    /// Saves the open chapter, for a step that writes the almanac first its
+    /// form, and marks the reordering as running. `false` if something else
+    /// runs or one of them cannot be saved.
+    private func startReorder(writesAlmanac: Bool = false) async -> Bool {
         guard beginReorder() else {
             info = String(localized: "Gerade wird noch geladen oder gesichert. Bitte gleich noch einmal versuchen.")
             return false
         }
         info = nil
+        if writesAlmanac, !(await almanac.flush()) {
+            endReorder()
+            let reason = almanac.problem ?? String(localized: "Das Formular ließ sich nicht sichern.")
+            info = String(localized: "Der offene Eintrag im Almanach ist nicht gesichert, Writer ordnet deshalb nicht um. \(reason)")
+            return false
+        }
         if await flush(), !needsAttention { return true }
         endReorder()
         info = String(localized: "Das offene Kapitel ist nicht gesichert. Sichere es oder wähle in der Leiste über dem Editor, dann lässt sich umordnen.")
         return false
     }
 
-    private func orderChapters(_ order: [String], in bookFolder: String, undoing: Bool) async -> ReorderOutcome {
+    /// Puts the chapters of the book into `order`; `takingBack` are the
+    /// sources the step left that this takes back, `nil` for a new step.
+    private func orderChapters(
+        _ order: [String], in bookFolder: String, takingBack: [SourceLeft]? = nil
+    ) async -> ReorderOutcome {
+        let undoing = takingBack != nil
         guard let before = book(folder: bookFolder)?.chapters.map(\.file) else {
             guard undoing else { return .notStarted }
             // The outline no longer has the book: the step can never be taken back.
@@ -164,23 +185,35 @@ extension SeriesSession {
             info = text
             return .failed(text: text, final: outline != nil)
         }
-        guard await startReorder() else { return .notStarted }
+        guard await startReorder(writesAlmanac: true) else { return .notStarted }
         defer { endReorder() }
         // A file renamed under the open chapter would look removed: its
         // file is closed first and opened again by the loading below.
         releaseOpenChapter(inBook: bookFolder)
         let path = path
         let result = await Task.detached {
-            Result { try reorderChapters(seriesPath: path, bookFolder: bookFolder, order: order) }
+            Result {
+                guard let takingBack else {
+                    return try reorderChapters(seriesPath: path, bookFolder: bookFolder, order: order)
+                }
+                let kept = takingBack.map {
+                    KeptSource(path: $0.path, name: $0.name, index: $0.index, source: $0.source)
+                }
+                return try reorderChaptersBack(seriesPath: path, bookFolder: bookFolder, order: order, kept: kept)
+            }
         }.value
         switch result {
-        case .success(let renamed):
-            let names = Dictionary(renamed.map { ($0.from, $0.to) }, uniquingKeysWith: { first, _ in first })
+        case .success(let done):
+            let left = done.sourcesKept.map {
+                SourceLeft(path: $0.path, name: $0.name, index: $0.index, source: $0.source)
+            }
+            let names = Dictionary(done.renames.map { ($0.from, $0.to) }, uniquingKeysWith: { first, _ in first })
             chaptersRenamed(
                 inBook: bookFolder, names,
-                previousOrder: undoing ? nil : OutlineReorder.orderBefore(before, renamed: names))
+                previousOrder: undoing ? nil : OutlineReorder.orderBefore(before, renamed: names), left: left)
+            // Loads the almanac again too, so its form shows the new sources.
             await reloadAfterReorder()
-            return .done
+            return .done(left: left)
         case .failure(let error):
             let failure = reorderFailure(error)
             // Some files may have new names already: the findings no longer know which.
@@ -226,7 +259,7 @@ extension SeriesSession {
             // The open chapter takes the text as a change from outside, one
             // step for the editor to undo.
             await reloadAfterReorder()
-            return .done
+            return .done(left: [])
         case .failure(let error):
             let failure = reorderFailure(error)
             await reloadAfterReorder()
@@ -255,7 +288,7 @@ extension SeriesSession {
         case .success:
             sceneTransferUndone(from: source, scene: scene, to: target, at: place)
             await reloadAfterReorder()
-            return .done
+            return .done(left: [])
         case .failure(let error):
             let failure = reorderFailure(error)
             await reloadAfterReorder()

@@ -84,25 +84,73 @@ struct IndexedBook<'a> {
     chapters: HashMap<String, &'a str>,
 }
 
+/// A book with its number and those of its chapters, for [`BookIndex::of`].
+pub(crate) struct NumberedBook<'a> {
+    pub folder: &'a str,
+    /// The value of `band`.
+    pub number: &'a str,
+    /// The value of `kapitel` and the file name of every chapter that has one, in order.
+    pub chapters: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> NumberedBook<'a> {
+    /// `None` if the book has no `band`.
+    pub(crate) fn of(book: &'a BookFolder) -> Option<Self> {
+        Some(Self {
+            folder: &book.folder,
+            number: book.book.as_ref()?.number.as_deref()?,
+            chapters: book
+                .chapters
+                .iter()
+                .filter_map(|c| Some((c.chapter.number.as_deref()?, c.file.as_str())))
+                .collect(),
+        })
+    }
+}
+
+/// `kapitel` the way sources are compared with it.
+pub(crate) fn chapter_key(number: &str) -> String {
+    number.trim().to_lowercase()
+}
+
+/// What `source` says behind the comma without the word `Kapitel`: the number it names a
+/// chapter with. `None` if it names no chapter of a book.
+fn chapter_part(source: &str) -> Option<&str> {
+    let (_, chapter) = behind_book(source)?.split_once(',')?;
+    let chapter = chapter.trim();
+    Some(chapter.strip_prefix("Kapitel ").unwrap_or(chapter).trim())
+}
+
+/// `source` with the whole number it names a chapter with replaced by `number`, every
+/// other character as before. `None` if it names no chapter by a whole number.
+pub(crate) fn with_chapter_number(source: &str, number: &str) -> Option<String> {
+    let digits = chapter_part(source)?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // `digits` ends the source but for blanks.
+    let end = source.trim_end().len();
+    let start = end - digits.len();
+    Some(format!("{}{number}{}", &source[..start], &source[end..]))
+}
+
 impl<'a> BookIndex<'a> {
     /// Of two books or two chapters of a book with the same number the first counts.
     pub(crate) fn new(books: &'a [BookFolder]) -> Self {
+        Self::of(books.iter().filter_map(NumberedBook::of))
+    }
+
+    /// As [`BookIndex::new`], from the numbers alone.
+    pub(crate) fn of(books: impl IntoIterator<Item = NumberedBook<'a>>) -> Self {
         let mut index = HashMap::new();
-        for folder in books {
-            let Some(number) = folder.book.as_ref().and_then(|b| b.number.as_deref()) else {
-                continue;
-            };
-            index.entry(number.trim()).or_insert_with(|| {
+        for book in books {
+            index.entry(book.number.trim()).or_insert_with(|| {
                 let mut chapters = HashMap::new();
-                for c in &folder.chapters {
-                    if let Some(number) = &c.chapter.number {
-                        chapters
-                            .entry(number.trim().to_lowercase())
-                            .or_insert(c.file.as_str());
-                    }
+                for (number, file) in book.chapters {
+                    chapters.entry(chapter_key(number)).or_insert(file);
                 }
                 IndexedBook {
-                    folder: &folder.folder,
+                    folder: book.folder,
                     chapters,
                 }
             });
@@ -115,21 +163,11 @@ impl<'a> BookIndex<'a> {
     /// other text and if there is no such book or chapter.
     pub(crate) fn place(&self, text: &str) -> Option<SourcePlace> {
         let rest = behind_book(text)?;
-        let (number, chapter) = match rest.split_once(',') {
-            Some((number, chapter)) => (number, Some(chapter.trim())),
-            None => (rest, None),
-        };
+        let number = rest.split_once(',').map_or(rest, |(number, _)| number);
         let book = self.books.get(number.trim())?;
-        let chapter = match chapter {
+        let chapter = match chapter_part(text) {
             None => None,
-            Some(chapter) => {
-                let wanted = chapter
-                    .strip_prefix("Kapitel ")
-                    .unwrap_or(chapter)
-                    .trim()
-                    .to_lowercase();
-                Some((*book.chapters.get(&wanted)?).to_owned())
-            }
+            Some(chapter) => Some((*book.chapters.get(&chapter_key(chapter))?).to_owned()),
         };
         Some(SourcePlace {
             book: book.folder.to_owned(),
@@ -178,7 +216,7 @@ pub(crate) fn event_dates(
 
 #[cfg(test)]
 mod tests {
-    use super::{BookIndex, SourcePlace, event_dates, names_book};
+    use super::{BookIndex, SourcePlace, event_dates, names_book, with_chapter_number};
     use crate::book::{StoryTime, read_book};
     use crate::calendar::{Anchors, Calendar};
     use crate::chapter::read_chapter;
@@ -265,6 +303,28 @@ mod tests {
         assert!(!names_book("Band1"));
         assert!(!names_book("Bandit"));
         assert!(!names_book("Brief aus Band 1"));
+    }
+
+    #[test]
+    fn only_the_digits_of_the_chapter_change() {
+        for (source, expected) in [
+            ("Band 3, Kapitel 3", Some("Band 3, Kapitel 12")),
+            ("Band 3, 3", Some("Band 3, 12")),
+            ("  Band  3 ,3 ", Some("  Band  3 ,12 ")),
+            ("Band 3, Kapitel  03", Some("Band 3, Kapitel  12")),
+            ("Band 3", None),
+            ("Band 3,", None),
+            ("Band 3, Prolog", None),
+            ("Band 3, Kapitel 9.5", None),
+            ("Band 3, Kapitel 1, Absatz 2", None),
+            ("Hafenbuch, Blatt 3", None),
+        ] {
+            assert_eq!(
+                with_chapter_number(source, "12").as_deref(),
+                expected,
+                "{source}"
+            );
+        }
     }
 
     /// First and last day of date and end, and the fields with a problem.

@@ -63,8 +63,8 @@ pub use import::{
     import_apply, import_inspect, import_plan, import_targets,
 };
 pub use reorder::{
-    ChapterRename, ReorderFailure, ScenePlace, TextStep, move_scene, move_scene_back,
-    move_scene_to, reorder_chapters, undo_text_steps,
+    ChapterRename, ChapterReorder, KeptSource, ReorderFailure, ScenePlace, TextStep, move_scene,
+    move_scene_back, move_scene_to, reorder_chapters, reorder_chapters_back, undo_text_steps,
 };
 pub use review::{
     FindingChapter, FindingCheck, FindingMark, FindingScope, FindingSuggestion, ReviewFailure,
@@ -78,6 +78,12 @@ pub use timeline::{
 };
 
 uniffi::setup_scaffolding!();
+
+/// Whether `name`, as the app passes it, is the plain name of a file or folder: one part
+/// of a path, not empty, neither `.` nor `..`, without a separator of any system.
+fn is_plain_name(name: &str) -> bool {
+    Path::new(name).file_name().is_some_and(|n| n == name) && !name.contains(['/', '\\', '\0'])
+}
 
 /// Why a folder cannot be loaded as a series, mirrors `writer_model::LoadError`, or why a
 /// part of it cannot be checked.
@@ -453,4 +459,21 @@ pub fn load_series(path: String) -> Result<SeriesOutline, SeriesError> {
         }
     }
     Ok(outline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plain_name;
+
+    #[test]
+    fn a_plain_name_is_one_part_of_a_path() {
+        for name in ["01-band", "mole.md", ".versteckt", "Übergabe am Kai", "..."] {
+            assert!(is_plain_name(name), "{name}");
+        }
+        for name in [
+            "", ".", "..", "/", "a/b", "a/", "/a", "a/.", "../a", "a\\b", "a\0",
+        ] {
+            assert!(!is_plain_name(name), "{name:?}");
+        }
+    }
 }

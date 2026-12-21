@@ -333,7 +333,7 @@ Die Duden-Prüfung kommt mit Phase 4 (Prüfen). Der Anschluss der API ist unabh�
 
 ## Entschieden (2026-12-21)
 
-Einzelheiten stehen in [`format.md`](format.md), was noch nicht umgesetzt ist, dort als vorgemerkt.
+Einzelheiten zum Format stehen in [`format.md`](format.md), was davon noch nicht umgesetzt ist, dort als vorgemerkt.
 
 1. **Angaben je Szene** als eine Kommentarzeile direkt am Szenenanfang, zum Beispiel `<!-- perspektive: Bernadette; ort: Hafen -->` (#143, Umsetzung #287).
 2. **Schreibverlauf** im Reihenordner, je Gerät eine eigene Datei, beim Anzeigen zusammengezählt (#177, Umsetzung #288).

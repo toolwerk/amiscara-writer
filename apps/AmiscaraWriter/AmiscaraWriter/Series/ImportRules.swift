@@ -54,6 +54,10 @@ struct ImportGroupRow: Equatable, Sendable {
     var paragraphs = 0
     /// Whether those paragraphs become entries of their own, as drafts.
     var asEntries = false
+    /// Paragraphs with a label `**Name:**` in the text of its entries.
+    var labelled = 0
+    /// Whether those become entries of their own, but for labels with a target.
+    var labelledAsEntries = false
 }
 
 struct ImportLabelRow: Equatable, Sendable {
@@ -250,6 +254,7 @@ enum ImportRules {
             // Without a kind a section gives no entries, its paragraphs neither.
             for index in markdown.groups.indices where markdown.groups[index].kind == nil {
                 markdown.groups[index].asEntries = false
+                markdown.groups[index].labelledAsEntries = false
             }
             for index in markdown.labels.indices {
                 let offered = choices(for: markdown.labels[index].part, kinds: kinds)

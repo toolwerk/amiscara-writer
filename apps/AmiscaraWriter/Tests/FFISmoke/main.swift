@@ -240,7 +240,7 @@ do {
     try Data(secondText.utf8).write(to: second)
     let renamed = try reorderChapters(
         seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])
-    guard Set(renamed) == [
+    guard Set(renamed.renames) == [
         ChapterRename(from: "02-kapitel.md", to: "01-kapitel.md"),
         ChapterRename(from: "01-kapitel.md", to: "02-kapitel.md"),
     ],
@@ -271,8 +271,8 @@ do {
     }
     _ = try moveSceneBack(
         seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2, expectedText: moved)
-    _ = try reorderChapters(
-        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])
+    _ = try reorderChaptersBack(
+        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"], kept: renamed.sourcesKept)
     guard try String(contentsOf: first, encoding: .utf8) == firstText,
         try String(contentsOf: second, encoding: .utf8) == secondText
     else { fail("Zurücknehmen stellt die Kapitel nicht wieder her") }

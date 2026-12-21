@@ -91,6 +91,7 @@ Bände stehen in der Reihenfolge ihrer Ordnernamen, Kapitel in der Reihenfolge i
 | Tage in der Datei eines Geräts | 400 | Die ältesten fallen weg, wenn neue dazukommen, die neuen selbst nie |
 | Szenen eines Kapitels, die einzeln auf dem Zeitstrahl stehen | 50 | Das Kapitel bleibt ein Eintrag |
 | Name, Fundstelle und Datum einer Szene auf dem Zeitstrahl, je Text | 200 Zeichen | Der Text endet mit `…`, die Nummer der Szene bleibt |
+| Titel eines Bandes oder Kapitels im Personenregister | 200 Zeichen | Der Titel endet mit `…` |
 | Plätze einzelner Szenen auf den Spuren des Zeitstrahls, in der ganzen Reihe zusammen | 100.000 | Ein Kapitel, das darüber ginge, bleibt ein Eintrag |
 | Zeichen in einem Datum | 500 | Das Datum ist nicht lesbar; wo Writer es beim Laden prüft, ein Hinweis |
 | Zeilenumbrüche und ASCII-Satzzeichen in einem Markdown-Text, zusammen | 100.000 | Writer liest den Text als einfachen Text; beim Laden der Reihe ein Hinweis an der Datei |

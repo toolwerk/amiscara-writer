@@ -132,7 +132,8 @@ fn chapters_follow_the_outline_and_count_the_places() {
         // A chapter the outline does not have, an id no figure has, and a strand.
         figure_at("01-eins", "99.md", 5, "ada"),
         figure_at("01-eins", "01.md", 5, "niemand"),
-        mention("01-eins", "01.md", 5, EntryKind::Thread, "flucht"),
+        // Ids are unique only within a kind: a strand `zora` is not the figure.
+        mention("01-eins", "01.md", 5, EntryKind::Thread, "zora"),
     ];
     let register = series.figure_register(&mentions);
 
@@ -181,6 +182,7 @@ fn the_test_series_has_every_figure_in_the_register() {
         .count();
     assert!(figures > 0);
     assert_eq!(register.figures.len(), figures);
+    assert_eq!(figure(&register, "bernadette").life, "* 1991-05-07");
 }
 
 #[test]
@@ -189,6 +191,8 @@ fn equal_names_follow_the_file_and_a_book_without_band_yml_its_folder() {
     let root = dir.path();
     write(root, "reihe.yml", "titel: R\n");
     let long = "Lang".repeat(100);
+    write(root, "baende/zweiter/band.yml", &format!("titel: {long}\n"));
+    write(root, "baende/zweiter/manuskript/01.md", "Text.\n");
     write(
         root,
         "baende/ohne/manuskript/01.md",
@@ -199,8 +203,10 @@ fn equal_names_follow_the_file_and_a_book_without_band_yml_its_folder() {
     write(root, "almanach/figuren/emile.md", "---\nname: Émile\n---\n");
     write(root, "almanach/figuren/eva.md", "---\nname: Eva\n---\n");
     let series = load_series(root).expect("series");
-    let register =
-        series.figure_register(&[mention("ohne", "01.md", 5, EntryKind::Figure, "erste")]);
+    let register = series.figure_register(&[
+        mention("ohne", "01.md", 5, EntryKind::Figure, "erste"),
+        mention("zweiter", "01.md", 1, EntryKind::Figure, "erste"),
+    ]);
     let ids: Vec<_> = register.figures.iter().map(|f| f.id.as_str()).collect();
     assert_eq!(ids, ["erste", "zweite", "emile", "eva"]);
 
@@ -209,4 +215,7 @@ fn equal_names_follow_the_file_and_a_book_without_band_yml_its_folder() {
     let name = &book.chapters[0].name;
     assert_eq!(name.chars().count(), 201);
     assert!(name.ends_with('…'));
+    let title = &figure(&register, "erste").books[1].title;
+    assert_eq!(title.chars().count(), 201);
+    assert!(title.ends_with('…'));
 }

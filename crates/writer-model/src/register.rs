@@ -13,7 +13,11 @@ use crate::folder::SeriesFolder;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::timeline::{ChapterMention, book_label, brief, chapter_name};
+use crate::timeline::{ChapterMention, book_label, chapter_name};
+
+/// Characters of the title of a book or chapter in the register; a longer one is cut and
+/// ends with `…`.
+pub const MAX_REGISTER_TITLE: usize = 200;
 
 /// Every figure of a series with where it is mentioned.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -45,7 +49,8 @@ pub struct RegisterBook {
     pub folder: String,
     /// `Band <n>`, without `band` the name of the folder.
     pub label: String,
-    /// `titel` of `band.yml`, cut after 200 characters; empty without a readable one.
+    /// `titel` of `band.yml`, cut after [`MAX_REGISTER_TITLE`] characters; empty
+    /// without a readable one.
     pub title: String,
     /// The chapters that name the figure, in the order of the book.
     pub chapters: Vec<RegisterChapter>,
@@ -56,8 +61,8 @@ pub struct RegisterBook {
 pub struct RegisterChapter {
     /// File name in `manuskript/`.
     pub file: String,
-    /// Title of the chapter, without one `Kapitel <n>` or the file name, cut after 200
-    /// characters.
+    /// Title of the chapter, without one `Kapitel <n>` or the file name, cut after
+    /// [`MAX_REGISTER_TITLE`] characters.
     pub name: String,
     /// Number of the certain places of the figure in the chapter, at least 1.
     pub mentions: usize,
@@ -149,6 +154,14 @@ impl SeriesFolder {
         FigureRegister {
             figures: figures.into_iter().map(|(_, figure)| figure).collect(),
         }
+    }
+}
+
+/// `text` cut after [`MAX_REGISTER_TITLE`] characters, then with `…`.
+fn brief(text: &str) -> String {
+    match text.char_indices().nth(MAX_REGISTER_TITLE) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
     }
 }
 

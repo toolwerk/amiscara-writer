@@ -24,6 +24,9 @@ final class SeriesLibrary {
     /// window, until the author has seen them.
     private(set) var missingAtRestore: [String] = []
 
+    /// Unsaved text of series whose folder is gone, for the start window.
+    let orphaned: OrphanedTexts
+
     /// Opens the window of a series; set by the first window that appears.
     /// Paths that arrive before (an `amiscara-writer://` URL or a folder at
     /// launch) wait, see `showStartWindowIfNoWindow`.
@@ -56,8 +59,9 @@ final class SeriesLibrary {
     /// The sessions of the open windows, held weakly.
     @ObservationIgnored private var sessions: [WeakSession] = []
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, recoveryStore: RecoveryStore = .shared) {
         self.defaults = defaults
+        orphaned = OrphanedTexts(store: recoveryStore)
         recentSeries = defaults.stringArray(forKey: Self.recentKey) ?? []
         toRestore = defaults.stringArray(forKey: Self.openKey) ?? []
     }
@@ -188,7 +192,8 @@ final class SeriesLibrary {
     }
 
     /// Waits until every window, open or closed in this run, has finished
-    /// its work on the copies for recovery (`SeriesSession.finishRecoveryWork`).
+    /// its work on the copies for recovery (`SeriesSession.finishRecoveryWork`),
+    /// the start window too.
     func finishRecoveryWork() async {
         for work in closedRecoveryWork {
             await work.value
@@ -197,6 +202,7 @@ final class SeriesLibrary {
         for session in liveSessions {
             await session.finishRecoveryWork()
         }
+        await orphaned.finish()
     }
 
     /// Compares every open chapter with its file.

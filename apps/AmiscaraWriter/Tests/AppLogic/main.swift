@@ -11,7 +11,8 @@
 // den Figurenverlauf (FigureCourse), Liste und Formular des Almanachs
 // (AlmanacRules), den Import von Dateien (ImportRules), die Fundliste
 // (FindingList), die Einstellungen (SettingsRules), Notkopien für die
-// Wiederherstellung und die Reihen der letzten Sitzung (Recovery) und die
+// Wiederherstellung, auch die ohne Reihe (OrphanedTexts), und die Reihen der
+// letzten Sitzung (Recovery) und die
 // Warteschlange für Sichern und Laden des Almanachs (SerialWork). Aufruf über
 // scripts/app-logic-test.sh.
 import Foundation
@@ -1700,6 +1701,125 @@ do {
     check(!blockedStore.keep(first, run: "lauf1"), "ein Ordner, der sich nicht anlegen lässt, meldet den Fehlschlag")
     check(blockedStore.entries(forSeriesAt: "/reihe/a").isEmpty, "und liefert nichts")
     try? FileManager.default.removeItem(at: temp)
+}
+
+// Notkopien ohne Reihe: Ordner weg, ohne reihe.yml, offen, umbenannt, hinter einer Verknüpfung
+do {
+    let root = temp.appendingPathComponent("ohne-reihe")
+    try? FileManager.default.removeItem(at: root)
+    func makeSeries(_ name: String) -> String {
+        let url = root.appendingPathComponent(name)
+        try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try! Data("titel: Test\n".utf8).write(to: url.appendingPathComponent("reihe.yml"))
+        return url.path
+    }
+    let folder = root.appendingPathComponent("wiederherstellung")
+    let store = RecoveryStore(folder: folder)
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func keep(_ path: String, _ text: String, after seconds: TimeInterval) -> RecoveryEntry {
+        let entry = RecoveryEntry(
+            series: RecoveryStore.key(path), bookFolder: "01-band", file: "01-kapitel.md", text: text,
+            savedAt: start.addingTimeInterval(seconds))
+        check(store.keep(entry, run: "lauf1"), "Notkopie für den Test nicht geschrieben")
+        return entry
+    }
+    func files() -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+    }
+    let there = makeSeries("da"), gone = makeSeries("weg"), empty = makeSeries("leer")
+    let linked = makeSeries("verlinkt"), cased = makeSeries("Schreibweise")
+    let inThere = keep(there, "da", after: 0)
+    let inEmpty = keep(empty, "leer", after: 20)
+    let inGone = keep(gone, "weg", after: 10)
+    let inLinked = keep(linked, "verlinkt", after: 30)
+    let inCased = keep(cased, "Schreibweise", after: 40)
+    check(store.orphans(openSeries: []).isEmpty, "solange alle Reihen da sind, fehlt keine")
+
+    let fm = FileManager.default
+    try! fm.moveItem(atPath: gone, toPath: gone + "-neu")
+    try! fm.removeItem(atPath: empty + "/reihe.yml")
+    try! fm.moveItem(atPath: linked, toPath: linked + "-neu")
+    try! fm.createSymbolicLink(atPath: linked, withDestinationPath: linked + "-neu")
+    try! fm.moveItem(atPath: cased, toPath: root.path + "/schreibweise")
+    let before = files()
+    check(store.orphans(openSeries: []).map(\.entry) == [inGone, inEmpty],
+          "nur Reihen ohne Ordner oder ohne reihe.yml fehlen, die älteste Notkopie zuerst")
+    check(store.orphans(openSeries: [gone]).map(\.entry) == [inEmpty], "das offene Fenster hält seine Notkopien selbst")
+    check(store.entries(forSeriesAt: there).map(\.entry) == [inThere], "eine vorhandene Reihe zeigt sie in ihrem Fenster")
+    check(store.entries(forSeriesAt: linked + "-neu").map(\.entry) == [inLinked],
+          "liegt am alten Platz eine Verknüpfung, gehört die Notkopie zur Reihe am neuen")
+    check(store.entries(forSeriesAt: root.path + "/schreibweise").map(\.entry) == [inCased],
+          "nur anders geschrieben ist es dieselbe Reihe")
+    check(store.entries(forSeriesAt: gone + "-neu").isEmpty, "eine verschobene Reihe wird nicht erraten")
+    try! fm.createDirectory(atPath: gone + "/reihe.yml", withIntermediateDirectories: true)
+    check(store.orphans(openSeries: []).map(\.entry) == [inGone, inEmpty], "ein Ordner reihe.yml ist keine Reihe")
+    try! fm.removeItem(atPath: gone)
+    check(files() == before, "Nachsehen löscht nichts")
+
+    // Startfenster: sichern, verwerfen, später
+    let texts = OrphanedTexts(store: store)
+    check(!texts.isLoaded && texts.finds.isEmpty, "vor dem Laden ist nichts bekannt")
+    await texts.load(openSeries: [])
+    check(texts.isLoaded && texts.finds.map(\.entry) == [inGone, inEmpty], "das Startfenster nennt die Notkopien ohne Reihe")
+    let first = texts.finds[0], second = texts.finds[1]
+    let blocked = root.appendingPathComponent("fehlt/ziel.md")
+    await texts.save(first, to: blocked)
+    check(texts.problems[first.id] != nil && texts.finds.count == 2 && files() == before && texts.busy.isEmpty,
+          "scheitert das Sichern, bleibt die Notkopie und der Grund steht da")
+    let target = root.appendingPathComponent("ziel.md")
+    try! Data("alt".utf8).write(to: target)
+    await texts.save(first, to: target)
+    check((try? String(contentsOf: target, encoding: .utf8)) == "weg", "der Text liegt am gewählten Ort")
+    check(texts.problems.isEmpty && texts.finds == [second] && !files().contains(first.name),
+          "erst nach dem Sichern ist die Notkopie weg")
+    texts.postpone()
+    check(texts.finds.isEmpty && files().contains(second.name), "Später blendet aus und löscht nichts")
+    await texts.load(openSeries: [])
+    check(texts.finds.isEmpty, "in diesem Lauf bleibt sie ausgeblendet")
+    let nextStart = OrphanedTexts(store: store)
+    await nextStart.load(openSeries: [])
+    check(nextStart.finds == [second], "beim nächsten Start steht sie wieder da")
+    try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    await nextStart.discard(second)
+    check(nextStart.finds == [second] && nextStart.problems[second.id] != nil,
+          "lässt sich die Notkopie nicht löschen, steht der Grund da")
+    await nextStart.save(second, to: target)
+    check(nextStart.finds == [second] && nextStart.problems[second.id]?.hasPrefix("Der Text ist gesichert") == true,
+          "gesichert, aber die Notkopie bleibt: auch das steht da")
+    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    // Während ein Schritt läuft: Später und ein zweiter Schritt. Ein Task,
+    // der sofort beginnt, ist hier sicher mitten in seinem Schritt.
+    let failing = Task.immediate { await nextStart.save(second, to: blocked) }
+    check(!nextStart.busy.isEmpty, "der Schritt läuft")
+    nextStart.postpone()
+    check(nextStart.finds == [second], "Später lässt den Text stehen, für den ein Schritt läuft")
+    await nextStart.discard(second)
+    await failing.value
+    check(nextStart.finds == [second] && nextStart.problems[second.id]?.hasPrefix("Der Text wurde nicht gesichert") == true
+              && files().contains(second.name),
+          "ein zweiter Schritt am selben Text läuft nicht, der Grund des ersten steht da")
+    let discarding = Task.immediate { await nextStart.discard(second) }
+    await nextStart.finish()
+    check(!files().contains(second.name), "das Beenden wartet auf den laufenden Schritt")
+    await discarding.value
+    check(nextStart.finds.isEmpty && nextStart.problems.isEmpty, "Verwerfen löscht nur diese Notkopie")
+    let twice = OrphanedTexts(store: store)
+    let again = keep(empty, "leer", after: 20)
+    await twice.load(openSeries: [])
+    check(twice.finds.map(\.entry) == [again], "eine neue Notkopie steht wieder da")
+    if let find = twice.finds.first {
+        try! fm.removeItem(at: folder.appendingPathComponent(find.name))
+        await twice.discard(find)
+    }
+    check(twice.finds.isEmpty && twice.problems.isEmpty, "ist die Notkopie schon weg, ist das Verwerfen fertig")
+    check(files().count == before.count - 2, "die Notkopien vorhandener Reihen bleiben")
+
+    let onVolume = "/Volumes/Reise/reihe"
+    check(RecoveryRule.missingVolume(of: onVolume, exists: { _ in false }) == "Reise", "ein fehlendes Laufwerk beim Namen nennen")
+    check(RecoveryRule.missingVolume(of: onVolume, exists: { $0 == "/Volumes/Reise" }) == nil, "das Laufwerk ist da")
+    check(RecoveryRule.missingVolume(of: "/Users/a/Volumes/x", exists: { _ in false }) == nil, "kein Laufwerk")
+    check(RecoveryRule.suggestedName(for: inGone) == "01-kapitel-notkopie.md", "der Vorschlag ersetzt nicht das Kapitel")
+    try? fm.removeItem(at: root)
 }
 
 // Notkopien: wann eine nötig ist und wann sie geht

@@ -87,11 +87,7 @@ pub fn set_book_word_goal(
     book_folder: String,
     goal: Option<u64>,
 ) -> Result<(), GoalFailure> {
-    let plain = !book_folder.is_empty()
-        && book_folder != "."
-        && book_folder != ".."
-        && !book_folder.contains(['/', '\\', '\0']);
-    if !plain {
+    if !crate::is_plain_name(&book_folder) {
         return Err(GoalFailure::NoBook);
     }
     let root = PathBuf::from(series_path);

@@ -124,6 +124,8 @@ impl From<DocumentError> for EntryFileError {
         match e {
             DocumentError::ChangedOnDisk => Self::ChangedOnDisk,
             DocumentError::Read(message) => Self::Read(message),
+            // The reason alone: the text around it is the same here.
+            DocumentError::Write(message) => Self::Write(message),
             other => Self::Write(other.to_string()),
         }
     }
@@ -186,7 +188,7 @@ impl EntryFile {
         let path = folder.join(format!("{id}.md"));
         let document = Document::create(&path).map_err(|e| match e {
             DocumentError::Exists => EntryFileError::Exists(path.clone()),
-            other => EntryFileError::Write(other.to_string()),
+            other => other.into(),
         })?;
         let text = format!(
             "---\nname: {}\nstand: entwurf\n---\n",

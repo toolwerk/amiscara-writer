@@ -153,7 +153,15 @@ fn certain_places_leave_out_the_suggestions() {
     let places = index.certain_places().expect("read");
     let found: Vec<_> = places
         .iter()
-        .map(|(e, p)| (e.kind, e.id.as_str(), p.book.as_str(), p.file.as_str(), p.line))
+        .map(|(e, p)| {
+            (
+                e.kind,
+                e.id.as_str(),
+                p.book.as_str(),
+                p.file.as_str(),
+                p.line,
+            )
+        })
         .collect();
     // `Tann` in `02-b.md` may mean both figures and is left out.
     assert_eq!(

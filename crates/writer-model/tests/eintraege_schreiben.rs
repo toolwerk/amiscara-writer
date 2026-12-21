@@ -285,6 +285,26 @@ fn an_entry_in_a_linked_folder_is_not_opened() {
     }
 }
 
+/// Without the series folder or the file (e.g. moved away after loading) the reason is a
+/// German sentence, not the text of the system.
+#[test]
+fn a_missing_folder_or_file_is_named() {
+    let root = tempfile::tempdir().expect("dir");
+    let gone = root.path().join("weg");
+    assert_eq!(
+        EntryFile::open(&gone, EntryKind::Place, "mole.md").err(),
+        Some(EntryFileError::Read(format!(
+            "Der Ordner `{}` fehlt oder ist eine Verknüpfung, Writer ändert dort nichts.",
+            gone.display()
+        )))
+    );
+    fs::create_dir_all(root.path().join("almanach/orte")).expect("folder");
+    assert_eq!(
+        EntryFile::open(root.path(), EntryKind::Place, "mole.md").err(),
+        Some(EntryFileError::Read("Die Datei gibt es nicht mehr.".into()))
+    );
+}
+
 /// Neither an opened nor a new entry is saved into a folder put in place of its own.
 #[cfg(unix)]
 #[test]

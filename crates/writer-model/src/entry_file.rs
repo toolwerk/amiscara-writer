@@ -157,25 +157,25 @@ pub(crate) fn folder_in(parent: &Path, name: &str) -> Result<PathBuf, EntryFileE
 /// Opens the folder of `kind` in the series folder `root` without following a link below
 /// `root`: the series loader passes over links, so no entry is read or changed through one.
 fn open_folder(root: &Path, kind: EntryKind) -> Result<OpenDir, EntryFileError> {
-    let unreadable = |e: io::Error| EntryFileError::Read(e.to_string());
-    let mut dir = OpenDir::below(root, Path::new("")).map_err(|refusal| match refusal {
-        OpenRefusal::Unreadable(e) => unreadable(e),
-        _ => no_folder(root),
-    })?;
+    let mut dir =
+        OpenDir::below(root, Path::new("")).map_err(|refusal| no_folder(root, &refusal))?;
     for part in [ALMANAC, kind.folder()] {
-        dir = dir.folder(part).map_err(|refusal| match refusal {
-            OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => unreadable(e),
-            _ => no_folder(&dir.path().join(part)),
-        })?;
+        dir = dir
+            .folder(part)
+            .map_err(|refusal| no_folder(&dir.path().join(part), &refusal))?;
     }
     Ok(dir)
 }
 
-fn no_folder(path: &Path) -> EntryFileError {
-    EntryFileError::Read(format!(
-        "Der Ordner `{}` fehlt oder ist eine Verknüpfung, Writer ändert dort nichts.",
-        path.display()
-    ))
+/// Why the folder `path` was not opened.
+fn no_folder(path: &Path, refusal: &OpenRefusal) -> EntryFileError {
+    EntryFileError::Read(match refusal {
+        OpenRefusal::Unreadable(e) if e.kind() != io::ErrorKind::NotFound => e.to_string(),
+        _ => format!(
+            "Der Ordner `{}` fehlt oder ist eine Verknüpfung, Writer ändert dort nichts.",
+            path.display()
+        ),
+    })
 }
 
 /// The file of an entry, open for changes. Every change reads the text and saves it in
@@ -241,7 +241,7 @@ impl EntryFile {
     }
 
     fn open_in(dir: OpenDir, kind: EntryKind, file: &str) -> Result<Self, EntryFileError> {
-        // Only for the kind of the error; reading checks for itself.
+        // Only to name a missing or too large file; reading checks for itself.
         match dir.info(file) {
             Ok(None) => {
                 return Err(EntryFileError::Read("Die Datei gibt es nicht mehr.".into()));

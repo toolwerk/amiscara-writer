@@ -485,7 +485,7 @@ final class AlmanacStore {
     }
 
     /// Names the reason if the core refuses the file of an entry that is gone from the
-    /// almanac, e.g. a link or a file with a second name put in its place.
+    /// almanac: it was deleted, or a link or a file with a second name lies in its place.
     private func sayWhyGone(_ ref: EntryRef) async {
         guard let file = openedFile else { return }
         let path = path

@@ -176,10 +176,16 @@ do {
 }
 check(!(await store.flush()), "Sichern durch eine Verknüpfung ging durch")
 check((store.problem ?? "").contains("ist eine Verknüpfung"), "Grund zur Verknüpfung fehlt: \(store.problem ?? "-")")
+check((store.problem ?? "").hasSuffix("Die Eingabe im Formular lässt sich nicht sichern."),
+      "Hinweis zur Eingabe fehlt: \(store.problem ?? "-")")
 check(store.text(.field("art")) == "Kai", "Eingabe nach dem Tausch der Datei verloren")
 check(read("privat.md") == beforeSwap, "Ziel der Verknüpfung wurde geändert")
 
-// Dasselbe mit einem zweiten Namen einer anderen Datei
+// Dasselbe mit einem zweiten Namen einer anderen Datei; der Eintrag ist wieder geöffnet
+try? files.removeItem(at: copy.appendingPathComponent(moleFile))
+write(beforeSwap, to: moleFile)
+check(await store.flush(), "Sichern nach dem Zurücklegen der Datei meldet keinen Erfolg: \(store.problem ?? "-")")
+store.setText(.field("art"), "Steg")
 let foreign = beforeSwap + "Privat.\n"
 write(foreign, to: "privat.md")
 do {

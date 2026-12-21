@@ -8,6 +8,8 @@ function fakeEditor() {
   let selection = { cursor: 0, anchor: 0 };
   let listener = () => {};
   let cursorListener: (eintraege: readonly string[], sicher: boolean) => void = () => {};
+  let neuListener: (name: string, art: "figure" | "place") => void = () => {};
+  let amCursor: string | null = null;
   const editor = {
     getText: () => text,
     setText: vi.fn((next: string) => {
@@ -42,6 +44,16 @@ function fakeEditor() {
     },
     cursorAnName(eintraege: string[], sicher: boolean) {
       cursorListener(eintraege, sicher);
+    },
+    onCursorNew: (next: (name: string, art: "figure" | "place") => void) => {
+      neuListener = next;
+    },
+    cursorAnNeuem(name: string, art: "figure" | "place") {
+      neuListener(name, art);
+    },
+    nameAmCursor: vi.fn((): string | null => amCursor),
+    setzeNameAmCursor(name: string | null) {
+      amCursor = name;
     },
     type(more: string) {
       text += more;
@@ -367,19 +379,41 @@ describe("names und cursorNames", () => {
     expect(editor.merkeStand).toHaveBeenCalledTimes(3);
   });
 
+  const neue = [{ von: 9, bis: 20, name: "Quastenfels", art: "figure" }];
+
   test("reicht die Namen an den Editor und meldet nichts", () => {
     const { editor, sent, bridge } = setup();
-    bridge.receive({ type: "names", version: 3, marken, karten });
-    expect(editor.setNamen).toHaveBeenCalledWith(3, marken, karten);
+    bridge.receive({ type: "names", version: 3, marken, karten, neue });
+    expect(editor.setNamen).toHaveBeenCalledWith(3, marken, karten, neue);
     vi.runAllTimers();
     expect(sent).toEqual([]);
   });
 
   test("meldet falsche Namen als Fehler und ändert nichts", () => {
     const { editor, sent, bridge } = setup();
-    bridge.receive({ type: "names", version: 0, marken: [{ von: 3, bis: 3, eintraege: ["a"], sicher: true }], karten: [] });
+    bridge.receive({ type: "names", version: 0, marken: [{ von: 3, bis: 3, eintraege: ["a"], sicher: true }], karten: [], neue: [] });
+    bridge.receive({ type: "names", version: 0, marken: [], karten: [] });
     expect(editor.setNamen).not.toHaveBeenCalled();
-    expect(sent.map((m) => m.type)).toEqual(["error"]);
+    expect(sent.map((m) => m.type)).toEqual(["error", "error"]);
+  });
+
+  test("meldet den neuen Namen unter dem Cursor", () => {
+    const { editor, sent } = setup();
+    editor.cursorAnNeuem("Ödwald", "place");
+    expect(sent).toEqual([{ type: "cursorNew", name: "Ödwald", art: "place" }]);
+  });
+
+  test("beantwortet askName mit dem Namen am Cursor oder null", () => {
+    const { editor, sent, bridge } = setup();
+    editor.setzeNameAmCursor("Quastenfels");
+    bridge.receive({ type: "askName", anfrage: 4 });
+    editor.setzeNameAmCursor(null);
+    bridge.receive({ type: "askName", anfrage: 5 });
+    expect(sent).toEqual([
+      { type: "nameAtCursor", anfrage: 4, name: "Quastenfels" },
+      { type: "nameAtCursor", anfrage: 5, name: null },
+    ]);
+    expect(editor.getText()).toBe("");
   });
 
   test("meldet die Einträge unter dem Cursor", () => {

@@ -2,8 +2,8 @@ import { undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, test } from "vitest";
 import { createEditor } from "./editor";
-import { karteDom, markenIn } from "./namen";
-import type { NamenKarte, NamenMarke } from "./protocol";
+import { karteDom, markenIn, nameAmCursor } from "./namen";
+import type { NamenKarte, NamenMarke, NeueMarke } from "./protocol";
 
 const merle: NamenKarte = {
   schluessel: "figure:merle",
@@ -29,6 +29,8 @@ function setup(text: string) {
   editor.merkeStand(0);
   const gemeldet: [readonly string[], boolean][] = [];
   editor.onCursorNames((eintraege, sicher) => gemeldet.push([eintraege, sicher]));
+  const neuGemeldet: [string, string][] = [];
+  editor.onCursorNew((name, art) => neuGemeldet.push([name, art]));
   /** Text und Klassen jeder Marke im DOM. */
   const markiert = () =>
     [...parent.querySelectorAll<HTMLElement>(".cm-name")].map((m) => [m.textContent, m.className]);
@@ -37,7 +39,7 @@ function setup(text: string) {
     markenIn(view.state).map((m) => [view.state.sliceDoc(m.von, m.bis), m.eintraege.join(","), m.sicher]);
   const tippe = (pos: number, insert: string, bis = pos) =>
     view.dispatch({ changes: { from: pos, to: bis, insert }, selection: { anchor: pos + insert.length }, userEvent: "input.type" });
-  return { editor, view, markiert, marken, gemeldet, tippe };
+  return { editor, view, markiert, marken, gemeldet, neuGemeldet, tippe };
 }
 
 afterEach(() => void document.body.replaceChildren());
@@ -165,6 +167,104 @@ describe("Cursor an einem Namen", () => {
       [["figure:merle"], true],
       [["figure:merle"], true],
     ]);
+  });
+});
+
+const NEU_TEXT = "Merle traf Quastenfels in Ödwald.";
+
+function neu(von: number, bis: number, name: string, art: NeueMarke["art"] = "figure"): NeueMarke {
+  return { von, bis, name, art };
+}
+
+describe("Neue Namen", () => {
+  test("markiert neue Namen gestrichelt neben den bekannten und ändert keinen Text", () => {
+    const { editor, markiert, view } = setup(NEU_TEXT);
+    editor.setNamen(0, [marke(0, 5, ["figure:merle"])], karten, [neu(11, 22, "Quastenfels"), neu(26, 32, "Ödwald", "place")]);
+    expect(markiert()).toEqual([
+      ["Merle", "cm-name"],
+      ["Quastenfels", "cm-name cm-name-neu"],
+      ["Ödwald", "cm-name cm-name-neu"],
+    ]);
+    expect(editor.getText()).toBe(NEU_TEXT);
+    expect(undo(view)).toBe(false);
+  });
+
+  test("mischt nach dem Anfang und lässt überlappende weg", () => {
+    const { editor, marken } = setup(NEU_TEXT);
+    editor.setNamen(0, [marke(11, 22, ["figure:jost"])], karten, [neu(0, 5, "Merle"), neu(15, 25, "Quasten"), neu(26, 32, "Ödwald")]);
+    expect(marken()).toEqual([
+      ["Merle", "", false],
+      ["Quastenfels", "figure:jost", true],
+      ["Ödwald", "", false],
+    ]);
+  });
+
+  test("wandern beim Tippen mit, berührte fallen weg", () => {
+    const { editor, marken, tippe } = setup(NEU_TEXT);
+    tippe(0, "Da ");
+    editor.setNamen(0, [], karten, [neu(11, 22, "Quastenfels"), neu(26, 32, "Ödwald", "place")]);
+    expect(marken()).toEqual([
+      ["Quastenfels", "", false],
+      ["Ödwald", "", false],
+    ]);
+    tippe(25, "x");
+    expect(marken()).toEqual([["Ödwald", "", false]]);
+  });
+
+  test("meldet einen neuen Namen unter dem Cursor einmal, bekannte wie bisher", () => {
+    const { editor, gemeldet, neuGemeldet } = setup(NEU_TEXT);
+    editor.setNamen(0, [marke(0, 5, ["figure:merle"])], karten, [neu(11, 22, "Quastenfels"), neu(26, 32, "Ödwald", "place")]);
+    editor.setCursor(13);
+    editor.setCursor(15);
+    expect(neuGemeldet).toEqual([["Quastenfels", "figure"]]);
+    editor.setCursor(30);
+    expect(neuGemeldet.at(-1)).toEqual(["Ödwald", "place"]);
+    editor.setCursor(2);
+    expect(gemeldet.at(-1)).toEqual([["figure:merle"], true]);
+    editor.setCursor(12);
+    expect(neuGemeldet).toHaveLength(3);
+  });
+
+  test("der Hinweis nennt Name und Kürzel nur als Text", () => {
+    const dom = karteDom({ eintraege: [], sicher: false, neu: { name: "<b>Quastenfels</b>", art: "figure" } }, new Map())!;
+    expect(dom.querySelector("strong")?.textContent).toBe("<b>Quastenfels</b>");
+    expect(dom.querySelector("b")).toBeNull();
+    expect(dom.querySelector(".cm-namenkarte-art")?.textContent).toBe("Neuer Name");
+    expect(dom.querySelector(".cm-namenkarte-kuerzel")?.textContent).toBe("⌃⌘N Figur, ⌃⌥⌘N Ort anlegen");
+  });
+});
+
+describe("Name am Cursor", () => {
+  test("nimmt die Auswahl mit einfachem Leerraum und ohne Zeichen außen", () => {
+    const { view } = setup("Er sah „Reichsarchiv  der\nVerstorbenen“, dann ging er.\n\nNeu");
+    const von = view.state.doc.toString().indexOf("„");
+    const bis = view.state.doc.toString().indexOf(",");
+    view.dispatch({ selection: { anchor: bis + 1, head: von } });
+    expect(nameAmCursor(view.state)).toBe("Reichsarchiv der Verstorbenen");
+  });
+
+  test("ohne Auswahl der neue Name am Cursor, sonst nichts", () => {
+    const { editor, view } = setup(NEU_TEXT);
+    editor.setNamen(0, [marke(0, 5, ["figure:merle"])], karten, [neu(11, 22, "Quastenfels")]);
+    editor.setCursor(22);
+    expect(nameAmCursor(view.state)).toBe("Quastenfels");
+    editor.setCursor(2);
+    expect(nameAmCursor(view.state)).toBeNull();
+    editor.setCursor(8);
+    expect(nameAmCursor(view.state)).toBeNull();
+  });
+
+  test("keine Auswahl über einen Absatz, aus Satzzeichen oder zu lang", () => {
+    const { view } = setup(`Eins.\n\nZwei. ...\n${"x".repeat(130)}`);
+    const text = view.state.doc.toString();
+    view.dispatch({ selection: { anchor: 0, head: 10 } });
+    expect(nameAmCursor(view.state)).toBeNull();
+    view.dispatch({ selection: { anchor: text.indexOf("..."), head: text.indexOf("...") + 3 } });
+    expect(nameAmCursor(view.state)).toBeNull();
+    view.dispatch({ selection: { anchor: text.length - 130, head: text.length } });
+    expect(nameAmCursor(view.state)).toBeNull();
+    view.dispatch({ selection: { anchor: text.length - 120, head: text.length } });
+    expect(nameAmCursor(view.state)).toBe("x".repeat(120));
   });
 });
 

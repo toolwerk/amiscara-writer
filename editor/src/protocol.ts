@@ -1,5 +1,5 @@
 /** Version der Brücke zwischen Editor-Fläche und Hülle. */
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /** Zulässige Werte der Typografie-Regeln einer Reihe. */
 export const ANFUEHRUNGSZEICHEN = ["aus", "deutsch", "franzoesisch", "schweizerisch"] as const;
@@ -73,6 +73,24 @@ export type NamenKarte = {
 /** Mehr Marken und mehr Karten nimmt die Fläche in einer Nachricht nicht an. */
 export const MAX_NAMEN = 20000;
 
+/** Arten, als die ein neuer Name zuerst angeboten wird. */
+export const NEUE_ARTEN = ["figure", "place"] as const;
+
+/** So lang darf der Name einer neuen Marke höchstens sein, in Zeichen. */
+export const MAX_NEUER_NAME = 200;
+
+/** Ein Name im Text, den der Almanach noch nicht kennt. */
+export type NeueMarke = {
+  /** Anfang in UTF-16-Einheiten des Textes, zu dem die Nachricht gehört. */
+  von: number;
+  /** Ende in UTF-16-Einheiten, ausschließlich. */
+  bis: number;
+  /** Der Name, wie ein Eintrag ihn hätte. */
+  name: string;
+  /** Als was er zuerst angeboten wird: Figur oder Ort. */
+  art: (typeof NEUE_ARTEN)[number];
+};
+
 /** Nachrichten der Hülle an die Editor-Fläche. */
 export type HostMessage =
   /** Neuer Text mit leerem Verlauf. `cursor`: Stelle in UTF-16-Einheiten (Standard: Anfang). */
@@ -99,10 +117,13 @@ export type HostMessage =
    */
   | { type: "settings"; typografie?: Partial<Typografie>; schreibgeschuetzt?: boolean; schreibmodus?: Partial<Schreibmodus> }
   /**
-   * Erkannte Namen im Text der Version `version` (aus `text` oder 0 nach `load`). Ersetzt die
-   * bisherigen Marken; seither getippte Änderungen verschieben sie, berührte entfallen.
+   * Erkannte Namen im Text der Version `version` (aus `text` oder 0 nach `load`), dazu die
+   * neuen Namen, die der Almanach nicht kennt. Ersetzt die bisherigen Marken; seither
+   * getippte Änderungen verschieben sie, berührte entfallen.
    */
-  | { type: "names"; version: number; marken: NamenMarke[]; karten: NamenKarte[] };
+  | { type: "names"; version: number; marken: NamenMarke[]; karten: NamenKarte[]; neue: NeueMarke[] }
+  /** Fragt nach dem Namen am Cursor; die Antwort ist `nameAtCursor` mit derselben `anfrage`. */
+  | { type: "askName"; anfrage: number };
 
 /** Nachrichten der Editor-Fläche an die Hülle. */
 export type EditorMessage =
@@ -112,7 +133,14 @@ export type EditorMessage =
   | { type: "text"; version: number; text: string; cursor: number; anchor: number }
   | { type: "error"; message: string }
   /** Der Cursor steht in oder an einem erkannten Namen mit anderen Einträgen als zuletzt gemeldet. */
-  | { type: "cursorNames"; eintraege: string[]; sicher: boolean };
+  | { type: "cursorNames"; eintraege: string[]; sicher: boolean }
+  /** Der Cursor steht in oder an einem neuen Namen, einem anderen als zuletzt gemeldet. */
+  | { type: "cursorNew"; name: string; art: NeueMarke["art"] }
+  /**
+   * Antwort auf `askName`: die Auswahl als Name (ohne Absatzwechsel, Leerraum einfach, außen
+   * ohne Anführungs- und Satzzeichen), ohne Auswahl der neue Name am Cursor, sonst `null`.
+   */
+  | { type: "nameAtCursor"; anfrage: number; name: string | null };
 
 export type ParseResult = { message: HostMessage } | { error: string };
 
@@ -129,8 +157,22 @@ export function parseHostMessage(raw: unknown): ParseResult {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { error: "Nachricht ist kein Objekt" };
   }
-  const { type, text, cursor, version, typografie, schreibgeschuetzt, schreibmodus, funde, zeile, behalten, marken, karten } =
-    value as Record<string, unknown>;
+  const {
+    type,
+    text,
+    cursor,
+    version,
+    typografie,
+    schreibgeschuetzt,
+    schreibmodus,
+    funde,
+    zeile,
+    behalten,
+    marken,
+    karten,
+    neue,
+    anfrage,
+  } = value as Record<string, unknown>;
   if (typeof type !== "string") {
     return { error: "Nachricht braucht das Feld type als String" };
   }
@@ -200,8 +242,15 @@ export function parseHostMessage(raw: unknown): ParseResult {
       }
       const gelesen = parseNamen(marken, karten);
       if ("error" in gelesen) return gelesen;
-      return { message: { type, version, ...gelesen } };
+      const gelesenNeue = parseNeue(neue);
+      if ("error" in gelesenNeue) return gelesenNeue;
+      return { message: { type, version, ...gelesen, neue: gelesenNeue.neue } };
     }
+    case "askName":
+      if (!isInteger(anfrage) || anfrage < 0) {
+        return { error: "askName braucht anfrage als ganze Zahl ab 0" };
+      }
+      return { message: { type, anfrage } };
     default:
       return { error: `Unbekannter Typ: ${type}` };
   }
@@ -294,6 +343,27 @@ function parseNamen(
     gelesenKarten.push(gelesenKarte);
   }
   return { marken: gelesen, karten: gelesenKarten };
+}
+
+function parseNeue(neue: unknown): { neue: NeueMarke[] } | { error: string } {
+  if (!Array.isArray(neue)) return { error: "names braucht neue als Liste" };
+  if (neue.length > MAX_NAMEN) return { error: `names nimmt höchstens ${MAX_NAMEN} neue Namen` };
+  const gelesen: NeueMarke[] = [];
+  for (const marke of neue as unknown[]) {
+    if (!isObject(marke)) return { error: "names braucht jeden neuen Namen als Objekt" };
+    const { von, bis, name, art } = marke;
+    if (!isInteger(von) || !isInteger(bis) || von < 0 || bis <= von) {
+      return { error: "names braucht von und bis eines neuen Namens als ganze Zahlen mit 0 ≤ von < bis" };
+    }
+    if (typeof name !== "string" || name.length === 0 || [...name].length > MAX_NEUER_NAME) {
+      return { error: `names braucht name eines neuen Namens als String mit 1 bis ${MAX_NEUER_NAME} Zeichen` };
+    }
+    if (!isOneOf(art, NEUE_ARTEN)) {
+      return { error: `names braucht art eines neuen Namens als einen dieser Werte: ${NEUE_ARTEN.join(", ")}` };
+    }
+    gelesen.push({ von, bis, name, art });
+  }
+  return { neue: gelesen };
 }
 
 function parseTypografie(value: unknown): { typografie: Partial<Typografie> } | { error: string } {

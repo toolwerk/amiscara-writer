@@ -20,6 +20,8 @@
   /* Erkannte Namen: eine feine Linie unter dem Namen, Vorschläge gepunktet und blasser. */
   --name: rgba(31, 95, 153, 0.45);
   --name-vorschlag: rgba(31, 95, 153, 0.3);
+  /* Neue Namen, die der Almanach nicht kennt: gestrichelt in einer warmen Farbe. */
+  --name-neu: rgba(176, 104, 30, 0.6);
   /*
    * Grundschrift und Spalte. Als Länge in rem, damit sie in kleiner gesetzten
    * Zeilen (Zitat) gleich bleiben; der Rand rechnet mit der Breite der Zeile.
@@ -48,6 +50,7 @@
     --fund-grund: rgba(224, 138, 79, 0.1);
     --name: rgba(132, 184, 232, 0.5);
     --name-vorschlag: rgba(132, 184, 232, 0.32);
+    --name-neu: rgba(232, 168, 100, 0.6);
   }
 }
 
@@ -183,6 +186,12 @@ body {
   text-decoration-color: var(--name-vorschlag);
 }
 
+/* Ein neuer Name: gestrichelt und warm, damit er sich von den bekannten abhebt. */
+#editor .cm-name.cm-name-neu {
+  text-decoration-style: dashed;
+  text-decoration-color: var(--name-neu);
+}
+
 /* Karteikarte beim Darüberfahren über einen Namen. */
 #editor .cm-tooltip:has(.cm-namenkarte) {
   background: var(--panel-bg);
@@ -204,8 +213,19 @@ body {
 
 #editor .cm-namenkarte-vorschlag,
 #editor .cm-namenkarte-art,
-#editor .cm-namenkarte-entwurf {
+#editor .cm-namenkarte-entwurf,
+#editor .cm-namenkarte-kuerzel {
   color: var(--tok-mark);
+}
+
+/* Hinweis zu einem neuen Namen: "Neuer Name" vorn, darunter die Kürzel. */
+#editor .cm-namenkarte-neu .cm-namenkarte-kopf {
+  justify-content: flex-start;
+  gap: 0.4rem;
+}
+
+#editor .cm-namenkarte-kuerzel {
+  margin-top: 0.2rem;
 }
 
 #editor .cm-namenkarte-vorschlag {

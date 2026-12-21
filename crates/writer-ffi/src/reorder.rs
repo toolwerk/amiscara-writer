@@ -1,5 +1,5 @@
 //! Reordering for the Mac app: puts the chapters of a book into another order, moves a
-//! scene within its chapter or into another one and takes that back.
+//! chapter into another book, a scene within its chapter or into another one and takes that back.
 //!
 //! The rules and the work on the files are in `writer_model::reorder`; here only the
 //! types are passed on.
@@ -125,11 +125,7 @@ pub struct ChapterReorder {
 impl From<Reordered> for ChapterReorder {
     fn from(done: Reordered) -> Self {
         Self {
-            renames: done
-                .renames
-                .into_iter()
-                .map(|(from, to)| ChapterRename { from, to })
-                .collect(),
+            renames: renames_out(done.renames),
             sources_changed: done.sources_changed,
             sources_kept: done.sources_kept.into_iter().map(Into::into).collect(),
         }
@@ -172,6 +168,152 @@ pub fn reorder_chapters_back(
         writer_model::reorder_chapters_back(Path::new(&series_path), &book_folder, &order, &kept)?
             .into(),
     )
+}
+
+/// A new number in `kapitel` of a chapter, for the way back.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NumberChange {
+    /// The folder of the book the chapter is in since the move.
+    pub book_folder: String,
+    /// The file name of the chapter since the move.
+    pub file: String,
+    pub before: String,
+    pub after: String,
+}
+
+/// A chapter that went into another book, and all that takes it back.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChapterMove {
+    /// The folder of the book the chapter left and its file name there.
+    pub from_book: String,
+    pub from_file: String,
+    /// The folder of the book the chapter came to and its file name there.
+    pub to_book: String,
+    pub to_file: String,
+    /// The other files renamed in the book it left and in the one it came to.
+    pub from_renames: Vec<ChapterRename>,
+    pub to_renames: Vec<ChapterRename>,
+    /// The chapters of both books since the move, in their order.
+    pub from_files: Vec<String>,
+    pub to_files: Vec<String>,
+    pub numbers: Vec<NumberChange>,
+    /// The names of the entries of the almanac whose sources changed.
+    pub sources_changed: Vec<String>,
+    /// The sources that no longer name their chapter.
+    pub sources_kept: Vec<KeptSource>,
+    /// The sources that named no chapter before and name one since.
+    pub sources_found: Vec<KeptSource>,
+}
+
+fn renames_out(renames: Vec<(String, String)>) -> Vec<ChapterRename> {
+    renames
+        .into_iter()
+        .map(|(from, to)| ChapterRename { from, to })
+        .collect()
+}
+
+fn renames_in(renames: Vec<ChapterRename>) -> Vec<(String, String)> {
+    renames.into_iter().map(|r| (r.from, r.to)).collect()
+}
+
+impl From<writer_model::ChapterMove> for ChapterMove {
+    fn from(done: writer_model::ChapterMove) -> Self {
+        Self {
+            from_book: done.from_book,
+            from_file: done.from_file,
+            to_book: done.to_book,
+            to_file: done.to_file,
+            from_renames: renames_out(done.from_renames),
+            to_renames: renames_out(done.to_renames),
+            from_files: done.from_files,
+            to_files: done.to_files,
+            numbers: done
+                .numbers
+                .into_iter()
+                .map(|n| NumberChange {
+                    book_folder: n.book,
+                    file: n.file,
+                    before: n.before,
+                    after: n.after,
+                })
+                .collect(),
+            sources_changed: done.sources_changed,
+            sources_kept: done.sources_kept.into_iter().map(Into::into).collect(),
+            sources_found: done.sources_found.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<ChapterMove> for writer_model::ChapterMove {
+    fn from(done: ChapterMove) -> Self {
+        Self {
+            from_book: done.from_book,
+            from_file: done.from_file,
+            to_book: done.to_book,
+            to_file: done.to_file,
+            from_renames: renames_in(done.from_renames),
+            to_renames: renames_in(done.to_renames),
+            from_files: done.from_files,
+            to_files: done.to_files,
+            numbers: done
+                .numbers
+                .into_iter()
+                .map(|n| writer_model::NumberChange {
+                    book: n.book_folder,
+                    file: n.file,
+                    before: n.before,
+                    after: n.after,
+                })
+                .collect(),
+            sources_changed: done.sources_changed,
+            sources_kept: done.sources_kept.into_iter().map(Into::into).collect(),
+            sources_found: done.sources_found.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Moves the chapter `file` of the book `from_book` into the book `to_book`, before place
+/// `at` (from 0) of its chapters `seen`, as many as it has for the end. `seen` are the file
+/// names the outline shows: if the book has others by now, nothing is moved. Names, numbers
+/// and sources follow in both books.
+///
+/// # Errors
+///
+/// See [`ReorderFailure`].
+#[uniffi::export]
+pub fn move_chapter(
+    series_path: String,
+    from_book: String,
+    file: String,
+    to_book: String,
+    seen: Vec<String>,
+    at: u32,
+) -> Result<ChapterMove, ReorderFailure> {
+    // Past every book, the core refuses it.
+    let at = usize::try_from(at).unwrap_or(usize::MAX);
+    Ok(writer_model::move_chapter(
+        Path::new(&series_path),
+        (&from_book, &file),
+        &to_book,
+        &seen,
+        at,
+    )?
+    .into())
+}
+
+/// Takes the move `done` of [`move_chapter`] back, if both books still have the chapters
+/// and numbers it left. Returns the sources that no longer name their chapter.
+///
+/// # Errors
+///
+/// See [`ReorderFailure`].
+#[uniffi::export]
+pub fn undo_move_chapter(
+    series_path: String,
+    done: ChapterMove,
+) -> Result<Vec<KeptSource>, ReorderFailure> {
+    let kept = writer_model::undo_move_chapter(Path::new(&series_path), &done.into())?;
+    Ok(kept.into_iter().map(Into::into).collect())
 }
 
 /// Moves scene `from` of the chapter `file` to place `to` (both from 1, `to` counted in

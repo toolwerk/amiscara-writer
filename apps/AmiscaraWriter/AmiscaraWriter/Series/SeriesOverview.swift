@@ -75,15 +75,13 @@ enum RecentChapters {
         saved.filter { $0.value >= loadStart }
     }
 
-    /// The times of saves after files of the book `bookFolder` got the new
-    /// names `names` (reordering): each time follows its chapter, so a file
+    /// The times of saves after chapters got the new names `names`
+    /// (reordering): each time follows its chapter, so a file
     /// that takes the old name of another does not inherit its time.
-    static func renamed(
-        _ saved: [ChapterRef: Date], inBook bookFolder: String, _ names: [String: String]
-    ) -> [ChapterRef: Date] {
+    static func renamed(_ saved: [ChapterRef: Date], _ names: ChapterNames) -> [ChapterRef: Date] {
         guard !names.isEmpty else { return saved }
         return Dictionary(
-            saved.map { ($0.key.renamed(inBook: bookFolder, names), $0.value) },
+            saved.map { ($0.key.renamed(names), $0.value) },
             uniquingKeysWith: max)
     }
 }

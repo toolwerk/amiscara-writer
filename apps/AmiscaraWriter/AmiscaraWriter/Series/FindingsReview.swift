@@ -158,17 +158,13 @@ final class FindingsReview {
         list.markStale(chapter)
     }
 
-    /// Chapter files of a book got new names while their text stayed.
-    func chaptersRenamed(inBook bookFolder: String, _ names: [String: String]) {
-        list.renameChapters(inBook: bookFolder, names)
-        chosenScope = chosenScope.renamed(inBook: bookFolder, names)
-        underway = underway?.renamed(inBook: bookFolder, names)
-        if let last = lastRun { lastRun = (last.run.renamed(inBook: bookFolder, names), last.finished) }
-        changedDuringRun = Set(
-            changedDuringRun.map { chapter in
-                guard chapter.bookFolder == bookFolder, let file = names[chapter.file] else { return chapter }
-                return ChapterRef(bookFolder: bookFolder, file: file)
-            })
+    /// Chapters got the new names `names` while their text stayed.
+    func chaptersRenamed(_ names: ChapterNames) {
+        list.renameChapters(names)
+        chosenScope = chosenScope.renamed(names)
+        underway = underway?.renamed(names)
+        if let last = lastRun { lastRun = (last.run.renamed(names), last.finished) }
+        changedDuringRun = Set(changedDuringRun.map { $0.renamed(names) })
         // A run under way read the old names: its findings would point at other files.
         if isRunning { renamedDuringRun = true }
     }

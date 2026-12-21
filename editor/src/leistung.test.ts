@@ -26,33 +26,41 @@ test.skipIf(!kapitel)("das größte Kapitel bleibt beim Tippen flüssig", () => 
   const editor = createEditor(parent);
   const view = EditorView.findFromDOM(parent.querySelector<HTMLElement>(".cm-editor")!)!;
 
-  const laden = Array.from({ length: LAEUFE }, () => {
-    editor.setText("");
-    return dauer(() => editor.setText(text));
-  }).sort((a, b) => a - b);
+  const sortiert = (zeiten: number[]) => zeiten.sort((a, b) => a - b);
+  const laden = sortiert(
+    Array.from({ length: LAEUFE }, () => {
+      editor.setText("");
+      return dauer(() => editor.setText(text));
+    }),
+  );
   expect(editor.getText()).toBe(text);
 
   const mitte = Math.floor(text.length / 2);
-  const tasten = Array.from({ length: TASTEN }, (_, n) => {
-    const from = mitte + n;
-    return dauer(() =>
-      view.dispatch({
-        changes: { from, insert: "a" },
-        selection: { anchor: from + 1 },
-        userEvent: "input.type",
-      }),
-    );
-  }).sort((a, b) => a - b);
-  expect(editor.getText().length).toBe(text.length + TASTEN);
+  const lauf = (_: unknown, nr: number) => {
+    const zeiten = Array.from({ length: TASTEN }, (_, n) => {
+      const from = mitte + nr * TASTEN + n;
+      return dauer(() =>
+        view.dispatch({
+          changes: { from, insert: "a" },
+          selection: { anchor: from + 1 },
+          userEvent: "input.type",
+        }),
+      );
+    });
+    return sortiert(zeiten)[Math.ceil(TASTEN * 0.95) - 1];
+  };
+  const tasten = sortiert(Array.from({ length: LAEUFE }, lauf));
+  expect(editor.getText().length).toBe(text.length + LAEUFE * TASTEN);
 
+  const mittlerer = Math.floor(LAEUFE / 2);
   const zeilen: [string, number, number, number][] = [
-    ["Größtes Kapitel in den Editor", laden[Math.floor(LAEUFE / 2)], laden[0], LADEN_MS],
-    ["Tastendruck im Editor (95. Perzentil)", tasten[Math.ceil(TASTEN * 0.95) - 1], tasten[0], TASTE_MS],
+    ["Größtes Kapitel in den Editor", laden[mittlerer], laden[0], LADEN_MS],
+    ["Tastendruck im Editor (95. Perzentil)", tasten[mittlerer], tasten[0], TASTE_MS],
   ];
   const s = (ms: number) => (ms / 1000).toFixed(4);
   console.log(
     [
-      "| Messpunkt | Wert s | Schnellster s | Grenze s | Ergebnis |",
+      "| Messpunkt | Median s | Schnellster s | Grenze s | Ergebnis |",
       "|---|---|---|---|---|",
       ...zeilen.map(
         ([name, wert, bester, grenze]) =>

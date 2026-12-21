@@ -21,7 +21,7 @@ Das größte Kapitel soll dazu in höchstens 0,1 s im Editor stehen.
 - 8 Bände mit je 30 Kapiteln, rund 5 Mio. Zeichen Manuskript, in jedem Satz ein Verweis; das größte Kapitel (Band 5, Kapitel 1) hat 400 000 Zeichen,
 - 1500 Einträge im Almanach (Figuren mit Verlauf, Orte, Ereignisse) mit zusammen über 1 Mio. Zeichen, untereinander verknüpft.
 
-Der Kern läuft je Messpunkt fünfmal, es zählt der mittlere Wert (Median). Beim Tippen zählt das 95. Perzentil von 50 Tastendrücken in der Mitte des größten Kapitels. Die Editor-Fläche läuft dabei ohne Fenster: Gemessen wird, was sie je Taste rechnet, nicht das Zeichnen. "Wörter im größten Kapitel" ist die Wortzählung für die Statistik unter dem Editor.
+Jeder Messpunkt läuft fünfmal, es zählt der mittlere Wert (Median). Ein Lauf beim Tippen sind 50 Tastendrücke in der Mitte des größten Kapitels, sein Wert ist das 95. Perzentil: So fällt auch auf, wenn nur jeder zehnte Tastendruck stockt. Die Editor-Fläche läuft dabei ohne Fenster: Gemessen wird, was sie je Taste rechnet, nicht das Zeichnen. "Wörter im größten Kapitel" ist die Wortzählung für die Statistik unter dem Editor.
 
 Die Zeiten schwanken mit der Last des Rechners. Das Skript nennt sie deshalb am Anfang und am Ende, und neben jedem Wert steht der schnellste Lauf. Ein "über" auf einem beschäftigten Rechner ist erst ein Befund, wenn auch der schnellste Lauf über der Grenze liegt.
 

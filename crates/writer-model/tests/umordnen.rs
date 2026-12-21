@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use writer_model::testdaten::reihe_pfad;
 use writer_model::{
@@ -127,6 +128,83 @@ fn names_and_numbers_follow_the_new_order() {
     );
     assert_eq!(text(root, "03-flut.md"), "Ohne Front Matter.\n");
     assert_eq!(files(&manuscript(root)).len(), 4);
+}
+
+/// Gives every chapter a time of its own, long ago, and returns them by file name.
+fn age(root: &Path) -> BTreeMap<String, SystemTime> {
+    let folder = manuscript(root);
+    let mut times = BTreeMap::new();
+    for (hours, name) in files(&folder).into_keys().enumerate() {
+        let time =
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + 3600 * hours as u64);
+        let file = fs::File::options().write(true).open(folder.join(&name));
+        file.and_then(|f| f.set_modified(time)).expect("set time");
+        times.insert(name, time);
+    }
+    times
+}
+
+fn modified(root: &Path, name: &str) -> SystemTime {
+    fs::metadata(manuscript(root).join(name))
+        .and_then(|data| data.modified())
+        .expect("time")
+}
+
+#[test]
+fn renumbered_chapters_tell_when_they_changed_before_and_have_a_new_time() {
+    let dir = four_chapters();
+    let root = dir.path();
+    let times = age(root);
+    let order = names(&[
+        "00-prolog.md",
+        "03-abschied.md",
+        "01-ankunft.md",
+        "02-flut.md",
+    ]);
+    let done = reorder_chapters(root, BOOK, &order).expect("reorder");
+    let told: BTreeMap<_, _> = done
+        .renumbered
+        .iter()
+        .map(|c| (c.file.as_str(), c))
+        .collect();
+    assert_eq!(
+        told.keys().copied().collect::<Vec<_>>(),
+        ["01-abschied.md", "02-ankunft.md"],
+        "only the files written anew"
+    );
+    for (new, old) in [
+        ("01-abschied.md", "03-abschied.md"),
+        ("02-ankunft.md", "01-ankunft.md"),
+    ] {
+        assert_eq!(told[new].book, BOOK);
+        assert_eq!(told[new].before, times[old], "{new}");
+        assert_eq!(told[new].after, modified(root, new), "{new}");
+        assert!(told[new].after > times[old], "a new time on the disk");
+    }
+    // Only renamed or not touched: the time on the disk is the old one.
+    assert_eq!(modified(root, "03-flut.md"), times["02-flut.md"]);
+    assert_eq!(modified(root, "00-prolog.md"), times["00-prolog.md"]);
+
+    let order = names(&[
+        "00-prolog.md",
+        "02-ankunft.md",
+        "03-flut.md",
+        "01-abschied.md",
+    ]);
+    let back = reorder_chapters_back(root, BOOK, &order, &[]).expect("back");
+    assert_eq!(back.renumbered.len(), 2);
+    for chapter in &back.renumbered {
+        let first = done
+            .renumbered
+            .iter()
+            .find(|c| c.file[2..] == chapter.file[2..]);
+        assert_eq!(
+            first.map(|c| c.after),
+            Some(chapter.before),
+            "goes on from the first"
+        );
+        assert_eq!(chapter.after, modified(root, &chapter.file));
+    }
 }
 
 #[test]

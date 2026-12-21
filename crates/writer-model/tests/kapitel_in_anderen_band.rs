@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use writer_model::{
-    ChapterMove, ReorderError, Stage, load_series, move_chapter, move_chapter_with,
+    ChapterMove, KeptSource, ReorderError, Stage, load_series, move_chapter, move_chapter_with,
     undo_move_chapter, undo_move_chapter_with,
 };
 
@@ -107,8 +107,54 @@ fn go(root: &Path, file: &str, at: impl Into<Option<usize>>) -> Result<ChapterMo
     move_chapter(root, (FROM, file), TO, &seen(root), at.into())
 }
 
+/// Takes the move back and returns the sources left.
+fn undone(root: &Path, done: &ChapterMove) -> Result<Vec<KeptSource>, ReorderError> {
+    undo_move_chapter(root, done).map(|undone| undone.sources_kept)
+}
+
 fn entry(root: &Path, path: &str) -> String {
     fs::read_to_string(root.join("almanach").join(path)).expect("entry")
+}
+
+#[test]
+fn both_books_tell_the_times_of_their_renumbered_chapters() {
+    let dir = usual(&[]);
+    let root = dir.path();
+    let modified = |book: &str, file: &str| {
+        fs::metadata(manuscript(root, book).join(file))
+            .and_then(|data| data.modified())
+            .expect("time")
+    };
+    let before = [modified(FROM, "03-flut.md"), modified(TO, "02-sturm.md")];
+    // The chapter keeps its number, the one behind it in each book gets another.
+    let done = go(root, "02-abschied.md", 1).expect("move");
+    let told = |list: &[writer_model::Renumbered]| -> Vec<(String, String)> {
+        for c in list {
+            assert_eq!(c.after, modified(&c.book, &c.file), "{}", c.file);
+        }
+        list.iter()
+            .map(|c| (c.book.clone(), c.file.clone()))
+            .collect()
+    };
+    assert_eq!(
+        told(&done.renumbered),
+        list(&[(FROM, "02-flut.md"), (TO, "03-sturm.md")])
+    );
+    assert_eq!(
+        done.renumbered.iter().map(|c| c.before).collect::<Vec<_>>(),
+        before
+    );
+    let back = undo_move_chapter(root, &done).expect("back");
+    assert_eq!(
+        told(&back.renumbered),
+        list(&[(TO, "02-sturm.md"), (FROM, "03-flut.md")])
+    );
+
+    // A chapter with another number in its new book is told there.
+    let done = go(root, "01-ankunft.md", 2).expect("move");
+    assert!(told(&done.renumbered).contains(&(TO.into(), "03-ankunft.md".into())));
+    let back = undo_move_chapter(root, &done).expect("back");
+    assert!(told(&back.renumbered).contains(&(FROM.into(), "01-ankunft.md".into())));
 }
 
 #[test]
@@ -135,7 +181,7 @@ fn both_books_are_in_order_after_the_move_and_as_before_after_the_way_back() {
     );
     let text = fs::read_to_string(manuscript(root, TO).join("03-sturm.md")).expect("read");
     assert_eq!(text, "---\nkapitel: 3 # n\n---\n02-band 02-sturm.md.\n");
-    assert_eq!(undo_move_chapter(root, &done), Ok(vec![]));
+    assert_eq!(undone(root, &done), Ok(vec![]));
     assert_eq!(files(root), before);
 }
 
@@ -224,7 +270,7 @@ fn sources_follow_into_the_other_book_and_back() {
     // must not take it for the storm.
     assert_eq!(done.sources_found.len(), 1);
     assert_eq!(done.sources_found[0].source, "Band 2, Kapitel 3");
-    assert_eq!(undo_move_chapter(root, &done), Ok(vec![]));
+    assert_eq!(undone(root, &done), Ok(vec![]));
     assert_eq!(files(root), before);
 
     // A chapter without a whole number: only the book changes.
@@ -285,7 +331,7 @@ fn a_chapter_without_a_number_at_the_end_stays_in_both_books() {
             entry(root, "ereignisse/fest.md"),
             feast.replace("Kapitel 3", "Kapitel 4")
         );
-        assert_eq!(undo_move_chapter(root, &done), Ok(vec![]));
+        assert_eq!(undone(root, &done), Ok(vec![]));
         assert_eq!(files(root), before);
     }
 }

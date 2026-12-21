@@ -59,8 +59,9 @@ enum RecentChapters {
         newest(chapters, limit: 1).first?.chapter ?? chapters.first?.chapter
     }
 
-    /// The times of the outline with those of chapters saved in the window
-    /// since: a save here is newer than what the outline read.
+    /// The times of the outline (`RenumberedTimes.shown`) with those of
+    /// chapters saved in the window since: a save here is newer than what the
+    /// outline read.
     static func time(of chapter: ChapterRef, outline: Date?, saved: [ChapterRef: Date]) -> Date? {
         guard let saved = saved[chapter] else { return outline }
         guard let outline else { return saved }

@@ -5,6 +5,7 @@
 //! types are passed on.
 
 use std::path::Path;
+use std::time::SystemTime;
 
 use writer_model::{ExpectedChapter, ReorderError, Reordered, SceneAt};
 
@@ -76,6 +77,30 @@ pub struct ChapterRename {
     pub to: String,
 }
 
+/// A chapter file that was written anew only for its number in `kapitel`, and when it last
+/// changed before and since.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RenumberedChapter {
+    /// The folder of the book and the file name, both since the change.
+    pub book_folder: String,
+    pub file: String,
+    pub before: SystemTime,
+    /// As `ChapterOutline::modified` gives it until the file changes again.
+    pub after: SystemTime,
+}
+
+fn renumbered_out(chapters: Vec<writer_model::Renumbered>) -> Vec<RenumberedChapter> {
+    chapters
+        .into_iter()
+        .map(|c| RenumberedChapter {
+            book_folder: c.book,
+            file: c.file,
+            before: c.before,
+            after: c.after,
+        })
+        .collect()
+}
+
 /// A source in the almanac that no longer names its chapter, as Writer could not change
 /// it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -121,6 +146,8 @@ pub struct ChapterReorder {
     pub sources_changed: Vec<String>,
     /// The sources that no longer name their chapter.
     pub sources_kept: Vec<KeptSource>,
+    /// The chapters written anew for their number.
+    pub renumbered: Vec<RenumberedChapter>,
 }
 
 impl From<Reordered> for ChapterReorder {
@@ -129,6 +156,7 @@ impl From<Reordered> for ChapterReorder {
             renames: renames_out(done.renames),
             sources_changed: done.sources_changed,
             sources_kept: done.sources_kept.into_iter().map(Into::into).collect(),
+            renumbered: renumbered_out(done.renumbered),
         }
     }
 }
@@ -204,6 +232,18 @@ pub struct ChapterMove {
     pub sources_kept: Vec<KeptSource>,
     /// The sources that named no chapter before and name one since.
     pub sources_found: Vec<KeptSource>,
+    /// The chapters of both books written anew for their number; not needed to take the
+    /// move back.
+    pub renumbered: Vec<RenumberedChapter>,
+}
+
+/// What taking a [`ChapterMove`] back changed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChapterMoveUndone {
+    /// The sources that no longer name their chapter.
+    pub sources_kept: Vec<KeptSource>,
+    /// The chapters of both books written anew for their number.
+    pub renumbered: Vec<RenumberedChapter>,
 }
 
 fn renames_out(renames: Vec<(String, String)>) -> Vec<ChapterRename> {
@@ -241,6 +281,7 @@ impl From<writer_model::ChapterMove> for ChapterMove {
             sources_changed: done.sources_changed,
             sources_kept: done.sources_kept.into_iter().map(Into::into).collect(),
             sources_found: done.sources_found.into_iter().map(Into::into).collect(),
+            renumbered: renumbered_out(done.renumbered),
         }
     }
 }
@@ -269,6 +310,8 @@ impl From<ChapterMove> for writer_model::ChapterMove {
             sources_changed: done.sources_changed,
             sources_kept: done.sources_kept.into_iter().map(Into::into).collect(),
             sources_found: done.sources_found.into_iter().map(Into::into).collect(),
+            // The times are only told, the way back does not read them.
+            renumbered: Vec::new(),
         }
     }
 }
@@ -303,7 +346,7 @@ pub fn move_chapter(
 }
 
 /// Takes the move `done` of [`move_chapter`] back, if both books still have the chapters
-/// and numbers it left. Returns the sources that no longer name their chapter.
+/// and numbers it left.
 ///
 /// # Errors
 ///
@@ -312,9 +355,12 @@ pub fn move_chapter(
 pub fn undo_move_chapter(
     series_path: String,
     done: ChapterMove,
-) -> Result<Vec<KeptSource>, ReorderFailure> {
-    let kept = writer_model::undo_move_chapter(Path::new(&series_path), &done.into())?;
-    Ok(kept.into_iter().map(Into::into).collect())
+) -> Result<ChapterMoveUndone, ReorderFailure> {
+    let undone = writer_model::undo_move_chapter(Path::new(&series_path), &done.into())?;
+    Ok(ChapterMoveUndone {
+        sources_kept: undone.sources_kept.into_iter().map(Into::into).collect(),
+        renumbered: renumbered_out(undone.renumbered),
+    })
 }
 
 /// Moves scene `from` of the chapter `file` to place `to` (both from 1, `to` counted in

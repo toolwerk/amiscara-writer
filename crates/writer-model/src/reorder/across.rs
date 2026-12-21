@@ -16,9 +16,10 @@ use writer_core::{Document, OpenDir};
 
 use super::sources::{BookNumbers, KeptSource, SourcePlan, plan_sources};
 use super::{
-    FileChange, ReorderError, Stage, Step, chapter_names, check_change_folders, check_new_names,
-    check_order, is_chapter_name, is_plain_name, is_whole_number, manuscript_folder,
-    names_at_places, next_number, numbered, read_numbers, rename_all, renumbered, take_back_steps,
+    FileChange, Renumbered, ReorderError, Stage, Step, chapter_names, check_change_folders,
+    check_new_names, check_order, is_chapter_name, is_plain_name, is_whole_number,
+    manuscript_folder, names_at_places, next_number, numbered, read_numbers, rename_all,
+    renumbered, renumbered_times, take_back_steps,
 };
 use crate::folder::natural;
 
@@ -56,6 +57,17 @@ pub struct ChapterMove {
     /// The sources that named no chapter before and name one since. The way back leaves
     /// them alone.
     pub sources_found: Vec<KeptSource>,
+    /// The chapters of both books written anew for their number.
+    pub renumbered: Vec<Renumbered>,
+}
+
+/// What [`undo_move_chapter`] changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MoveUndone {
+    /// The sources that no longer name their chapter.
+    pub sources_kept: Vec<KeptSource>,
+    /// The chapters of both books written anew for their number.
+    pub renumbered: Vec<Renumbered>,
 }
 
 /// The new names of a move, see [`plan_move`].
@@ -400,7 +412,7 @@ pub fn move_chapter_with(
         }
     }
     let (from_files, to_files) = order_after(&leaving, &coming, file, &plan.file);
-    let sources = carry_out(
+    let (sources, renumbered) = carry_out(
         root,
         [&mut leaving, &mut coming],
         (file, &plan.file),
@@ -420,19 +432,19 @@ pub fn move_chapter_with(
         sources_changed: sources.changed,
         sources_kept: sources.kept,
         sources_found: sources.found,
+        renumbered,
     })
 }
 
 /// Takes the move `done` back: every file gets its name and its number in `kapitel` from
-/// before, and the sources follow. What was written into the chapters since stays. Returns
-/// the sources that no longer name their chapter.
+/// before, and the sources follow. What was written into the chapters since stays.
 ///
 /// # Errors
 ///
 /// [`ReorderError::Changed`] if one of the books has other chapters than the move left,
 /// [`ReorderError::ChangedOnDisk`] if a chapter has another number, else see
 /// [`ReorderError`]. Only [`ReorderError::Partial`] leaves anything changed.
-pub fn undo_move_chapter(root: &Path, done: &ChapterMove) -> Result<Vec<KeptSource>, ReorderError> {
+pub fn undo_move_chapter(root: &Path, done: &ChapterMove) -> Result<MoveUndone, ReorderError> {
     undo_move_chapter_with(root, done, &mut |_| {})
 }
 
@@ -446,7 +458,7 @@ pub fn undo_move_chapter_with(
     root: &Path,
     done: &ChapterMove,
     between: &mut dyn FnMut(Stage),
-) -> Result<Vec<KeptSource>, ReorderError> {
+) -> Result<MoveUndone, ReorderError> {
     // The names from before come from the record alone, no folder has them now.
     let named_before = done.from_renames.iter().chain(&done.to_renames);
     if !named_before
@@ -491,14 +503,17 @@ pub fn undo_move_chapter_with(
         .chain(&done.sources_found)
         .cloned()
         .collect();
-    let sources = carry_out(
+    let (sources, renumbered) = carry_out(
         root,
         [&mut leaving, &mut coming],
         (&done.to_file, &done.from_file),
         &left,
         between,
     )?;
-    Ok(sources.kept)
+    Ok(MoveUndone {
+        sources_kept: sources.kept,
+        renumbered,
+    })
 }
 
 /// Checks that the sides are two books: two names can mean one folder where the file
@@ -544,14 +559,15 @@ fn order_after(
 
 /// Writes the change planned in both sides: the entries of the almanac, the numbers, then
 /// the names. `coming` makes room first, then the chapter `file` goes there as `to`, then
-/// `leaving` closes up. If a step fails, the steps before it are taken back.
+/// `leaving` closes up. If a step fails, the steps before it are taken back. Returns with
+/// the sources the chapters written anew.
 fn carry_out(
     root: &Path,
     [leaving, coming]: [&mut Side<'_>; 2],
     (file, to): (&str, &str),
     left: &[KeptSource],
     between: &mut dyn FnMut(Stage),
-) -> Result<SourcePlan, ReorderError> {
+) -> Result<(SourcePlan, Vec<Renumbered>), ReorderError> {
     let moved = position(&leaving.names, file)?;
     check_new_names(&leaving.dir, &leaving.renames, Some(file), None)?;
     check_new_names(&coming.dir, &coming.renames, None, Some(to))?;
@@ -559,15 +575,17 @@ fn carry_out(
         let (from, there) = numbers_of(leaving, coming, moved, to);
         plan_sources(root, &[from.borrowed(), there.borrowed()], left)?
     };
-    let mut renumbered = leaving.renumbered()?;
-    renumbered.extend(coming.renumbered()?);
+    let mut changes = leaving.renumbered()?;
+    changes.extend(coming.renumbered()?);
 
     between(Stage::Planned);
     check_change_folders(&[&leaving.dir, &coming.dir], &sources.changes)?;
     let mut saved: Vec<&FileChange> = Vec::new();
-    for change in sources.changes.iter().chain(&renumbered) {
-        if let Err(e) = change.save(&change.after) {
-            return Err(take_back_steps(e, &saved, &[]));
+    let mut times = Vec::new();
+    for change in sources.changes.iter().chain(&changes) {
+        match change.save_after() {
+            Ok(changed) => times.push((change, changed)),
+            Err(e) => return Err(take_back_steps(e, &saved, &[])),
         }
         saved.push(change);
     }
@@ -577,10 +595,25 @@ fn carry_out(
         .rename(&mut steps)
         .and_then(|()| hand_over(leaving, file, coming, to, &mut steps))
         .and_then(|()| leaving.rename(&mut steps));
-    match result {
-        Ok(()) => Ok(sources),
-        Err(e) => Err(take_back_steps(e, &saved, &steps)),
+    if let Err(e) = result {
+        return Err(take_back_steps(e, &saved, &steps));
     }
+    let renumbered = renumbered_times(&times, |change| {
+        if Rc::ptr_eq(&change.dir, &coming.dir) {
+            (
+                coming.folder.to_owned(),
+                coming.new_name(&change.name).to_owned(),
+            )
+        } else if change.name == file {
+            (coming.folder.to_owned(), to.to_owned())
+        } else {
+            (
+                leaving.folder.to_owned(),
+                leaving.new_name(&change.name).to_owned(),
+            )
+        }
+    });
+    Ok((sources, renumbered))
 }
 
 /// Renames the chapter `file` of `leaving` to `to` in `coming`.

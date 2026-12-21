@@ -981,14 +981,71 @@ do {
     check(RecentChapters.kept(both, afterLoadFrom: at(9)).isEmpty, "nach dem Laden ist nichts mehr gemerkt")
     check(RecentChapters.kept(both, afterLoadFrom: at(1)) == both, "ein Sichern während des Ladens bleibt")
 
+    // Umordnen ist keine Bearbeitung: die Zeit von vorher gilt, bis sich die Datei wieder ändert
+    let one = ref("01", "01.md"), two = ref("01", "02.md"), three = ref("01", "03.md"), away = ref("02", "01.md")
+    var times = RenumberedTimes()
+    times.follow([one: two, two: one])
+    times.add(two, before: at(1), after: at(20))
+    times.add(one, before: at(5), after: at(21))
+    check(times.shown(two, modified: at(20)) == at(1) && times.shown(one, modified: at(21)) == at(5),
+          "nach dem Umordnen gilt die Zeit von vorher")
+    check(times.shown(two, modified: at(20.5)) == at(20.5), "eine spätere Änderung gilt")
+    check(times.shown(two, modified: at(19)) == at(19), "auch eine Fassung mit älterem Datum gilt, wie sie ist")
+    check(times.shown(two, modified: nil) == nil && times.shown(three, modified: at(3)) == at(3),
+          "ohne Zeit oder ohne Umordnen bleibt alles, wie die Gliederung es liest")
+    check(RecentChapters.time(of: two, outline: times.shown(two, modified: at(20)), saved: [two: at(30)]) == at(30),
+          "ein Sichern im Fenster gilt vor der gemerkten Zeit")
+    // Noch einmal: 02 wird 03, dann in den anderen Band, dann alles zurück
+    times.follow([two: three, three: two])
+    times.add(three, before: at(20), after: at(40))
+    check(times.shown(three, modified: at(40)) == at(1), "mehrfaches Umordnen führt die Zeit weiter")
+    check(times.shown(two, modified: at(20)) == at(20), "der frei gewordene Name erbt nichts")
+    times.follow([three: away])
+    check(times.shown(away, modified: at(40)) == at(1), "auch nur umbenannt in einem anderen Band gilt sie weiter")
+    times.follow([away: two])
+    times.add(two, before: at(40), after: at(50))
+    check(times.shown(two, modified: at(50)) == at(1), "nach dem Zurücknehmen steht die ursprüngliche Zeit da")
+    // Dazwischen geschrieben: ab dann zählt diese Bearbeitung
+    times.add(two, before: at(55), after: at(60))
+    check(times.shown(two, modified: at(60)) == at(55), "nach einer Bearbeitung beginnt das Merken neu")
+    // Ein liegen gebliebener Eintrag gehört nie der Datei, die den Namen bekommt
+    var stale = RenumberedTimes(chapters: [one: .init(worked: at(1), written: at(2))])
+    stale.follow([three: one])
+    check(stale.chapters.isEmpty, "ein neuer Name bringt den Eintrag der früheren Datei nicht mit")
+    times.prune([one: at(21), two: at(61)])
+    check(times.chapters.keys.sorted { $0.path < $1.path } == [one], "geänderte Kapitel werden vergessen, unveränderte nicht")
+    times.prune([:])
+    check(times.chapters.count == 1, "ein Kapitel, dessen Zeit gerade fehlt, wird nicht vergessen")
+
+    // Ablage auf dem Mac: je Reihe, übersteht einen neuen Start, stört nie
+    let place = FileManager.default.temporaryDirectory.appendingPathComponent("amiscara-umnummeriert-\(UUID().uuidString)")
+    let file = place.appendingPathComponent("unter/umnummeriert.json")
+    let store = RenumberedStore(file: file)
+    let exact = Date(timeIntervalSinceReferenceDate: 819_500_123.123_456_7)
+    store.change(forSeriesAt: "/reihe/a") { $0.add(one, before: at(1), after: exact) }
+    let again = RenumberedStore(file: file)
+    check(again.times(forSeriesAt: "/reihe/a/../a").shown(one, modified: exact) == at(1), "die Zeit übersteht einen neuen Start, auf den Bruchteil genau")
+    check(again.times(forSeriesAt: "/reihe/b").chapters.isEmpty, "jede Reihe hat ihre eigenen Zeiten")
+    try? Data("kein json".utf8).write(to: file)
+    let broken = RenumberedStore(file: file)
+    check(broken.times(forSeriesAt: "/reihe/a").chapters.isEmpty, "eine unlesbare Datei gilt als leer")
+    broken.change(forSeriesAt: "/reihe/a") { $0.add(one, before: at(2), after: at(3)) }
+    check(RenumberedStore(file: file).times(forSeriesAt: "/reihe/a").shown(one, modified: at(3)) == at(2), "und wird ersetzt")
+    broken.change(forSeriesAt: "/reihe/a") { $0.prune([one: at(9)]) }
+    check(RenumberedStore(file: file).times(forSeriesAt: "/reihe/a").chapters.isEmpty, "Vergessenes steht auch nicht mehr in der Datei")
+    let blocked = RenumberedStore(file: file.appendingPathComponent("geht-nicht.json"))
+    blocked.change(forSeriesAt: "/reihe/a") { $0.add(one, before: at(2), after: at(3)) }
+    check(blocked.times(forSeriesAt: "/reihe/a").shown(one, modified: at(3)) == at(2), "ohne Schreibrecht gilt der Stand im Lauf")
+    try? FileManager.default.removeItem(at: place)
+
     // Umordnen: die Zeit des Sicherns folgt dem Kapitel zum neuen Dateinamen
     let swapped = ["01.md": "02.md", "02.md": "01.md"]
-    let times = [ref("01", "01.md"): at(8), ref("02", "01.md"): at(4)]
-    check(RecentChapters.renamed(times, OutlineReorder.names(inBook: "01", swapped)) == [ref("01", "02.md"): at(8), ref("02", "01.md"): at(4)],
+    let saves = [ref("01", "01.md"): at(8), ref("02", "01.md"): at(4)]
+    check(RecentChapters.renamed(saves, OutlineReorder.names(inBook: "01", swapped)) == [ref("01", "02.md"): at(8), ref("02", "01.md"): at(4)],
           "die Zeit folgt dem Kapitel, ein anderer Band bleibt")
     check(RecentChapters.renamed([ref("01", "01.md"): at(8), ref("01", "02.md"): at(6)], OutlineReorder.names(inBook: "01", swapped))
           == [ref("01", "02.md"): at(8), ref("01", "01.md"): at(6)], "getauschte Namen tauschen die Zeiten")
-    check(RecentChapters.renamed(times, OutlineReorder.names(inBook: "01", [:])) == times, "ohne Umbenennung bleibt alles")
+    check(RecentChapters.renamed(saves, OutlineReorder.names(inBook: "01", [:])) == saves, "ohne Umbenennung bleibt alles")
 }
 
 // Reihenübersicht: heute, gestern, früher
@@ -1245,7 +1302,7 @@ do {
         ref("01", "03-kapitel.md"): ref("01", "02-kapitel.md"),
         ref("02", "01-kapitel.md"): ref("02", "02-kapitel.md"),
     ]
-    let step = ChapterMoveStep(from: moved, to: ref("02", "01-kapitel.md"), names: names) { _ in [] }
+    let step = ChapterMoveStep(from: moved, to: ref("02", "01-kapitel.md"), names: names) { _ in ([], []) }
     let all = [ref("01", "01-kapitel.md"), moved, ref("01", "03-kapitel.md"), ref("02", "01-kapitel.md")]
     check(all.map { $0.renamed(names) } == [
         ref("01", "01-kapitel.md"), ref("02", "01-kapitel.md"), ref("01", "02-kapitel.md"), ref("02", "02-kapitel.md"),
@@ -1285,7 +1342,7 @@ do {
 
     // Lässt sich ein Zug nie mehr zurücknehmen, meinen ältere Schritte in seinen
     // Bänden mit denselben Namen andere Kapitel und fallen mit ihm weg.
-    let intoThird = ChapterMoveStep(from: ref("03", "01-kapitel.md"), to: ref("02", "03-kapitel.md"), names: [:]) { _ in [] }
+    let intoThird = ChapterMoveStep(from: ref("03", "01-kapitel.md"), to: ref("02", "03-kapitel.md"), names: [:]) { _ in ([], []) }
     let inThird = ReorderStep.chapters(bookFolder: "03", previousOrder: ["02-kapitel.md", "01-kapitel.md"])
     let inFourth = ReorderStep.chapters(bookFolder: "04", previousOrder: ["02-kapitel.md", "01-kapitel.md"])
     var lost = ReorderHistory()

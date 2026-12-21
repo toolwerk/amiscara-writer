@@ -163,7 +163,7 @@ fn a_chapter_goes_into_another_book_and_back() {
     );
     // Also after a way through the app, which only keeps the record.
     assert_eq!(
-        undo_move_chapter(path_string(root), done.clone()),
+        undo_move_chapter(path_string(root), done.clone()).map(|undone| undone.sources_kept),
         Ok(vec![])
     );
     assert_eq!(chapters(root), before);

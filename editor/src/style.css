@@ -17,6 +17,9 @@
   /* Zeile mit einem Fund der Prüfung: Strich am Rand und ein Hauch Grund. */
   --fund: #c2571a;
   --fund-grund: rgba(194, 87, 26, 0.07);
+  /* Erkannte Namen: eine feine Linie unter dem Namen, Vorschläge gepunktet und blasser. */
+  --name: rgba(31, 95, 153, 0.45);
+  --name-vorschlag: rgba(31, 95, 153, 0.3);
   /*
    * Grundschrift und Spalte. Als Länge in rem, damit sie in kleiner gesetzten
    * Zeilen (Zitat) gleich bleiben; der Rand rechnet mit der Breite der Zeile.
@@ -43,6 +46,8 @@
     --werkstatt-text: #a9a498;
     --fund: #e08a4f;
     --fund-grund: rgba(224, 138, 79, 0.1);
+    --name: rgba(132, 184, 232, 0.5);
+    --name-vorschlag: rgba(132, 184, 232, 0.32);
   }
 }
 
@@ -159,6 +164,83 @@ body {
   width: 3px;
   border-radius: 1.5px;
   background: var(--fund);
+}
+
+/*
+ * Erkannte Namen (`src/namen.ts`): dezent unterstrichen, damit der Text ruhig
+ * bleibt. Ein Vorschlag (mehrere Einträge, Name mit Bindestrich) ist gepunktet
+ * und blasser.
+ */
+#editor .cm-name {
+  text-decoration-line: underline;
+  text-decoration-color: var(--name);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+}
+
+#editor .cm-name.cm-name-vorschlag {
+  text-decoration-style: dotted;
+  text-decoration-color: var(--name-vorschlag);
+}
+
+/* Karteikarte beim Darüberfahren über einen Namen. */
+#editor .cm-tooltip:has(.cm-namenkarte) {
+  background: var(--panel-bg);
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+
+#editor .cm-namenkarte {
+  max-width: 22rem;
+  max-height: 22rem;
+  overflow-y: auto;
+  padding: 0.5rem 0.75rem;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+#editor .cm-namenkarte-vorschlag,
+#editor .cm-namenkarte-art,
+#editor .cm-namenkarte-entwurf {
+  color: var(--tok-mark);
+}
+
+#editor .cm-namenkarte-vorschlag {
+  margin-bottom: 0.35rem;
+}
+
+#editor .cm-namenkarte-eintrag + .cm-namenkarte-eintrag {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--panel-border);
+}
+
+#editor .cm-namenkarte-kopf {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+#editor .cm-namenkarte dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.1rem 0.6rem;
+  margin: 0.35rem 0 0;
+}
+
+#editor .cm-namenkarte dt {
+  color: var(--tok-mark);
+}
+
+#editor .cm-namenkarte dd {
+  margin: 0;
+}
+
+#editor .cm-namenkarte p {
+  margin: 0.35rem 0 0;
 }
 
 /*

@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { parseHostMessage, PROTOCOL_VERSION } from "./protocol";
 
 describe("parseHostMessage", () => {
-  test("kennt Protokollversion 6", () => {
-    expect(PROTOCOL_VERSION).toBe(6);
+  test("kennt Protokollversion 7", () => {
+    expect(PROTOCOL_VERSION).toBe(7);
   });
 
   test.each([
@@ -35,6 +35,19 @@ describe("parseHostMessage", () => {
     { type: "settings", schreibmodus: { fokus: "absatz" } },
     { type: "settings", schreibmodus: { fokus: "satz", schreibmaschine: true } },
     { type: "settings", schreibgeschuetzt: false, schreibmodus: { schreibmaschine: true } },
+    { type: "names", version: 0, marken: [], karten: [] },
+    {
+      type: "names",
+      version: 4,
+      marken: [
+        { von: 0, bis: 5, eintraege: ["figure:merle"], sicher: true },
+        { von: 9, bis: 18, eintraege: ["place:a", "group:a"], sicher: false },
+      ],
+      karten: [
+        { schluessel: "figure:merle", name: "Merle", art: "Figur", entwurf: true, zeilen: [{ label: "Beruf", wert: "Schreiberin" }], text: "Kurz." },
+        { schluessel: "place:a", name: "A", art: "Ort", zeilen: [] },
+      ],
+    },
   ])("liest $type als Objekt und als JSON-String", (message) => {
     expect(parseHostMessage(message)).toEqual({ message });
     expect(parseHostMessage(JSON.stringify(message))).toEqual({ message });
@@ -95,6 +108,67 @@ describe("parseHostMessage", () => {
       "findings mit zu vielen Funden",
       { type: "findings", funde: Array.from({ length: 1001 }, () => ({ zeile: 1, text: "a" })) },
       "findings nimmt höchstens 1000 Funde",
+    ],
+    ["names ohne version", { type: "names", marken: [], karten: [] }, "names braucht version als ganze Zahl ab 0"],
+    ["names mit negativer version", { type: "names", version: -1, marken: [], karten: [] }, "names braucht version als ganze Zahl ab 0"],
+    ["names ohne marken", { type: "names", version: 0, karten: [] }, "names braucht marken und karten als Liste"],
+    ["names ohne karten", { type: "names", version: 0, marken: [] }, "names braucht marken und karten als Liste"],
+    ["names mit Marke als Zahl", { type: "names", version: 0, marken: [1], karten: [] }, "names braucht jede Marke als Objekt"],
+    [
+      "names mit leerer Marke",
+      { type: "names", version: 0, marken: [{ von: 2, bis: 2, eintraege: ["a"], sicher: true }], karten: [] },
+      "names braucht von und bis als ganze Zahlen mit 0 ≤ von < bis",
+    ],
+    [
+      "names mit negativer Marke",
+      { type: "names", version: 0, marken: [{ von: -1, bis: 2, eintraege: ["a"], sicher: true }], karten: [] },
+      "names braucht von und bis als ganze Zahlen mit 0 ≤ von < bis",
+    ],
+    [
+      "names ohne Einträge",
+      { type: "names", version: 0, marken: [{ von: 0, bis: 2, eintraege: [], sicher: true }], karten: [] },
+      "names braucht eintraege als nicht leere Liste von Strings",
+    ],
+    [
+      "names mit Eintrag als Zahl",
+      { type: "names", version: 0, marken: [{ von: 0, bis: 2, eintraege: [1], sicher: true }], karten: [] },
+      "names braucht eintraege als nicht leere Liste von Strings",
+    ],
+    [
+      "names ohne sicher",
+      { type: "names", version: 0, marken: [{ von: 0, bis: 2, eintraege: ["a"] }], karten: [] },
+      "names braucht sicher als Boolean",
+    ],
+    [
+      "names mit zu vielen Marken",
+      { type: "names", version: 0, marken: Array.from({ length: 20001 }, () => ({})), karten: [] },
+      "names nimmt höchstens 20000 Marken und Karten",
+    ],
+    ["names mit Karte als Liste", { type: "names", version: 0, marken: [], karten: [[]] }, "names braucht jede Karte als Objekt"],
+    [
+      "names mit Karte ohne name",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", art: "Ort", zeilen: [] }] },
+      "names braucht schluessel, name und art einer Karte als String",
+    ],
+    [
+      "names mit entwurf als String",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", entwurf: "ja", zeilen: [] }] },
+      "names braucht entwurf als Boolean",
+    ],
+    [
+      "names mit text als Zahl",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", zeilen: [], text: 1 }] },
+      "names braucht text als String",
+    ],
+    [
+      "names ohne zeilen",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort" }] },
+      "names braucht zeilen als Liste",
+    ],
+    [
+      "names mit Zeile ohne wert",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", zeilen: [{ label: "Art" }] }] },
+      "names braucht jede Zeile mit label und wert als String",
     ],
     ["selectLine ohne zeile", { type: "selectLine" }, "selectLine braucht zeile als ganze Zahl"],
     ["selectLine mit zeile als String", { type: "selectLine", zeile: "3" }, "selectLine braucht zeile als ganze Zahl"],

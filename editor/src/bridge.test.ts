@@ -7,6 +7,7 @@ function fakeEditor() {
   let text = "";
   let selection = { cursor: 0, anchor: 0 };
   let listener = () => {};
+  let cursorListener: (eintraege: readonly string[], sicher: boolean) => void = () => {};
   const editor = {
     getText: () => text,
     setText: vi.fn((next: string) => {
@@ -33,6 +34,14 @@ function fakeEditor() {
     setSchreibmodus: vi.fn(),
     onChange: (next: () => void) => {
       listener = next;
+    },
+    merkeStand: vi.fn(),
+    setNamen: vi.fn(),
+    onCursorNames: (next: (eintraege: readonly string[], sicher: boolean) => void) => {
+      cursorListener = next;
+    },
+    cursorAnName(eintraege: string[], sicher: boolean) {
+      cursorListener(eintraege, sicher);
     },
     type(more: string) {
       text += more;
@@ -340,5 +349,42 @@ describe("ungültige Nachrichten", () => {
     // Die ausstehende Textmeldung bleibt bestehen.
     vi.runAllTimers();
     expect(sent.at(-1)).toMatchObject({ type: "text", version: 1, text: "bleibt" });
+  });
+});
+
+describe("names und cursorNames", () => {
+  const marken = [{ von: 0, bis: 5, eintraege: ["figure:merle"], sicher: true }];
+  const karten = [{ schluessel: "figure:merle", name: "Merle", art: "Figur", zeilen: [] }];
+
+  test("merkt sich jeden gemeldeten Stand, auch den nach load", () => {
+    const { editor, bridge } = setup();
+    bridge.receive({ type: "load", text: "Merle" });
+    expect(editor.merkeStand).toHaveBeenLastCalledWith(0);
+    editor.type(" kam");
+    vi.runAllTimers();
+    expect(editor.merkeStand).toHaveBeenLastCalledWith(1);
+    bridge.receive({ type: "getText" });
+    expect(editor.merkeStand).toHaveBeenCalledTimes(3);
+  });
+
+  test("reicht die Namen an den Editor und meldet nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "names", version: 3, marken, karten });
+    expect(editor.setNamen).toHaveBeenCalledWith(3, marken, karten);
+    vi.runAllTimers();
+    expect(sent).toEqual([]);
+  });
+
+  test("meldet falsche Namen als Fehler und ändert nichts", () => {
+    const { editor, sent, bridge } = setup();
+    bridge.receive({ type: "names", version: 0, marken: [{ von: 3, bis: 3, eintraege: ["a"], sicher: true }], karten: [] });
+    expect(editor.setNamen).not.toHaveBeenCalled();
+    expect(sent.map((m) => m.type)).toEqual(["error"]);
+  });
+
+  test("meldet die Einträge unter dem Cursor", () => {
+    const { editor, sent } = setup();
+    editor.cursorAnName(["place:a", "place:b"], false);
+    expect(sent).toEqual([{ type: "cursorNames", eintraege: ["place:a", "place:b"], sicher: false }]);
   });
 });

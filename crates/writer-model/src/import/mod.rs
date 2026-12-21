@@ -165,9 +165,12 @@ pub struct HeadingOutline {
     pub line: usize,
     /// Text of the heading.
     pub title: String,
-    /// Whether it only gathers other things: under it stand, after at most one paragraph
-    /// of introduction, nothing but list items and paragraphs with a bold start, and its
-    /// title has a date or they name at least two in bold. Such a heading is in
+    /// Whether it only gathers other things. With a date in its title (not a span of
+    /// dates such as those of a life): under it stand, after at most one paragraph of
+    /// introduction, at least two list items or paragraphs with a bold start and nothing
+    /// else. Without one: nothing but such units, which name at least two entries in
+    /// bold; a label such as `**Beruf:** Lotsin` names none. A deeper heading, a code
+    /// block or a comment below it makes it none. Such a heading is in
     /// [`Mapping::left_out`] of the suggestion.
     pub collection: bool,
 }

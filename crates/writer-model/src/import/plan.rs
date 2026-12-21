@@ -365,9 +365,7 @@ type Key = (EntryKind, String);
 /// The key of an entry of `kind` called `name`; `None` if the name gives no file name or
 /// is too long.
 fn key_of(kind: EntryKind, name: &str) -> Option<Key> {
-    file_id(name)
-        .filter(|_| name.chars().count() <= MAX_NAME_CHARS)
-        .map(|id| (kind, id))
+    source::file_name_of(name).map(|id| (kind, id))
 }
 
 /// The entries of one source so far.

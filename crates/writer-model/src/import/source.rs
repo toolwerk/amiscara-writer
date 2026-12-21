@@ -29,6 +29,12 @@ pub(crate) const MAX_LABELS: usize = 300;
 /// Longest name of an entry in characters, as the plan takes it.
 pub(crate) const MAX_ENTRY_NAME_CHARS: usize = 200;
 
+/// The file name of an entry called `name`; `None` if the name gives none or is longer
+/// than [`MAX_ENTRY_NAME_CHARS`].
+pub(crate) fn file_name_of(name: &str) -> Option<String> {
+    file_id(name).filter(|_| name.chars().count() <= MAX_ENTRY_NAME_CHARS)
+}
+
 /// A file as read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Source {
@@ -476,9 +482,7 @@ impl<'a> Document<'a> {
             .iter()
             .filter(|unit| !label_start(self.rows[unit[0]]))
             .flat_map(|unit| self.bold_unit(unit))
-            .filter(|(_, name, _)| {
-                name.chars().count() <= MAX_ENTRY_NAME_CHARS && file_id(name).is_some()
-            })
+            .filter(|(_, name, _)| file_name_of(name).is_some())
             .count();
         names >= 2
     }
@@ -513,7 +517,8 @@ impl<'a> Document<'a> {
     }
 }
 
-/// Whether `title` holds a date `2026-12-12` or `12.12.2026`, not only a year.
+/// Whether `title` holds a date `2026-12-12` or `12.12.2026`, not only a year and not
+/// one end of a span such as the dates of a life `(12.03.1921-04.05.2003)`.
 fn has_date(title: &str) -> bool {
     let bytes = title.as_bytes();
     let digits = |from: usize, n: usize| {
@@ -525,6 +530,11 @@ fn has_date(title: &str) -> bool {
         at.and_then(|i| bytes.get(i))
             .is_none_or(|b| !b.is_ascii_digit())
     };
+    let dash = ['-', '\u{2013}', '\u{2014}'];
+    // A date at `i..end` stands alone unless a dash joins it to another one.
+    let alone = |i: usize, end: usize| {
+        !title[..i].trim_end().ends_with(dash) && !title[end..].trim_start().starts_with(dash)
+    };
     (0..bytes.len()).any(|i| {
         if !free(i.checked_sub(1)) {
             return false;
@@ -534,7 +544,8 @@ fn has_date(title: &str) -> bool {
             && digits(i + 5, 2)
             && bytes.get(i + 7) == Some(&b'-')
             && digits(i + 8, 2)
-            && free(Some(i + 10));
+            && free(Some(i + 10))
+            && alone(i, i + 10);
         let german = (1..=2).any(|day| {
             digits(i, day)
                 && bytes.get(i + day) == Some(&b'.')
@@ -544,6 +555,7 @@ fn has_date(title: &str) -> bool {
                         && bytes.get(year) == Some(&b'.')
                         && digits(year + 1, 4)
                         && free(Some(year + 5))
+                        && alone(i, year + 5)
                 })
         });
         iso || german

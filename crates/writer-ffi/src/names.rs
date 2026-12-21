@@ -73,14 +73,15 @@ pub struct EntryCard {
     /// The filled fields in the order of the form, without name, stage, sources, category,
     /// module and the check of the kind.
     pub fields: Vec<CardField>,
-    /// The first paragraph of the text under the front matter, its white space joined,
+    /// The first paragraph of the text under the front matter, its white space joined and
+    /// wiki-links as their text,
     /// shortened at a word to about 240 characters with "…"; `None` without text.
     pub summary: Option<String>,
 }
 
 /// The names in a text and the cards of the entries they mean.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct ChapterNames {
+pub struct RecognizedNames {
     /// By their start; no two overlap. At most [`MAX_NAME_MARKS`].
     pub marks: Vec<NameMark>,
     /// One card per entry of `marks`, in the order of their first mark.
@@ -111,9 +112,9 @@ impl NameScanner {
     /// The names in `text`, a chapter as the editor shows it, and the cards of their
     /// entries. Workshop, comments, code and front matter have none.
     #[must_use]
-    pub fn scan(&self, text: String) -> ChapterNames {
+    pub fn scan(&self, text: String) -> RecognizedNames {
         if text.is_empty() || self.entries.is_empty() {
-            return ChapterNames {
+            return RecognizedNames {
                 marks: Vec::new(),
                 cards: Vec::new(),
             };
@@ -125,7 +126,7 @@ impl NameScanner {
 }
 
 impl NameScanner {
-    fn names(&self, text: &str, mentions: &[Mention]) -> ChapterNames {
+    fn names(&self, text: &str, mentions: &[Mention]) -> RecognizedNames {
         let mut units = Utf16Units::new(text);
         let mut shown = vec![false; self.entries.len()];
         let mut cards = Vec::new();
@@ -150,7 +151,7 @@ impl NameScanner {
                 }
             })
             .collect();
-        ChapterNames { marks, cards }
+        RecognizedNames { marks, cards }
     }
 }
 
@@ -194,7 +195,8 @@ fn card(entry: &Entry) -> EntryCard {
     }
 }
 
-/// The first paragraph of `prose` on one line, shortened to [`SUMMARY_CHARS`].
+/// The first paragraph of `prose` on one line, wiki-links as their text, shortened to
+/// [`SUMMARY_CHARS`].
 fn summary(prose: &str) -> Option<String> {
     let paragraph = prose
         .lines()
@@ -203,6 +205,7 @@ fn summary(prose: &str) -> Option<String> {
         .flat_map(str::split_whitespace)
         .collect::<Vec<_>>()
         .join(" ");
+    let paragraph = link_texts(&paragraph);
     if paragraph.is_empty() {
         return None;
     }
@@ -219,6 +222,23 @@ fn summary(prose: &str) -> Option<String> {
         .filter(|&at| at > 0)
         .unwrap_or(cut);
     Some(format!("{}…", paragraph[..end].trim_end()))
+}
+
+/// `text` with every wiki-link `[[Ziel]]` or `[[Ziel|Text]]` as the text it shows.
+fn link_texts(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        let Some(end) = rest[start + 2..].find("]]") else {
+            break;
+        };
+        let inner = &rest[start + 2..start + 2 + end];
+        out.push_str(&rest[..start]);
+        out.push_str(inner.rsplit_once('|').map_or(inner, |(_, shown)| shown));
+        rest = &rest[start + 2 + end + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Turns byte offsets of a text into UTF-16 offsets, for offsets that never go back.
@@ -268,6 +288,14 @@ mod tests {
         assert_eq!(
             summary("\nErste  Zeile\nzweite Zeile\n\nZweiter Absatz"),
             Some("Erste Zeile zweite Zeile".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_summary_shows_wiki_links_as_their_text() {
+        assert_eq!(
+            summary("Für das [[Reichsfinanzamt]] und [[Ort 1|den Hafen]], [[offen"),
+            Some("Für das Reichsfinanzamt und den Hafen, [[offen".to_owned())
         );
     }
 

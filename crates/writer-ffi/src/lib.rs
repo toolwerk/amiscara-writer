@@ -66,7 +66,7 @@ pub use import::{
     ImportSource, ImportSourceSummary, ImportTarget, ImportTargetField, ImportTargets,
     import_apply, import_inspect, import_plan, import_targets,
 };
-pub use names::{CardField, ChapterNames, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner};
+pub use names::{CardField, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner, RecognizedNames};
 pub use reorder::{
     ChapterMove, ChapterMoveUndone, ChapterRename, ChapterReorder, KeptSource, NumberChange,
     RenumberedChapter, ReorderFailure, ScenePlace, TextStep, move_chapter, move_scene,

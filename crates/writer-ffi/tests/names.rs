@@ -4,7 +4,9 @@
 use std::fs;
 use std::path::Path;
 
-use writer_ffi::{CardField, ChapterNames, EntryCard, EntryRef, EntryType, NameMark, NameScanner};
+use writer_ffi::{
+    CardField, EntryCard, EntryRef, EntryType, NameMark, NameScanner, RecognizedNames,
+};
 
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().expect("folder")).expect("make folder");
@@ -61,7 +63,7 @@ fn marked(text: &str, mark: &NameMark) -> String {
     String::from_utf16(&units[mark.from as usize..mark.to as usize]).expect("UTF-16")
 }
 
-fn card<'a>(names: &'a ChapterNames, id: &str) -> &'a EntryCard {
+fn card<'a>(names: &'a RecognizedNames, id: &str) -> &'a EntryCard {
     names
         .cards
         .iter()

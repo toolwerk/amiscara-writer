@@ -15,7 +15,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use writer_core::{Document, OpenDir};
-use writer_markdown::{BlockKind, blocks, parse};
+use writer_markdown::{Block, BlockKind, Footnote, blocks, parse};
 
 use super::{
     ExpectedChapter, ReorderError, Stage, check_folder_writable, holds, listed, manuscript_folder,
@@ -24,6 +24,8 @@ use super::{
 use crate::chapter::read_chapter;
 use crate::scene::{bare_workshop_start, read_scenes, scene_bodies, workshop_start};
 use crate::stats::count_words;
+use crate::text::{breaks, lines};
+use crate::workshop::is_blank;
 
 /// The break written where a chapter has none to copy.
 const BREAK: &str = "---";
@@ -69,12 +71,12 @@ pub fn move_scene_out(
     target: &str,
     to: u32,
 ) -> Result<(String, String), ReorderError> {
-    let bodies = scene_bodies(source);
+    let bodies = scenes(source);
     let index = place_of(from, bodies.len())?;
     if bodies.len() == 1 {
         return Err(ReorderError::LastScene);
     }
-    let target_bodies = scene_bodies(target);
+    let target_bodies = scenes(target);
     let place = place_of(to, target_bodies.len() + 1)?;
     let scene = bodies[index].clone();
 
@@ -95,16 +97,33 @@ pub fn move_scene_out(
     let stay = merged(stay);
     let scene_cut = scene_cut(source, &bodies, index).ok_or(ReorderError::Scenes)?;
     let mut cuts = difference(&scene_cut, &stay);
-    cuts.extend(notes.carried.iter().map(|def| block_cut(source, def)));
+    cuts.extend(definition_cuts(source, notes.carried.clone(), &cuts));
     let cuts = merged(cuts);
-    let new_source = without(source, 0..source.len(), &cuts);
+    let mut new_source = without(source, 0..source.len(), &cuts);
+    // What follows a definition that stays does not become part of it.
+    for def in stay.iter().rev() {
+        let behind = &source[end_of(source, def)..def.end];
+        if let Some(line_end) = lines(behind).next()
+            && breaks(behind) == 1
+            && cuts.iter().any(|cut| cut.start == def.end)
+        {
+            let gone = without(source, 0..def.end, &cuts).len();
+            new_source.insert_str(gone, line_end);
+        }
+    }
 
-    let mut moved: String = difference(&scene, &stay)
-        .iter()
-        .map(|piece| relabeled(source, piece, &notes.renames))
-        .collect::<String>()
-        .trim()
-        .to_owned();
+    let mut moved = String::new();
+    for piece in difference(&scene, &stay) {
+        let piece = relabeled(source, &piece, &notes.renames);
+        // Paragraphs around a definition that stays do not grow together.
+        let text = moved.trim_end().len();
+        let blank = piece.len() - piece.trim_start().len();
+        if text > 0 && breaks(&moved[text..]) + breaks(&piece[..blank]) == 1 {
+            moved.insert(text, '\n');
+        }
+        moved.push_str(&piece);
+    }
+    moved = moved.trim().to_owned();
     for def in &notes.carried {
         moved.push_str("\n\n");
         moved.push_str(&relabeled(source, def, &notes.renames));
@@ -138,6 +157,10 @@ pub fn move_scene_out(
     }
     kept.remove(index);
     let mut wanted = texts(target);
+    // As for `source`: a text that reads otherwise without its footnotes is not moved into.
+    if wanted.len() != target_bodies.len() {
+        return Err(ReorderError::Scenes);
+    }
     wanted.insert(place, without_definitions(&moved).trim().to_owned());
     // All words of the files, also of the workshop: a chapter without text gets its first
     // paragraph before a workshop heading, which only then counts as workshop.
@@ -161,6 +184,21 @@ pub fn move_scene_out(
     } else {
         Err(ReorderError::Scenes)
     }
+}
+
+/// The [`scene_bodies`] of `text` without the blank lines behind them, see [`end_of`].
+fn scenes(text: &str) -> Vec<Range<usize>> {
+    let mut bodies = scene_bodies(text);
+    for body in &mut bodies {
+        body.end = end_of(text, body);
+    }
+    bodies
+}
+
+/// Where the block or footnote at `range` of `text` ends without the blank lines behind
+/// it: the parser counts them in if a footnote is still empty.
+fn end_of(text: &str, range: &Range<usize>) -> usize {
+    range.start + text[range.clone()].trim_end().len()
 }
 
 /// The index of the number `number` (from 1) among `count`.
@@ -196,7 +234,7 @@ fn footnotes(source: &str, scene: &Range<usize>, target: &str) -> Result<Notes, 
         renames: Vec::new(),
     };
     for note in &model.footnotes {
-        let definition = note.definition.bytes.start..note.definition.bytes.end;
+        let definition = definition_of(source, note);
         let (within, elsewhere): (Vec<Range<usize>>, Vec<Range<usize>>) = note
             .references
             .iter()
@@ -299,7 +337,7 @@ fn scene_cut(source: &str, bodies: &[Range<usize>], index: usize) -> Option<Rang
             .find(|&i| is_break(i) && all[i].pos.bytes.end <= body.start)?;
         let start = brk
             .checked_sub(1)
-            .map_or(all[brk].pos.bytes.start, |i| all[i].pos.bytes.end);
+            .map_or(all[brk].pos.bytes.start, |i| block_end(source, &all[i]));
         Some(start..body.end)
     } else {
         let brk = (0..all.len()).find(|&i| is_break(i) && all[i].pos.bytes.start >= body.end)?;
@@ -312,6 +350,40 @@ fn scene_cut(source: &str, bodies: &[Range<usize>], index: usize) -> Option<Rang
 fn block_cut(text: &str, range: &Range<usize>) -> Range<usize> {
     let start = text[..range.start].trim_end().len();
     start..range.end
+}
+
+/// Where `block` of `text` ends without the blank lines behind it, see [`end_of`].
+fn block_end(text: &str, block: &Block) -> usize {
+    end_of(text, &(block.pos.bytes.start..block.pos.bytes.end))
+}
+
+/// Where the definition of `note` stands in `text`, without the blank lines behind it.
+fn definition_of(text: &str, note: &Footnote) -> Range<usize> {
+    let bytes = note.definition.bytes.start..note.definition.bytes.end;
+    bytes.start..end_of(text, &bytes)
+}
+
+/// The definition of a footnote at `range` (or several in a row) with the blank lines
+/// before it. If the next line that stays is not blank, one line end before them stays, so
+/// that the text around does not grow together: a paragraph right above `---` would become
+/// a heading. Within a list of definitions without blank lines none is needed. `next` is
+/// the byte the text goes on at: the end of `range` or of what else is cut right behind it.
+fn definition_cut(text: &str, range: &Range<usize>, next: usize) -> Range<usize> {
+    let mut cut = block_cut(text, range);
+    // The first line of each is the rest of the line the text or the definition ends in.
+    let mut above = lines(&text[cut.start..range.start]);
+    let first = above.next().filter(|line| line.ends_with(['\n', '\r']));
+    let after_blank = above
+        .next()
+        .is_some_and(|line| line.ends_with(['\n', '\r']));
+    let below = lines(&text[next..]).nth(1);
+    if let (Some(first), Some(below)) = (first, below)
+        && !is_blank(below)
+        && (after_blank || !below.trim_start().starts_with("[^"))
+    {
+        cut.start += first.len();
+    }
+    cut
 }
 
 /// `range` without `holes` (in order, not overlapping), as the pieces left.
@@ -334,19 +406,46 @@ fn difference(range: &Range<usize>, holes: &[Range<usize>]) -> Vec<Range<usize>>
     pieces
 }
 
+/// What to cut out of `text` for its footnotes defined at `definitions`, besides `cuts`.
+/// Those in a row are cut out as one, so that the text left does not tell how many there
+/// were.
+fn definition_cuts(
+    text: &str,
+    mut definitions: Vec<Range<usize>>,
+    cuts: &[Range<usize>],
+) -> Vec<Range<usize>> {
+    definitions.sort_by_key(|def| def.start);
+    let mut rows: Vec<Range<usize>> = Vec::new();
+    for def in definitions {
+        match rows.last_mut() {
+            Some(row) if def.start <= row.end || is_blank(&text[row.end..def.start]) => {
+                row.end = row.end.max(def.end);
+            }
+            _ => rows.push(def),
+        }
+    }
+    let next = |end: usize| {
+        cuts.iter()
+            .find(|cut| cut.start <= end && end < cut.end)
+            .map_or(end, |cut| cut.end)
+    };
+    rows.iter()
+        .map(|row| definition_cut(text, row, next(row.end)))
+        .collect()
+}
+
 /// `text` without the definitions of its footnotes.
 fn without_definitions(text: &str) -> String {
-    let cuts: Vec<Range<usize>> = parse(text)
+    let definitions = parse(text)
         .footnotes
         .iter()
-        .map(|note| {
-            block_cut(
-                text,
-                &(note.definition.bytes.start..note.definition.bytes.end),
-            )
-        })
+        .map(|note| definition_of(text, note))
         .collect();
-    without(text, 0..text.len(), &merged(cuts))
+    without(
+        text,
+        0..text.len(),
+        &merged(definition_cuts(text, definitions, &[])),
+    )
 }
 
 /// `cuts` in order, overlapping ones joined.
@@ -405,7 +504,7 @@ fn inserted(target: &str, bodies: &[Range<usize>], place: usize, scene: &str) ->
             format!("\n\n{brk}\n\n{scene}"),
         )
     } else if let Some(last) = end.checked_sub(1) {
-        (all[last].pos.bytes.end, format!("\n\n{scene}"))
+        (block_end(target, &all[last]), format!("\n\n{scene}"))
     } else if let Some(first) = all.first() {
         (first.pos.bytes.start, format!("{scene}\n\n"))
     } else {
@@ -422,15 +521,15 @@ fn inserted(target: &str, bodies: &[Range<usize>], place: usize, scene: &str) ->
 
 /// Where the scene `body` of `text` ends without the definitions of footnotes standing
 /// last in it (collected at the end of the chapter), which stay at the end.
-fn end_before_notes(text: &str, all: &[writer_markdown::Block], body: &Range<usize>) -> usize {
+fn end_before_notes(text: &str, all: &[Block], body: &Range<usize>) -> usize {
     let definitions: BTreeSet<usize> = parse(text)
         .footnotes
         .iter()
         .map(|note| note.definition.bytes.start)
         .collect();
-    let inside: Vec<&writer_markdown::Block> = all
+    let inside: Vec<&Block> = all
         .iter()
-        .filter(|b| b.pos.bytes.start >= body.start && b.pos.bytes.end <= body.end)
+        .filter(|b| b.pos.bytes.start >= body.start && block_end(text, b) <= body.end)
         .collect();
     let notes = inside
         .iter()
@@ -440,7 +539,7 @@ fn end_before_notes(text: &str, all: &[writer_markdown::Block], body: &Range<usi
     if notes == 0 || notes == inside.len() {
         return body.end;
     }
-    inside[inside.len() - notes - 1].pos.bytes.end
+    block_end(text, inside[inside.len() - notes - 1])
 }
 
 /// Moves scene `from.scene` of the chapter `from` to place `to.scene` of the chapter `to`
@@ -582,7 +681,11 @@ pub fn take_back_texts(root: &Path, steps: &[TextStep]) -> Result<(), ReorderErr
 
 #[cfg(test)]
 mod tests {
+    use writer_markdown::{BlockKind, blocks};
+
     use super::{ReorderError, move_scene_out};
+    use crate::reorder::move_scene_in;
+    use crate::scene::scene_bodies;
 
     const SOURCE: &str = "---\ntitel: Quelle\n---\n# Flutmarke\n\n> Motto\n\nEins.\n\n---\n\nZwei.\n\n---\n\nDrei.\n\n## Werkstatt\n\n- Notiz\n";
     const TARGET: &str = "# Abschied\n\nHafen.\n\n***\n\nLetztes Mal.\n\n## Werkstatt\n\n- Rest\n";
@@ -739,6 +842,198 @@ mod tests {
     }
 
     #[test]
+    fn a_footnote_right_above_a_break_does_not_stop_the_move() {
+        let target = "Hier.[^1]\n\n[^1]: Note.\n---\n\nDa.\n";
+        for (to, wanted) in [
+            (1, "Zwei.\n\n---\n\nHier.[^1]\n\n[^1]: Note.\n---\n\nDa.\n"),
+            (3, "Hier.[^1]\n\n[^1]: Note.\n---\n\nDa.\n\n---\n\nZwei.\n"),
+        ] {
+            let (rest, moved) = move_scene_out(SOURCE, 2, target, to).expect("move");
+            assert_eq!(moved, wanted);
+            assert!(rest.contains("Eins.\n\n---\n\nDrei."));
+            // Also with the line ends of Windows.
+            let crlf = |text: &str| text.replace('\n', "\r\n");
+            let (_, moved) = move_scene_out(&crlf(SOURCE), 2, &crlf(target), to).expect("move");
+            assert_eq!(moved.replace("\r\n", "\n"), wanted);
+        }
+    }
+
+    #[test]
+    fn a_footnote_taken_from_right_above_a_break_leaves_a_blank_line() {
+        let source = "Eins.[^1]\n\n---\n\nZwei.\n\n[^1]: Note.\n---\n\nDrei.\n";
+        let (rest, target) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.\n\n---\n\nDrei.\n");
+        assert_eq!(target, "Hier.\n\n---\n\nEins.[^1]\n\n[^1]: Note.\n");
+        // The line end that stays is a whole one, also as Windows writes it.
+        let (rest, _) =
+            move_scene_out(&source.replace('\n', "\r\n"), 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.\r\n\r\n---\r\n\r\nDrei.\r\n");
+    }
+
+    #[test]
+    fn footnotes_collected_without_blank_lines_can_go_one_by_one() {
+        let source = "Eins.[^1]\n\n---\n\nZwei.[^2]\n\n---\n\nDrei.[^3]\n\n[^1]: A.\n[^2]: B.\n[^3]: C.\n\nEnde.\n";
+        for (from, wanted) in [
+            (
+                1,
+                "Zwei.[^2]\n\n---\n\nDrei.[^3]\n\n[^2]: B.\n[^3]: C.\n\nEnde.\n",
+            ),
+            (
+                2,
+                "Eins.[^1]\n\n---\n\nDrei.[^3]\n\n[^1]: A.\n[^3]: C.\n\nEnde.\n",
+            ),
+        ] {
+            let (rest, _) = move_scene_out(source, from, "Hier.\n", 2).expect("move");
+            assert_eq!(rest, wanted);
+        }
+        // Two at once.
+        let source = "Eins.[^1][^2]\n\n---\n\nZwei.\n\n[^1]: A.\n[^2]: B.\n\nEnde.\n";
+        let (rest, _) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.\n\nEnde.\n");
+    }
+
+    #[test]
+    fn a_footnote_taken_from_before_a_blank_line_leaves_no_second_one() {
+        let source = "Eins.[^1]\n\n---\n\nZwei.\n\n[^1]: Note.\n\n---\n\nDrei.\n";
+        let (rest, _) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.\n\n---\n\nDrei.\n");
+    }
+
+    #[test]
+    fn an_empty_footnote_is_in_nobodys_way() {
+        let target = "Hier.[^1]\n\n[^1]:\n\n---\n\nDa.\n";
+        for (to, wanted) in [
+            (1, "Eins.\n\n---\n\nHier.[^1]\n\n[^1]:\n\n---\n\nDa.\n"),
+            (2, "Hier.[^1]\n\n[^1]:\n\n---\n\nEins.\n\n---\n\nDa.\n"),
+            (3, "Hier.[^1]\n\n[^1]:\n\n---\n\nDa.\n\n---\n\nEins.\n"),
+        ] {
+            let moved = move_scene_out("Eins.\n\n---\n\nZwei.\n", 1, target, to).expect("move");
+            assert_eq!(moved, ("Zwei.\n".to_owned(), wanted.to_owned()));
+        }
+        // It goes along and leaves the blank line before the workshop.
+        let source = "Hier.[^1]\n\n---\n\nDa.\n\n[^1]:\n\n## Werkstatt\n\n- x\n";
+        let (rest, moved) = move_scene_out(source, 1, "Dort.\n", 2).expect("move");
+        assert_eq!(rest, "Da.\n\n## Werkstatt\n\n- x\n");
+        assert_eq!(moved, "Dort.\n\n---\n\nHier.[^1]\n\n[^1]:\n");
+    }
+
+    #[test]
+    fn an_empty_footnote_at_the_edge_of_a_scene_keeps_its_blank_lines() {
+        // It stays and the workshop does not stick to it.
+        let source = "Eins.[^1]\n\n---\n\nZwei.\n\n---\n\nDrei.\n\n[^1]:\n\n## Werkstatt\n\n- x\n";
+        let (rest, _) = move_scene_out(source, 3, "Hier.\n", 2).expect("move");
+        assert_eq!(
+            rest,
+            "Eins.[^1]\n\n---\n\nZwei.\n\n[^1]:\n\n## Werkstatt\n\n- x\n"
+        );
+        let alone =
+            "Eins.[^1]\n\n---\n\n### Zwischen\n\n---\n\nDrei.\n\n[^1]:\n\n## Werkstatt\n\n- x\n";
+        let (rest, _) = move_scene_out(alone, 2, "Hier.\n", 2).expect("move");
+        assert_eq!(
+            rest,
+            "Eins.[^1]\n\n---\n\n### Zwischen\n\n[^1]:\n\n## Werkstatt\n\n- x\n"
+        );
+        // It goes along.
+        let used = "Eins.\n\n---\n\nZwei.[^1]\n\n[^1]:\n\n## Werkstatt\n\n- x\n";
+        let (rest, moved) = move_scene_out(used, 2, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Eins.\n\n## Werkstatt\n\n- x\n");
+        assert_eq!(moved, "Hier.\n\n---\n\nZwei.[^1]\n\n[^1]:\n");
+        // It ends the scene before the one that leaves.
+        let before = "Eins.[^1]\n\n[^1]:\n\n---\n\nZwei.\n";
+        let (rest, _) = move_scene_out(before, 2, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Eins.[^1]\n\n[^1]:\n");
+    }
+
+    #[test]
+    fn footnotes_with_text_between_them_are_no_row() {
+        let source = "A.[^1]\n\n[^1]: X.\n\n---\n\nB.[^2]\n\n[^2]: Y.\n\n---\n\nC.\n";
+        let (rest, moved) = move_scene_out(source, 3, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "A.[^1]\n\n[^1]: X.\n\n---\n\nB.[^2]\n\n[^2]: Y.\n");
+        assert_eq!(moved, "Hier.\n\n---\n\nC.\n");
+    }
+
+    #[test]
+    fn a_footnote_between_text_and_a_break_without_blank_lines_stays_in_place() {
+        let target = "Hier.[^1]\n[^1]: X.\n---\n\nDa.\n";
+        let (_, moved) = move_scene_out(SOURCE, 2, target, 3).expect("move");
+        assert_eq!(moved, "Hier.[^1]\n[^1]: X.\n---\n\nDa.\n\n---\n\nZwei.\n");
+    }
+
+    #[test]
+    fn a_middle_footnote_of_a_row_right_below_text_leaves_no_blank_line() {
+        let source = "Eins.[^2]\n\n---\n\nZwei.[^1][^3]\n[^1]: A.\n[^2]: B.\n[^3]: C.\n";
+        let (rest, _) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.[^1][^3]\n[^1]: A.\n[^3]: C.\n");
+    }
+
+    #[test]
+    fn a_footnote_taken_together_with_the_break_below_it_leaves_no_blank_line() {
+        let source = "Eins.\n\n[^1]: Note.\n***\n\nZwei.[^1]\n\n***\n\nDrei.\n";
+        let (rest, _) = move_scene_out(source, 2, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Eins.\n\n***\n\nDrei.\n");
+    }
+
+    #[test]
+    fn paragraphs_around_a_footnote_that_stays_do_not_grow_together() {
+        let source = "Noch.\n[^a]: Dritte.\n\nMehr.\n\n---\n\nZwei.[^a]\n";
+        let (rest, moved) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "[^a]: Dritte.\n\nZwei.[^a]\n");
+        assert_eq!(moved, "Hier.\n\n---\n\nNoch.\n\nMehr.\n");
+    }
+
+    #[test]
+    fn a_table_behind_a_footnote_that_stays_does_not_become_part_of_it() {
+        for mark in ["---", "***"] {
+            for gap in ["\n", ""] {
+                let source = format!(
+                    "Eins.\n\n[^1]: Note.\n{mark}\n{gap}| a | b |\n|---|---|\n| 1 | 2 |\n\n{mark}\n\nZwei.[^1]\n"
+                );
+                let (rest, moved) = move_scene_out(&source, 1, "Hier.\n", 2).expect("move");
+                assert_eq!(
+                    rest,
+                    format!(
+                        "[^1]: Note.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n{mark}\n\nZwei.[^1]\n"
+                    )
+                );
+                assert_eq!(moved, "Hier.\n\n---\n\nEins.\n");
+            }
+        }
+    }
+
+    #[test]
+    fn text_right_below_an_empty_footnote_that_stays_keeps_apart() {
+        let source = "Eins.[^1]\n\n---\n\nZwei.\n\n[^1]:\nMehr.\n";
+        let (_, moved) = move_scene_out(source, 2, "Hier.\n", 2).expect("move");
+        assert_eq!(moved, "Hier.\n\n---\n\nZwei.\n\nMehr.\n");
+    }
+
+    #[test]
+    fn at_the_end_the_scene_comes_before_an_empty_footnote() {
+        let target = "Hier.[^1]\n\n[^1]:\n\n## Werkstatt\n\n- x\n";
+        let (_, moved) = move_scene_out("Eins.\n\n---\n\nZwei.\n", 2, target, 2).expect("move");
+        assert_eq!(
+            moved,
+            "Hier.[^1]\n\n---\n\nZwei.\n\n[^1]:\n\n## Werkstatt\n\n- x\n"
+        );
+    }
+
+    #[test]
+    fn a_footnote_of_an_indented_row_leaves_no_blank_line() {
+        let source = "Eins.[^2]\n\n---\n\nZwei.[^1][^3]\n\n [^1]: A.\n [^2]: B.\n [^3]: C.\n";
+        let (rest, _) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.[^1][^3]\n\n [^1]: A.\n [^3]: C.\n");
+        let source = "Eins.[^1]\n\n---\n\nZwei.[^2]\n\n [^1]: A.\n [^2]: B.\n";
+        let (rest, _) = move_scene_out(source, 1, "Hier.\n", 2).expect("move");
+        assert_eq!(rest, "Zwei.[^2]\n\n [^2]: B.\n");
+    }
+
+    #[test]
+    fn into_a_chapter_with_only_an_empty_footnote_or_break_it_leaves_no_gap() {
+        let (_, moved) = move_scene_out("Eins.\n\n---\n\nZwei.\n", 2, "---\n\n", 1).expect("move");
+        assert!(moved.starts_with("---\n\nZwei."), "{moved:?}");
+    }
+
+    #[test]
     fn a_footnote_name_the_other_chapter_has_gets_a_free_one() {
         let source = "Eins.\n\n---\n\nZwei.[^1] und[^Note]\n\n[^1]: Mit.\n\n[^note]: Auch.\n";
         let target =
@@ -758,5 +1053,111 @@ mod tests {
             move_scene_out(source, 1, TARGET, 1),
             Err(ReorderError::Scenes)
         );
+    }
+
+    /// Chapters built from pieces that stand close to each other in every way; the same
+    /// ones on every run.
+    struct Pieces(u64);
+
+    impl Pieces {
+        fn below(&mut self, n: usize) -> usize {
+            // xorshift64
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 >> 33).expect("fits") % n
+        }
+
+        fn chapter(&mut self) -> String {
+            const PIECES: [&str; 27] = [
+                "Text.",
+                "Mehr Text.[^1]",
+                "Noch einer.[^2] und[^1]",
+                "Wort[^a]",
+                "[^1]: Note.",
+                "[^2]: Zweite.",
+                "[^a]: Dritte[^1].",
+                "[^A]: Doppelt.",
+                "[^1]:",
+                "[^1]: Note\n    mit zweitem Absatz.",
+                "[^2]:\n    - Liste",
+                "---",
+                "---",
+                "---",
+                "***",
+                "- - -",
+                "===",
+                "# Titel",
+                "### Zwischen",
+                "## Werkstatt",
+                "<!-- Notiz -->",
+                "<!-- ort: Hafen; datum: 1488-04-02 -->",
+                "<!-- offen",
+                "- Punkt[^2]",
+                "> Zitat[^1]",
+                "```\n---\n[^1]: Code\n```",
+                "    eingerückt",
+            ];
+            const GAPS: [&str; 6] = ["\n", "\n", "\n\n", "\n\n", "\n\n\n", "\n \n"];
+            let mut text = String::new();
+            for _ in 0..=self.below(11) {
+                text.push_str(PIECES[self.below(PIECES.len())]);
+                text.push_str(GAPS[self.below(GAPS.len())]);
+            }
+            if self.below(8) == 0 {
+                text = text.replace('\n', "\r\n");
+            }
+            text
+        }
+    }
+
+    #[test]
+    fn scenes_of_built_chapters_move_or_are_refused_without_a_panic() {
+        let mut pieces = Pieces(0x777);
+        // Text between two blocks may go, but never so that they grow together.
+        let texts = |text: &str| {
+            let count =
+                |is: fn(&BlockKind) -> bool| blocks(text).iter().filter(|b| is(&b.kind)).count();
+            [
+                count(|kind| matches!(kind, BlockKind::Paragraph { .. })),
+                count(|kind| matches!(kind, BlockKind::Heading { .. })),
+            ]
+        };
+        let sum = |a: &str, b: &str| {
+            let (a, b) = (texts(a), texts(b));
+            [a[0] + b[0], a[1] + b[1]]
+        };
+        let (mut moved, mut refused) = (0, 0);
+        let mut count = |result: Result<(), ReorderError>| match result {
+            Ok(()) => moved += 1,
+            Err(_) => refused += 1,
+        };
+        for _ in 0..10_000 {
+            let (source, target) = (pieces.chapter(), pieces.chapter());
+            let scenes = |text: &str| u32::try_from(scene_bodies(text).len()).expect("few");
+            for from in 1..=scenes(&source) {
+                for to in 1..=scenes(&target) + 1 {
+                    let moved = move_scene_out(&source, from, &target, to);
+                    // Known gap: a block of indented code right behind a break loses its
+                    // indentation and becomes a paragraph (#345).
+                    if let Ok((new_source, new_target)) = &moved
+                        && !source.contains("    eingerückt")
+                        && !target.contains("    eingerückt")
+                    {
+                        assert_eq!(
+                            sum(new_source, new_target),
+                            sum(&source, &target),
+                            "{source:?} {from} {target:?} {to}"
+                        );
+                    }
+                    count(moved.map(drop));
+                }
+                for to in 1..=scenes(&source) {
+                    count(move_scene_in(&source, from, to).map(drop));
+                }
+            }
+        }
+        // Both ways out are taken often, else the pieces no longer say anything.
+        assert!(moved > 500 && refused > 500, "{moved} moved, {refused} not");
     }
 }

@@ -257,7 +257,7 @@ fn behind_cut(text: &str, block: usize, mut at: usize) -> usize {
 }
 
 /// Whether a line holds only blanks and tabs, as Markdown counts blank lines.
-fn is_blank(line: &str) -> bool {
+pub(crate) fn is_blank(line: &str) -> bool {
     line.bytes()
         .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
 }

@@ -66,7 +66,7 @@ Fassungen (anlegen, auflisten, vergleichen, wiederherstellen, löschen, siehe "F
 
 Das Kapitel im Editor hält Writer genauso: Beim Öffnen öffnet er den Ordner des Kapitels einmal und liest, sichert und legt die Kapiteldatei danach nur noch in diesem Ordner an, auch beim Neuladen, bei "Meine Fassung behalten" und beim Wiederanlegen einer verschwundenen Datei. Den Ordner des Bandes hält er dabei mit offen und legt Konfliktkopien des offenen Kapitels nur dort an, solange der Band noch an seinem Platz liegt; ist er verschoben, etwa in den Papierkorb, oder gegen eine Verknüpfung getauscht, legt Writer keine Kopie an und sagt das. Ist der Ordner des Kapitels oder ein Ordner darüber inzwischen verschoben, umbenannt oder gegen eine Verknüpfung getauscht, auch gegen eine, die zurück zu ihm führt, gilt das Kapitel als verschwunden, und Writer schreibt das Kapitel nicht an den neuen Ort. "Fassung von außen übernehmen" legt erst dann eine Kopie des Editortexts an, wenn sich die Datei lesen lässt. Liegt an der Stelle der Kapiteldatei eine Verknüpfung, eine Pipe, eine Datei mit einem zweiten Namen oder etwas anderes als eine gewöhnliche Datei, gilt das als Änderung von außen; Writer liest und schreibt nicht hindurch und bleibt nicht hängen. "Meine Fassung behalten" und "Fassung von außen übernehmen" legen dann keine Konfliktkopie an und nennen den Grund, so landet der Inhalt einer fremden Datei nie in `werkstatt/konflikte`. Eine Kapiteldatei über 4 MB öffnet der Editor nicht und liest sie auch später nicht ein.
 
-Vorgemerkt (#209): Der Kern lehnt das Sichern über einen Pfad ab, an dem inzwischen eine Verknüpfung liegt, schreibt dann nichts und meldet es. Bisher prüfen das die Stellen, die das Sichern aufrufen.
+Einen Almanach-Eintrag im Formular sichert Writer über seinen Pfad. Liegt dort inzwischen eine Verknüpfung, schreibt Writer nichts, auch nicht in ihr Ziel, und meldet "Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein." Das prüft der Kern bei jedem Sichern über einen Pfad selbst, auf Mac und Linux noch einmal beim Schreiben im geöffneten Ordner. Ein Tausch des Ordners selbst fällt dabei noch nicht auf (#278).
 
 Ersetzt Writer eine vorhandene Datei, beim Sichern im Editor, beim Schreiben aus der Fundliste, beim Umordnen und beim Wiederherstellen einer Fassung, geht er immer gleich vor (das Umordnen prüft vorher zusätzlich, ob es im Ordner Dateien anlegen darf, siehe "Umordnen"): Der neue Inhalt kommt in eine Hilfsdatei `.<dateiname>.<zufall>.amiscara-tmp` daneben, die dann an die Stelle der Datei tritt. Rechte ohne Setuid-, Setgid- und Sticky-Bit, Gruppe und erweiterte Attribute bleiben, eine neue Datei bekommt die Rechte `rw-r--r--`, eine schreibgeschützte Datei bleibt unverändert, und darf Writer im Ordner keine Datei anlegen, schreibt er direkt in die Datei, außer sie hat noch einen zweiten Namen (eine harte Verknüpfung), der außerhalb liegen kann; dann schreibt er nichts.
 
@@ -427,13 +427,11 @@ Für Verlag und Lektorat schreibt Writer das Manuskript eines Bands oder eines e
 
 In der App exportiert "Ablage > Exportieren …" das Manuskript: Band wählen, Ziel "Manuskript (RTF)", für das gewählte Kapitel auf Wunsch nur dieses, Layout und Name des Autors. Den Namen behält die App auf dem Mac für den nächsten Export. Writer sichert vorher das offene Kapitel, erzeugt die Datei und fragt erst dann nach dem Speicherort, vorgeschlagen ist der Name des Bandordners, bei einem Kapitel dazu der Name seiner Datei. Eine Meldung steht im Blatt, eine Datei entsteht dann nicht.
 
-Bis der Befehl `amiscara-writer` den Export anbietet, erzeugt ein Probeaufruf im Repository die Datei auch ohne App:
+Ohne App schreibt der Befehl die Datei (siehe "Befehl"):
 
 ```bash
-cargo run -p writer-export --example manuskript -- <reihe> <band> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>] <ziel.rtf>
+amiscara-writer export manuskript <reihe> <band> <ziel.rtf> [--kapitel <datei>] [--layout normseite|standard] [--autor <name>]
 ```
-
-`<band>` ist der Name des Ordners unter `baende/`, `<datei>` der Dateiname des Kapitels. Ohne `--layout` gilt `normseite`.
 
 ### E-Book-Export
 
@@ -452,13 +450,11 @@ Zum Lesen und Weitergeben schreibt Writer einen Band als E-Book (EPUB 3). Hinein
 
 In der App exportiert "Ablage > Exportieren …" mit dem Ziel "E-Book (EPUB)" den gewählten Band, mit dem Namen des Autors wie beim Manuskript; vorgeschlagen ist der Name des Bandordners.
 
-Bis der Befehl `amiscara-writer` den Export anbietet, erzeugt ein Probeaufruf im Repository die Datei auch ohne App:
+Ohne App schreibt der Befehl die Datei (siehe "Befehl"):
 
 ```bash
-cargo run -p writer-export --example ebook -- <reihe> <band> [--autor <name>] <ziel.epub>
+amiscara-writer export ebook <reihe> <band> <ziel.epub> [--autor <name>]
 ```
-
-`<band>` ist der Name des Ordners unter `baende/`.
 
 ### Wortzahl und Ziele
 
@@ -1104,6 +1100,41 @@ Ergebnisse stehen auf der Standardausgabe, Probleme und Fehler auf der Fehleraus
 | 0 | Alles in Ordnung |
 | 1 | Die Dateien haben ein Problem oder etwas ist gescheitert, die Meldungen nennen es |
 | 2 | Falscher Aufruf: unbekannter Befehl, unbekannte oder fehlende Angabe |
+
+### Reihe öffnen
+
+`amiscara-writer oeffnen <reihe>` lädt einen Reihenordner, zeigt seinen Zustand und ändert nichts:
+
+```
+$ amiscara-writer oeffnen .
+Die Küste
+band-1  Flut  12 Kapitel  48210 Wörter
+band-2  Ebbe  3 Kapitel  9120 Wörter
+baende/band-2/band.yml:3:9: Hinweis: Unbekannter Wert `offen`, bekannt sind `idee`, `planung`, `in-schreibung`, `rohfassung`, `ueberarbeitung`, `abgeschlossen`. Der Wert bleibt so erhalten. (Feld `status`)
+0 Fehler, 1 Hinweise
+```
+
+- Zuerst steht der Titel der Reihe; er fehlt, wenn `reihe.yml` nicht lesbar ist.
+- Je Band folgt eine Zeile: Name des Ordners, Titel, Zahl der Kapitel und der Wörter (siehe "Wortzahl und Ziele"), getrennt durch zwei Leerzeichen. Ein Band ohne lesbare `band.yml` heißt `(ohne Titel)`.
+- Dann folgt je Meldung eine Zeile `<pfad>:<zeile>:<spalte>: Fehler|Hinweis: <text>`, dahinter das Feld in Klammern, wenn der Text es nicht schon nennt. Was eine Meldung nicht kennt (Zeile, Spalte, Feld), fehlt. Die Meldungen sind die aus "Meldungen beim Laden des Reihenordners".
+- Meldungen gehören hier zum Ergebnis und stehen auf der Standardausgabe. Der Exit-Code ist 1, sobald die Reihe einen Fehler hat; Hinweise allein ergeben 0. So prüft ein Skript, ob die Reihe ohne Fehler lädt. Eine Datei, die Writer übergeht (zum Beispiel eine Verknüpfung an der Stelle eines Kapitels), ist nur ein Hinweis.
+
+### Exportieren
+
+`amiscara-writer export manuskript` und `amiscara-writer export ebook` schreiben dieselben Dateien wie die App (siehe "Manuskript-Export" und "E-Book-Export"):
+
+| Angabe | Bedeutung |
+|---|---|
+| `<reihe>` | Reihenordner |
+| `<band>` | Name des Bandordners unter `baende/` |
+| `<ziel>` | Datei, die entsteht, mit der Endung `.rtf` beim Manuskript und `.epub` beim E-Book |
+| `--autor <name>` | Name des Autors, sonst steht keiner darin |
+| `--kapitel <datei>` | nur beim Manuskript: allein das Kapitel mit diesem Dateinamen |
+| `--layout <layout>` | nur beim Manuskript: `normseite` oder `standard`, sonst `normseite` |
+
+- Eine vorhandene Datei am Ziel wird ersetzt. Damit eine vertauschte Angabe kein Kapitel überschreibt, ist ein Ziel mit anderer Endung ein falscher Aufruf. Liegt am Ziel eine Verknüpfung oder ein Ordner, schreibt der Befehl nicht.
+- Lässt sich die Reihe nicht laden oder der Band nicht exportieren, endet der Befehl mit Exit-Code 1, und am Ziel ändert sich nichts. Nur wenn sich im Zielordner keine Dateien anlegen lassen, schreibt der Befehl direkt in eine vorhandene Datei; scheitert das mittendrin, ist sie unvollständig.
+- Meldungen, nach denen etwas im Export fehlen kann, stehen auf der Fehlerausgabe, in der Form wie bei `oeffnen`: Fehler in `reihe.yml` und im Band (ohne lesbare `band.yml` steht der Name des Ordners als Titel) und Dateien und Ordner des Bandes, die Writer übergeht. Die Datei entsteht trotzdem, der Exit-Code bleibt 0; scheitert der Export, stehen sie vor dem Grund. Alle Meldungen zeigt `oeffnen`.
 
 ### Buch-Repo umwandeln
 

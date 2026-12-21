@@ -419,6 +419,54 @@ fn a_file_changed_from_outside_is_not_overwritten() {
     assert!(!file.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn an_entry_swapped_for_a_link_is_not_saved_through_it() {
+    let dir = small_series();
+    let file = dir.path().join("almanach/orte/mole.md");
+    let place = EntryDocument::open(path_string(dir.path()), EntryType::Place, "mole.md".into())
+        .expect("open");
+    // The target reads exactly like the entry, so only the link gives it away.
+    let outside = tempfile::tempdir().expect("tempdir");
+    let target = outside.path().join("privat.md");
+    let before = fs::read(&file).expect("file");
+    fs::write(&target, &before).expect("target");
+    fs::remove_file(&file).expect("remove");
+    std::os::unix::fs::symlink(&target, &file).expect("link");
+    let refused = place
+        .set_field("art".into(), text("Hafen"))
+        .expect_err("refused");
+    assert_eq!(
+        refused.to_string(),
+        "Die Datei konnte nicht gesichert werden: Die Datei ist eine Verknüpfung, Writer schreibt nicht hinein."
+    );
+    assert_eq!(fs::read(&target).expect("target"), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_entry_that_cannot_be_created_gives_its_reason_once() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = small_series();
+    let folder = dir.path().join("almanach/orte");
+    let rights = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+    rights(0o555).expect("chmod");
+    let made = EntryDocument::create(path_string(dir.path()), EntryType::Place, "Kai".into());
+    rights(0o755).expect("chmod");
+    let Err(refused) = made else {
+        // The system lets this user write anywhere; nothing to test.
+        return;
+    };
+    assert!(matches!(refused, EntryFailure::Write { .. }), "{refused:?}");
+    let text = refused.to_string();
+    assert_eq!(
+        text.matches("konnte nicht gesichert werden").count(),
+        1,
+        "{text}"
+    );
+}
+
 #[test]
 fn only_a_plain_file_name_is_opened() {
     let dir = small_series();

@@ -3113,6 +3113,7 @@ dependencies = [
  "writer-core",
  "writer-export",
  "writer-model",
+ "zip",
 ]
 
 [[package]]

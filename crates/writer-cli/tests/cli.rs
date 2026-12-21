@@ -1,6 +1,7 @@
 //! The command as a user calls it, without a process of its own.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use writer_cli::{FAILED, OK, USAGE, run};
@@ -34,18 +35,23 @@ fn path(dir: &Path) -> &str {
 
 #[test]
 fn help_and_version_are_german() {
-    for args in [
-        &["--help"][..],
-        &["umwandeln", "--help"],
-        &["oeffnen", "--help"],
-        &["export", "--help"],
-        &["export", "manuskript", "--help"],
-        &["export", "ebook", "--help"],
+    for (args, names) in [
+        (&["--help"][..], &["oeffnen", "export", "umwandeln"][..]),
+        (&["umwandeln", "--help"], &["--titel", "--ausfuehren"]),
+        (&["oeffnen", "--help"], &["<REIHE>"]),
+        (&["export", "--help"], &["manuskript", "ebook"]),
+        (
+            &["export", "manuskript", "--help"],
+            &["--kapitel", "--layout", "--autor"],
+        ),
+        (&["export", "ebook", "--help"], &["<ZIEL.epub>", "--autor"]),
     ] {
         let (code, out, err) = call(args);
         assert_eq!((code, err.as_str()), (OK, ""));
         assert!(out.contains("Aufruf: amiscara-writer"), "{out}");
-        assert!(out.contains(args[0].trim_start_matches("--help")), "{out}");
+        for name in names {
+            assert!(out.contains(name), "{name}: {out}");
+        }
         for english in [
             "Usage", "Options", "Commands", "Print", "default", "possible",
         ] {
@@ -362,7 +368,16 @@ fn export_writes_manuscript_and_e_book() {
     let (code, out, err) = call(&args);
     assert_eq!((code, err.as_str()), (OK, ""));
     assert_eq!(out, format!("E-Book geschrieben: {}\n", epub.display()));
-    assert!(fs::read(&epub).expect("read").starts_with(b"PK\x03\x04"));
+    let file = fs::File::open(&epub).expect("open");
+    let mut archive = zip::ZipArchive::new(file).expect("an archive");
+    let mut texts = String::new();
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).expect("file");
+        if file.name().ends_with(".opf") {
+            file.read_to_string(&mut texts).expect("UTF-8");
+        }
+    }
+    assert!(texts.contains("M. F."), "{texts}");
 }
 
 #[test]
@@ -437,4 +452,68 @@ fn export_names_what_is_missing_in_it() {
     args.extend(["--kapitel", "01-a.md"]);
     let (code, _, err) = call(&args);
     assert_eq!((code, err.lines().count()), (OK, 1), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_export_names_the_link_that_is_the_reason() {
+    use std::os::unix::fs::symlink;
+
+    let dir = series("titel: Eins\n");
+    let root = path(dir.path());
+    let outside = tempfile::tempdir().expect("temp");
+    symlink(outside.path(), dir.path().join("baende/fremd")).expect("link");
+    let target = dir.path().join("b.rtf");
+    let (code, _, err) = call(&["export", "manuskript", root, "fremd", path(&target)]);
+    assert_eq!(code, FAILED);
+    let lines: Vec<_> = err.lines().collect();
+    assert_eq!(lines.len(), 2, "{err}");
+    assert!(
+        lines[0].starts_with("baende/fremd: Hinweis: Verknüpfung"),
+        "{err}"
+    );
+    assert!(lines[1].contains("keinen Band"), "{err}");
+
+    // A link at the target stays, and so does the file it leads to.
+    let own = outside.path().join("eigen.rtf");
+    fs::write(&own, "eigen").expect("write");
+    symlink(&own, &target).expect("link");
+    let (code, _, err) = call(&["export", "manuskript", root, "eins", path(&target)]);
+    assert_eq!(code, FAILED);
+    assert!(err.contains("b.rtf: Verknüpfung"), "{err}");
+    assert_eq!(fs::read_to_string(&own).expect("read"), "eigen");
+}
+
+#[test]
+fn export_names_errors_of_the_series_but_no_vague_story_time() {
+    let dir = series("titel: Eins\nerzaehlzeit:\n  beginn: irgendwann\n");
+    let root = path(dir.path());
+    let target = dir.path().join("b.rtf");
+    let args = ["export", "manuskript", root, "eins", path(&target)];
+    let (code, out, _) = call(&["oeffnen", root]);
+    assert_eq!(code, OK);
+    assert_eq!(out.matches("erzaehlzeit.beginn").count(), 1, "{out}");
+    let (code, _, err) = call(&args);
+    assert_eq!((code, err.as_str()), (OK, ""));
+
+    fs::write(dir.path().join("reihe.yml"), "titel: [\n").expect("write");
+    let (code, _, err) = call(&args);
+    assert_eq!(code, OK);
+    assert!(
+        err.starts_with("reihe.yml:") && err.contains(": Fehler: "),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_missing_folder_is_named() {
+    let dir = tempfile::tempdir().expect("temp");
+    let missing = dir.path().join("fehlt");
+    let (code, out, err) = call(&["oeffnen", path(&missing)]);
+    assert_eq!((code, out.as_str()), (FAILED, ""));
+    let wanted = format!(
+        "{}: Unter diesem Pfad liegt kein Ordner.\n",
+        missing.display()
+    );
+    assert_eq!(err, wanted);
 }

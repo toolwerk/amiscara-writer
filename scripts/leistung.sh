@@ -37,7 +37,9 @@ LEISTUNG_ORDNER="$REIHE" cargo test --release --locked -p writer-ffi \
     --test leistung -- --ignored --nocapture || rc=$?
 KAPITEL="$REIHE/baende/05-band/manuskript/01-kapitel.md"
 if [ -f "$KAPITEL" ]; then
-    LEISTUNG_KAPITEL="$KAPITEL" npm --prefix editor test -- leistung ||
+    # Mit festem Reporter: In der Umgebung eines Agenten verschweigt vitest sonst
+    # die Tabelle eines bestandenen Laufs.
+    LEISTUNG_KAPITEL="$KAPITEL" npm --prefix editor test -- leistung --reporter=default ||
         { [ "$rc" -ne 0 ] || rc=1; }
 fi
 

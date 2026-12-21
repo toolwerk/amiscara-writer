@@ -709,11 +709,11 @@ fn a_scope_keeps_the_scene_before_as_measure() {
         .iter()
         .map(|f| f.kind)
         .collect();
-    assert_eq!(kinds, [FindingKind::Chronology]);
+    assert_eq!(kinds, [FindingKind::Chronology, FindingKind::TimeJump]);
 }
 
 #[test]
-fn a_jump_does_not_count_from_a_look_back() {
+fn a_jump_behind_a_look_back_may_count_from_before_it() {
     let text = scenes(&[
         ("2026-05-20", "Eins."),
         ("2026-05-01", "Zwei."),
@@ -725,6 +725,45 @@ fn a_jump_does_not_count_from_a_look_back() {
         told(&[("", &first), ("2026-05-21", "Einen Tag später.")]).len(),
         1
     );
+}
+
+#[test]
+fn a_look_back_of_several_scenes_or_a_chapter_leaves_the_present() {
+    let back = [
+        ("2026-05-20", "Eins."),
+        ("2026-05-01", "Zwei."),
+        ("2026-05-03", "Zwei Tage später."),
+    ];
+    for (jump, found) in [
+        ("Einen Tag später.", 1),
+        ("Zwei Wochen später.", 1),
+        ("Zehn Jahre später.", 2),
+    ] {
+        let mut all = back.to_vec();
+        all.push(("2026-05-21", jump));
+        assert_eq!(told(&[("", &scenes(&all))]).len(), found, "{jump}");
+        assert_eq!(
+            told(&[("", &scenes(&back)), ("2026-05-21", jump)]).len(),
+            found,
+            "{jump}"
+        );
+        assert_eq!(
+            told(&[
+                ("2026-05-20", "Text."),
+                ("2026-05-03", "Text."),
+                ("2026-05-21", jump)
+            ])
+            .len(),
+            found,
+            "{jump}"
+        );
+    }
+}
+
+#[test]
+fn a_chapter_start_without_text_does_not_reach_into_the_next_scene() {
+    let text = scenes(&[("", "`x`"), ("2026-05-20", "Zehn Tage später.")]);
+    assert_eq!(told(&[("2026-05-10", "Text."), ("2026-05-11", &text)]), []);
 }
 
 #[test]

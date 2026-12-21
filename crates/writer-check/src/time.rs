@@ -53,6 +53,8 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
         // The last chapter with a story time, and the last place with a date.
         let mut last_chapter: Option<Place> = None;
         let mut last: Option<Place> = None;
+        // The latest of these places: a look back leaves it, and the text returns to it.
+        let mut present: Option<Place> = None;
         for chapter in &book.chapters {
             let path = Path::new(BOOKS)
                 .join(&book.folder)
@@ -106,14 +108,14 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
                         && let (Some(own), Some(before)) = (&own, &last)
                         && !early
                     {
-                        gaps.extend(Gap::new(before, own));
+                        gaps.extend(Gap::new(before, present.as_ref(), own, scene));
                     }
                     if let Some(last) = &mut last {
                         last.adjacent = false;
                     }
                     continue;
                 };
-                let mut place = Place::new(span, chapter, Some(scene));
+                let place = Place::new(span, chapter, Some(scene));
                 let (of, scene_frame) = scene_frame.get_or_insert_with(|| match &own {
                     Some(own) => (
                         "Kapitels",
@@ -135,18 +137,22 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
                         report(FindingKind::Chronology, Some(info.line), &|| {
                             format!("Die Szene spielt vor {}.", before.name(chapter))
                         });
-                        // A look back: the text behind it may count from before it.
-                        place.adjacent = false;
                     } else {
-                        gaps.extend(Gap::new(before, &place));
+                        gaps.extend(Gap::new(before, present.as_ref(), &place, scene));
                     }
                 }
                 in_chapter = true;
+                if present.as_ref().is_none_or(|p| !place.is_before(p)) {
+                    present = Some(place.clone());
+                }
                 last = Some(place);
             }
 
             if let Some(own) = own {
                 if !in_chapter {
+                    if present.as_ref().is_none_or(|p| !own.is_before(p)) {
+                        present = Some(own.clone());
+                    }
                     last = Some(own.clone());
                 }
                 last_chapter = Some(own);
@@ -179,8 +185,7 @@ struct Place<'a> {
     chapter: &'a ChapterFile,
     /// `None` for the chapter as a whole.
     scene: Option<&'a Scene>,
-    /// Whether a jump in time right behind counts from here: nothing without a date was
-    /// told since, and this is no scene told out of order.
+    /// Whether nothing without a date was told since.
     adjacent: bool,
 }
 
@@ -220,28 +225,34 @@ impl<'a> Place<'a> {
     }
 }
 
-/// A place whose text may tell the time since the place right before.
+/// The start of a scene whose text may tell the time since the place right before.
 struct Gap {
-    /// The first byte of the first paragraph of the scene and the end of the scene; `None`
-    /// for the start of the chapter.
-    at: Option<(usize, usize)>,
+    /// The first byte of the first paragraph of the scene.
+    from: usize,
+    /// The end of the scene.
+    to: usize,
     earlier: DateSpan,
+    /// The latest date before, if `earlier` is told as a look back from it.
+    present: Option<DateSpan>,
     later: DateSpan,
     /// The two places for the message.
     between: &'static str,
 }
 
 impl Gap {
-    /// `None` if no jump counts from `before`, or if both are the same time.
-    fn new(before: &Place, place: &Place) -> Option<Self> {
+    /// The gap from `before` to `place`, which starts with `scene`; `None` if something
+    /// without a date lies between, or if both are the same time.
+    fn new(before: &Place, present: Option<&Place>, place: &Place, scene: &Scene) -> Option<Self> {
         if !before.adjacent || before.span.same_anchor(&place.span) {
             return None;
         }
         Some(Self {
-            at: place
-                .scene
-                .map(|scene| (scene.opening.bytes.start, scene.pos.bytes.end)),
+            from: scene.opening.bytes.start,
+            to: scene.pos.bytes.end,
             earlier: before.span.clone(),
+            present: present
+                .filter(|present| before.is_before(present))
+                .map(|present| present.span.clone()),
             later: place.span.clone(),
             between: match (before.scene, place.scene) {
                 (None, None) => "dem vorigen Kapitel und diesem",
@@ -312,7 +323,7 @@ fn jump_findings(
     let starts = line_starts(markdown);
     gaps.iter()
         .filter_map(|gap| {
-            let (from, text) = start_of(&prose, &paragraphs, gap.at)?;
+            let (from, text) = start_of(&prose, &paragraphs, gap)?;
             let line = starts.partition_point(|&start| start <= from);
             Some(Finding {
                 kind: FindingKind::TimeJump,
@@ -326,40 +337,35 @@ fn jump_findings(
         .collect()
 }
 
-/// The first text of the chapter with its byte, or with `at` that of the scene whose first
-/// paragraph starts and which ends at these bytes; `None` if no paragraph starts there any
-/// more, because the file changed since loading.
+/// The first text of the scene of `gap` with its byte; `None` if no paragraph starts there
+/// any more, because the file changed since loading.
 fn start_of<'a>(
     prose: &'a str,
     paragraphs: &[(usize, usize)],
-    at: Option<(usize, usize)>,
+    gap: &Gap,
 ) -> Option<(usize, &'a str)> {
-    // A paragraph that is nothing but a comment is none to the reader.
-    let text = |&(from, to): &(usize, usize)| {
-        let raw = prose.get(from..to)?;
-        let text = raw.trim_start_matches(|c: char| c.is_whitespace() || c == char::from(MASK));
-        (!text.is_empty()).then(|| (from + raw.len() - text.len(), text))
-    };
-    match at {
-        None => paragraphs.iter().find_map(text),
-        Some((start, end)) => {
-            let index = paragraphs
-                .binary_search_by_key(&start, |&(from, _)| from)
-                .ok()?;
-            let scene = paragraphs[index..]
-                .iter()
-                .take_while(|&&(from, _)| from < end);
-            scene.into_iter().find_map(text)
-        }
-    }
+    let index = paragraphs
+        .binary_search_by_key(&gap.from, |&(from, _)| from)
+        .ok()?;
+    paragraphs[index..]
+        .iter()
+        .take_while(|&&(from, _)| from < gap.to)
+        .find_map(|&(from, to)| {
+            // A paragraph that is nothing but a comment is none to the reader.
+            let raw = prose.get(from..to)?;
+            let text = raw.trim_start_matches(|c: char| c.is_whitespace() || c == char::from(MASK));
+            (!text.is_empty()).then(|| (from + raw.len() - text.len(), text))
+        })
 }
 
 /// The message about the jump in time at the start of `text` if it does not fit `gap`.
 fn jump_message(text: &str, calendar: &Calendar, gap: &Gap) -> Option<String> {
     let jump = Jump::read(text)?;
     let (least, most) = jump.days(calendar)?;
+    let fits = |(min, max): (i64, i64)| max >= least && min <= most;
     let (min, max) = calendar.distance(&gap.earlier, &gap.later);
-    if max >= least && min <= most {
+    let present = gap.present.as_ref();
+    if fits((min, max)) || present.is_some_and(|p| fits(calendar.distance(p, &gap.later))) {
         return None;
     }
     // Dates that overlap: both may lie on the same day.

@@ -104,6 +104,48 @@ pub struct ReviewFinding {
     pub intended: bool,
     /// What tells this finding from another, also after the next check.
     pub mark: FindingMark,
+    /// Finds the line again after the file changed, see [`line_of_finding`]; `None` without
+    /// a readable line.
+    pub anchor: Option<LineAnchor>,
+}
+
+/// Mirrors `writer_check::LineAnchor`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct LineAnchor {
+    /// 1-based line in the file the check read.
+    pub line: u64,
+    /// Fingerprint of the line.
+    pub place: String,
+    /// Whether no other line of the file read the same.
+    pub alone: bool,
+    /// Fingerprint of the whole file.
+    pub file: String,
+}
+
+impl From<writer_check::LineAnchor> for LineAnchor {
+    fn from(anchor: writer_check::LineAnchor) -> Self {
+        Self {
+            line: anchor.line as u64,
+            place: anchor.place,
+            alone: anchor.alone,
+            file: anchor.file,
+        }
+    }
+}
+
+/// The 1-based line of `text`, the file of a finding as it is now, that holds the place
+/// of `anchor`; `None` if that is not certain, because the file changed and the line is
+/// gone or there twice.
+#[uniffi::export]
+#[must_use]
+pub fn line_of_finding(text: String, anchor: LineAnchor) -> Option<u64> {
+    let anchor = writer_check::LineAnchor {
+        line: usize::try_from(anchor.line).ok()?,
+        place: anchor.place,
+        alone: anchor.alone,
+        file: anchor.file,
+    };
+    anchor.line_in(&text).map(|line| line as u64)
 }
 
 /// The chapter a finding is about: folder of its book under `baende/` and file name in
@@ -195,6 +237,7 @@ impl From<writer_check::ReviewFinding> for ReviewFinding {
             }),
             intended: found.intended,
             mark: found.mark.into(),
+            anchor: found.anchor.map(Into::into),
         }
     }
 }

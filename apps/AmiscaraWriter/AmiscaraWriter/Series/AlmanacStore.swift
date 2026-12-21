@@ -6,8 +6,10 @@ struct EntryFindingMark: Equatable {
     let ref: EntryRef
     /// The file of the finding, relative to the series folder.
     let path: String
-    /// 1-based line in the file of the entry.
+    /// 1-based line in the file of the entry when it was checked.
     let line: UInt64?
+    /// Finds the line in the file as it is now.
+    let anchor: LineAnchor?
     let message: String
     let excerpt: String?
 }
@@ -61,10 +63,15 @@ final class AlmanacStore {
     /// Per section of the form the 1-based line in the file of its first
     /// text line, as the file was last read.
     private var sectionLines: [String: UInt64] = [:]
+    /// The 1-based line the shown finding has in the file as last read; `nil`
+    /// if that is not certain, since the file changed after the check.
+    private(set) var findingLine: UInt64?
 
     /// The form as the file holds it.
     @ObservationIgnored private var baseline: EntryDraft?
     @ObservationIgnored private var document: EntryDocument?
+    /// The text of the file, as last read.
+    @ObservationIgnored private var fileText: String?
     /// Set once the screen was shown: only then the almanac is loaded.
     @ObservationIgnored private var wanted = false
     /// Saving and loading, one at a time.
@@ -197,12 +204,23 @@ final class AlmanacStore {
         }
         findingMark = mark
         markRevision += 1
+        locateFinding()
         if mark.ref != selection { show(mark.ref) }
     }
 
     /// Takes the finding away from the form.
     func closeFindingMark() {
         findingMark = nil
+        locateFinding()
+    }
+
+    /// Looks up where the shown finding stands in the file as last read.
+    private func locateFinding() {
+        guard let anchor = shownFindingMark?.anchor, let fileText else {
+            findingLine = nil
+            return
+        }
+        findingLine = lineOfFinding(text: fileText, anchor: anchor)
     }
 
     /// The form dealt with the finding of `revision`: its line is marked, or
@@ -217,11 +235,17 @@ final class AlmanacStore {
         return findingMark
     }
 
+    /// Whether the form should say that the line of the shown finding is no longer
+    /// certain; not while the file is still being read.
+    var findingLineIsLost: Bool {
+        shownFindingMark?.line != nil && findingLine == nil && draft != nil && !hasUnsavedInput
+    }
+
     /// The section and 0-based line in its text where the shown finding lies;
     /// `nil` if it lies outside every section, or while the form holds input
     /// the file does not, since its lines may no longer be those of the file.
     var findingSectionLine: (title: String, index: Int)? {
-        guard let mark = shownFindingMark, let line = mark.line, let draft, !hasUnsavedInput,
+        guard let mark = shownFindingMark, let line = findingLine, let draft, !hasUnsavedInput,
               let form = form(of: mark.ref.kind)
         else { return nil }
         let sections = form.sections.map { (title: $0, textLine: sectionLines[$0], text: draft[.section($0)]) }
@@ -272,6 +296,8 @@ final class AlmanacStore {
         selection = new
         document = nil
         sectionLines = [:]
+        fileText = nil
+        locateFinding()
         draft = nil
         baseline = nil
         problem = nil
@@ -288,18 +314,18 @@ final class AlmanacStore {
         let path = path
         let file = entry.file
         openedFile = file
-        let result = await Task.detached { () -> Result<(EntryDocument, EntryContent?), Error> in
+        let result = await Task.detached { () -> Result<(EntryDocument, EntryContent?, String), Error> in
             Result {
                 let document = try EntryDocument.open(seriesPath: path, kind: ref.kind, file: file)
-                return (document, document.content())
+                return (document, document.content(), document.text())
             }
         }.value
         guard request == openRequest else { return }
         switch result {
-        case .success((let document, let content?)):
+        case .success((let document, let content?, let text)):
             self.document = document
-            take(content, form: form)
-        case .success((_, nil)):
+            take(content, text: text, form: form)
+        case .success((_, nil, _)):
             document = nil
             problem = String(localized: "Die Datei ist kein lesbarer Eintrag mehr. Writer ändert sie nicht.")
         case .failure(let error):
@@ -308,8 +334,10 @@ final class AlmanacStore {
         }
     }
 
-    /// The file holds `content` now.
-    private func take(_ content: EntryContent, form: EntryForm) {
+    /// The file holds `content` now, read from `text`.
+    private func take(_ content: EntryContent, text: String, form: EntryForm) {
+        fileText = text
+        locateFinding()
         sectionLines = Dictionary(
             content.sections.compactMap { section in section.textLine.map { (section.title, $0) } },
             uniquingKeysWith: { first, _ in first })
@@ -381,7 +409,7 @@ final class AlmanacStore {
             return false
         }
         let request = openRequest
-        let (failure, content) = await Task.detached { () -> (Error?, EntryContent?) in
+        let (failure, content, text) = await Task.detached { () -> (Error?, EntryContent?, String) in
             do {
                 for change in changes {
                     switch change {
@@ -399,9 +427,9 @@ final class AlmanacStore {
                         try document.setSection(title: title, text: text)
                     }
                 }
-                return (nil, document.content())
+                return (nil, document.content(), document.text())
             } catch {
-                return (error, document.content())
+                return (error, document.content(), document.text())
             }
         }.value
         // Counted even if the entry was chosen or read anew meanwhile: the
@@ -409,7 +437,7 @@ final class AlmanacStore {
         writes += 1
         guard request == openRequest else { return false }
         // Also after a failure: the changes before it are in the file.
-        if let content { take(content, form: form) }
+        if let content { take(content, text: text, form: form) }
         guard let failure else {
             problem = nil
             await reloadNow(reopen: false)

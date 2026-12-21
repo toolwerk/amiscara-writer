@@ -11,6 +11,7 @@
 //! the proposal names and nothing if the file no longer reads the way the finding saw it.
 //! Nothing here writes unless the author asked for it. The file is described for authors in `docs/format.md`.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -63,6 +64,43 @@ pub struct IntendedMark {
     pub place: Option<String>,
 }
 
+/// Where a finding stood when the check read its file, to find the line again after the
+/// file changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineAnchor {
+    /// 1-based line in the file the check read.
+    pub line: usize,
+    /// Fingerprint of the line, see [`IntendedMark::place`].
+    pub place: String,
+    /// Whether no other line of the file read the same.
+    pub alone: bool,
+    /// Fingerprint of the whole file, without a byte order mark and whatever ends its
+    /// lines: saving makes line ends alike.
+    pub file: String,
+}
+
+impl LineAnchor {
+    /// The 1-based line of `text`, the file as it is now, that holds the place: the same
+    /// line in the unchanged file, else the only line that reads the same. `None` if that
+    /// is not certain: the line is gone, empty or there twice, now or at the check.
+    #[must_use]
+    pub fn line_in(&self, text: &str) -> Option<usize> {
+        if file_fingerprint(text) == self.file {
+            return Some(self.line);
+        }
+        if !self.alone || self.place == fingerprint("") {
+            return None;
+        }
+        let mut found = lines(text)
+            .enumerate()
+            .filter(|(_, line)| line_fingerprint(line) == self.place);
+        match (found.next(), found.next()) {
+            (Some((index, _)), None) => Some(index + 1),
+            _ => None,
+        }
+    }
+}
+
 /// A finding in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewFinding {
@@ -72,6 +110,8 @@ pub struct ReviewFinding {
     /// line or if the file cannot be read.
     pub excerpt: Option<String>,
     pub mark: IntendedMark,
+    /// `None` without a line or if the file cannot be read.
+    pub anchor: Option<LineAnchor>,
     /// Whether the author marked it as intended.
     pub intended: bool,
 }
@@ -255,29 +295,35 @@ pub fn review_run(root: &Path, folder: &SeriesFolder, run: &ReviewRun) -> Review
     };
     let intended: std::collections::HashSet<IntendedMark> = intended.into_iter().collect();
     // The findings are sorted by path, so each file is read once.
-    let mut file: Option<(PathBuf, Option<String>)> = None;
+    let mut file: Option<(PathBuf, Option<ReadFile>)> = None;
     let findings = run_findings(folder, run)
         .into_iter()
         .map(|finding| {
             let line = finding.line.and_then(|number| {
                 if file.as_ref().is_none_or(|(path, _)| *path != finding.path) {
-                    file = Some((finding.path.clone(), read_file(root, &finding.path)));
+                    file = Some((
+                        finding.path.clone(),
+                        read_file(root, &finding.path).map(ReadFile::new),
+                    ));
                 }
-                let text = file.as_ref().and_then(|(_, text)| text.as_deref())?;
-                let line = lines(text).nth(number.checked_sub(1)?)?;
-                Some(line.trim_end_matches(['\n', '\r']))
+                let file = file.as_ref().and_then(|(_, file)| file.as_ref())?;
+                let line = lines(&file.text).nth(number.checked_sub(1)?)?;
+                Some((number, line.trim_end_matches(['\n', '\r']), file))
             });
+            let anchor = line.map(|(line, text, file)| file.anchor(line, text));
+            let line = line.map(|(_, text, _)| text);
             let mark = IntendedMark {
                 kind: finding.kind.id().to_owned(),
                 path: slashed(&finding.path),
                 message: finding.message.clone(),
-                place: line.map(|l| fingerprint(l.trim())),
+                place: anchor.as_ref().map(|anchor| anchor.place.clone()),
             };
             ReviewFinding {
                 origin: finding.kind.origin(),
                 excerpt: line.map(excerpt),
                 intended: intended.contains(&mark),
                 mark,
+                anchor,
                 finding,
             }
         })
@@ -491,6 +537,39 @@ fn read_file(root: &Path, path: &Path) -> Option<String> {
     read_text(root, path, MAX_MARKDOWN_BYTES).ok()
 }
 
+/// A file of findings as the check read it.
+struct ReadFile {
+    text: String,
+    fingerprint: String,
+    /// How often each line stands in the file, by its fingerprint.
+    counts: HashMap<String, usize>,
+}
+
+impl ReadFile {
+    fn new(text: String) -> Self {
+        let mut counts = HashMap::new();
+        for line in lines(&text) {
+            *counts.entry(line_fingerprint(line)).or_insert(0) += 1;
+        }
+        Self {
+            fingerprint: file_fingerprint(&text),
+            counts,
+            text,
+        }
+    }
+
+    /// The anchor of a finding in the 1-based line `number`, which reads `line`.
+    fn anchor(&self, number: usize, line: &str) -> LineAnchor {
+        let place = line_fingerprint(line);
+        LineAnchor {
+            line: number,
+            alone: self.counts.get(&place) == Some(&1),
+            place,
+            file: self.fingerprint.clone(),
+        }
+    }
+}
+
 /// `line` for the list: on one line, without blanks at its edges, cut after
 /// [`MAX_EXCERPT_CHARS`] characters.
 fn excerpt(line: &str) -> String {
@@ -511,6 +590,22 @@ fn fingerprint(text: &str) -> String {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{hash:016x}")
+}
+
+/// The fingerprint of a line without blanks at its edges.
+fn line_fingerprint(line: &str) -> String {
+    fingerprint(line.trim())
+}
+
+/// The fingerprint of a whole file, see [`LineAnchor::file`].
+fn file_fingerprint(text: &str) -> String {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut plain = String::with_capacity(text.len() + 1);
+    for line in lines(text) {
+        plain.push_str(line.trim_end_matches(['\n', '\r']));
+        plain.push('\n');
+    }
+    fingerprint(&plain)
 }
 
 /// The parts of `path` joined with `/`; parts that are no valid UTF-8 are converted
@@ -749,6 +844,18 @@ mod tests {
         assert_eq!(fingerprint(""), "cbf29ce484222325");
         assert_ne!(fingerprint("a"), fingerprint("b"));
         assert_eq!(fingerprint("a").len(), 16);
+    }
+
+    #[test]
+    fn an_empty_line_is_not_found_again_in_a_changed_file() {
+        let anchor = LineAnchor {
+            line: 2,
+            place: line_fingerprint("  "),
+            alone: true,
+            file: file_fingerprint("a\n\nb\n"),
+        };
+        assert_eq!(anchor.line_in("a\n\nb\n"), Some(2));
+        assert_eq!(anchor.line_in("a\nb\n\nc\n"), None);
     }
 
     #[test]

@@ -691,6 +691,12 @@ impl EntryDocument {
         self.file.entry().value.as_ref().map(content)
     }
 
+    /// The text of the file as last read or saved, with `\n` as line ending.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.file.text()
+    }
+
     /// Sets the field `key` and saves; `Empty`, an empty text or an empty list removes
     /// the field. Everything else in the file stays as it is, but for `aliases`: every
     /// change through this object brings it up to date with the names of the entry.

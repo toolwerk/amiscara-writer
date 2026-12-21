@@ -70,9 +70,9 @@ pub use reorder::{
     undo_text_steps,
 };
 pub use review::{
-    FindingChapter, FindingCheck, FindingMark, FindingScope, FindingSuggestion, ReviewFailure,
-    ReviewFinding, SeriesReview, apply_finding_suggestion, finding_checks, review_series,
-    review_series_run, set_finding_intended,
+    FindingChapter, FindingCheck, FindingMark, FindingScope, FindingSuggestion, LineAnchor,
+    ReviewFailure, ReviewFinding, SeriesReview, apply_finding_suggestion, finding_checks,
+    line_of_finding, review_series, review_series_run, set_finding_intended,
 };
 pub use settings::{SettingFailure, set_series_calendar, set_series_typography};
 pub use timeline::{

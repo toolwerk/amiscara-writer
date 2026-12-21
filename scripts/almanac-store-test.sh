@@ -26,6 +26,10 @@ swiftc -swift-version 6 -I "$SLICE/Headers" -L "$SLICE" -lwriter_ffi \
     "$APP/AmiscaraWriter/Series/AlmanacRules.swift" \
     "$APP/AmiscaraWriter/Series/SerialWork.swift" \
     "$APP/AmiscaraWriter/Series/SeriesErrorText.swift" \
+    "$APP/AmiscaraWriter/Series/FindingList.swift" \
+    "$APP/AmiscaraWriter/Series/FindingAnchorBridge.swift" \
+    "$APP/AmiscaraWriter/Series/OutlineSelection.swift" \
+    "$APP/AmiscaraWriter/Series/OutlineReorder.swift" \
     "$APP/AmiscaraWriter/Series/WritingStats.swift" \
     "$APP/AmiscaraWriter/Series/WritingLogStore.swift" \
     "$APP/AmiscaraWriter/Series/WritingLogFolder.swift" \

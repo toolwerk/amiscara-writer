@@ -31,9 +31,9 @@ pub use consistency::{MAX_FINDINGS, check_consistency};
 pub use finding::{Finding, FindingKind, Origin, Suggestion};
 pub use names::{check_names, check_names_in};
 pub use review::{
-    INTENDED_FILE, IntendedMark, MAX_INTENDED, REVIEW_FOLDER, Review, ReviewError, ReviewFinding,
-    ReviewRun, ReviewScope, all_findings, apply_suggestion, review, review_run, run_findings,
-    set_intended,
+    INTENDED_FILE, IntendedMark, LineAnchor, MAX_INTENDED, REVIEW_FOLDER, Review, ReviewError,
+    ReviewFinding, ReviewRun, ReviewScope, all_findings, apply_suggestion, review, review_run,
+    run_findings, set_intended,
 };
 pub use style::{check_chapter_style, check_style, check_style_in, name_words};
 pub use time::{check_time, check_time_in};

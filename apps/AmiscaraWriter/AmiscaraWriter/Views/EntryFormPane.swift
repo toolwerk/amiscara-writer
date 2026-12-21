@@ -138,7 +138,7 @@ struct EntryFormPane: View {
     /// The finding opened from the list: line, section, message and excerpt.
     private func findingNotice(_ mark: EntryFindingMark) -> some View {
         let section = store.findingSectionLine?.title
-        let title: String = switch (mark.line, section) {
+        let title: String = switch (store.findingLine, section) {
         case (let line?, let section?): String(localized: "Fund in Zeile \(line) (\(section)):")
         case (let line?, nil): String(localized: "Fund in Zeile \(line):")
         case (nil, _): String(localized: "Fund:")
@@ -160,6 +160,10 @@ struct EntryFormPane: View {
                 }
                 if mark.line != nil, store.hasUnsavedInput {
                     Text("Die Eingabe im Formular ist noch nicht gesichert, darum ist keine Zeile markiert.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if store.findingLineIsLost {
+                    Text("Der Eintrag hat sich seit der Prüfung geändert, die Zeile ist nicht mehr eindeutig. Bitte neu prüfen.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

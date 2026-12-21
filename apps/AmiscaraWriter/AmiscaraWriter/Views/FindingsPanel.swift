@@ -195,7 +195,9 @@ struct FindingsPanel: View {
         guard session.isEntryFile(item.path) else { return nil }
         return {
             Task {
-                await session.show(entryAt: item.path, line: item.line, message: item.message, excerpt: item.excerpt)
+                await session.show(
+                    entryAt: item.path, line: item.line, anchor: item.anchor, message: item.message,
+                    excerpt: item.excerpt)
             }
         }
     }

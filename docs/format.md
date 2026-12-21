@@ -1052,3 +1052,59 @@ Nennt ein Verweis genau die ganze Überschrift eines importierten Eintrags, dess
 - Ändert sich zwischen Vorschau und Anlegen eine gewählte Datei oder der Almanach, schreibt Writer nichts und verlangt eine neue Vorschau.
 - Jede Datei entsteht ganz oder gar nicht: Writer schreibt sie zuerst unter einem Hilfsnamen (`.<dateiname>.<prozessnummer>-<versuch>.import`, zum Beispiel `.merle.4711-0.import`) und gibt ihr dann in einem Schritt ihren Namen. Bricht der Import ab, sind die schon angelegten Einträge vollständig; ein neuer Import führt sie als "schon vorhanden". Wird Writer mitten im Schreiben beendet, kann eine Hilfsdatei liegen bleiben; Writer liest sie nicht, man kann sie löschen. Nur auf Datenträgern ohne harte Verknüpfungen (zum Beispiel exFAT) legt Writer die Datei direkt an; dort kann ein Absturz im Augenblick des Schreibens eine unvollständige Datei hinterlassen.
 - Wiki-Links in den Texten bleiben, wie sie sind, außer einem Verweis auf die ganze Überschrift eines Eintrags mit gekürztem Namen (siehe "Vorschau").
+
+## Befehl
+
+Der Befehl `amiscara-writer` arbeitet im Terminal und in Skripten an Reihenordnern. Er liegt im Repository und wird mit `cargo install --path crates/writer-cli` installiert. `amiscara-writer --help` nennt die Unterbefehle, `amiscara-writer <befehl> --help` ihre Angaben.
+
+Ergebnisse stehen auf der Standardausgabe, Probleme und Fehler auf der Fehlerausgabe. Der Exit-Code ist für alle Unterbefehle gleich:
+
+| Exit-Code | Bedeutung |
+|---|---|
+| 0 | Alles in Ordnung |
+| 1 | Die Dateien haben ein Problem oder etwas ist gescheitert, die Meldungen nennen es |
+| 2 | Falscher Aufruf: unbekannter Befehl, unbekannte oder fehlende Angabe |
+
+### Buch-Repo umwandeln
+
+`amiscara-writer umwandeln <ordner>` macht aus einem vorhandenen Buch-Repo mit eigenem Aufbau einen Reihenordner, an Ort und Stelle. Ohne `--ausfuehren` zeigt der Befehl nur, was er ändern würde:
+
+```
+$ amiscara-writer umwandeln . --titel "Die Küste"
+buecher/band-1/manuskript/03-flut.md: Kopfdaten in Anführungszeichen setzen (`hinweis`)
+buecher/band-1/buch.yml: umbenennen in `band.yml`
+buecher/band-2/buch.yml: umbenennen in `band.yml`
+reihe.yml: anlegen mit dem Titel "Die Küste"
+buecher/: umbenennen in `baende/`
+Vorschau, nichts geändert. Mit --ausfuehren umwandeln.
+```
+
+| Angabe | Bedeutung |
+|---|---|
+| `--titel <titel>` | Titel der Reihe für die neue `reihe.yml`; nötig, solange diese Datei fehlt |
+| `--baende-ordner <name>` | Ordner mit den Bänden, sonst `buecher` |
+| `--band-datei <name>` | Datei mit den Angaben eines Bandes, sonst `buch.yml` |
+| `--ausfuehren` | führt die Änderungen aus |
+
+Was sich ändert:
+
+1. **Kopfdaten.** Nur in Kapiteln (`*.md` direkt in `manuskript/`), deren Front Matter Writer nicht lesen kann, setzt der Befehl die störenden Werte in Anführungszeichen: Werte ohne Anführungszeichen auf einer Zeile, die einen Doppelpunkt mit Leerzeichen enthalten, auf einen Doppelpunkt enden oder mit `%`, `@` oder `` ` `` beginnen. Aus `hinweis: Rahmen: Merle erzählt` wird `hinweis: "Rahmen: Merle erzählt"`. Ein Kommentar hinter dem Wert (` # ...`) bleibt Kommentar. Feldnamen und Inhalte bleiben, auch eigene Felder.
+2. **Banddateien** heißen danach `band.yml`, ihr Inhalt bleibt.
+3. **`reihe.yml`** entsteht mit dem Titel. Eine vorhandene bleibt, wie sie ist.
+4. **Der Ordner mit den Bänden** heißt danach `baende/`.
+
+Der Text der Kapitel ändert sich nicht, jedes Byte hinter dem Front Matter bleibt. Andere Dateien fasst der Befehl nicht an: Skripte, eine `.gitignore` oder Doku, die die alten Namen nennen, muss man selbst anpassen.
+
+Gibt es ein Problem, ändert der Befehl nichts, nennt jedes Problem und endet mit Exit-Code 1:
+
+- Kopfdaten, die auch mit Anführungszeichen nicht lesbar sind (mit Zeile, "Bitte von Hand ändern."),
+- `baende/` und der alte Ordner oder `band.yml` und die alte Banddatei liegen nebeneinander,
+- es gibt weder `baende/` noch den alten Ordner,
+- `reihe.yml` fehlt und `--titel` auch,
+- ein Name unterscheidet sich nur in der Groß- und Kleinschreibung, zum Beispiel `Baende/`,
+- eine Verknüpfung liegt an einer Stelle, die der Befehl liest oder ändert; er folgt ihr nicht,
+- ein Kapitel ist größer als 4 MB, kein gültiges UTF-8 oder hat einen zweiten Namen (harte Verknüpfung).
+
+Nach dem Ausführen lädt der Befehl die Reihe, nennt jeden Fehler (siehe "Meldungen beim Laden des Reihenordners") und die Zahl der Bände, Fehler und Hinweise. Bleibt ein Fehler, ist der Exit-Code 1, die Umwandlung ist trotzdem geschehen.
+
+Scheitert ein Schritt, bleiben die Schritte davor erledigt, und ein neuer Aufruf macht danach weiter. Einen Rückweg hat der Befehl nicht: Vorher den Stand sichern, in einem Git-Repo also alles committen. Ein zweiter Lauf über eine umgewandelte Reihe meldet "Nichts umzuwandeln."

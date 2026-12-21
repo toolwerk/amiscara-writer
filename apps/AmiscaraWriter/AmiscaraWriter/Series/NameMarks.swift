@@ -54,7 +54,8 @@ struct NameMarks {
     /// Whether the shown cards are those of a certain mark; if not, a suggestion.
     private(set) var shownCertain = true
 
-    /// A new request for the text of `chapter`; returns its generation. In
+    /// A new request for the text of `chapter`, a key of the open chapter
+    /// file; returns its generation. In
     /// another chapter the cards of the one before go.
     mutating func request(chapter: String) -> Int {
         if chapter != self.chapter {

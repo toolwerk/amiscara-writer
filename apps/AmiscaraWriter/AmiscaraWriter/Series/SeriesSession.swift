@@ -140,8 +140,11 @@ final class SeriesSession {
     @ObservationIgnored var nameScannerRequest = 0
     /// The scan under way.
     @ObservationIgnored var nameTask: Task<Void, Never>?
-    /// The text last asked for, with its chapter and version.
-    @ObservationIgnored var lastNameInput: (chapter: ChapterRef, version: Int, text: String)?
+    /// The text last asked for, with the open file it belongs to (`nameDocument`) and its version.
+    @ObservationIgnored var lastNameInput: (document: Int, version: Int, text: String)?
+    /// Counts every chapter file opened or closed: the names belong to one
+    /// open file, also if reordering renames it.
+    @ObservationIgnored var nameDocument = 0
     /// A line to put the cursor in once its chapter is shown (a finding).
     @ObservationIgnored private var pendingLine: (chapter: ChapterRef, line: UInt64)?
     /// Counts every wish for a line of the chapter already shown.

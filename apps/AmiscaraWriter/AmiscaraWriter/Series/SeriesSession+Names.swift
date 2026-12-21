@@ -53,7 +53,7 @@ extension SeriesSession {
                 nameScanner = nil
                 // No marks rather than those of an almanac that no longer loads.
                 guard let input = lastNameInput else { return }
-                let chapter = Self.nameChapterKey(input.chapter)
+                let chapter = String(input.document)
                 let generation = names.request(chapter: chapter)
                 if names.finish(generation: generation, chapter: chapter, version: input.version, names: ScannedNames()) {
                     namesRevision += 1
@@ -67,12 +67,13 @@ extension SeriesSession {
     /// already asked for is not scanned again unless `again` (a new load of
     /// the surface, a new almanac).
     func scanNames(text: String, version: Int, again: Bool = false) {
-        guard let chapter = shownChapter else { return }
-        if !again, let last = lastNameInput, last.chapter == chapter, last.version == version, last.text == text {
+        guard shownChapter != nil else { return }
+        if !again, let last = lastNameInput, last.document == nameDocument, last.version == version, last.text == text {
             return
         }
-        lastNameInput = (chapter, version, text)
-        let key = Self.nameChapterKey(chapter)
+        lastNameInput = (nameDocument, version, text)
+        // Not the file name: reordering renames the open file, and the cards stay.
+        let key = String(nameDocument)
         let generation = names.request(chapter: key)
         nameTask?.cancel()
         // The scanner comes later; it scans the latest text then.
@@ -108,16 +109,14 @@ extension SeriesSession {
         }
     }
 
-    /// No chapter text is shown any more: marks and cards go.
+    /// The open chapter file is closed (another one follows, or none): marks
+    /// and cards go, results asked for it no longer count.
     func closeNames() {
+        nameDocument += 1
         nameTask?.cancel()
         nameTask = nil
         lastNameInput = nil
         names.close()
-    }
-
-    private static func nameChapterKey(_ chapter: ChapterRef) -> String {
-        chapter.bookFolder + "/" + chapter.file
     }
 
     private nonisolated static func key(_ entry: EntryRef) -> String {

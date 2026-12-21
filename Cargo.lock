@@ -3181,6 +3181,7 @@ dependencies = [
  "tempfile",
  "writer-core",
  "writer-export",
+ "writer-index",
  "writer-model",
  "zip",
 ]

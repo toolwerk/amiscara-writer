@@ -210,6 +210,7 @@ tagesziel_woerter: 1000
 | `kalender` | nein | Pfad zur Kalenderdatei, relativ zum Reihenordner und in ihm, zum Beispiel `almanach/zeit/kalender.md`; Leerraum am Rand fällt weg | gregorianischer Kalender |
 | `typografie` | nein | Regeln des Editors, siehe unten | alles `aus` |
 | `stil` | nein | Stilregeln der Reihe, siehe "Stilregeln" | keine Stilprüfung |
+| `erwaehnungen` | nein | Anreden und Ausnahmen beim Erkennen von Namen, siehe "Erwähnungen" | nur die mitgelieferten Anreden |
 | `tagesziel_woerter` | nein | Tagesziel in Wörtern als ganze Zahl ab 0, siehe "Wortzahl und Ziele" | kein Tagesziel |
 
 `typografie` hat zwei Felder. Ein unbekannter Wert ergibt einen Hinweis, dann gilt `aus`.
@@ -914,6 +915,52 @@ Führt ein Verweis zu genau einem Eintrag, zählt er dort als Rückverweis: Zu j
 
 Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme lösen Wiki-Links über den Dateinamen auf, viele auch über das Feld `aliases`, das Writer dafür schreibt (siehe "Felder aller Typen"). Dort führen dann auch `[[Bernadette von Aktenberg]]` und `[[Bernadette]]` zum Eintrag. Programme, die `aliases` nicht kennen, finden nur Verweise per Pfad oder Kennung. Wer die Dateien auch dort lesen will, schreibt die Kennung und setzt den Namen als Anzeigetext: `[[figuren/bernadette|Bernadette]]` oder `[[bernadette|Bernadette von Aktenberg]]`.
 
+### Erwähnungen
+
+Writer findet im Manuskript, wo Einträge des Almanachs vorkommen, auch ohne Verweis, und führt darüber einen Index: je Eintrag die Bände und Kapitel mit der Zahl der Stellen, die erste und die letzte. In der App ist davon noch nichts zu sehen, den Index baut bisher der Befehl `amiscara-writer index` auf (siehe "Index neu aufbauen").
+
+**Was gelesen wird.** Der Manuskripttext eines Kapitels: Absätze, Überschriften, Zitate, Listen, Tabellen und die Fußnoten, die er benutzt. Kopfdaten, Werkstatt, Kommentare, Code, Linkziele und eingebettete Dateien zählen nicht.
+
+**Woran Writer einen Eintrag erkennt.** An `name` und `aliase`:
+
+- Ein Artikel am Anfang des Namens und bei Figuren Anreden am Anfang dürfen fehlen: "Dr. Greta Tann" steht auch als "Greta Tann" im Text. ` / ` trennt zwei Namen. Ein Zusatz in Klammern darf fehlen; heißt ein anderer Eintrag genau so, gilt der andere.
+- Gebeugt wird wie bei der Prüfung der Namen (siehe "Namen prüfen", "Was als Name gilt"), jedes Wort des Namens für sich: "des Goldenen Hirschs" ist "Goldener Hirsch".
+- Was im Almanach groß beginnt, muss es auch im Text. Ein Kürzel aus Großbuchstaben gilt nur so geschrieben, höchstens mit `s` dahinter.
+- Zwischen den Wörtern eines Namens muss stehen, was im Almanach dort steht. Ein Zeilenumbruch im Absatz und die Zeichen einer Hervorhebung stören nicht.
+- Figuren erkennt Writer auch an einem Teil ihres Namens: an jedem großgeschriebenen Wort ab drei Buchstaben, ein Name mit Bindestrich zählt als ein Teil. Anreden zählen nicht, außer am Ende ("Anna König"), ebenso wenig "von" und Ähnliches und alles ab einem Artikel, "vom", "zum", "zur", "im" oder "am" ("Greta die Kühne"). Stehen mehrere Teile hintereinander, gelten nur die Figuren, die alle tragen.
+- Es gilt der längste Name, der an einer Stelle passt. Von mehreren gilt der, der genau so geschrieben ist, vor einem gebeugten, und der Name einer Figur vor dem Namensteil einer anderen. Hinter einer Anrede steht eine Figur, wenn eine passt; hinter "in" ein Ort, wenn einer passt, und keine Figur.
+
+**Erwähnung oder Vorschlag.** Nur was eindeutig ist, zählt als Auftritt:
+
+| Stelle | Art |
+|---|---|
+| Verweis `[[…]]`, der zu genau einem Eintrag führt | Erwähnung |
+| Name oder Alias genau eines Eintrags | Erwähnung |
+| Namensteil, den nur eine Figur trägt | Erwähnung |
+| Name, Namensteil oder Verweis, der zu mehreren Einträgen passt | Vorschlag mit allen Einträgen, höchstens 20 |
+| Name als Teil eines Worts mit Bindestrich ("Greta-Akte", "AHW-12-7") | Vorschlag |
+
+Zusammensetzungen ohne Bindestrich ("Stempelhalter") findet der Index nicht. Vorschläge bestätigen oder verwerfen kann man noch nicht (#339). Heißt ein Eintrag mit Beschreibung, etwa "Tannfurt - Hauptstadt", erkennt Writer "Tannfurt" nur, wenn das als Alias dabei steht.
+
+**Regeln der Reihe.** Der Block `erwaehnungen` in der `reihe.yml`:
+
+```yaml
+erwaehnungen:
+  anreden: [Archivrat, Archivrätin]
+  ausnahmen: [Stempel, Mantel]
+```
+
+| Feld | Inhalt |
+|---|---|
+| `anreden` | Titel und Anreden, die allein nie eine Figur meinen, zusätzlich zu den mitgelieferten |
+| `ausnahmen` | Wörter, die allein nie als Erwähnung oder Vorschlag zählen, auch gebeugt. In einem längeren Namen, hinter einer Anrede ("Frau Mantel") und als Verweis zählen sie weiter |
+
+Beide Listen nehmen einzelne Wörter ohne Rücksicht auf Groß- und Kleinschreibung, ein Punkt am Ende ("Dr.") ist erlaubt. Was kein einzelnes Wort ist, zählt nicht und ergibt einen Hinweis, ebenso mehr als 500 Wörter; dann gelten die ersten 500.
+
+Die mitgelieferten Anreden: Herr, Frau, Fräulein, Doktor, Doktorin, Dr., Professor, Professorin, Prof., Magister, Magistra, Mag., Meister, Meisterin, Direktor, Direktorin, Kommissar, Kommissarin, Inspektor, Inspektorin, Hauptmann, Leutnant, Major, Oberst, General, Kapitän, Pater, Bruder, Schwester, Pfarrer, Pfarrerin, Bischof, Tante, Onkel, König, Königin, Kaiser, Kaiserin, Prinz, Prinzessin, Fürst, Fürstin, Herzog, Herzogin, Graf, Gräfin, Baron, Baronin, Freiherr, Freifrau, Ritter, Sir, Lady, Lord.
+
+**Wo der Index liegt.** Der Index ist aus den Dateien abgeleitet, eine SQLite-Datei je Reihe, nie im Reihenordner: auf dem Mac unter `~/Library/Caches/net.staude.amiscara.writer/erwaehnungen/`, unter Linux unter `$XDG_CACHE_HOME/amiscara-writer/erwaehnungen/` (ohne die Variable `~/.cache/…`), unter Windows unter `%LOCALAPPDATA%\amiscara-writer\erwaehnungen\`. Er enthält Fundstellen und Kennungen, keinen Text aus dem Manuskript. Er lässt sich jederzeit löschen; eine beschädigte Datei oder eine aus einer anderen Version von Writer ersetzt Writer selbst. Der Name der Datei hängt am Pfad des Reihenordners, nach einem Umzug entsteht deshalb eine neue, und die alte bleibt im Cache liegen.
+
 ### Einträge anlegen und ändern
 
 Writer legt einen Eintrag als Entwurf an und ändert ihn Feld für Feld. Alles, was eine Änderung nicht berührt, bleibt Zeichen für Zeichen stehen: andere Felder, auch eigene, ihre Reihenfolge, Kommentarzeilen zwischen den Feldern und der Text darunter. Jede Änderung wird sofort gespeichert. Die Kodierung der Datei bleibt erhalten, ebenso ihre Zeilenenden, solange sie durchgehend dieselben sind. Mischt eine Datei verschiedene Zeilenenden, schreibt Writer beim Speichern alle Zeilen mit dem Zeilenende, das am häufigsten vorkommt, bei Gleichstand mit `\n`. Ein Zeichen, das es in der Kodierung der Datei nicht gibt, speichert Writer nicht und meldet das.
@@ -1226,6 +1273,21 @@ baende/band-2/band.yml:3:9: Hinweis: Unbekannter Wert `offen`, bekannt sind `ide
 - Eine vorhandene Datei am Ziel wird ersetzt. Damit eine vertauschte Angabe kein Kapitel überschreibt, ist ein Ziel mit anderer Endung ein falscher Aufruf. Liegt am Ziel eine Verknüpfung oder ein Ordner, schreibt der Befehl nicht.
 - Lässt sich die Reihe nicht laden oder der Band nicht exportieren, endet der Befehl mit Exit-Code 1, und am Ziel ändert sich nichts. Nur wenn sich im Zielordner keine Dateien anlegen lassen, schreibt der Befehl direkt in eine vorhandene Datei; scheitert das mittendrin, ist sie unvollständig.
 - Meldungen, nach denen etwas im Export fehlen kann, stehen auf der Fehlerausgabe, in der Form wie bei `oeffnen`: Fehler in `reihe.yml` und im Band (ohne lesbare `band.yml` steht der Name des Ordners als Titel) und Dateien und Ordner des Bandes, die Writer übergeht. Die Datei entsteht trotzdem, der Exit-Code bleibt 0; scheitert der Export, stehen sie vor dem Grund. Alle Meldungen zeigt `oeffnen`.
+
+### Index neu aufbauen
+
+`amiscara-writer index <reihe>` liest alle Kapitel und baut den Index der Erwähnungen neu auf (siehe "Erwähnungen"). An der Reihe ändert sich nichts:
+
+```
+$ amiscara-writer index .
+band-1  12 Kapitel  1577 Erwähnungen  212 Vorschläge
+band-2  3 Kapitel  240 Erwähnungen  31 Vorschläge
+1817 Erwähnungen, 243 Vorschläge
+Index: /Users/anna/Library/Caches/net.staude.amiscara.writer/erwaehnungen/5c1f….sqlite
+```
+
+- `--ablage <ordner>` legt den Index in einen anderen Ordner; fehlt er, legt der Befehl ihn an. Ein Ordner in der Reihe ist nicht erlaubt.
+- Ein Band ohne lesbares Kapitel hat keine Zeile. Fehler der Reihe stehen auf der Fehlerausgabe, in der Form wie bei `oeffnen`: Was Writer nicht lesen kann, fehlt im Index. Der Exit-Code bleibt 0, wenn der Index entstanden ist, sonst ist er 1.
 
 ### Buch-Repo umwandeln
 

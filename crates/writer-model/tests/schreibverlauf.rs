@@ -350,6 +350,11 @@ fn follows_no_link_and_keeps_the_file_without_the_right_to_write() {
             writer_model::read_writing_log(dir.path(), A),
             Err(LogError::Read(_))
         ));
+        // Not `false`: the id would be dropped and a booking done count twice.
+        assert!(matches!(
+            writer_model::has_writing_log(dir.path(), A),
+            Err(LogError::Read(_))
+        ));
     }
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("rights");
 }

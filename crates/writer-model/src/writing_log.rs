@@ -117,16 +117,13 @@ pub fn has_writing_log(root: &Path, device: &str) -> Result<bool, LogError> {
     if !is_log_id(device) {
         return Err(LogError::Input);
     }
-    match open_series(root)?.folder(LOG_FOLDER) {
-        Ok(folder) => folder
-            .kind(&format!("{device}.yml"))
-            .map(|kind| kind.is_some())
-            .map_err(|e| LogError::Read(e.to_string())),
-        Err(OpenRefusal::Unreadable(e)) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(LogError::Read(e.to_string()))
-        }
-        Err(_) => Ok(false),
-    }
+    let Some(folder) = open_log_folder(root)? else {
+        return Ok(false);
+    };
+    folder
+        .kind(&format!("{device}.yml"))
+        .map(|kind| kind.is_some())
+        .map_err(|e| LogError::Read(e.to_string()))
 }
 
 /// The file of one device.
@@ -146,13 +143,8 @@ struct DeviceLog {
 /// right now, which says nothing about its log.
 pub fn read_writing_log(root: &Path, device: &str) -> Result<WritingLog, LogError> {
     let mut log = WritingLog::default();
-    let series = open_series(root)?;
-    let folder = match series.folder(LOG_FOLDER) {
-        Ok(folder) => folder,
-        Err(OpenRefusal::Unreadable(e)) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(LogError::Read(e.to_string()));
-        }
-        Err(_) => return Ok(log),
+    let Some(folder) = open_log_folder(root)? else {
+        return Ok(log);
     };
     let mut devices: Vec<String> = folder
         .entries()
@@ -177,6 +169,18 @@ pub fn read_writing_log(root: &Path, device: &str) -> Result<WritingLog, LogErro
         }
     }
     Ok(log)
+}
+
+/// Opens the folder of the logs in the series folder `root`; `None` if there is none, or a
+/// link or file in its place. Not readable right now is an error: that says nothing.
+fn open_log_folder(root: &Path) -> Result<Option<OpenDir>, LogError> {
+    match open_series(root)?.folder(LOG_FOLDER) {
+        Ok(folder) => Ok(Some(folder)),
+        Err(OpenRefusal::Unreadable(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(LogError::Read(e.to_string()))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 /// Opens the series folder `root`. Another folder may lie at the path by now, e.g. the

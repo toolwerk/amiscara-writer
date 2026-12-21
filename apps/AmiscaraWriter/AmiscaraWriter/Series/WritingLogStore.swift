@@ -222,10 +222,12 @@ final class WritingLogStore {
     private func nextBooking(key: String) -> WritingLogFile.Booking? {
         guard file != nil, content.version >= WritingLogFile.currentVersion else { return nil }
         let before = content
-        if var booking = content.bookings[key] {
-            if booking.device != nil { return booking }
-            // Without an id (`dropForeignID`, or taken out by hand) it gets one, kept first too.
-            booking.device = deviceID(key: key)
+        if let waiting = content.bookings[key] {
+            if waiting.device != nil { return waiting }
+            // Without an id (`dropForeignID`, or taken out by hand) it gets one, kept first
+            // too. Its own id is new as well: the first series may hold the old one.
+            let booking = WritingLogFile.Booking(
+                id: Self.newID(), device: deviceID(key: key), days: waiting.days)
             content.bookings[key] = booking
             guard write() else {
                 content = before

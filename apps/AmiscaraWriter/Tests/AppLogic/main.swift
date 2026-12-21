@@ -756,6 +756,8 @@ do {
     fake.put([day: 50], device: shared, path: g)
     // Schon eingetragen, der Mac weiß es nur noch nicht
     try! fake.folder.book(f, shared, done, [today: 30])
+    // Der Umstieg ist gesichert, das Nachtragen von F folgt erst nach einem neuen Start
+    await WritingLogStore(file: sharedFile, folder: fake.folder).settle(forSeriesAt: e).value
     let moved = WritingLogStore(file: sharedFile, folder: fake.folder)
     for path in [e, f, g, h] { await moved.settle(forSeriesAt: path).value }
     check(moved.log(forSeriesAt: e).days == [day: 100, today: 5], "der Verlauf unter der gemeinsamen Kennung zählt weiter, einmal")
@@ -801,9 +803,30 @@ do {
     await movedAgain.settle(forSeriesAt: e).value
     fake.refuse(false)
     fake.empty(e)
+    // Die neue Kennung geht erst in die Reihe, wenn der Mac sie festhält
+    let booked = fake.bookings
+    try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: place.path)
+    if !fm.isWritableFile(atPath: place.path) {
+        await movedAgain.settle(forSeriesAt: e).value
+        check(fake.bookings == booked && movedAgain.log(forSeriesAt: e).words(on: today) == 6,
+              "ohne festgehaltene neue Kennung wird nichts eingetragen")
+    }
+    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: place.path)
     await movedAgain.settle(forSeriesAt: e).value
     check(movedAgain.log(forSeriesAt: e).days == [today: 6] && fake.devices(e).count == 1 && fake.devices(e) != hung,
           "auch ein hängendes Eintragen bringt die Kennung nicht in eine andere Reihe")
+
+    // In der ersten Reihe angekommen, der Mac weiß es nicht: auch die Kennung des Eintragens bleibt dort
+    fake.loseAnswer(true)
+    movedAgain.add(3, on: today, forSeriesAt: e)
+    await movedAgain.settle(forSeriesAt: e).value
+    fake.loseAnswer(false)
+    let arrived = fake.log(fake.devices(e)[0], e)?.lastBooking
+    fake.empty(e)
+    await movedAgain.settle(forSeriesAt: e).value
+    let other = fake.log(fake.devices(e)[0], e)
+    check(arrived != nil && other?.days == [today: 3] && other?.lastBooking != arrived,
+          "zwei Reihen nennen nie dasselbe Eintragen")
 
     // Nur Nullen: keine Datei wegen nichts
     last.add(4, on: today, forSeriesAt: "/reihe/c")

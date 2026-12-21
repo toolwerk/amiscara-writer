@@ -337,7 +337,7 @@ Einzelheiten zum Format stehen in [`format.md`](format.md), was davon noch nicht
 
 1. **Angaben je Szene** als eine Kommentarzeile direkt am Szenenanfang, zum Beispiel `<!-- perspektive: Bernadette; ort: Hafen -->` (#143, Umsetzung #287).
 2. **Schreibverlauf** im Reihenordner, je Gerät eine eigene Datei, beim Anzeigen zusammengezählt (#177, Umsetzung #288).
-3. **Umordnen zählt nicht als Bearbeitung**: Nur umnummerierte Dateien behalten ihr Änderungsdatum (#204, Umsetzung #289).
+3. **Umordnen zählt nicht als Bearbeitung**: Umnummerierte Dateien bekommen ein neues Änderungsdatum, damit der Abgleich sicher bleibt; Writer merkt sich auf dem Mac das alte und zeigt es in der Reihenübersicht, bis die Datei wieder geändert wird. Auf anderen Geräten gelten sie als bearbeitet (#204, umgesetzt mit #289).
 4. **Sichern über eine Verknüpfung** lehnt der Kern selbst ab (#209).
 5. **Zusätzliches Feld `aliases`** mit Name und anderen Namen für andere Markdown-Programme; Dateinamen und Links bleiben (#151, umgesetzt mit #290).
 6. **Keine Markierung von Merkmalen** im Text (#163).

@@ -94,10 +94,11 @@ pub use history::{
 };
 pub use mention::{MAX_MENTION_WORDS, MentionRules, STANDARD_TITLES};
 pub use reorder::{
-    ChapterMove, ExpectedChapter, KeptSource, NumberChange, ReorderError, Reordered, SceneAt,
-    Stage, TextStep, move_chapter, move_chapter_with, move_scene, move_scene_out, move_scene_to,
-    move_scene_to_with, move_scene_with, reorder_chapters, reorder_chapters_back,
-    reorder_chapters_with, take_back_texts, undo_move_chapter, undo_move_chapter_with,
+    ChapterMove, ExpectedChapter, KeptSource, MoveUndone, NumberChange, Renumbered, ReorderError,
+    Reordered, SceneAt, Stage, TextStep, move_chapter, move_chapter_with, move_scene,
+    move_scene_out, move_scene_to, move_scene_to_with, move_scene_with, reorder_chapters,
+    reorder_chapters_back, reorder_chapters_with, take_back_texts, undo_move_chapter,
+    undo_move_chapter_with,
 };
 pub use scene::{Scene, SceneInfo, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};

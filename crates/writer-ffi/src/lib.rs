@@ -64,9 +64,10 @@ pub use import::{
     import_apply, import_inspect, import_plan, import_targets,
 };
 pub use reorder::{
-    ChapterMove, ChapterRename, ChapterReorder, KeptSource, NumberChange, ReorderFailure,
-    ScenePlace, TextStep, move_chapter, move_scene, move_scene_back, move_scene_to,
-    reorder_chapters, reorder_chapters_back, undo_move_chapter, undo_text_steps,
+    ChapterMove, ChapterMoveUndone, ChapterRename, ChapterReorder, KeptSource, NumberChange,
+    RenumberedChapter, ReorderFailure, ScenePlace, TextStep, move_chapter, move_scene,
+    move_scene_back, move_scene_to, reorder_chapters, reorder_chapters_back, undo_move_chapter,
+    undo_text_steps,
 };
 pub use review::{
     FindingChapter, FindingCheck, FindingMark, FindingScope, FindingSuggestion, ReviewFailure,

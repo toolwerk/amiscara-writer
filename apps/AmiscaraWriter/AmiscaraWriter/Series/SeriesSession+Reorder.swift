@@ -61,7 +61,9 @@ extension SeriesSession {
         case .success(let done):
             let step = ChapterMoveStep(done)
             chapterMoved(step.names, step: step)
+            keepTimes(step.names, done.renumbered.map(ChapterRenumbering.init))
             await reloadAfterReorder()
+            forgetOldTimes()
             info = withSourcesLeft(
                 done.sourcesKept.map(SourceLeft.init),
                 String(localized: "Kapitel in „\(target.label)“ verschoben. Zurück über Bearbeiten > Umordnen rückgängig."))
@@ -84,10 +86,12 @@ extension SeriesSession {
         let path = path
         let result = await Task.detached { Result { try step.undo(path) } }.value
         switch result {
-        case .success(let left):
+        case .success(let undone):
             chapterMoveUndone(step)
+            keepTimes(step.namesBack, undone.renumbered)
             await reloadAfterReorder()
-            return .done(left: left)
+            forgetOldTimes()
+            return .done(left: undone.left)
         case .failure(let error):
             let failure = reorderFailure(error)
             for folder in [step.from.bookFolder, step.to.bookFolder] {
@@ -291,8 +295,11 @@ extension SeriesSession {
             chaptersRenamed(
                 inBook: bookFolder, names,
                 previousOrder: undoing ? nil : OutlineReorder.orderBefore(before, renamed: names), left: left)
+            keepTimes(
+                OutlineReorder.names(inBook: bookFolder, names), done.renumbered.map(ChapterRenumbering.init))
             // Loads the almanac again too, so its form shows the new sources.
             await reloadAfterReorder()
+            forgetOldTimes()
             return .done(left: left)
         case .failure(let error):
             let failure = reorderFailure(error)
@@ -377,6 +384,29 @@ extension SeriesSession {
         }
     }
 
+    /// Reordering is no work on a chapter: the overview goes on showing when
+    /// the `renumbered` were worked on before. `names` are the new names of
+    /// the step.
+    private func keepTimes(_ names: ChapterNames, _ renumbered: [ChapterRenumbering]) {
+        renumberedStore.change(forSeriesAt: path) { times in
+            times.follow(names)
+            for told in renumbered { times.add(told.chapter, before: told.before, after: told.after) }
+        }
+    }
+
+    /// Drops the times of chapters changed since they were renumbered, by
+    /// the outline just loaded.
+    private func forgetOldTimes() {
+        guard let outline else { return }
+        var modified: [ChapterRef: Date] = [:]
+        for book in outline.books {
+            for chapter in book.chapters {
+                modified[ChapterRef(bookFolder: book.folder, file: chapter.file)] = chapter.modified
+            }
+        }
+        renumberedStore.change(forSeriesAt: path) { $0.prune(modified) }
+    }
+
     /// Loads the outline again; a load under way may have read the files
     /// before they changed.
     private func reloadAfterReorder() async {
@@ -393,6 +423,13 @@ extension SourceLeft {
     }
 }
 
+extension ChapterRenumbering {
+    init(_ told: RenumberedChapter) {
+        self.init(
+            chapter: ChapterRef(bookFolder: told.bookFolder, file: told.file), before: told.before, after: told.after)
+    }
+}
+
 extension ChapterMoveStep {
     /// The step for the move `done` of the core.
     init(_ done: ChapterMove) {
@@ -406,7 +443,8 @@ extension ChapterMoveStep {
             }
         }
         self.init(from: from, to: to, names: names) { path in
-            try undoMoveChapter(seriesPath: path, done: done).map(SourceLeft.init)
+            let undone = try undoMoveChapter(seriesPath: path, done: done)
+            return (undone.sourcesKept.map(SourceLeft.init), undone.renumbered.map(ChapterRenumbering.init))
         }
     }
 }

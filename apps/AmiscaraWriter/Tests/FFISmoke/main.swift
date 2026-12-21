@@ -247,12 +247,36 @@ do {
         try String(contentsOf: first, encoding: .utf8) == "---\nkapitel: 1\n---\nDrei.\n",
         try String(contentsOf: second, encoding: .utf8) == "---\nkapitel: 2\n---\nEins.\n\n---\n\nZwei.\n"
     else { fail("Kapitel nach dem Umordnen weichen ab: \(renamed)") }
+    // Die gemeldete Zeit ist genau die, die die Gliederung danach liest.
+    func modified(_ folder: String, _ file: String) throws -> Date? {
+        try loadSeries(path: temp.path).books.first { $0.folder == folder }?
+            .chapters.first { $0.file == file }?.modified
+    }
+    func fits(_ told: [RenumberedChapter], _ files: Set<String>) throws -> Bool {
+        try Set(told.map { "\($0.bookFolder)/\($0.file)" }) == files
+            && told.allSatisfy { try modified($0.bookFolder, $0.file) == $0.after && $0.before <= $0.after }
+    }
+    let both: Set = ["01/01-kapitel.md", "01/02-kapitel.md"]
+    guard try fits(renamed.renumbered, both)
+    else { fail("Zeiten der umnummerierten Kapitel weichen ab: \(renamed.renumbered)") }
+    // Noch einmal umgeordnet: die alte Zeit ist genau die neue vom Schritt davor.
+    let again = try reorderChapters(
+        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"])
+    guard try fits(again.renumbered, both), again.renumbered.allSatisfy({ told in
+        renamed.renumbered.contains { $0.file != told.file && $0.after == told.before }
+    }) else { fail("Zeiten nach dem zweiten Umordnen weichen ab: \(again.renumbered)") }
+    let back = try reorderChaptersBack(
+        seriesPath: temp.path, bookFolder: "01", order: ["02-kapitel.md", "01-kapitel.md"], kept: again.sourcesKept)
+    guard try fits(back.renumbered, both), back.renumbered.allSatisfy({ told in
+        again.renumbered.contains { $0.file != told.file && $0.after == told.before }
+    }) else { fail("Zeiten nach dem Zurücknehmen weichen ab: \(back.renumbered)") }
     let moved = try moveScene(
         seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 2, to: 1,
         openings: ["Eins.", "Zwei."])
     guard moved == "---\nkapitel: 2\n---\nZwei.\n\n---\n\nEins.\n",
         try String(contentsOf: second, encoding: .utf8) == moved
     else { fail("Szene nach dem Verschieben weicht ab: \(moved)") }
+    guard try !fits(back.renumbered, both) else { fail("eine Änderung nach dem Umordnen fällt nicht auf") }
     do {
         _ = try moveScene(
             seriesPath: temp.path, bookFolder: "01", file: "02-kapitel.md", from: 1, to: 2,
@@ -283,7 +307,10 @@ do {
     guard intoOther.toFile == "01-kapitel.md", intoOther.fromFiles == ["01-kapitel.md"],
         try String(contentsOf: other.appending(path: "01-kapitel.md"), encoding: .utf8) == firstText
     else { fail("Kapitel in anderem Band weicht ab: \(intoOther)") }
-    guard try undoMoveChapter(seriesPath: temp.path, done: intoOther).isEmpty,
+    guard try fits(intoOther.renumbered, ["01/01-kapitel.md"])
+    else { fail("Zeiten nach dem Verschieben in einen anderen Band weichen ab: \(intoOther.renumbered)") }
+    let undone = try undoMoveChapter(seriesPath: temp.path, done: intoOther)
+    guard undone.sourcesKept.isEmpty, try fits(undone.renumbered, ["01/02-kapitel.md"]),
         try String(contentsOf: first, encoding: .utf8) == firstText,
         try String(contentsOf: second, encoding: .utf8) == secondText
     else { fail("Zurücknehmen bringt das Kapitel nicht in seinen Band zurück") }

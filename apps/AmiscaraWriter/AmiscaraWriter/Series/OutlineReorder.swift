@@ -289,6 +289,14 @@ extension OutlineSelection {
     }
 }
 
+/// A chapter written anew for its number, by its name since, and the times
+/// of its file before and since.
+struct ChapterRenumbering: Equatable, Sendable {
+    let chapter: ChapterRef
+    let before: Date
+    let after: Date
+}
+
 /// A chapter that went into another book, with what takes it back.
 struct ChapterMoveStep: Equatable, Sendable {
     /// The chapter in the book it left and in the one it came to.
@@ -297,8 +305,9 @@ struct ChapterMoveStep: Equatable, Sendable {
     /// The new names of all chapters of both books, with the chapter itself.
     let names: ChapterNames
     /// Takes the move back in the series folder at the path it gets, with
-    /// what the core noted about it, and returns the sources left.
-    let undo: @Sendable (String) throws -> [SourceLeft]
+    /// what the core noted about it, and returns the sources left and the
+    /// chapters written anew for their number.
+    let undo: @Sendable (String) throws -> (left: [SourceLeft], renumbered: [ChapterRenumbering])
 
     /// The names the chapters get when the move is taken back.
     var namesBack: ChapterNames {

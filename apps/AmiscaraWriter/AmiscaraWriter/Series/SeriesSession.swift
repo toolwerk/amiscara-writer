@@ -150,6 +150,9 @@ final class SeriesSession {
     /// the outline read and stays, older ones go (`RecentChapters.kept`).
     private var savedAt: [ChapterRef: Date] = [:]
 
+    /// When renumbered chapters were worked on (`RenumberedTimes.swift`).
+    @ObservationIgnored let renumberedStore: RenumberedStore
+
     /// Where text that cannot be saved is kept on this Mac (`Recovery.swift`).
     @ObservationIgnored let recoveryStore: RecoveryStore
     /// Names the files this window writes there.
@@ -172,8 +175,12 @@ final class SeriesSession {
     var isRecovering = false
     @ObservationIgnored var recoveryLoaded = false
 
-    init(path: String, logStore: WritingLogStore = .shared, recoveryStore: RecoveryStore = .shared) {
+    init(
+        path: String, logStore: WritingLogStore = .shared, recoveryStore: RecoveryStore = .shared,
+        renumberedStore: RenumberedStore = .shared
+    ) {
         self.path = path
+        self.renumberedStore = renumberedStore
         self.logStore = logStore
         self.recoveryStore = recoveryStore
         writingLog = logStore.log(forSeriesAt: path)
@@ -1062,11 +1069,13 @@ final class SeriesSession {
     }
 
     private func candidates(of book: BookOutline) -> [RecentChapters.Candidate] {
-        book.chapters.map { chapter in
+        let renumbered = renumberedStore.times(forSeriesAt: path)
+        return book.chapters.map { chapter in
             let ref = ChapterRef(bookFolder: book.folder, file: chapter.file)
+            let worked = renumbered.shown(ref, modified: chapter.modified)
             return RecentChapters.Candidate(
                 chapter: ref,
-                modified: RecentChapters.time(of: ref, outline: chapter.modified, saved: savedAt))
+                modified: RecentChapters.time(of: ref, outline: worked, saved: savedAt))
         }
     }
 

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use writer_check::{IntendedMark, ReviewError, Suggestion};
+use writer_check::{IntendedMark, Origin, ReviewError, ReviewRun, ReviewScope, Suggestion};
 use writer_model::{BOOKS, MANUSCRIPT};
 
 use crate::SeriesError;
@@ -206,9 +206,82 @@ impl From<writer_check::ReviewFinding> for ReviewFinding {
 /// If `path` is not a folder, cannot be read or has no `reihe.yml`.
 #[uniffi::export]
 pub fn review_series(path: String) -> Result<SeriesReview, SeriesError> {
-    let root = Path::new(&path);
+    run_on(&path, &ReviewRun::everything())
+}
+
+/// The part of the series a run is about, mirrors `writer_check::ReviewScope`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FindingScope {
+    /// Every chapter and the almanac.
+    Series,
+    /// The files of the book in `book_folder` under `baende/`.
+    Book { book_folder: String },
+    /// The chapter `file` in `manuskript/` of the book in `book_folder`.
+    Chapter { book_folder: String, file: String },
+}
+
+impl From<FindingScope> for ReviewScope {
+    fn from(scope: FindingScope) -> Self {
+        match scope {
+            FindingScope::Series => Self::Series,
+            FindingScope::Book { book_folder } => Self::Book(book_folder),
+            FindingScope::Chapter { book_folder, file } => Self::Chapter {
+                book: book_folder,
+                file,
+            },
+        }
+    }
+}
+
+/// A check the author can switch on or off for a run.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FindingCheck {
+    /// Stable name of the check, e.g. `konsistenz`.
+    pub id: String,
+    /// The name for the author, as in `ReviewFinding::origin`.
+    pub label: String,
+}
+
+/// Every check there is, in the order in which they run.
+#[uniffi::export]
+#[must_use]
+pub fn finding_checks() -> Vec<FindingCheck> {
+    Origin::ALL
+        .into_iter()
+        .map(|origin| FindingCheck {
+            id: origin.id().to_owned(),
+            label: origin.label().to_owned(),
+        })
+        .collect()
+}
+
+/// Like [`review_series`], but only with the checks named in `checks` (`FindingCheck::id`,
+/// unknown names are passed over) and only with findings in the files of `scope`.
+///
+/// # Errors
+///
+/// If `path` is not a folder, cannot be read or has no `reihe.yml`, or if the book or
+/// chapter of `scope` is not there: no findings would then say that all is well.
+#[uniffi::export]
+pub fn review_series_run(
+    path: String,
+    scope: FindingScope,
+    checks: Vec<String>,
+) -> Result<SeriesReview, SeriesError> {
+    let run = ReviewRun {
+        scope: scope.into(),
+        checks: checks.iter().filter_map(|id| Origin::from_id(id)).collect(),
+    };
+    run_on(&path, &run)
+}
+
+fn run_on(path: &str, run: &ReviewRun) -> Result<SeriesReview, SeriesError> {
+    let root = Path::new(path);
     let folder = writer_model::load_series(root)?;
-    let review = writer_check::review(root, &folder);
+    if !run.scope.is_in(&folder) {
+        return Err(SeriesError::ScopeGone);
+    }
+    let review = writer_check::review_run(root, &folder, run);
     Ok(SeriesReview {
         findings: review.findings.into_iter().map(Into::into).collect(),
         note: review.note,

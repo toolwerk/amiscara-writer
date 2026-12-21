@@ -40,6 +40,15 @@ final class FindingsReview {
     private(set) var decisionRevision = 0
     /// Whether the window shows the list.
     var isShown = false
+    /// The part of the series the author chose for the next run; `scope` is
+    /// what holds of it now. Kept only as long as the window is open.
+    var chosenScope: RunScope = .series
+    /// Every check of the core.
+    let allChecks: [RunCheck]
+    /// `RunCheck.id` of the checks chosen for the next run.
+    var checks: Set<String>
+    /// What the list shows the findings of, and when that run ended.
+    private(set) var lastRun: (run: FindingRun, finished: Date)?
     /// The check whose findings are shown, `nil` for all.
     var origin: String?
     /// Whether intended findings and those set aside are shown too.
@@ -53,26 +62,42 @@ final class FindingsReview {
     @ObservationIgnored private var changedDuringRun: Set<ChapterRef> = []
     /// Whether chapter files got new names since the run under way began to read.
     @ObservationIgnored private var renamedDuringRun = false
+    /// What the latest run checks; its chapter follows new file names.
+    @ObservationIgnored private var underway: FindingRun?
 
     init(path: String) {
         self.path = path
+        allChecks = findingChecks().map { RunCheck(id: $0.id, label: $0.label) }
+        checks = Set(allChecks.map(\.id))
     }
 
     var isRunning: Bool { phase == .running }
+
+    /// Whether a run can start now.
+    var canRun: Bool { !isRunning && !isActing && !checks.isEmpty }
+
+    /// The part of the series the next run is about.
+    var scope: RunScope {
+        FindingRun.valid(
+            chosenScope, bookFolders: session?.outline?.books.map(\.folder) ?? [],
+            openChapter: session?.selection?.chapter)
+    }
 
     /// The findings to show now.
     var visible: [FindingItem] {
         list.visible(origin: origin, showDone: showsDone)
     }
 
-    /// Checks the whole series. Only the result of the latest run counts;
-    /// while a decision is written, no check starts.
+    /// Runs the chosen checks on the chosen part of the series. Only the
+    /// result of the latest run counts; while a decision is written, no
+    /// check starts.
     func run() async {
-        guard !isActing else { return }
-        await check()
+        guard !isActing, !checks.isEmpty else { return }
+        await check(FindingRun(scope: scope, checks: checks))
     }
 
-    private func check() async {
+    private func check(_ wanted: FindingRun) async {
+        underway = wanted
         runs += 1
         let run = runs
         phase = .running
@@ -81,10 +106,17 @@ final class FindingsReview {
         // An entry open in the form of the almanac as well.
         let entrySaved = await session?.almanac.flush() ?? true
         let saved = await session?.flush() ?? true
+        // Overtaken while saving: `underway` and what changed belong to the newer run.
+        guard run == runs else { return }
         changedDuringRun = []
         renamedDuringRun = false
+        let current = underway ?? wanted
         let path = path
-        let result = await Task.detached { Result { try reviewSeries(path: path) } }.value
+        let scope = FindingScope(current.scope)
+        let checks = Array(current.checks)
+        let result = await Task.detached {
+            Result { try reviewSeriesRun(path: path, scope: scope, checks: checks) }
+        }.value
         guard run == runs else { return }
         // Reordering renames files: a result read meanwhile may hold old or
         // new names, and the list is told the new ones only at its end.
@@ -95,7 +127,7 @@ final class FindingsReview {
         }
         guard run == runs else { return }
         if reordered || renamedDuringRun {
-            await check()
+            await check(underway ?? current)
             return
         }
         switch result {
@@ -110,6 +142,7 @@ final class FindingsReview {
                 stale: stale)
             note = review.note
             unsavedEntry = !entrySaved
+            lastRun = (current, Date())
             if let origin, !list.origins.contains(origin) { self.origin = nil }
             phase = .done
         case .failure(let error):
@@ -128,6 +161,9 @@ final class FindingsReview {
     /// Chapter files of a book got new names while their text stayed.
     func chaptersRenamed(inBook bookFolder: String, _ names: [String: String]) {
         list.renameChapters(inBook: bookFolder, names)
+        chosenScope = chosenScope.renamed(inBook: bookFolder, names)
+        underway = underway?.renamed(inBook: bookFolder, names)
+        if let last = lastRun { lastRun = (last.run.renamed(inBook: bookFolder, names), last.finished) }
         changedDuringRun = Set(
             changedDuringRun.map { chapter in
                 guard chapter.bookFolder == bookFolder, let file = names[chapter.file] else { return chapter }
@@ -145,7 +181,7 @@ final class FindingsReview {
         }
     }
 
-    /// Carries out the proposal of `item`, then loads and checks again.
+    /// Carries out the proposal of `item`, then loads and repeats the last run.
     func accept(_ item: FindingItem) async {
         guard let proposal = item.proposal, !isActing else { return }
         isActing = true
@@ -164,7 +200,8 @@ final class FindingsReview {
         if session?.almanac.findingMark?.path == item.path { session?.almanac.closeFindingMark() }
         // The outline shows messages about the changed file.
         await session?.reload()
-        await check()
+        // The run the finding came from, whatever is chosen by now.
+        await check(lastRun?.run ?? FindingRun(scope: scope, checks: checks))
     }
 
     /// Remembers `item` as intended in the series folder, or forgets it.
@@ -224,6 +261,16 @@ final class FindingsReview {
             return false
         }
         return true
+    }
+}
+
+extension FindingScope {
+    init(_ scope: RunScope) {
+        switch scope {
+        case .series: self = .series
+        case .book(let folder): self = .book(bookFolder: folder)
+        case .chapter(let chapter): self = .chapter(bookFolder: chapter.bookFolder, file: chapter.file)
+        }
     }
 }
 

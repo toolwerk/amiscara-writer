@@ -1,6 +1,7 @@
 # shellcheck shell=bash disable=SC2034  # die Variablen liest der Aufrufer
-# Gemeinsame Node-Prüfung für setup.sh, scripts/check.sh und
-# scripts/build-editor.sh. Wird per "." eingebunden, nicht ausgeführt.
+# Gemeinsame Node-Prüfung für setup.sh, scripts/check.sh,
+# scripts/build-editor.sh und scripts/leistung.sh. Wird per "." eingebunden,
+# nicht ausgeführt.
 
 # Maßgeblich ist "engines" in editor/package.json. Der Vergleich in
 # node_pruefen bildet das nach und ändert sich mit. Die Grenzen stehen auch in

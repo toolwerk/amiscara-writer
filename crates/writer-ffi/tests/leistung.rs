@@ -15,7 +15,7 @@ const BOOKS: usize = 8;
 const CHAPTERS: usize = 30;
 const SCENES: usize = 3;
 const CHAPTER_CHARS: usize = 20_000;
-/// The largest chapter: the first one of this book.
+/// The largest chapter: the first one of this book. `scripts/leistung.sh` names its file.
 const LARGE_BOOK: usize = 5;
 const LARGE_CHAPTER_CHARS: usize = 400_000;
 /// Entries of each of the three kinds (figures, places, events).
@@ -23,7 +23,7 @@ const ENTRIES: usize = 500;
 const MIN_ALMANAC_CHARS: usize = 1_000_000;
 
 const RUNS: usize = 5;
-/// Opening the series and each sheet, in seconds.
+/// Loading the series and each sheet, in seconds.
 const SHEET_LIMIT: f64 = 0.5;
 /// The review and the snapshot of the series, which the author starts on purpose.
 const RUN_LIMIT: f64 = 3.0;
@@ -243,7 +243,7 @@ fn misst_grosse_reihe() {
         "\n| Messpunkt | Median s | Schnellster s | Grenze s | Ergebnis |\n|---|---|---|---|---|"
     );
     let mut over = Vec::new();
-    measure(&mut over, "Reihe öffnen", SHEET_LIMIT, || {
+    measure(&mut over, "Reihe laden (einmal)", SHEET_LIMIT, || {
         load_series(path.clone()).expect("series");
     });
     measure(&mut over, "Almanach", SHEET_LIMIT, || {

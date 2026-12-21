@@ -35,12 +35,16 @@ echo "Last des Rechners: $(uptime)"
 rc=0
 LEISTUNG_ORDNER="$REIHE" cargo test --release --locked -p writer-ffi \
     --test leistung -- --ignored --nocapture || rc=$?
+# Das größte Kapitel, LARGE_BOOK in crates/writer-ffi/tests/leistung.rs.
 KAPITEL="$REIHE/baende/05-band/manuskript/01-kapitel.md"
 if [ -f "$KAPITEL" ]; then
     # Mit festem Reporter: In der Umgebung eines Agenten verschweigt vitest sonst
     # die Tabelle eines bestandenen Laufs.
     LEISTUNG_KAPITEL="$KAPITEL" npm --prefix editor test -- leistung --reporter=default ||
         { [ "$rc" -ne 0 ] || rc=1; }
+else
+    echo "leistung.sh: Kapitel für die Editor-Fläche fehlt, sie ist nicht gemessen: $KAPITEL" >&2
+    [ "$rc" -ne 0 ] || rc=1
 fi
 
 echo "Last des Rechners: $(uptime)"

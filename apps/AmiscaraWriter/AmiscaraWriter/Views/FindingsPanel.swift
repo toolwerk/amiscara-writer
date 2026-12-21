@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The list of findings beside the text: runs the checks, shows every
+/// The list of findings beside the text: lets the author choose the part of
+/// the series and the checks for a run, runs them, shows every
 /// finding with the check it comes from, its place and the proposal, and
 /// offers to accept the proposal, to set the finding aside or to mark it as
 /// intended. A click on a finding in a chapter shows the chapter at its line,
@@ -17,6 +18,9 @@ struct FindingsPanel: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // The chapter was closed or the book is gone: the choice stays with
+        // what holds instead, also once another chapter is opened.
+        .onChange(of: review.scope, initial: true) { review.chosenScope = review.scope }
     }
 
     @ViewBuilder private var header: some View {
@@ -28,13 +32,16 @@ struct FindingsPanel: View {
                 if review.isRunning || review.isActing {
                     ProgressView().controlSize(.small)
                 }
-                Button("Prüfen") {
-                    Task { await review.run() }
-                }
-                .disabled(review.isRunning || review.isActing)
-                .help("Die ganze Reihe prüfen")
             }
+            runChoice
             if review.phase != .never {
+                if case .failed = review.phase {} else if let last = review.lastRun {
+                    Text(verbatim: last.run.text(
+                        scopeName: name(of: last.run.scope), all: review.allChecks, finished: last.finished))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Text(openSummary)
                         .foregroundStyle(.secondary)
@@ -73,10 +80,65 @@ struct FindingsPanel: View {
         .padding(12)
     }
 
+    /// What the next run checks, and its button.
+    @ViewBuilder private var runChoice: some View {
+        Picker("Umfang", selection: Binding(get: { review.scope }, set: { review.chosenScope = $0 })) {
+            ForEach(choices, id: \.scope) { choice in
+                Text(verbatim: choice.name).tag(choice.scope)
+            }
+        }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), alignment: .leading)], alignment: .leading, spacing: 4) {
+            ForEach(review.allChecks, id: \.id) { check in
+                Toggle(isOn: chosen(check)) { Text(verbatim: check.label) }
+                    .toggleStyle(.checkbox)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Prüfungen")
+        HStack {
+            Spacer()
+            Button("Prüfen") {
+                Task { await review.run() }
+            }
+            .disabled(!review.canRun)
+            .help("Mit dem gewählten Umfang prüfen")
+        }
+    }
+
+    private var choices: [RunScopeChoice] {
+        FindingRun.choices(
+            books: (session.outline?.books ?? []).map { ($0.folder, bookName($0)) },
+            openChapter: (session.selection?.chapter).map { ($0, chapterName($0)) })
+    }
+
+    private func chosen(_ check: RunCheck) -> Binding<Bool> {
+        Binding(
+            get: { review.checks.contains(check.id) },
+            set: { on in
+                if on { review.checks.insert(check.id) } else { review.checks.remove(check.id) }
+            })
+    }
+
+    private func bookName(_ book: BookOutline) -> String {
+        FindingRun.bookName(number: book.number, title: book.title, folder: book.folder)
+    }
+
+    private func chapterName(_ chapter: ChapterRef) -> String {
+        session.chapter(chapter)?.label ?? chapter.file
+    }
+
+    private func name(of scope: RunScope) -> String {
+        switch scope {
+        case .series: String(localized: "Ganze Reihe")
+        case .book(let folder): session.book(folder: folder).map(bookName) ?? folder
+        case .chapter(let chapter): chapterName(chapter)
+        }
+    }
+
     @ViewBuilder private var content: some View {
         switch review.phase {
         case .never:
-            empty("Noch nicht geprüft", detail: "„Prüfen“ sucht in der ganzen Reihe nach Widersprüchen.")
+            empty("Noch nicht geprüft", detail: String(localized: "„Prüfen“ sucht mit den gewählten Prüfungen hier: \(name(of: review.scope))."))
         case .failed(let reason):
             empty("Reihe nicht geprüft", detail: reason)
         case .running where review.list.items.isEmpty:

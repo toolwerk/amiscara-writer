@@ -62,6 +62,88 @@ struct FindingLine: Equatable, Sendable {
     let hidden: Bool
 }
 
+/// The part of the series a run is about.
+enum RunScope: Hashable, Sendable {
+    case series
+    case book(folder: String)
+    case chapter(ChapterRef)
+
+    /// Chapter files of the book in `bookFolder` got new names (`names`: old to new).
+    func renamed(inBook bookFolder: String, _ names: [String: String]) -> RunScope {
+        guard case .chapter(let chapter) = self, chapter.bookFolder == bookFolder,
+              let file = names[chapter.file]
+        else { return self }
+        return .chapter(ChapterRef(bookFolder: bookFolder, file: file))
+    }
+}
+
+/// A part of the series the author can choose for a run.
+struct RunScopeChoice: Hashable, Sendable {
+    let scope: RunScope
+    let name: String
+}
+
+/// A check the author can switch on or off for a run.
+struct RunCheck: Hashable, Sendable {
+    /// Stable name of the core, e.g. "konsistenz".
+    let id: String
+    /// The name for the author, e.g. "Konsistenz".
+    let label: String
+}
+
+/// What a run checks or checked.
+struct FindingRun: Equatable, Sendable {
+    let scope: RunScope
+    /// `RunCheck.id` of the checks chosen.
+    let checks: Set<String>
+
+    /// Chapter files of the book in `bookFolder` got new names (`names`: old to new).
+    func renamed(inBook bookFolder: String, _ names: [String: String]) -> FindingRun {
+        FindingRun(scope: scope.renamed(inBook: bookFolder, names), checks: checks)
+    }
+
+    /// The parts to choose from: the open chapter if there is one, every
+    /// book, the whole series.
+    static func choices(books: [(folder: String, name: String)], openChapter: (ref: ChapterRef, name: String)?) -> [RunScopeChoice] {
+        var choices: [RunScopeChoice] = []
+        if let openChapter {
+            choices.append(RunScopeChoice(
+                scope: .chapter(openChapter.ref), name: String(localized: "Offenes Kapitel: \(openChapter.name)")))
+        }
+        choices += books.map { RunScopeChoice(scope: .book(folder: $0.folder), name: $0.name) }
+        choices.append(RunScopeChoice(scope: .series, name: String(localized: "Ganze Reihe")))
+        return choices
+    }
+
+    /// The choice that holds now: "Offenes Kapitel" follows the open
+    /// chapter; without one, or if the book is gone, it is the whole series.
+    static func valid(_ scope: RunScope, bookFolders: [String], openChapter: ChapterRef?) -> RunScope {
+        switch scope {
+        case .series: .series
+        case .book(let folder): bookFolders.contains(folder) ? scope : .series
+        case .chapter: openChapter.map(RunScope.chapter) ?? .series
+        }
+    }
+
+    /// "Band 4: Der Reichsalmanach"; without number the title, without title the folder.
+    static func bookName(number: String?, title: String?, folder: String) -> String {
+        guard let title, !title.isEmpty else { return folder }
+        guard let number, !number.isEmpty else { return title }
+        return String(localized: "Band \(number): \(title)")
+    }
+
+    /// "Letzter Lauf: Band 4: Titel · Konsistenz, Stil · 09:30"; the checks
+    /// in the order of `all`.
+    func text(scopeName: String, all: [RunCheck], finished: Date, timeZone: TimeZone = .current) -> String {
+        let labels = all.filter { checks.contains($0.id) }.map(\.label).joined(separator: ", ")
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.timeZone = timeZone
+        clock.dateFormat = "HH:mm"
+        return String(localized: "Letzter Lauf: \(scopeName) · \(labels) · \(clock.string(from: finished))")
+    }
+}
+
 /// The findings of the last check and what was set aside since the window
 /// opened. A new check replaces the findings and keeps what was set aside.
 struct FindingList: Equatable, Sendable {

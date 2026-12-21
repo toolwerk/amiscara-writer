@@ -164,6 +164,44 @@ check(await store.flush(), "Sichern nach der Rückkehr der Datei meldet keinen E
 check(read(moleFile).contains("art: Hafen\n"), "zurückgekehrte Datei enthält die Eingabe nicht")
 check(!store.hasUnsavedInput && store.problem == nil, "nach dem Sichern bleibt Eingabe oder Meldung")
 
+// Datei gegen eine Verknüpfung getauscht: das Formular nennt den Grund
+let beforeSwap = read(moleFile)
+let secret = copy.appendingPathComponent("privat.md")
+store.setText(.field("art"), "Kai")
+do {
+    try Data(beforeSwap.utf8).write(to: secret)
+    try files.removeItem(at: copy.appendingPathComponent(moleFile))
+    try files.createSymbolicLink(at: copy.appendingPathComponent(moleFile), withDestinationURL: secret)
+} catch {
+    fail("Datei nicht gegen eine Verknüpfung getauscht: \(error)")
+}
+check(!(await store.flush()), "Sichern durch eine Verknüpfung ging durch")
+check((store.problem ?? "").contains("ist eine Verknüpfung"), "Grund zur Verknüpfung fehlt: \(store.problem ?? "-")")
+check((store.problem ?? "").hasSuffix("Die Eingabe im Formular lässt sich nicht sichern."),
+      "Hinweis zur Eingabe fehlt: \(store.problem ?? "-")")
+check(store.text(.field("art")) == "Kai", "Eingabe nach dem Tausch der Datei verloren")
+check(read("privat.md") == beforeSwap, "Ziel der Verknüpfung wurde geändert")
+
+// Dasselbe mit einem zweiten Namen einer anderen Datei; der Eintrag ist wieder geöffnet
+try? files.removeItem(at: copy.appendingPathComponent(moleFile))
+write(beforeSwap, to: moleFile)
+check(await store.flush(), "Sichern nach dem Zurücklegen der Datei meldet keinen Erfolg: \(store.problem ?? "-")")
+store.setText(.field("art"), "Steg")
+let foreign = beforeSwap + "Privat.\n"
+write(foreign, to: "privat.md")
+do {
+    try files.removeItem(at: copy.appendingPathComponent(moleFile))
+    try files.linkItem(at: secret, to: copy.appendingPathComponent(moleFile))
+} catch {
+    fail("Datei nicht gegen einen zweiten Namen getauscht: \(error)")
+}
+check(!(await store.flush()), "Sichern in eine Datei mit zweitem Namen ging durch")
+check((store.problem ?? "").contains("zweiten Namen"), "Grund zum zweiten Namen fehlt: \(store.problem ?? "-")")
+check(read("privat.md") == foreign, "Datei mit zweitem Namen wurde geändert")
+try? files.removeItem(at: copy.appendingPathComponent(moleFile))
+write(beforeSwap, to: moleFile)
+check(await store.flush(), "Sichern nach der Rückkehr der Datei meldet keinen Erfolg: \(store.problem ?? "-")")
+
 // Ohne Eingabe geht die Auswahl mit der Datei
 try? files.removeItem(at: copy.appendingPathComponent(moleFile))
 await store.refresh()

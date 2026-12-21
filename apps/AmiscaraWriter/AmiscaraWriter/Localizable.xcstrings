@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "de",
   "strings": {
+    "%@ Die Eingabe im Formular lässt sich nicht sichern.": {},
     "%@, Zeile %llu": {},
     "%@, kein Eintrag": {},
     "%lld Fehler": {},

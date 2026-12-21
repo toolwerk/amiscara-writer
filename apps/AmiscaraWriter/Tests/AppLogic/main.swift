@@ -1033,6 +1033,18 @@ do {
     mixed.dropLast()
     mixed.dropLast()
     check(mixed.steps == before, "nach dem Zurücknehmen nennen die Schritte vor dem Zug ihre alten Namen")
+
+    // Lässt sich ein Zug nie mehr zurücknehmen, meinen ältere Schritte in seinen
+    // Bänden mit denselben Namen andere Kapitel und fallen mit ihm weg.
+    let intoThird = ChapterMoveStep(from: ref("03", "01-kapitel.md"), to: ref("02", "03-kapitel.md"), names: [:]) { _ in [] }
+    let inThird = ReorderStep.chapters(bookFolder: "03", previousOrder: ["02-kapitel.md", "01-kapitel.md"])
+    let inFourth = ReorderStep.chapters(bookFolder: "04", previousOrder: ["02-kapitel.md", "01-kapitel.md"])
+    var lost = ReorderHistory()
+    for next in [inThird, inFourth, .chapterMove(intoThird), inThird, before[0], .chapterMove(step)] { lost.push(next) }
+    lost.dropLost()
+    check(lost.steps == [inFourth, inThird], "ältere Schritte der betroffenen Bände fallen weg, andere bleiben: \(lost.steps)")
+    lost.dropLost()
+    check(lost.steps == [inFourth], "ein Schritt im Band nimmt keinen anderen mit")
 }
 
 // Zeitstrahl: Lage in beiden Sichten, Zeilen ohne Überdeckung, Sprungziel

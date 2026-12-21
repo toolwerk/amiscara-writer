@@ -1209,6 +1209,12 @@ final class SeriesSession {
         reorderHistory.dropLast()
     }
 
+    /// Forgets the newest step of reordering, as it can never be taken back,
+    /// and those that only made sense after it.
+    func dropLostReorderStep() {
+        reorderHistory.dropLost()
+    }
+
     // MARK: Outline
 
     /// Where the editor puts the cursor: at the start of the chosen scene as

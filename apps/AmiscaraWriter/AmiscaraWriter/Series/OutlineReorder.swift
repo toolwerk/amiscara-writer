@@ -336,6 +336,16 @@ enum ReorderStep: Equatable, Sendable {
         case .chapterMove(let step): [step.to]
         }
     }
+
+    /// The folders of the books the step changed.
+    var books: Set<String> {
+        switch self {
+        case .chapters(let folder, _, _): [folder]
+        case .scene(let chapter, _, _, _): [chapter.bookFolder]
+        case .sceneTransfer(let source, _, let target, _, _): [source.bookFolder, target.bookFolder]
+        case .chapterMove(let step): [step.from.bookFolder, step.to.bookFolder]
+        }
+    }
 }
 
 /// The steps of reordering in one window that can be taken back, newest last.
@@ -356,6 +366,22 @@ struct ReorderHistory: Equatable, Sendable {
     /// Drops the newest step: it was taken back or can never be.
     mutating func dropLast() {
         if !steps.isEmpty { steps.removeLast() }
+    }
+
+    /// Drops the newest step, which can never be taken back.
+    ///
+    /// If it moved a chapter into another book, the steps before it in these
+    /// books go too: they speak of the files as they were before the move,
+    /// and the same names mean other chapters now. A move among them takes
+    /// the steps before it in its books along.
+    mutating func dropLost() {
+        guard case .chapterMove(let move) = steps.popLast() else { return }
+        var lost: Set = [move.from.bookFolder, move.to.bookFolder]
+        steps = steps.reversed().filter { step in
+            guard !step.books.isDisjoint(with: lost) else { return true }
+            if case .chapterMove = step { lost.formUnion(step.books) }
+            return false
+        }.reversed()
     }
 
     /// Files of the book `bookFolder` got the new names `names`: the steps

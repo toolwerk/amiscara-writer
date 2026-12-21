@@ -201,8 +201,11 @@ extension SeriesSession {
             // it; so would one whose book or chapter the outline, loaded
             // again since, no longer has.
             if final || isGone(step) {
-                dropLastReorderStep()
-                info = String(localized: "\(text) Dieser Schritt lässt sich nicht mehr zurücknehmen.")
+                let steps = reorderHistory.steps.count
+                dropLostReorderStep()
+                info = steps - reorderHistory.steps.count > 1
+                    ? String(localized: "\(text) Dieser Schritt und ältere in beiden Bänden lassen sich nicht mehr zurücknehmen.")
+                    : String(localized: "\(text) Dieser Schritt lässt sich nicht mehr zurücknehmen.")
             }
         }
     }

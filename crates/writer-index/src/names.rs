@@ -34,26 +34,49 @@ pub(crate) enum Strength {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Form {
     pub(crate) text: String,
+    /// An article before it was left out, so its first word is an adjective.
+    pub(crate) behind_article: bool,
     pub(crate) strength: Strength,
 }
 
 /// The titles and exceptions of a series, ready to look up.
 #[derive(Debug, Default)]
 pub(crate) struct WordLists {
+    /// Without the full stop of an abbreviation.
     titles: HashSet<String>,
+    /// The titles that are abbreviations, without their full stop.
+    abbreviations: HashSet<String>,
     pub(crate) exceptions: HashSet<String>,
 }
 
 impl WordLists {
     pub(crate) fn new(rules: &MentionRules) -> Self {
+        let all = || {
+            let own = rules.titles.iter().map(String::as_str);
+            STANDARD_TITLES.iter().copied().chain(own)
+        };
         Self {
-            titles: STANDARD_TITLES
-                .iter()
-                .map(|title| (*title).to_owned())
-                .chain(rules.titles.iter().cloned())
+            titles: all()
+                .map(|title| title.strip_suffix('.').unwrap_or(title).to_owned())
+                .collect(),
+            abbreviations: all()
+                .filter_map(|title| title.strip_suffix('.'))
+                .map(str::to_owned)
                 .collect(),
             exceptions: rules.exceptions.iter().cloned().collect(),
         }
+    }
+
+    /// Whether `word` of the text, with its key and what stands behind it, is a title of
+    /// the name that follows: "Frau Tann", "Dr. Tann", but not "mag Tann" or, over the end
+    /// of a sentence, "seine Frau. Tann".
+    pub(crate) fn leads(&self, word: &str, key: &str, behind: &str) -> bool {
+        word.starts_with(char::is_uppercase)
+            && match behind {
+                " " => self.is_title(key) && !self.abbreviations.contains(key),
+                ". " => self.abbreviations.contains(key),
+                _ => false,
+            }
     }
 
     /// Whether `key` is a title, also in another case ("Herrn", "Direktors").
@@ -74,9 +97,10 @@ impl WordLists {
 pub(crate) fn forms(entry: &Entry, lists: &WordLists) -> Vec<Form> {
     let mut forms = Vec::new();
     let mut seen = HashSet::new();
-    let mut add = |text: &str, strength| {
+    let mut add = |text: &str, behind_article, strength| {
         let form = Form {
             text: text.trim().to_owned(),
+            behind_article,
             strength,
         };
         if !form.text.is_empty() && seen.insert(form.clone()) {
@@ -85,29 +109,29 @@ pub(crate) fn forms(entry: &Entry, lists: &WordLists) -> Vec<Form> {
     };
     for name in names_of(entry) {
         for name in name.split(" / ") {
-            let name = without_article(name);
+            let whole = name;
+            let name = without_article(whole);
+            let article = name.len() < whole.len();
             let plain = without_brackets(name);
             let short = plain.trim() != name.trim();
-            add(name, Strength::Name);
+            add(name, article, Strength::Name);
             if short {
-                add(&plain, Strength::Short);
+                add(&plain, article, Strength::Short);
             }
             if entry.kind != EntryKind::Figure {
                 continue;
             }
             let bare = without_titles(&plain, lists);
             if bare.len() < plain.len() && words_at(bare).count() > 1 {
-                add(
-                    bare,
-                    if short {
-                        Strength::Short
-                    } else {
-                        Strength::Name
-                    },
-                );
+                let strength = if short {
+                    Strength::Short
+                } else {
+                    Strength::Name
+                };
+                add(bare, false, strength);
             }
             for part in parts(bare, bare.len() < plain.len(), lists) {
-                add(part, Strength::Part);
+                add(part, false, Strength::Part);
             }
         }
     }

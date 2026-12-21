@@ -928,7 +928,7 @@ Writer findet im Manuskript, wo Einträge des Almanachs vorkommen, auch ohne Ver
 - Was im Almanach groß beginnt, muss es auch im Text. Ein Kürzel aus Großbuchstaben gilt nur so geschrieben, höchstens mit `s` dahinter.
 - Zwischen den Wörtern eines Namens muss stehen, was im Almanach dort steht. Ein Zeilenumbruch im Absatz und die Zeichen einer Hervorhebung stören nicht.
 - Figuren erkennt Writer auch an einem Teil ihres Namens: an jedem großgeschriebenen Wort ab drei Buchstaben, ein Name mit Bindestrich zählt als ein Teil. Anreden zählen nicht, außer am Ende ("Anna König"), ebenso wenig "von" und Ähnliches und alles ab einem Artikel, "vom", "zum", "zur", "im" oder "am" ("Greta die Kühne"). Stehen mehrere Teile hintereinander, gelten nur die Figuren, die alle tragen.
-- Es gilt der längste Name, der an einer Stelle passt. Von mehreren gilt der, der genau so geschrieben ist, vor einem gebeugten, und der Name einer Figur vor dem Namensteil einer anderen. Hinter einer Anrede steht eine Figur, wenn eine passt; hinter "in" ein Ort, wenn einer passt, und keine Figur.
+- Es gilt der längste Name, der an einer Stelle passt. Von mehreren gilt der, der genau so geschrieben ist, vor einem gebeugten, und der Name einer Figur vor dem Namensteil einer anderen. Hinter einer großgeschriebenen Anrede ("Frau Tann", "Dr. Tann") steht eine Figur, wenn eine passt; hinter "in" ein Ort, wenn einer passt, und keine Figur.
 
 **Erwähnung oder Vorschlag.** Nur was eindeutig ist, zählt als Auftritt:
 
@@ -955,7 +955,7 @@ erwaehnungen:
 | `anreden` | Titel und Anreden, die allein nie eine Figur meinen, zusätzlich zu den mitgelieferten |
 | `ausnahmen` | Wörter, die allein nie als Erwähnung oder Vorschlag zählen, auch gebeugt. In einem längeren Namen, hinter einer Anrede ("Frau Mantel") und als Verweis zählen sie weiter |
 
-Beide Listen nehmen einzelne Wörter ohne Rücksicht auf Groß- und Kleinschreibung, ein Punkt am Ende ("Dr.") ist erlaubt. Was kein einzelnes Wort ist, zählt nicht und ergibt einen Hinweis, ebenso mehr als 500 Wörter; dann gelten die ersten 500.
+Beide Listen nehmen einzelne Wörter ohne Rücksicht auf Groß- und Kleinschreibung, ein Punkt am Ende ist erlaubt. Eine Anrede, die als Abkürzung im Text steht, schreibt man auch hier mit Punkt ("Ing."). Was kein einzelnes Wort ist, zählt nicht und ergibt einen Hinweis, ebenso mehr als 500 Wörter; dann gelten die ersten 500.
 
 Die mitgelieferten Anreden: Herr, Frau, Fräulein, Doktor, Doktorin, Dr., Professor, Professorin, Prof., Magister, Magistra, Mag., Meister, Meisterin, Direktor, Direktorin, Kommissar, Kommissarin, Inspektor, Inspektorin, Hauptmann, Leutnant, Major, Oberst, General, Kapitän, Pater, Bruder, Schwester, Pfarrer, Pfarrerin, Bischof, Tante, Onkel, König, Königin, Kaiser, Kaiserin, Prinz, Prinzessin, Fürst, Fürstin, Herzog, Herzogin, Graf, Gräfin, Baron, Baronin, Freiherr, Freifrau, Ritter, Sir, Lady, Lord.
 

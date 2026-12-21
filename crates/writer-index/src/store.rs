@@ -532,7 +532,7 @@ fn file_for(cache_dir: &Path, root: &Path) -> Result<PathBuf, IndexError> {
     let there = there.unwrap_or(&wanted);
     let rest = wanted.strip_prefix(there).unwrap_or(Path::new(""));
     let real = there.canonicalize().map_err(io(there))?;
-    if real.starts_with(&root) {
+    if lies_in(&real, &root) {
         return Err(IndexError::Location(format!(
             "{}: Der Index darf nicht im Ordner der Reihe liegen.",
             cache_dir.display()
@@ -548,6 +548,23 @@ fn file_for(cache_dir: &Path, root: &Path) -> Result<PathBuf, IndexError> {
     fs::create_dir_all(&folder).map_err(io(&folder))?;
     let name = hex(&Sha256::digest(root.as_os_str().as_encoded_bytes()));
     Ok(folder.join(format!("{name}.sqlite")))
+}
+
+/// Whether `path` is the folder `root` or lies below it. Asks the system as well: macOS
+/// reaches the same folder under two paths (`/Users` and `/System/Volumes/Data/Users`).
+fn lies_in(path: &Path, root: &Path) -> bool {
+    if path.starts_with(root) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let same = |path: &Path| fs::metadata(path).map(|m| (m.dev(), m.ino())).ok();
+        let root = same(root);
+        root.is_some() && path.ancestors().any(|above| same(above) == root)
+    }
+    #[cfg(not(unix))]
+    false
 }
 
 /// The folder for the indexes of all series of this user, or `None` if the system names no

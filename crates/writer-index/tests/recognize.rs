@@ -136,6 +136,31 @@ fn a_title_alone_is_nobody() {
 }
 
 #[test]
+fn only_a_written_title_leads_a_name() {
+    // The verb, the end of a sentence, and an abbreviation without its full stop.
+    for text in [
+        "Ich mag Tann nicht.",
+        "Sie war seine Frau. Tann lag im Nebel.",
+        "Mag Tann das?",
+    ] {
+        check(text, &[("Tann", Ambiguous, "jost greta tann")]);
+    }
+    check("Dr. Tann kam.", &[("Tann", Ambiguous, "jost greta")]);
+}
+
+#[test]
+fn a_word_behind_an_article_is_an_adjective() {
+    let entries = [
+        entry(EntryKind::Group, "grau", "Die Grauen", &[]),
+        entry(EntryKind::Figure, "alt", "Der Alte", &[]),
+    ];
+    let recognizer = Recognizer::new(&entries, &MentionRules::default());
+    let mentions = recognizer.mentions("Zwei Graue, ein Grauer und ein Alter, der graue Tag.");
+    let found: Vec<_> = mentions.iter().map(|m| m.entries[0]).collect();
+    assert_eq!(found, [0, 0, 1]);
+}
+
+#[test]
 fn the_same_name_of_several_entries_is_a_suggestion() {
     check(
         "Dort lag Tann. Das Siegel brach.",
@@ -163,6 +188,15 @@ fn words_with_a_hyphen_are_suggestions_others_are_none() {
         ],
     );
     check("Der Stempelhalter fiel um.", &[]);
+    check(
+        "Greta\u{2011}Akte, *Greta*-Akte, Greta\u{2010}Akte, Greta--so hieß sie.",
+        &[
+            ("Greta", Compound, "greta"),
+            ("Greta", Compound, "greta"),
+            ("Greta", Compound, "greta"),
+            ("Greta", NamePart, "greta"),
+        ],
+    );
 }
 
 #[test]
@@ -207,6 +241,27 @@ fn only_the_manuscript_counts() {
             ("Greta", NamePart, "greta"),
             ("Greta", NamePart, "greta"),
             ("Greta", NamePart, "greta"),
+        ],
+    );
+}
+
+#[test]
+fn a_footnote_in_a_quote_counts_once_and_code_in_a_list_not_at_all() {
+    check(
+        "> Text[^1]\n>\n> [^1]: Greta kam.\n",
+        &[("Greta", NamePart, "greta")],
+    );
+    let code = format!("- Punkt\n\n  ```\n  Greta {}\n  ```\n", "x ".repeat(200));
+    check(&code, &[]);
+}
+
+#[test]
+fn a_link_in_a_table_reaches_to_its_end() {
+    check(
+        "| A | B |\n|---|---|\n| [[figuren/jost\\|Jo]] | [[Greta Tann\\|sie]] |\n",
+        &[
+            ("[[figuren/jost\\|Jo]]", Link, "jost"),
+            ("[[Greta Tann\\|sie]]", Link, "greta"),
         ],
     );
 }

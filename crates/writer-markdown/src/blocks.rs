@@ -23,9 +23,7 @@ pub enum BlockKind {
     Heading { level: u8, text: String },
     /// A comment `<!-- -->` on lines of its own, with whatever stands behind its `-->`.
     Comment,
-    /// A block of code, fenced or indented.
-    Code,
-    /// Every other block: quotes, lists, tables, footnote definitions, other HTML.
+    /// Every other block: quotes, lists, code, tables, footnote definitions, other HTML.
     Other,
 }
 
@@ -55,7 +53,6 @@ pub fn blocks(text: &str) -> Vec<Block> {
                 },
                 // Type 2 is the comment `<!--` up to `-->`.
                 NodeValue::HtmlBlock(html) if html.block_type == 2 => BlockKind::Comment,
-                NodeValue::CodeBlock(_) => BlockKind::Code,
                 _ => BlockKind::Other,
             };
             let sp = ast.sourcepos;
@@ -73,9 +70,34 @@ pub fn blocks(text: &str) -> Vec<Block> {
     out
 }
 
+/// The blocks of code of `text`, fenced or indented, at any depth: also in quotes, lists
+/// and footnotes. Ordered by their start and not overlapping. Never fails.
+#[must_use]
+pub fn code_blocks(text: &str) -> Vec<Pos> {
+    let (body, has_bom) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => (rest, true),
+        None => (text, false),
+    };
+    let index = LineIndex::new(body, has_bom);
+    let arena = Arena::new();
+    let mut found: Vec<Pos> = tree(&arena, body)
+        .descendants()
+        .filter(|node| matches!(node.data().value, NodeValue::CodeBlock(_)))
+        .map(|node| {
+            let sp = node.data().sourcepos;
+            index.pos_of(
+                (sp.start.line, sp.start.column),
+                (sp.end.line, sp.end.column),
+            )
+        })
+        .collect();
+    found.sort_by_key(|pos| pos.bytes.start);
+    found
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{BlockKind, blocks};
+    use super::{BlockKind, blocks, code_blocks};
 
     fn kinds(text: &str) -> Vec<BlockKind> {
         blocks(text).into_iter().map(|b| b.kind).collect()
@@ -93,6 +115,24 @@ mod tests {
         assert_eq!(
             kinds(text),
             vec![BlockKind::Other, BlockKind::Other, para("Text")]
+        );
+    }
+
+    #[test]
+    fn code_is_found_at_any_depth() {
+        let text = "\u{feff}Text `kurz`\n\n```\neins\n```\n\n- Punkt\n\n  ```\n  zwei\n  ```\n\n> ~~~\n> drei\n> ~~~\n\n    vier\n";
+        let found: Vec<_> = code_blocks(text)
+            .iter()
+            .map(|pos| &text[pos.bytes.start..pos.bytes.end])
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "```\neins\n```",
+                "```\n  zwei\n  ```",
+                "~~~\n> drei\n> ~~~",
+                "vier"
+            ]
         );
     }
 
@@ -117,7 +157,7 @@ mod tests {
                 para("Text"),
                 BlockKind::Comment,
                 BlockKind::Other,
-                BlockKind::Code,
+                BlockKind::Other,
             ]
         );
         let first = &blocks(text)[0];

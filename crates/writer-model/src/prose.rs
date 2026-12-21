@@ -6,7 +6,7 @@
 //! paragraph no inline code, link target or HTML tag. The manuscript text has the other
 //! blocks as well ([`manuscript_spans`]).
 
-use writer_markdown::{BlockKind, blocks, comments, parse};
+use writer_markdown::{BlockKind, blocks, code_blocks, comments, parse};
 
 use crate::workshop::{read_workshop, used_footnotes};
 
@@ -56,28 +56,39 @@ pub fn manuscript_spans(markdown: &str) -> (String, Vec<(usize, usize)>) {
     let mut spans: Vec<(usize, usize)> = blocks(markdown)
         .iter()
         .filter(|b| b.pos.bytes.start < end)
-        .filter(|b| {
-            !matches!(
-                b.kind,
-                BlockKind::Code | BlockKind::Comment | BlockKind::ThematicBreak
-            )
-        })
+        .filter(|b| !matches!(b.kind, BlockKind::Comment | BlockKind::ThematicBreak))
         .map(|b| (b.pos.bytes.start, b.pos.bytes.end.min(end)))
         .collect();
     if workshop.section.is_some() {
         spans.extend(used_footnotes(markdown, &parse(markdown), end));
     }
-    let comments: Vec<_> = comments(markdown)
+    // A footnote defined inside a quote or list is a block of its own as well.
+    let mut spans = joined(spans);
+    let hidden = comments(markdown)
         .iter()
+        .chain(&code_blocks(markdown))
         .map(|c| (c.bytes.start, c.bytes.end))
         .collect();
-    (only(markdown, &mut spans, &comments), spans)
+    (only(markdown, &mut spans, &joined(hidden)), spans)
+}
+
+/// `ranges` by their start, those that overlap as one.
+fn joined(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    ranges.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for (from, to) in ranges {
+        match out.last_mut() {
+            Some((_, end)) if from < *end => *end = to.max(*end),
+            _ => out.push((from, to)),
+        }
+    }
+    out
 }
 
 /// `markdown` with everything but the prose of the ranges `spans` replaced by [`MASK`].
-/// Ranges that are none of the text are taken out of `spans`; `comments` are sorted and do
-/// not overlap.
-fn only(markdown: &str, spans: &mut Vec<(usize, usize)>, comments: &[(usize, usize)]) -> String {
+/// Ranges that are none of the text are taken out of `spans`; `hidden` are the comments
+/// and code, sorted and not overlapping.
+fn only(markdown: &str, spans: &mut Vec<(usize, usize)>, hidden: &[(usize, usize)]) -> String {
     let mut text: Vec<u8> = markdown
         .bytes()
         .map(|b| if b == b'\n' || b == b'\r' { b } else { MASK })
@@ -86,8 +97,8 @@ fn only(markdown: &str, spans: &mut Vec<(usize, usize)>, comments: &[(usize, usi
         let Some(raw) = markdown.get(from..to) else {
             return false;
         };
-        let first = comments.partition_point(|&(_, stop)| stop <= from);
-        let hidden = comments[first..]
+        let first = hidden.partition_point(|&(_, stop)| stop <= from);
+        let hidden = hidden[first..]
             .iter()
             .take_while(|&&(start, _)| start < to)
             .map(|&(start, stop)| (start.max(from) - from, stop.min(to) - from));
@@ -260,6 +271,7 @@ mod tests {
                 "Satz~~~~ ~~~~~~~~~~~~ da.",
                 "> Zitat~~~~",
                 "- Punkt",
+                "~~~\n~~~~\n~~~",
                 "~~~~: Vorn",
                 "~~~~: Unten ~~~~~~~~~~~~~~~~~\n",
             ]

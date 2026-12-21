@@ -262,6 +262,16 @@ fn the_index_never_lies_in_the_series() {
         places.push(link.join("cache"));
         places.push(dir.path().join("neu/../reihe/cache"));
     }
+    // The same folder under its other path; not every Mac has the temporary folder there.
+    let other = Path::new("/System/Volumes/Data").join(
+        root.canonicalize()
+            .expect("path")
+            .strip_prefix("/")
+            .unwrap_or(&root),
+    );
+    if other.exists() {
+        places.push(other.join("cache"));
+    }
     for place in places {
         assert!(
             matches!(

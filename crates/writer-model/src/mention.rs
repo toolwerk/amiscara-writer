@@ -11,20 +11,21 @@ use crate::yaml::{Fields, shown};
 /// Most words `anreden` and `ausnahmen` have each.
 pub const MAX_MENTION_WORDS: usize = 500;
 
-/// The titles and forms of address every series has, in the form of [`word_key`].
+/// The titles and forms of address every series has, in the form of [`word_key`]; an
+/// abbreviation has its full stop.
 pub const STANDARD_TITLES: &[&str] = &[
     "herr",
     "frau",
     "fräulein",
     "doktor",
     "doktorin",
-    "dr",
+    "dr.",
     "professor",
     "professorin",
-    "prof",
+    "prof.",
     "magister",
     "magistra",
-    "mag",
+    "mag.",
     "meister",
     "meisterin",
     "direktor",
@@ -72,7 +73,7 @@ pub const STANDARD_TITLES: &[&str] = &[
 /// The rules of a series for names in its chapters.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MentionRules {
-    /// `anreden`: titles beyond [`STANDARD_TITLES`], in the form of [`word_key`].
+    /// `anreden`: titles beyond [`STANDARD_TITLES`], in the same form.
     pub titles: Vec<String>,
     /// `ausnahmen`: words that alone never count, in the form of [`word_key`].
     pub exceptions: Vec<String>,
@@ -83,23 +84,28 @@ const KEYS: &[&str] = &["anreden", "ausnahmen"];
 /// Reads the fields of `erwaehnungen`.
 pub(crate) fn read_mentions(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> MentionRules {
     let rules = MentionRules {
-        titles: single_words(f, "anreden", d),
-        exceptions: single_words(f, "ausnahmen", d),
+        titles: single_words(f, "anreden", true, d),
+        exceptions: single_words(f, "ausnahmen", false, d),
     };
     f.unknown(KEYS, d);
     rules
 }
 
 /// The single words listed in `key`, without doubles; a hint for what is none and for more
-/// than [`MAX_MENTION_WORDS`].
-fn single_words(f: &Fields<'_>, key: &str, d: &mut Vec<Diagnostic>) -> Vec<String> {
+/// than [`MAX_MENTION_WORDS`]. A full stop behind a word stays with `keep_stop`.
+fn single_words(
+    f: &Fields<'_>,
+    key: &str,
+    keep_stop: bool,
+    d: &mut Vec<Diagnostic>,
+) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let (mut not_a_word, mut too_many) = (None, false);
     for entry in f.list(key, d) {
         // "Dr." is how the title is written.
-        let word = entry.trim();
-        let word = word.strip_suffix('.').unwrap_or(word);
+        let written = entry.trim();
+        let word = written.strip_suffix('.').unwrap_or(written);
         if word.is_empty() {
             continue;
         }
@@ -107,7 +113,7 @@ fn single_words(f: &Fields<'_>, key: &str, d: &mut Vec<Diagnostic>) -> Vec<Strin
             not_a_word.get_or_insert(entry);
             continue;
         }
-        let word = word_key(word);
+        let word = word_key(if keep_stop { written } else { word });
         if seen.contains(&word) {
             continue;
         }
@@ -158,7 +164,7 @@ mod tests {
         );
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
         let rules = read.value.expect("series").mentions;
-        assert_eq!(rules.titles, ["archivrat", "dr"]);
+        assert_eq!(rules.titles, ["archivrat", "dr."]);
         assert_eq!(rules.exceptions, ["stempel"]);
         let without = read_series("titel: Reihe\n").value.expect("series");
         assert_eq!(without.mentions, MentionRules::default());

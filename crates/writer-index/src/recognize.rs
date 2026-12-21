@@ -10,7 +10,7 @@ use writer_model::prose::{MASK, manuscript_spans};
 use writer_model::text::line_starts;
 use writer_model::{Entry, EntryKind, MentionRules, Resolution, Resolver, word_key, words_at};
 
-use crate::names::{MAX_FORM_WORDS, PARTICLES, Strength, WordLists, forms};
+use crate::names::{Form, MAX_FORM_WORDS, PARTICLES, Strength, WordLists, forms};
 
 /// Most entries a suggestion names.
 pub const MAX_CANDIDATES: usize = 20;
@@ -187,7 +187,7 @@ impl<'e> Recognizer<'e> {
             for form in forms(entry, &recognizer.lists) {
                 // Far more than a series has; keeps a broken almanac from filling the memory.
                 if known < MAX_KNOWN {
-                    known += recognizer.add(at, entry.kind, &form.text, form.strength, &mut ids);
+                    known += recognizer.add(at, entry.kind, &form, &mut ids);
                 }
             }
         }
@@ -199,8 +199,11 @@ impl<'e> Recognizer<'e> {
         &mut self,
         at: usize,
         kind: EntryKind,
-        form: &str,
-        strength: Strength,
+        Form {
+            text: form,
+            behind_article,
+            strength,
+        }: &Form,
         ids: &mut HashMap<FormWord, usize>,
     ) -> usize {
         let words: Vec<_> = words_at(form).zip(parts(form, kind)).collect();
@@ -221,7 +224,7 @@ impl<'e> Recognizer<'e> {
             };
             let Some(before) = before else { return 0 };
             end = start + word.len();
-            let word = FormWord::new(word, kind, *adjective);
+            let word = FormWord::new(word, kind, *adjective || (i == 0 && *behind_article));
             let id = match ids.get(&word) {
                 Some(id) => *id,
                 None => {
@@ -241,8 +244,8 @@ impl<'e> Recognizer<'e> {
             }
         }
         let ends = &mut self.ends[step];
-        if step > 0 && ends.len() < MAX_SAME && !ends.contains(&(at, strength)) {
-            ends.push((at, strength));
+        if step > 0 && ends.len() < MAX_SAME && !ends.contains(&(at, *strength)) {
+            ends.push((at, *strength));
         }
         words.len()
     }
@@ -278,24 +281,26 @@ impl<'e> Recognizer<'e> {
     /// The wiki-links of the manuscript text that lead to entries, in the order of the text.
     fn links(&self, markdown: &str, text: &str) -> Vec<Mention> {
         let mut found = Vec::new();
+        // A name may stand in many links and lead to many entries.
+        let mut known: HashMap<String, Option<(Certainty, Vec<usize>)>> = HashMap::new();
         for target in targets(markdown) {
-            let bytes = target.link.bytes.start..target.link.bytes.end;
+            let mut bytes = target.link.bytes.start..target.link.bytes.end;
             if target.kind != TargetKind::WikiLink
                 || target.raw.is_empty()
                 || text.as_bytes().get(bytes.start).is_none_or(|b| *b == MASK)
             {
                 continue;
             }
-            let (certainty, named) = match self.resolver.resolve(&target.raw) {
-                Resolution::Entry { kind, id } => (Certainty::Link, vec![(kind, id)]),
-                Resolution::Ambiguous(named) => (Certainty::Ambiguous, named.to_vec()),
-                Resolution::Missing => continue,
+            let named = known
+                .entry(target.raw)
+                .or_insert_with_key(|name| self.linked(name));
+            let Some((certainty, entries)) = named.clone() else {
+                continue;
             };
-            let entries: Vec<usize> = named
-                .iter()
-                .take(MAX_CANDIDATES)
-                .filter_map(|(kind, id)| self.places.get(&(*kind, id.as_str())).copied())
-                .collect();
+            // In a table the backslash before a `|` is not counted.
+            if !markdown[bytes.clone()].ends_with("]]") && markdown[bytes.end..].starts_with(']') {
+                bytes.end += 1;
+            }
             found.push(Mention {
                 bytes,
                 line: 0,
@@ -311,8 +316,10 @@ impl<'e> Recognizer<'e> {
         let (mut candidates, end) = self.longest(tokens, i)?;
         self.prefer(&mut candidates);
         let title = i > 0
-            && matches!(tokens[i].before.as_deref(), Some(" " | ". "))
-            && self.lists.is_title(&tokens[i - 1].key);
+            && tokens[i].before.as_deref().is_some_and(|behind| {
+                let word = &tokens[i - 1];
+                self.lists.leads(word.text, &word.key, behind)
+            });
         self.by_context(&mut candidates, title, tokens, i);
         let named = title && self.kind(candidates[0]) == EntryKind::Figure;
         if end == i + 1 && !named && self.is_exception(&tokens[i]) {
@@ -320,7 +327,7 @@ impl<'e> Recognizer<'e> {
         }
         let bytes = tokens[i].start..tokens[end - 1].end;
         let hyphen_before = tokens[i].before.as_deref() == Some("-");
-        let certainty = if hyphen_before || text[bytes.end..].starts_with('-') {
+        let certainty = if hyphen_before || is_joined(&text[bytes.end..]) {
             Certainty::Compound
         } else if candidates.len() > 1 {
             Certainty::Ambiguous
@@ -337,6 +344,23 @@ impl<'e> Recognizer<'e> {
             entries: candidates.iter().map(|c| c.entry).collect(),
         };
         Some((mention, end))
+    }
+
+    /// The entries a link to `name` leads to; `None` if to none.
+    fn linked(&self, name: &str) -> Option<(Certainty, Vec<usize>)> {
+        let at = |kind: EntryKind, id: &str| self.places.get(&(kind, id)).copied();
+        match self.resolver.resolve(name) {
+            Resolution::Entry { kind, id } => Some((Certainty::Link, vec![at(kind, &id)?])),
+            Resolution::Ambiguous(named) => Some((
+                Certainty::Ambiguous,
+                named
+                    .iter()
+                    .filter_map(|(kind, id)| at(*kind, id))
+                    .take(MAX_CANDIDATES)
+                    .collect(),
+            )),
+            Resolution::Missing => None,
+        }
     }
 
     fn kind(&self, candidate: Candidate) -> EntryKind {
@@ -517,6 +541,15 @@ impl<'e> Recognizer<'e> {
                         .any(|&(word, _)| exceptions.contains(&self.words[word].key))
                 }))
     }
+}
+
+/// Whether a hyphen joins what stands before `rest` to it, also behind the marks of
+/// emphasis; two hyphens are a dash.
+fn is_joined(rest: &str) -> bool {
+    let hyphen = |c| matches!(c, '-' | '\u{2010}' | '\u{2011}');
+    let rest = rest.trim_start_matches(['*', '_', '\u{ad}']);
+    let mut chars = rest.chars();
+    chars.next().is_some_and(hyphen) && !chars.next().is_some_and(hyphen)
 }
 
 /// The words of `text[from..to]` outside of `links`, which are sorted.

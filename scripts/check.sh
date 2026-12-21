@@ -173,6 +173,7 @@ if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
     schritt "Mac: Kern als XCFramework" scripts/build-ffi.sh debug
     schritt "Mac: Probelauf Swift-Anbindung" scripts/ffi-smoke.sh
     schritt "Mac: Almanach-Formular und Schreibverlauf" scripts/almanac-store-test.sh
+    schritt "Mac: Geöffnete Reihe" scripts/series-session-test.sh
     schritt "Mac: Regeln der App" scripts/app-logic-test.sh
     schritt "Mac: Xcode-Projekt erzeugen" \
         bash -c 'cd apps/AmiscaraWriter && xcodegen generate --quiet'

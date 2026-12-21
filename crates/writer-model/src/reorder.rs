@@ -589,18 +589,26 @@ pub struct Renumbered {
     pub after: SystemTime,
 }
 
-/// The chapters in `saved`, of one or both books, with their times; `new_name` gives the
+/// The name of the file `name` after `renames`.
+fn new_name<'a>(renames: &'a [(String, String)], name: &'a str) -> &'a str {
+    renames
+        .iter()
+        .find(|(old, _)| old == name)
+        .map_or(name, |(_, new)| new)
+}
+
+/// The chapters in `saved`, of one or both books, with their times; `place` gives the
 /// folder of the book and the file name a chapter has since.
 fn renumbered_times(
     saved: &[(&FileChange, Option<(SystemTime, SystemTime)>)],
-    new_name: impl Fn(&FileChange) -> (String, String),
+    place: impl Fn(&FileChange) -> (String, String),
 ) -> Vec<Renumbered> {
     saved
         .iter()
         .filter(|(change, _)| !change.entry)
         .filter_map(|(change, times)| {
             let (before, after) = (*times)?;
-            let (book, file) = new_name(change);
+            let (book, file) = place(change);
             Some(Renumbered {
                 book,
                 file,
@@ -736,9 +744,8 @@ pub fn reorder_chapters_with(
         return Err(take_back(&manuscript, e, &saved, &done));
     }
     let renumbered = renumbered_times(&times, |change| {
-        let new = renames.iter().find(|(old, _)| *old == change.name);
-        let file = new.map_or(&change.name, |(_, new)| new);
-        (book_folder.to_owned(), file.clone())
+        let file = new_name(&renames, &change.name);
+        (book_folder.to_owned(), file.to_owned())
     });
     Ok(Reordered {
         renames,

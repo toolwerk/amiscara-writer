@@ -18,7 +18,7 @@ use super::sources::{BookNumbers, KeptSource, SourcePlan, plan_sources};
 use super::{
     FileChange, Renumbered, ReorderError, Stage, Step, chapter_names, check_change_folders,
     check_new_names, check_order, is_chapter_name, is_plain_name, is_whole_number,
-    manuscript_folder, names_at_places, next_number, numbered, read_numbers, rename_all,
+    manuscript_folder, names_at_places, new_name, next_number, numbered, read_numbers, rename_all,
     renumbered, renumbered_times, take_back_steps,
 };
 use crate::folder::natural;
@@ -184,14 +184,6 @@ fn renamed(names: &[String], renames: &[(String, String)]) -> Vec<String> {
         .iter()
         .map(|name| new_name(renames, name).to_owned())
         .collect()
-}
-
-/// The name of the file `name` after `renames`.
-fn new_name<'a>(renames: &'a [(String, String)], name: &'a str) -> &'a str {
-    renames
-        .iter()
-        .find(|(old, _)| old == name)
-        .map_or(name, |(_, new)| new)
 }
 
 fn pairs(old: &[String], new: &[String]) -> Vec<(String, String)> {

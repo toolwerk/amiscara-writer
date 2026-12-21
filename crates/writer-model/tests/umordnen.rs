@@ -813,6 +813,12 @@ fn sources_follow_their_chapter_and_nothing_else_changes() {
     let done = reorder_chapters(root, BOOK, &third_first()).expect("reorder");
     assert_eq!(done.sources_changed, ["Merle", "Sturm"]);
     assert_eq!(done.sources_kept, []);
+    // The entries are written anew too, but only chapters have a time to keep.
+    assert!(!done.renumbered.is_empty());
+    let chapters = root.join("baende").join(BOOK).join("manuskript");
+    for told in &done.renumbered {
+        assert!(chapters.join(&told.file).is_file(), "{}", told.file);
+    }
     assert_eq!(
         entry(root, "ereignisse/sturm.md"),
         "---\nname: Sturm\nquelle: [\"Band 1, Kapitel 1\", 'Band 1, 2'] # zwei\n---\nSiehe Band 1, Kapitel 3.\n"

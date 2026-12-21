@@ -327,21 +327,31 @@ fn unread(
 /// `n` in `moved`, also over two lines. Looks at no more than a front matter can hold and
 /// at a short piece behind every `Band`, so its effort grows with the text only.
 fn speaks_of(text: &str, book: &str, moved: &HashSet<&str>) -> bool {
+    let text = text.trim_start_matches('\u{feff}');
     let mut front = 0;
-    for (i, line) in lines(text.trim_start_matches('\u{feff}')).enumerate() {
+    let mut open = false;
+    for line in lines(text) {
         let rule = line.trim_end() == "---";
-        if i == 0 && !rule {
+        // Empty lines before the front matter are an error the author may mend later.
+        if !open && !rule && !line.trim().is_empty() {
             return false;
         }
-        if (i > 0 && rule) || front > MAX_YAML_BYTES {
+        if (open && rule) || front > MAX_YAML_BYTES {
             break;
         }
+        open |= rule;
         front += line.len();
+    }
+    if !open {
+        return false;
     }
     let front = start_of(text, front.min(MAX_YAML_BYTES));
     let piece = book.len() + MAX_NUMBER_BYTES + 64;
     front.match_indices("Band").any(|(at, word)| {
         let behind = start_of(&front[at + word.len()..], piece);
+        if !behind.starts_with(char::is_whitespace) {
+            return false;
+        }
         let Some((number, chapter)) = behind.split_once(',') else {
             return false;
         };

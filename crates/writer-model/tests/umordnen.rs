@@ -823,6 +823,56 @@ fn sources_that_cannot_be_changed_are_named_and_taken_back_untouched() {
 }
 
 #[test]
+fn unread_entries_are_named_with_a_blank_line_or_a_byte_order_mark_before_the_head() {
+    let blank = "\n---\nname: Leer\nquelle: [\"Band 1, Kapitel 3\"]\n---\n";
+    // The source ends the front matter, right before a head without an end.
+    let mark = "\u{feff}---\nname: Kiel: Wasser\nquelle: Band 1, Kapitel 3";
+    let glued = "---\nname: Eng: Wort\nquelle: Band1, 3\n---\n";
+    let dir = with_almanac(&[
+        ("ereignisse/eng.md", glued),
+        ("ereignisse/leer.md", blank),
+        ("ereignisse/marke.md", mark),
+    ]);
+    let done = reorder_chapters(dir.path(), BOOK, &third_first()).expect("reorder");
+    let kept: Vec<_> = done.sources_kept.iter().map(|k| k.name.as_str()).collect();
+    assert_eq!(kept, ["leer.md", "marke.md"]);
+}
+
+#[test]
+fn of_two_books_with_one_number_only_the_first_names_unread_entries() {
+    let broken = "---\nname: Kiel: Wasser\nquelle: [\"Band 1, Kapitel 3\"]\n---\n";
+    let dir = with_almanac(&[("ereignisse/kiel.md", broken)]);
+    let root = dir.path();
+    // A folder before the book of the test, with the same number.
+    let first = root.join("baende/00-frueher");
+    fs::create_dir_all(first.join("manuskript")).expect("folder");
+    fs::copy(
+        root.join("baende").join(BOOK).join("band.yml"),
+        first.join("band.yml"),
+    )
+    .expect("band.yml");
+    let done = reorder_chapters(root, BOOK, &third_first()).expect("reorder");
+    assert_eq!(done.sources_kept, []);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_almanac_folder_without_the_right_to_create_files_is_refused_before_any_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = with_almanac(&[("ereignisse/sturm.md", EVENT), ("figuren/merle.md", FIGURE)]);
+    let root = dir.path();
+    let before = files(&manuscript(root));
+    let folder = root.join("almanach/ereignisse");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("lock");
+    let result = reorder_chapters(root, BOOK, &third_first());
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("unlock");
+    assert!(matches!(result, Err(ReorderError::Write(_))), "{result:?}");
+    assert_eq!(entry(root, "ereignisse/sturm.md"), EVENT);
+    assert_eq!(entry(root, "figuren/merle.md"), FIGURE);
+    assert_eq!(files(&manuscript(root)), before);
+}
+
+#[test]
 fn a_number_two_chapters_have_is_named_and_comes_back() {
     let text = "---\nname: Sturm\nquelle: [\"Band 1, 3\", \"Band 1, 4\"]\n---\n";
     let dir = with_almanac(&[("ereignisse/sturm.md", text)]);

@@ -16,11 +16,13 @@ use writer_model::{ExpectedChapter, ReorderError, Reordered, SceneAt};
 pub enum ReorderFailure {
     /// The change is not possible or not safe the way the files are; nothing was written.
     Refused { reason: String },
-    /// The outline or a file changed meanwhile; nothing was written.
+    /// The outline or a chapter file changed meanwhile; nothing was written. An entry of
+    /// the almanac that changed is a `Write`.
     ChangedOnDisk { reason: String },
     /// A file or folder cannot be read; nothing was written.
     Read { reason: String },
-    /// A file cannot be written or renamed; everything is as before.
+    /// A file cannot be written or renamed, or an entry of the almanac changed meanwhile;
+    /// everything is as before, and another try may work.
     Write { reason: String },
     /// A step failed and not every step before it could be taken back.
     Partial { reason: String },
@@ -339,6 +341,7 @@ mod tests {
             (ReorderError::NoBook, "Refused"),
             (ReorderError::Read("nicht lesbar".into()), "Read"),
             (ReorderError::Write("voll".into()), "Write"),
+            (ReorderError::EntryChanged(name()), "Write"),
             (
                 ReorderError::Partial {
                     reason: "voll".into(),

@@ -708,6 +708,12 @@ impl Calendar {
         self.year_days + i64::from(self.is_leap_year(year))
     }
 
+    /// The section that gets the leap day; `None` without a leap rule.
+    #[must_use]
+    pub fn leap_section(&self) -> Option<&Section> {
+        self.sections.get(self.leap.as_ref()?.section)
+    }
+
     /// Days of `section` in `year`.
     fn section_length(&self, year: i64, section: usize) -> u32 {
         let base = self.sections.get(section).map_or(0, |s| s.days);

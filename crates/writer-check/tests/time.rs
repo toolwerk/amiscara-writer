@@ -102,6 +102,28 @@ fn a_chapter_outside_its_book_is_found() {
 }
 
 #[test]
+fn a_book_with_one_date_is_open_to_the_other_side() {
+    let root = series(&[("2025-12-31", "Text."), ("2026-05-01", "Text.")]);
+    for (time, number, written) in [
+        ("beginn: 2026-01-01", 1, "ab 2026-01-01"),
+        ("ende: 2025-12-31", 2, "bis 2025-12-31"),
+    ] {
+        write(
+            root.path(),
+            "baende/01-erster/band.yml",
+            &format!("band: 1\ntitel: Erster\nerzaehlzeit:\n  {time}\n"),
+        );
+        let found = findings(root.path());
+        assert_eq!(found.len(), 1, "{time}");
+        assert_eq!(found[0].path, Path::new(&file(number)));
+        assert_eq!(
+            found[0].message,
+            format!("Das Kapitel spielt außerhalb der Erzählzeit des Bandes ({written}).")
+        );
+    }
+}
+
+#[test]
 fn a_chapter_without_a_readable_story_time_is_passed_over() {
     // The order goes on from the last chapter with a story time.
     assert_eq!(
@@ -278,6 +300,47 @@ fn units_follow_the_calendar_of_the_series() {
     let folder = load_series(root.path()).expect("series");
     assert!(folder.calendar.is_some(), "{:?}", folder.messages);
     assert_eq!(check_time(&folder), Vec::new());
+}
+
+#[test]
+fn leap_days_and_days_of_no_month_leave_room() {
+    let root = series(&[
+        ("0004-01-01", "Text."),
+        ("0005-01-01", "Elf Monate später."),
+    ]);
+    write(
+        root.path(),
+        "reihe.yml",
+        "titel: Testreihe\nsprache: de\nkalender: almanach/zeit/kalender.md\n",
+    );
+    write(
+        root.path(),
+        "baende/01-erster/band.yml",
+        "band: 1\ntitel: Erster\n",
+    );
+    let months: String = (1..=12)
+        .map(|n| format!("  - {{ name: Monat{n}, tage: 30 }}\n"))
+        .collect();
+    write(
+        root.path(),
+        "almanach/zeit/kalender.md",
+        &format!(
+            "---\nname: Gleich\nmonate:\n{months}schaltregel:\n  tag_am_ende_von_monat: 12\n  teilbar:\n    - {{ durch: 4, schalt: true }}\n---\n"
+        ),
+    );
+    let folder = load_series(root.path()).expect("series");
+    let calendar = folder.calendar.as_ref().expect("calendar");
+    assert_eq!(calendar.year_length(4), 361);
+    assert_eq!(check_time(&folder), Vec::new());
+}
+
+#[test]
+fn blanks_of_the_text_do_not_reach_the_message() {
+    let text = format!("Zehn{}Jahre\nspäter war es still.", "\u{a0}".repeat(5000));
+    assert_eq!(
+        messages(&[("2026-05-10", "Text."), ("2026-05-11", &text)]),
+        ["Der Text sagt „Zehn Jahre später“, zwischen dem vorigen Kapitel und diesem liegt 1 Tag."]
+    );
 }
 
 #[test]

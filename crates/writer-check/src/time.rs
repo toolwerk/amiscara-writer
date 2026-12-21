@@ -46,7 +46,7 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
     let mut pairs: HashMap<PathBuf, (DateSpan, DateSpan)> = HashMap::new();
     for book in &folder.books {
         let frame = match (&book.book, folder.book_story_span(book, &anchors)) {
-            (Some(file), StorySpan::Span(span)) => Some((span, period(&file.story_time))),
+            (Some(file), StorySpan::Span(span)) => Some(Frame::new(span, &file.story_time)),
             _ => None,
         };
         // The last chapter with a story time, and whether it is the one right before.
@@ -74,13 +74,15 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
                     });
                 }
             };
-            if let Some((frame, written)) = &frame
-                && !frame.same_anchor(&span)
-                && (span.last < frame.first || span.first > frame.last)
+            if let Some(frame) = &frame
+                && frame.excludes(&span)
             {
                 finding(
                     FindingKind::StoryFrame,
-                    format!("Das Kapitel spielt außerhalb der Erzählzeit des Bandes ({written})."),
+                    format!(
+                        "Das Kapitel spielt außerhalb der Erzählzeit des Bandes ({}).",
+                        frame.written
+                    ),
                 );
             }
             if let Some((earlier, name, adjacent)) = &before
@@ -117,15 +119,45 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
     findings
 }
 
+/// The story time of a book. If `beginn` or `ende` is missing, that side is open: the
+/// author may not know yet how long the book goes on.
+struct Frame {
+    from: Option<i64>,
+    to: Option<i64>,
+    /// The story time as the author wrote it.
+    written: String,
+}
+
+impl Frame {
+    fn new(span: DateSpan, time: &StoryTime) -> Self {
+        let (start, end) = (written(time.start.as_ref()), written(time.end.as_ref()));
+        Self {
+            from: start.is_some().then_some(span.first),
+            to: end.is_some().then_some(span.last),
+            written: match (&start, &end) {
+                (Some(start), None) => format!("ab {start}"),
+                (None, Some(end)) => format!("bis {end}"),
+                _ => period(time),
+            },
+        }
+    }
+
+    /// Whether `span` lies wholly outside.
+    fn excludes(&self, span: &DateSpan) -> bool {
+        self.from.is_some_and(|from| span.last < from) || self.to.is_some_and(|to| span.first > to)
+    }
+}
+
+/// A date of a front matter for a message; `None` if there is none.
+fn written(date: Option<&String>) -> Option<String> {
+    date.map(|date| date.trim())
+        .filter(|date| !date.is_empty())
+        .map(shown)
+}
+
 /// A story time as written: `<beginn> bis <ende>`, or the one of the two that is there.
 fn period(time: &StoryTime) -> String {
-    let text = |date: &Option<String>| {
-        date.as_deref()
-            .map(str::trim)
-            .filter(|date| !date.is_empty())
-            .map(shown)
-    };
-    match (text(&time.start), text(&time.end)) {
+    match (written(time.start.as_ref()), written(time.end.as_ref())) {
         (Some(start), Some(end)) if start != end => format!("{start} bis {end}"),
         (Some(date), _) | (None, Some(date)) => date,
         (None, None) => String::new(),
@@ -149,7 +181,7 @@ fn jump_finding(
         (!text.is_empty()).then(|| (from + raw.len() - text.len(), text))
     })?;
     let jump = Jump::read(text)?;
-    let (least, most) = jump.days(calendar, earlier)?;
+    let (least, most) = jump.days(calendar)?;
     let (min, max) = calendar.distance(earlier, span);
     if max >= least && min <= most {
         return None;
@@ -168,7 +200,7 @@ fn jump_finding(
         line: Some(line),
         message: format!(
             "Der Text sagt „{}“, zwischen dem vorigen Kapitel und diesem {between}.",
-            one_line(jump.text)
+            jump.text
         ),
         suggestion: None,
     })
@@ -184,23 +216,23 @@ enum Unit {
 
 /// A jump in time as the text tells it: `<Anzahl> <Einheit> später` or `danach`.
 #[derive(Debug, PartialEq, Eq)]
-struct Jump<'a> {
+struct Jump {
     count: i64,
     unit: Unit,
-    /// The words of the text.
-    text: &'a str,
+    /// The three words of the text with one blank between them, short enough for a message.
+    text: String,
 }
 
-impl<'a> Jump<'a> {
+impl Jump {
     /// The jump at the start of `text`, behind marks of emphasis; "zwei Tage später als"
     /// compares and is none.
-    fn read(text: &'a str) -> Option<Self> {
+    fn read(text: &str) -> Option<Self> {
         let text = text.trim_start_matches(['*', '_']);
         let (number, rest) = word(text)?;
-        let (unit, rest) = word(rest)?;
+        let (unit_word, rest) = word(rest)?;
         let (after, rest) = word(rest)?;
         let count = count(number)?;
-        let unit = match word_key(unit).as_str() {
+        let unit = match word_key(unit_word).as_str() {
             "tag" | "tage" => Unit::Day,
             "woche" | "wochen" => Unit::Week,
             "monat" | "monate" => Unit::Month,
@@ -215,13 +247,13 @@ impl<'a> Jump<'a> {
         Some(Self {
             count,
             unit,
-            text: &text[..text.len() - rest.len()],
+            text: shown(&format!("{number} {unit_word} {after}")),
         })
     }
 
-    /// The days the jump may mean, counted from `earlier`, with one unit of room to both
-    /// sides; `None` if the calendar knows no such unit.
-    fn days(&self, calendar: &Calendar, earlier: &DateSpan) -> Option<(i64, i64)> {
+    /// The days the jump may mean, with one unit of room to both sides; `None` if the
+    /// calendar knows no such unit.
+    fn days(&self, calendar: &Calendar) -> Option<(i64, i64)> {
         let (fewer, more) = (self.count - 1, self.count + 1);
         match self.unit {
             Unit::Day => Some((fewer, more)),
@@ -234,24 +266,27 @@ impl<'a> Jump<'a> {
                 let months = || sections.iter().filter(|s| s.month.is_some());
                 let shortest = months().map(|s| i64::from(s.days)).min()?;
                 let longest = months().map(|s| i64::from(s.days)).max()?;
-                // Days that belong to no month lie between two months.
-                let extra: i64 = sections
+                // Days of a year beyond its months: those of no month, and a leap day that
+                // makes its month longer than the longest.
+                let mut extra: i64 = sections
                     .iter()
                     .filter(|s| s.month.is_none())
                     .map(|s| i64::from(s.days))
                     .sum();
-                let years = if extra == 0 {
-                    0
-                } else {
-                    more / i64::try_from(months().count()).ok()? + 1
-                };
+                if calendar
+                    .leap_section()
+                    .is_some_and(|s| s.month.is_none() || i64::from(s.days) == longest)
+                {
+                    extra += 1;
+                }
+                // So often at most the same day of the year lies within the months.
+                let years = more / i64::try_from(months().count()).ok()? + 1;
                 Some((fewer * shortest, more * longest + years * extra))
             }
             Unit::Year => {
-                let first = calendar.day(earlier.first).ok()?.year;
-                let last = calendar.day(earlier.last).ok()?.year;
-                let lengths = || (first..=last + more).map(|year| calendar.year_length(year));
-                Some((fewer * lengths().min()?, more * lengths().max()?))
+                let year: i64 = calendar.sections().iter().map(|s| i64::from(s.days)).sum();
+                let leap = i64::from(calendar.leap_section().is_some());
+                Some((fewer * year, more * (year + leap)))
             }
         }
     }
@@ -293,7 +328,7 @@ fn count(word: &str) -> Option<i64> {
 mod tests {
     use super::*;
 
-    fn read(text: &str) -> Option<(i64, Unit, &str)> {
+    fn read(text: &str) -> Option<(i64, Unit, String)> {
         Jump::read(text).map(|jump| (jump.count, jump.unit, jump.text))
     }
 
@@ -301,19 +336,19 @@ mod tests {
     fn reads_a_jump_only_at_the_start() {
         assert_eq!(
             read("Zehn Monate später stand sie da."),
-            Some((10, Unit::Month, "Zehn Monate später"))
+            Some((10, Unit::Month, "Zehn Monate später".to_owned()))
         );
         assert_eq!(
             read("*3 Tage\ndanach*, am Kai"),
-            Some((3, Unit::Day, "3 Tage\ndanach"))
+            Some((3, Unit::Day, "3 Tage danach".to_owned()))
         );
         assert_eq!(
             read("Ein Jahr später."),
-            Some((1, Unit::Year, "Ein Jahr später"))
+            Some((1, Unit::Year, "Ein Jahr später".to_owned()))
         );
         assert_eq!(
             read("EINE WOCHE DANACH"),
-            Some((1, Unit::Week, "EINE WOCHE DANACH"))
+            Some((1, Unit::Week, "EINE WOCHE DANACH".to_owned()))
         );
         for text in [
             "Es war zwei Jahre später.",
@@ -336,14 +371,10 @@ mod tests {
     #[test]
     fn a_jump_has_one_unit_of_room() {
         let calendar = Calendar::gregorian();
-        let earlier = calendar
-            .parse_date("2023-05-01", &writer_model::Anchors::default())
-            .expect("date");
-        let days = |text: &str| Jump::read(text).expect("jump").days(&calendar, &earlier);
+        let days = |text: &str| Jump::read(text).expect("jump").days(&calendar);
         assert_eq!(days("Drei Tage später"), Some((2, 4)));
         assert_eq!(days("Drei Wochen später"), Some((14, 28)));
         assert_eq!(days("Zehn Monate später"), Some((252, 341)));
-        // 2024 is a leap year.
         assert_eq!(days("Zwei Jahre später"), Some((365, 1098)));
         assert_eq!(days("Ein Jahr später"), Some((0, 732)));
     }

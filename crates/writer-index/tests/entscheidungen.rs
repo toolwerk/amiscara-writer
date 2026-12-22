@@ -208,3 +208,48 @@ fn a_byte_order_mark_does_not_change_the_first_line() {
         [(Certainty::Confirmed, vec!["greta".to_owned()])]
     );
 }
+
+/// The index is current with the names, rules and decisions it was made with; a changed
+/// chapter keeps it current, a new alias or decision does not, until the next update.
+#[test]
+fn the_index_is_current_until_names_or_decisions_change() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let cache = dir.path().join("cache");
+    let mut index = MentionIndex::open(&cache, &root).expect("open");
+    let current = |index: &MentionIndex| {
+        index
+            .is_current(&load_series(&root).expect("series"))
+            .expect("current")
+    };
+    assert!(!current(&index), "empty");
+    index
+        .update(&load_series(&root).expect("series"))
+        .expect("update");
+    assert!(current(&index));
+
+    write(&root, CHAPTER, "Erst.\n\nTann schwieg lange. Tann ging.\n");
+    assert!(
+        current(&index),
+        "a changed chapter is read by updating alone"
+    );
+
+    write(
+        &root,
+        "almanach/figuren/jost.md",
+        "---\nname: Jost Tann\naliase: [Jo]\n---\n",
+    );
+    assert!(!current(&index), "a new alias");
+    index
+        .update(&load_series(&root).expect("series"))
+        .expect("update");
+    assert!(current(&index));
+
+    let text = fs::read_to_string(root.join(CHAPTER)).expect("chapter");
+    decide(&root, &text, 0, Some("jost"));
+    assert!(!current(&index), "a new decision");
+    index
+        .update(&load_series(&root).expect("series"))
+        .expect("update");
+    assert!(current(&index));
+}

@@ -418,6 +418,18 @@ fn misst_grosse_reihe() {
         assert_eq!(courses.mention_problem, "");
         assert_eq!(courses.course.expect("figure").lines.len(), 8);
     });
+    // With an empty index the course waits for it, as the register does.
+    measure(
+        &mut over,
+        "Figurenverlauf beim ersten Öffnen mit Erwähnungen",
+        INDEX_LIMIT,
+        || {
+            let empty = tempfile::tempdir().expect("cache folder");
+            let courses =
+                load_figure_course_in(&path, Some("figur-0"), Some(empty.path())).expect("course");
+            assert_eq!(courses.mention_problem, "");
+        },
+    );
     measure(&mut over, "Prüflauf", RUN_LIMIT, || {
         review_series(path.clone()).expect("review");
     });

@@ -213,15 +213,15 @@ Ein dritter Durchgang auf dem Stand nach dem Nachziehen von `main` (mit #370, Me
 
 ## Satzanfang in neuen Namen (#377)
 
-Seit #377 merkt sich der Namen-Erkenner beim Öffnen neben den gewöhnlichen Wörtern auch, welche großgeschriebenen Wörter die Kapitel mitten im Satz haben und welche zwei davon mit einem Leerzeichen hintereinander stehen, je Paar mit den Kapiteln. Die Erkennung schlägt bei einem Wort am Satzanfang darin nach; der Tastendruck rechnet nichts Neues. Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, Stand `7b7447d` (auf `main` `1d3621e`), ein Durchgang von `scripts/leistung.sh` bei Last 8. Median in Sekunden, dahinter der schnellste Lauf.
+Seit #377 merkt sich der Namen-Erkenner beim Öffnen neben den gewöhnlichen Wörtern auch, welche großgeschriebenen Wörter die Kapitel mitten im Satz haben und welche zwei davon mit einem Leerzeichen hintereinander stehen, je Paar mit den Kapiteln. Die Erkennung schlägt bei einem Wort am Satzanfang darin nach; der Tastendruck rechnet nichts Neues. Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, Stand `0cbea84` (auf `main` `1d3621e`), drei Durchgänge von `scripts/leistung.sh` bei Last 8, 21 bis 35 und 13 bis 20, während andere Bauten liefen. Je Messpunkt die drei Mediane in Sekunden, dahinter der schnellste einzelne Lauf.
 
 | Messpunkt | Median s | Grenze s |
 |---|---|---|
-| Namen-Erkenner öffnen | 0,397 (0,388) | 0,5 |
-| Namen im größten Kapitel erkennen, erster Lauf | 0,073 (0,073) | 0,1 |
-| Namen im größten Kapitel erkennen | 0,072 (0,071) | 0,1 |
-| Tastendruck im Editor (95. Perzentil) | 0,0003 (0,0003) | 0,016 |
-| Tastendruck mit Namen im Text (95. Perzentil) | 0,0003 (0,0002) | 0,016 |
-| Tastendruck mit neuen Namen im Text (95. Perzentil) | 0,0002 (0,0002) | 0,016 |
+| Namen-Erkenner öffnen | 0,397, 0,440 und 0,409 (0,388) | 0,5 |
+| Namen im größten Kapitel erkennen, erster Lauf | 0,073, 0,074 und 0,073 (0,072) | 0,1 |
+| Namen im größten Kapitel erkennen | 0,072, 0,073 und 0,072 (0,071) | 0,1 |
+| Tastendruck im Editor (95. Perzentil) | 0,0003 in allen drei (0,0002) | 0,016 |
+| Tastendruck mit Namen im Text (95. Perzentil) | 0,0002 bis 0,0003 (0,0002) | 0,016 |
+| Tastendruck mit neuen Namen im Text (95. Perzentil) | 0,0002 in allen drei (0,0002) | 0,016 |
 
-Alle übrigen Messpunkte blieben unter ihren Grenzen. Vorher lag das Öffnen bei 0,40 bis 0,41 s und die Erkennung bei 0,071 s (#35); die neue Arbeit fällt in der Messung nicht auf, weil sie nur großgeschriebene Wörter betrifft und dieselben Schlüssel benutzt.
+Alle übrigen Messpunkte blieben in allen drei Durchgängen unter ihren Grenzen. Die 0,440 s beim Öffnen fielen in den Durchgang bei Last 35. Vorher lag das Öffnen bei 0,40 bis 0,41 s und die Erkennung bei 0,071 s (#35); die neue Arbeit fällt in der Messung nicht auf, weil sie nur großgeschriebene Wörter betrifft und dieselben Schlüssel benutzt.

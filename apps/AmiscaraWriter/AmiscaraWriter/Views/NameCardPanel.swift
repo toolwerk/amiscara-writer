@@ -57,10 +57,20 @@ struct NameCardPanel: View {
                         )
                         .foregroundStyle(.secondary)
                     }
+                    if session.names.shownConfirmed {
+                        Label("Bestätigt", systemImage: "checkmark.circle")
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach(Array(cards.enumerated()), id: \.element.key) { index, card in
                         if index > 0 { Divider() }
                         NameCardView(card: card)
+                        if canDecide {
+                            Button("Gemeint") { session.decideName(key: card.key) }
+                                .help("In der Reihe merken, dass an dieser Stelle dieser Eintrag gemeint ist (pruefung/erwaehnungen.yml)")
+                                .disabled(session.names.deciding)
+                        }
                     }
+                    decisionChoices
                     notice
                 }
                 .padding(12)
@@ -71,6 +81,25 @@ struct NameCardPanel: View {
 }
 
 extension NameCardPanel {
+    /// Whether the cards are those of a suggestion the author can decide about.
+    fileprivate var canDecide: Bool {
+        session.names.shownPlace != nil && !session.names.shownConfirmed && !session.names.shownCertain
+    }
+
+    /// "Keiner gemeint" at a suggestion, "Entscheidung zurücknehmen" at a
+    /// place confirmed before.
+    @ViewBuilder fileprivate var decisionChoices: some View {
+        if canDecide {
+            Button("Keiner gemeint") { session.decideName(key: nil) }
+                .help("In der Reihe merken, dass an dieser Stelle kein Eintrag gemeint ist")
+                .disabled(session.names.deciding)
+        } else if session.names.shownConfirmed {
+            Button("Entscheidung zurücknehmen") { session.forgetNameDecision() }
+                .help("Die Stelle ist danach wieder ein Vorschlag")
+                .disabled(session.names.deciding)
+        }
+    }
+
     /// What is being added and why the last step with a new name failed.
     @ViewBuilder fileprivate var notice: some View {
         if let creating = session.names.creating {

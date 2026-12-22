@@ -1,4 +1,5 @@
 import {
+  type CursorName,
   type EditorMessage,
   type Fund,
   type NamenKarte,
@@ -54,7 +55,7 @@ export interface BridgeEditor {
     neue?: readonly NeueMarke[],
   ): void;
   /** Ruft `listener`, wenn der Cursor an eine Marke mit anderen Einträgen als zuletzt kommt. */
-  onCursorNames(listener: (eintraege: readonly string[], sicher: boolean) => void): void;
+  onCursorNames(listener: (eintraege: readonly string[], sicher: boolean, stelle?: CursorName) => void): void;
   /** Ruft `listener`, wenn der Cursor an einen anderen neuen Namen als zuletzt kommt. */
   onCursorNew(listener: (name: string, art: NeueMarke["art"]) => void): void;
   /** Die Auswahl als Name oder der neue Name am Cursor, sonst `null` (siehe `nameAtCursor`). */
@@ -104,7 +105,9 @@ export function createBridge(
     timer = setTimeout(sendText, debounceMs);
     post({ type: "changed", version });
   });
-  editor.onCursorNames((eintraege, sicher) => post({ type: "cursorNames", eintraege: [...eintraege], sicher }));
+  editor.onCursorNames((eintraege, sicher, stelle) =>
+    post({ type: "cursorNames", eintraege: [...eintraege], sicher, ...stelle }),
+  );
   editor.onCursorNew((name, art) => post({ type: "cursorNew", name, art }));
 
   return {

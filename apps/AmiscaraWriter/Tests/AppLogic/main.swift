@@ -2912,6 +2912,36 @@ do {
     check(names.awaitsCard, "nach dem Umordnen wird die Karte erwartet")
 }
 
+// Entscheidungen an der Karteikarte: nur an einem Vorschlag oder einer bestätigten Stelle, eine zur Zeit
+do {
+    let greta = NameCard(key: "figure:greta", name: "Greta Tann", kind: "Figur", draft: false, fields: [], summary: nil)
+    let jost = NameCard(key: "figure:jost", name: "Jost Tann", kind: "Figur", draft: false, fields: [], summary: nil)
+    var names = NameMarks()
+    let anfrage = names.request(chapter: "01/a.md")
+    _ = names.finish(generation: anfrage, chapter: "01/a.md", version: 1, names: ScannedNames(marks: [], cards: [greta, jost]))
+    check(!names.startDeciding(), "ohne Stelle gibt es nichts zu entscheiden")
+    names.cursor(keys: [greta.key, jost.key], certain: false, place: "x:1:Tann")
+    check(names.shownPlace == "x:1:Tann" && !names.shownConfirmed, "ein Vorschlag bietet die Entscheidung an")
+    check(names.startDeciding(), "die Entscheidung beginnt")
+    check(!names.startDeciding(), "eine zweite beginnt nicht, solange die erste läuft")
+    names.finishDeciding(error: "Grund.")
+    check(names.notice == "Grund." && names.shownPlace == "x:1:Tann", "ein Fehler lässt die Stelle stehen und nennt den Grund")
+    check(names.startDeciding(), "nach dem Fehler geht es noch einmal")
+    names.finishDeciding(error: nil)
+    check(names.shownPlace == nil && !names.deciding && names.shown == [greta, jost],
+          "nach der Entscheidung bleibt die Karte, bietet aber nichts mehr an")
+    names.cursor(keys: [jost.key], certain: true, place: "x:1:Tann", confirmed: true)
+    check(names.shownConfirmed && names.shownCertain, "eine bestätigte Stelle lässt sich zurücknehmen")
+    names.cursor(keys: [jost.key], certain: true)
+    check(names.shownPlace == nil && !names.shownConfirmed, "ein sicherer Name bietet keine Entscheidung an")
+    names.cursor(keys: [greta.key], certain: true, confirmed: true)
+    check(!names.shownConfirmed, "ohne Stelle ist nichts bestätigt")
+    names.cursorNew(name: "Quast", kind: .figure)
+    check(names.shownPlace == nil, "ein neuer Name vergisst die Stelle")
+    let mention = FindingMentionChoice(line: "x", word: "Tann", nr: 1, candidates: [])
+    check(mention.isOrphan, "eine Entscheidung ohne Kandidaten hat keine Stelle mehr")
+}
+
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))
     exit(1)

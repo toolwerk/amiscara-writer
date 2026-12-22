@@ -216,6 +216,47 @@ final class FindingsReview {
         decisionRevision += 1
     }
 
+    /// "Bestätigen" with the candidate `key` (`<kind>:<id>`) or "Verwerfen"
+    /// (`nil`) on a finding of the check "Erwähnungen": remembers the
+    /// decision in `pruefung/erwaehnungen.yml`, then finds the names in the
+    /// editor again and repeats the last run.
+    func decideMention(_ item: FindingItem, key: String?) async {
+        guard let mention = item.mention, !mention.isOrphan, !isActing, !isRunning else { return }
+        let entry = key.flatMap(SeriesSession.entryRef)
+        if let key {
+            guard mention.candidates.contains(where: { $0.key == key }), entry != nil else { return }
+        }
+        let place = MentionPlace(line: mention.line, word: mention.word, nr: mention.nr)
+        let path = path
+        let file = item.path
+        await decided(item) { try decideMentionCore(path: path, place: place, entry: entry, file: file) }
+    }
+
+    /// "Entfernen" on a decision that no longer finds its place, or taking
+    /// back a decision: the place is a suggestion again.
+    func forgetMention(_ item: FindingItem) async {
+        guard let mention = item.mention, !isActing, !isRunning else { return }
+        let place = MentionPlace(line: mention.line, word: mention.word, nr: mention.nr)
+        let path = path
+        await decided(item) { try forgetMentionCore(path: path, place: place) }
+    }
+
+    private func decided(_ item: FindingItem, _ work: @escaping @Sendable () throws -> Void) async {
+        isActing = true
+        let done = await act(work)
+        isActing = false
+        guard done else { return }
+        session?.openNameScanner()
+        await check(lastRun?.run ?? FindingRun(scope: scope, checks: checks))
+    }
+
+    /// A decision about a mention was made beside the editor: a shown run
+    /// with the check "Erwähnungen" is repeated, so that the place leaves it.
+    func mentionsDecided() {
+        guard let run = lastRun?.run, run.checks.contains("erwaehnungen"), !isRunning, !isActing else { return }
+        Task { await check(run) }
+    }
+
     /// Says why a click on a finding did not lead to its place; `nil` once
     /// a click led there.
     func tell(_ text: String?) {
@@ -288,7 +329,14 @@ extension FindingItem {
                 FindingProposal(text: $0.text, line: $0.line, column: $0.column, old: $0.old, new: $0.new)
             },
             intended: finding.intended,
-            anchor: finding.anchor.map { FindingAnchor($0) })
+            anchor: finding.anchor.map { FindingAnchor($0) },
+            mention: finding.mention.map { mention in
+                FindingMentionChoice(
+                    line: mention.place.line, word: mention.place.word, nr: mention.place.nr,
+                    candidates: mention.candidates.map {
+                        MentionCandidateChoice(key: $0.entry.kind.nameKey + ":" + $0.entry.id, name: $0.name)
+                    })
+            })
     }
 }
 
@@ -302,9 +350,20 @@ func reviewFailureText(_ error: Error) -> String {
          ReviewFailure.Changed(let message),
          ReviewFailure.Suggestion(let message),
          ReviewFailure.Read(let message),
-         ReviewFailure.Write(let message):
+         ReviewFailure.Write(let message),
+         ReviewFailure.Decisions(let message):
         return message
     default:
         return String(localized: "Unerwarteter Fehler im Kern.")
     }
+}
+
+/// The functions of the core, under names that do not clash with the
+/// methods of `FindingsReview`.
+private func decideMentionCore(path: String, place: MentionPlace, entry: EntryRef?, file: String) throws {
+    try decideMention(path: path, place: place, entry: entry, file: file)
+}
+
+private func forgetMentionCore(path: String, place: MentionPlace) throws {
+    try forgetMention(path: path, place: place)
 }

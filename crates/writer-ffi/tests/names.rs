@@ -239,7 +239,9 @@ fn a_decided_suggestion_is_confirmed_or_gone_and_can_be_taken_back() {
     )
     .expect("decide");
     writer_ffi::decide_mention(path.clone(), second, None, String::new()).expect("decide");
-    let marks = scanner(root).scan(text.clone()).marks;
+    let found = scanner(root).scan(text.clone());
+    assert!(found.unknown.is_empty(), "{:?}", found.unknown);
+    let marks = found.marks;
     assert_eq!(marks.len(), 1);
     assert!(marks[0].certain && marks[0].confirmed);
     assert_eq!(marks[0].entries, [entry(EntryType::Figure, "jost")]);

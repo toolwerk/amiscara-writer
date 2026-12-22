@@ -170,14 +170,15 @@ impl NameScanner {
                 unknown: Vec::new(),
             };
         }
-        let mentions = if self.entries.is_empty() {
+        let found = if self.entries.is_empty() {
             Vec::new()
         } else {
-            let found = Recognizer::new(&self.entries, &self.rules).mentions(&text);
-            self.decisions.apply(&text, found, &self.entries).mentions
+            Recognizer::new(&self.entries, &self.rules).mentions(&text)
         };
-        let mut unknown = unknown_names(&text, &mentions, &self.vocabulary, &self.rules);
+        // A place decided for no entry is still a known name, never a new one.
+        let mut unknown = unknown_names(&text, &found, &self.vocabulary, &self.rules);
         unknown.truncate(MAX_NAME_MARKS);
+        let mentions = self.decisions.apply(&text, found, &self.entries).mentions;
         let mut names = self.names(&text, &mentions[..mentions.len().min(MAX_NAME_MARKS)]);
         names.unknown = unknown_marks(&text, &unknown);
         names

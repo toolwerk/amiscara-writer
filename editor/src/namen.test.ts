@@ -28,7 +28,11 @@ function setup(text: string) {
   editor.setText(text);
   editor.merkeStand(0);
   const gemeldet: [readonly string[], boolean][] = [];
-  editor.onCursorNames((eintraege, sicher) => gemeldet.push([eintraege, sicher]));
+  const stellen: unknown[] = [];
+  editor.onCursorNames((eintraege, sicher, stelle) => {
+    gemeldet.push([eintraege, sicher]);
+    stellen.push(stelle);
+  });
   const neuGemeldet: [string, string][] = [];
   editor.onCursorNew((name, art) => neuGemeldet.push([name, art]));
   /** Text und Klassen jeder Marke im DOM. */
@@ -39,7 +43,7 @@ function setup(text: string) {
     markenIn(view.state).map((m) => [view.state.sliceDoc(m.von, m.bis), m.eintraege.join(","), m.sicher]);
   const tippe = (pos: number, insert: string, bis = pos) =>
     view.dispatch({ changes: { from: pos, to: bis, insert }, selection: { anchor: pos + insert.length }, userEvent: "input.type" });
-  return { editor, view, markiert, marken, gemeldet, neuGemeldet, tippe };
+  return { editor, view, markiert, marken, gemeldet, stellen, neuGemeldet, tippe };
 }
 
 afterEach(() => void document.body.replaceChildren());
@@ -141,6 +145,31 @@ describe("Namen im Text", () => {
 });
 
 describe("Cursor an einem Namen", () => {
+  test("meldet die Stelle eines Vorschlags, auch bei gleichen Einträgen an einer anderen Stelle", () => {
+    const text = "Tann sah Tann.";
+    const { editor, view, gemeldet, stellen, markiert } = setup(text);
+    const zwei = ["figure:greta", "figure:jost"];
+    editor.setNamen(
+      0,
+      [
+        { ...marke(0, 4, zwei, false), stelle: "x:1:Tann" },
+        { ...marke(9, 13, ["figure:jost"]), stelle: "x:2:Tann", bestaetigt: true },
+      ],
+      karten,
+    );
+    view.dispatch({ selection: { anchor: 10 } });
+    expect(gemeldet).toEqual([
+      [zwei, false],
+      [["figure:jost"], true],
+    ]);
+    expect(stellen).toEqual([{ stelle: "x:1:Tann" }, { stelle: "x:2:Tann", bestaetigt: true }]);
+    // Bestätigt ist durchgezogen wie ein sicherer Name.
+    expect(markiert()).toEqual([
+      ["Tann", "cm-name cm-name-vorschlag"],
+      ["Tann", "cm-name"],
+    ]);
+  });
+
   test("meldet die Einträge, wenn der Cursor in oder an eine Marke kommt", () => {
     const { editor, view, gemeldet } = setup(TEXT);
     editor.setNamen(0, [marke(0, 5, ["figure:merle"]), marke(10, 14, ["figure:greta", "figure:jost"], false)], karten);

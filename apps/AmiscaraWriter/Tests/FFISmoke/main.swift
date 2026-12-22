@@ -432,6 +432,34 @@ do {
     } catch ReviewFailure.Changed(let message) {
         guard !message.isEmpty else { fail("leere Meldung bei geänderter Stelle") }
     }
+
+    // Erwähnungen: ein Vorschlag mit seinen Einträgen, bestätigt im Fund und an der Marke.
+    let named = temp.appendingPathComponent("erwaehnungen")
+    let tann = named.appendingPathComponent("baende/01-erster/manuskript/01-eins.md")
+    try FileManager.default.createDirectory(
+        at: tann.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(
+        at: named.appendingPathComponent("almanach/figuren"), withIntermediateDirectories: true)
+    try Data("titel: Probe\n".utf8).write(to: named.appendingPathComponent("reihe.yml"))
+    try Data("band: 1\ntitel: Erster\n".utf8).write(to: named.appendingPathComponent("baende/01-erster/band.yml"))
+    try Data("---\nname: Greta Tann\n---\n".utf8).write(to: named.appendingPathComponent("almanach/figuren/greta.md"))
+    try Data("---\nname: Jost Tann\n---\n".utf8).write(to: named.appendingPathComponent("almanach/figuren/jost.md"))
+    try Data("Tann kam.\n".utf8).write(to: tann)
+    let suggested = try reviewSeriesRun(path: named.path, scope: .series, checks: ["erwaehnungen"]).findings
+    guard suggested.count == 1, let open = suggested.first, open.origin == "Erwähnungen",
+        let mention = open.mention, mention.candidates.map(\.name) == ["Greta Tann", "Jost Tann"]
+    else { fail("Erwähnung weicht ab: \(suggested)") }
+    try decideMention(path: named.path, place: mention.place, entry: mention.candidates[1].entry, file: open.path)
+    guard try reviewSeriesRun(path: named.path, scope: .series, checks: ["erwaehnungen"]).findings.isEmpty else {
+        fail("die bestätigte Erwähnung steht noch in der Fundliste")
+    }
+    let confirmed = try NameScanner.open(path: named.path).scan(text: "Tann kam.\n").marks
+    guard confirmed.count == 1, confirmed[0].confirmed, confirmed[0].certain, confirmed[0].place == mention.place
+    else { fail("Marke der bestätigten Erwähnung weicht ab: \(confirmed)") }
+    try forgetMention(path: named.path, place: mention.place)
+    guard try reviewSeriesRun(path: named.path, scope: .series, checks: ["erwaehnungen"]).findings.count == 1 else {
+        fail("die zurückgenommene Erwähnung fehlt in der Fundliste")
+    }
 } catch {
     try? FileManager.default.removeItem(at: temp)
     fail("Fundliste: unerwarteter Fehler \(error)")

@@ -77,6 +77,14 @@ impl fmt::Display for IndexError {
     }
 }
 
+impl IndexError {
+    /// Whether another program was writing the index for longer than Writer waits.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Database(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy))
+    }
+}
+
 impl std::error::Error for IndexError {}
 
 impl From<rusqlite::Error> for IndexError {
@@ -204,9 +212,9 @@ impl MentionIndex {
         &self.path
     }
 
-    /// Whether the index holds no chapter: new, replaced or never filled. Then the first
-    /// [`MentionIndex::update`] reads every chapter of the series, which takes a while on a
-    /// large one.
+    /// Whether the index holds no chapter: new, replaced, never filled, or the series has
+    /// no chapter Writer can read. Then the next [`MentionIndex::update`] reads every
+    /// chapter of the series, which takes a while on a large one.
     ///
     /// # Errors
     ///

@@ -268,9 +268,7 @@ fn collect(body: &str, index: &LineIndex) -> (Vec<Found>, Vec<CommentBlock>) {
         let ast = node.data();
         let sp = ast.sourcepos;
         // On a character boundary: comrak counts columns in table cells with `\|` short.
-        let byte = |line, column| {
-            index.pos(index.byte_at(line, column), 0).bytes.start - index.byte_base()
-        };
+        let byte = |line, column| index.floor(index.byte_at(line, column));
         let start = byte(sp.start.line, sp.start.column);
         match &ast.value {
             // Type 2 is the comment `<!--` up to the line with `-->`.

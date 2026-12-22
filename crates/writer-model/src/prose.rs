@@ -8,7 +8,7 @@
 
 use writer_markdown::{BlockKind, blocks, code_blocks, comments, parse};
 
-use crate::workshop::{read_workshop, used_footnotes};
+use crate::workshop::{read_workshop, used_footnotes, workshop_section};
 
 /// Bytes within which inline code, a link target, an HTML tag or the label of a footnote
 /// marker must end to be passed over; no search runs to the end of a long paragraph.
@@ -51,15 +51,15 @@ pub fn chapter_prose(markdown: &str) -> (String, Vec<(usize, usize)>) {
 /// [`crate::manuscript_text`] keeps them; code blocks and comments are left out.
 #[must_use]
 pub fn manuscript_spans(markdown: &str) -> (String, Vec<(usize, usize)>) {
-    let workshop = read_workshop(markdown);
-    let end = workshop.section.map_or(markdown.len(), |s| s.bytes.start);
+    let section = workshop_section(markdown);
+    let end = section.map_or(markdown.len(), |s| s.bytes.start);
     let mut spans: Vec<(usize, usize)> = blocks(markdown)
         .iter()
         .filter(|b| b.pos.bytes.start < end)
         .filter(|b| !matches!(b.kind, BlockKind::Comment | BlockKind::ThematicBreak))
         .map(|b| (b.pos.bytes.start, b.pos.bytes.end.min(end)))
         .collect();
-    if workshop.section.is_some() {
+    if section.is_some() {
         spans.extend(used_footnotes(markdown, &parse(markdown), end));
     }
     // A footnote defined inside a quote or list is a block of its own as well.

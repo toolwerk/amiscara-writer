@@ -60,8 +60,11 @@ pub struct NameScanner {
     /// needs it; empty without a calendar.
     histories: Vec<OnceLock<Vec<HistoryLine>>>,
     rules: MentionRules,
-    /// The ordinary words of all chapters, as saved when it was made.
+    /// The words of all chapters, as saved when it was made, each chapter with its index
+    /// in `files`.
     vocabulary: Vocabulary,
+    /// The chapters of the series in the series folder, in the order of the books.
+    files: Vec<PathBuf>,
     /// What the author decided about suggestions; none if the file cannot be read.
     decisions: Decisions,
 }
@@ -205,6 +208,7 @@ impl NameScanner {
             histories,
             rules,
             vocabulary,
+            files,
             decisions,
         }))
     }
@@ -232,8 +236,16 @@ impl NameScanner {
         } else {
             Recognizer::new(entries, &self.rules).mentions(&text)
         };
+        // The saved form of the chapter does not confirm a pair of names of the text.
+        let number = chapter.as_ref().and_then(|chapter| {
+            let at = self
+                .files
+                .iter()
+                .position(|file| file == Path::new(chapter))?;
+            u32::try_from(at).ok()
+        });
         // A place decided for no entry is still a known name, never a new one.
-        let mut unknown = unknown_names(&text, &found, &self.vocabulary, &self.rules);
+        let mut unknown = unknown_names(&text, &found, &self.vocabulary, number, &self.rules);
         unknown.truncate(MAX_NAME_MARKS);
         let mentions = self.decisions.apply(&text, found, entries).mentions;
         let dates = chapter
@@ -252,8 +264,8 @@ impl NameScanner {
     }
 }
 
-/// The ordinary words of the chapter `files` below `root`, read in parallel; a file that
-/// cannot be read, or whose thread failed, is left out.
+/// The words of the chapter `files` below `root`, each with its index in `files`, read in
+/// parallel; a file that cannot be read, or whose thread failed, is left out.
 fn vocabulary(root: &Path, files: &[PathBuf]) -> Vocabulary {
     let mut vocabulary = Vocabulary::new();
     if files.is_empty() {
@@ -263,15 +275,19 @@ fn vocabulary(root: &Path, files: &[PathBuf]) -> Vocabulary {
         .map(usize::from)
         .unwrap_or(1)
         .min(files.len());
+    let size = files.len().div_ceil(threads);
     let parts: Vec<Vocabulary> = thread::scope(|scope| {
         let handles: Vec<_> = files
-            .chunks(files.len().div_ceil(threads))
-            .map(|chunk| {
+            .chunks(size)
+            .enumerate()
+            .map(|(part_at, chunk)| {
                 scope.spawn(move || {
                     let mut part = Vocabulary::new();
-                    for file in chunk {
+                    for (at, file) in chunk.iter().enumerate() {
+                        // Far fewer chapters than `u32::MAX`.
+                        let number = u32::try_from(part_at * size + at).unwrap_or(u32::MAX);
                         if let Ok(text) = writer_model::read_text(root, file, MAX_MARKDOWN_BYTES) {
-                            part.add(&text);
+                            part.add_chapter(number, &text);
                         }
                     }
                     part

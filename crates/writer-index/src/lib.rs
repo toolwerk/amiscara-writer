@@ -22,5 +22,6 @@ pub use store::{
     MentionIndex, Place, cache_dir,
 };
 pub use unknown::{
-    MAX_NAME_CHARS, MAX_NAME_WORDS, MAX_VOCABULARY, UnknownName, Vocabulary, unknown_names,
+    MAX_NAME_CHARS, MAX_NAME_WORDS, MAX_PAIRS, MAX_VOCABULARY, UnknownName, Vocabulary,
+    unknown_names,
 };

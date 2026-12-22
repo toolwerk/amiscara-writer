@@ -25,6 +25,8 @@ writer-model = { path = "../writer-model" }
 writer-versions = { path = "../writer-versions" }
 
 [dev-dependencies]
+# The test of the timeline damages an index in a way it still opens.
+rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
 tempfile = "3"
 # The test of the e-book reads its data about the book from the archive.
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

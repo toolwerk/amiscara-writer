@@ -371,3 +371,24 @@ fn a_chapter_that_cannot_be_read_leaves_the_index() {
     assert!(index.chapter("band-2", "01-c.md").expect("read").is_empty());
     assert_eq!(index.books().expect("read").len(), 1);
 }
+
+/// A new index holds no chapter until the first update, and an update over a series without
+/// chapters leaves it empty.
+#[test]
+fn an_index_is_empty_until_it_holds_a_chapter() {
+    let dir = tempfile::tempdir().expect("dir");
+    let root = series(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let mut index = MentionIndex::open(cache.path(), &root).expect("index");
+    assert!(index.is_empty().expect("empty"));
+    index.update(&load(&root)).expect("update");
+    assert!(!index.is_empty().expect("filled"));
+    let reopened = MentionIndex::open(cache.path(), &root).expect("again");
+    assert!(!reopened.is_empty().expect("still filled"));
+
+    let bare = dir.path().join("leer");
+    write(&bare, "reihe.yml", "titel: Leer\n");
+    let mut index = MentionIndex::open(cache.path(), &bare).expect("index");
+    index.update(&load(&bare)).expect("update");
+    assert!(index.is_empty().expect("no chapters"));
+}

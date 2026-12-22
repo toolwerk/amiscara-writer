@@ -92,7 +92,8 @@ pub use settings::{
 };
 pub use timeline::{
     SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,
-    TimelineTrackKind, load_timeline, load_timeline_in,
+    TimelineTrackKind, load_timeline, load_timeline_at_once, load_timeline_at_once_in,
+    load_timeline_in,
 };
 pub use writing_log::{
     SeriesWritingLog, WritingLogFailure, book_writing, has_writing_log, read_writing_log,

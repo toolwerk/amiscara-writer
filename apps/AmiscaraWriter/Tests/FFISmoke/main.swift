@@ -524,6 +524,11 @@ do {
     guard timeline.mentionProblem.isEmpty,
         timeline.items.allSatisfy({ Set($0.mentionedOnly).isSubset(of: Set($0.tracks)) })
     else { fail("Zeitstrahl: Erwähnungen weichen ab: \(timeline.mentionProblem)") }
+    // Mit gefülltem Index ist der Zeitstrahl ohne Warten derselbe.
+    let atOnce = try loadTimelineAtOnce(path: seriesPath)
+    guard !atOnce.mentionsPending, atOnce == timeline else {
+        fail("Zeitstrahl ohne Warten weicht ab: \(atOnce.mentionsPending)")
+    }
 } catch {
     fail("Zeitstrahl nicht geladen: \(error)")
 }

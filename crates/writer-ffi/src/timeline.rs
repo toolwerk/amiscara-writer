@@ -26,6 +26,10 @@ pub struct SeriesTimeline {
     pub ticks: Vec<TimelineTick>,
     /// Why the mentions of the index are missing, for the author; empty if they are there.
     pub mention_problem: String,
+    /// The index was still empty, the timeline comes without its mentions so as not to wait
+    /// for every chapter to be read; [`load_timeline`] brings them. Only from
+    /// [`load_timeline_at_once`].
+    pub mentions_pending: bool,
 }
 
 /// What a track stands for, mirrors `writer_model::TrackKind`.
@@ -155,6 +159,7 @@ impl From<writer_model::Timeline> for SeriesTimeline {
                 })
                 .collect(),
             mention_problem: String::new(),
+            mentions_pending: false,
         }
     }
 }
@@ -219,13 +224,71 @@ pub fn load_timeline_in(
     cache_dir: Option<&Path>,
 ) -> Result<SeriesTimeline, SeriesError> {
     let folder = writer_model::load_series(Path::new(path))?;
-    let (mentions, problem) = match certain_mentions(&folder, cache_dir, false) {
+    Ok(timeline_of(&folder, cache_dir))
+}
+
+/// Like [`load_timeline`], but without waiting for an empty index: is it still empty, as on
+/// the first opening of a series, and has the series chapters, the timeline comes at once
+/// without mentions and with `mentions_pending`, and [`load_timeline`] brings them. With an
+/// index that holds chapters it is [`load_timeline`].
+///
+/// # Errors
+///
+/// Like [`load_timeline`].
+#[uniffi::export]
+pub fn load_timeline_at_once(path: String) -> Result<SeriesTimeline, SeriesError> {
+    load_timeline_at_once_in(&path, writer_index::cache_dir().as_deref())
+}
+
+/// [`load_timeline_at_once`] with the index in `cache_dir`, like [`load_timeline_in`].
+///
+/// # Errors
+///
+/// Like [`load_timeline`].
+#[doc(hidden)]
+pub fn load_timeline_at_once_in(
+    path: &str,
+    cache_dir: Option<&Path>,
+) -> Result<SeriesTimeline, SeriesError> {
+    let folder = writer_model::load_series(Path::new(path))?;
+    let Some(cache_dir) = cache_dir else {
+        return Ok(timeline_of(&folder, None));
+    };
+    // An index that cannot be opened is not pending: the timeline says why it is missing.
+    let mut index = match MentionIndex::open(cache_dir, &folder.root) {
+        Ok(index) => index,
+        Err(e) => return Ok(timeline_with_problem(&folder, e.to_string())),
+    };
+    let has_chapters = folder.books.iter().any(|book| !book.chapters.is_empty());
+    // An index that cannot be read is not pending either; the update says why.
+    if has_chapters && index.is_empty().unwrap_or(false) {
+        let mut timeline: SeriesTimeline = folder.timeline_with(&[]).into();
+        timeline.mentions_pending = true;
+        return Ok(timeline);
+    }
+    Ok(match mentions_of(&mut index, &folder, false) {
+        Ok(mentions) => folder.timeline_with(&mentions).into(),
+        Err(problem) => timeline_with_problem(&folder, problem),
+    })
+}
+
+/// The timeline of `folder` without mentions, with the reason why they are missing.
+fn timeline_with_problem(folder: &SeriesFolder, problem: String) -> SeriesTimeline {
+    let mut timeline: SeriesTimeline = folder.timeline_with(&[]).into();
+    timeline.mention_problem = problem;
+    timeline
+}
+
+/// The timeline of `folder` with the certain mentions of the index in `cache_dir`, brought
+/// up to date first, or with the reason why they are missing.
+fn timeline_of(folder: &SeriesFolder, cache_dir: Option<&Path>) -> SeriesTimeline {
+    let (mentions, problem) = match certain_mentions(folder, cache_dir, false) {
         Ok(mentions) => (mentions, String::new()),
         Err(problem) => (Vec::new(), problem),
     };
     let mut timeline: SeriesTimeline = folder.timeline_with(&mentions).into();
     timeline.mention_problem = problem;
-    Ok(timeline)
+    timeline
 }
 
 /// The certain mentions of the series after updating its index, or why there are none;
@@ -238,7 +301,22 @@ pub(crate) fn certain_mentions(
     let cache_dir =
         cache_dir.ok_or_else(|| "Das System nennt keinen Ordner für den Index.".to_owned())?;
     let mut index = MentionIndex::open(cache_dir, &folder.root).map_err(|e| e.to_string())?;
-    index.update(folder).map_err(|e| e.to_string())?;
+    mentions_of(&mut index, folder, with_links)
+}
+
+/// The certain mentions of `index` after updating it; wiki-links only `with_links`. If
+/// another program is writing the index, as a build started for an earlier load may still
+/// be, it tries once more after that program's time.
+fn mentions_of(
+    index: &mut MentionIndex,
+    folder: &SeriesFolder,
+    with_links: bool,
+) -> Result<Vec<ChapterMention>, String> {
+    match index.update(folder) {
+        Err(e) if e.is_busy() => index.update(folder),
+        updated => updated,
+    }
+    .map_err(|e| e.to_string())?;
     if with_links {
         index.certain_places()
     } else {

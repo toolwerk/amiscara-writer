@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use writer_model::{
     BOOKS, ChapterMention, Entry, EntryKind, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES,
@@ -69,11 +69,19 @@ impl fmt::Display for IndexError {
         match self {
             Self::Location(why) => f.write_str(why),
             Self::Io(path, e) => write!(f, "{}: {e}", path.display()),
-            Self::Database(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => {
+            Self::Database(_) if self.is_busy() => {
                 f.write_str("Ein anderes Programm schreibt gerade am Index. Bitte erneut aufrufen.")
             }
             Self::Database(e) => write!(f, "Der Index lässt sich nicht lesen oder schreiben: {e}"),
         }
+    }
+}
+
+impl IndexError {
+    /// Whether another program was writing the index for longer than Writer waits.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Database(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy))
     }
 }
 
@@ -202,6 +210,21 @@ impl MentionIndex {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether the index holds no chapter: new, replaced, never filled, or the series has
+    /// no chapter Writer can read. Then the next [`MentionIndex::update`] reads every
+    /// chapter of the series, which takes a while on a large one.
+    ///
+    /// # Errors
+    ///
+    /// If the index cannot be read.
+    pub fn is_empty(&self) -> Result<bool, IndexError> {
+        let found: Option<i64> = self
+            .db
+            .query_row("SELECT 1 FROM chapter LIMIT 1", [], |row| row.get(0))
+            .optional()?;
+        Ok(found.is_none())
     }
 
     /// Brings the index to the state of the files: chapters whose text changed are read

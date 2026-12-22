@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use writer_ffi::{
     NameScanner, SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series,
-    load_timeline_in, manuscript_word_count, review_series,
+    load_timeline_at_once_in, load_timeline_in, manuscript_word_count, review_series,
 };
 use writer_index::MentionIndex;
 
@@ -321,7 +321,7 @@ fn measure_beside_index(over: &mut Vec<String>, root: &Path, path: &str, large: 
             load_almanac(path.to_owned()).expect("almanac");
         });
         measure(over, &format!("Zeitstrahl{beside}"), SHEET_LIMIT, || {
-            load_timeline_in(path, Some(cache.path())).expect("timeline");
+            load_timeline_at_once_in(path, Some(cache.path())).expect("timeline");
         });
         measure(
             over,
@@ -384,13 +384,27 @@ fn misst_grosse_reihe() {
     });
     // The index of the mentions in a folder of its own, not in the cache of the user.
     let cache = tempfile::tempdir().expect("cache folder");
+    // As the sheet loads it: at once, with the index already filled.
+    load_timeline_in(&path, Some(cache.path())).expect("timeline");
     measure(&mut over, "Zeitstrahl", SHEET_LIMIT, || {
-        load_timeline_in(&path, Some(cache.path())).expect("timeline");
+        let timeline = load_timeline_at_once_in(&path, Some(cache.path())).expect("timeline");
+        assert!(!timeline.mentions_pending);
     });
-    // The first time, or after a new version of the recognition: the index is built anew.
+    // The first time, or after a new version of the recognition: the index is empty, the
+    // sheet shows the timeline at once without mentions and then waits for the index.
     measure(
         &mut over,
         "Zeitstrahl beim ersten Öffnen",
+        SHEET_LIMIT,
+        || {
+            let empty = tempfile::tempdir().expect("cache folder");
+            let timeline = load_timeline_at_once_in(&path, Some(empty.path())).expect("timeline");
+            assert!(timeline.mentions_pending);
+        },
+    );
+    measure(
+        &mut over,
+        "Zeitstrahl beim ersten Öffnen mit Erwähnungen",
         INDEX_LIMIT,
         || {
             let empty = tempfile::tempdir().expect("cache folder");

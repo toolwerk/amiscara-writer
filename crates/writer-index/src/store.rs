@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use writer_model::{
     BOOKS, ChapterMention, Entry, EntryKind, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_SERIES_BYTES,
@@ -202,6 +202,21 @@ impl MentionIndex {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether the index holds no chapter: new, replaced or never filled. Then the first
+    /// [`MentionIndex::update`] reads every chapter of the series, which takes a while on a
+    /// large one.
+    ///
+    /// # Errors
+    ///
+    /// If the index cannot be read.
+    pub fn is_empty(&self) -> Result<bool, IndexError> {
+        let found: Option<i64> = self
+            .db
+            .query_row("SELECT 1 FROM chapter LIMIT 1", [], |row| row.get(0))
+            .optional()?;
+        Ok(found.is_none())
     }
 
     /// Brings the index to the state of the files: chapters whose text changed are read

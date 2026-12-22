@@ -53,18 +53,11 @@ struct TimelineSheet: View {
         .padding(20)
         .frame(minWidth: 760, idealWidth: 1000, minHeight: 440, idealHeight: 560)
         // Loads again whenever the outline was loaded again.
+        // On the first opening the index of the mentions is empty: the timeline
+        // comes at once without them, and a second load waits for the index.
         .task(id: session.outlineRevision) {
-            let (saved, result) = await session.loadTimeline()
-            // A newer load is under way; its result counts.
-            guard !Task.isCancelled else { return }
-            chapterUnsaved = !saved
-            switch result {
-            case .success(let timeline):
-                state = .loaded(timeline, timeline.items.map(TimelineEntry.init))
-                placements.loaded()
-            case .failure(let problem):
-                state = .failed(problem.text)
-            }
+            guard await load(waiting: false) == .pending else { return }
+            await load(waiting: true)
         }
         // Places the entries of the shown view once per load, away from the
         // main thread: a series with very many entries must not freeze the window.
@@ -80,6 +73,31 @@ struct TimelineSheet: View {
             // A newer load is under way; its placement counts.
             guard !Task.isCancelled else { return }
             placements.store(Placed(timeline: timeline, entries: entries, placement: placement), axis: axis, load: request.load)
+        }
+    }
+
+    private enum LoadOutcome {
+        case done
+        /// The timeline came without the mentions of an empty index.
+        case pending
+    }
+
+    /// Loads the timeline and shows it; a load that a newer one replaced
+    /// changes nothing and counts as done.
+    @discardableResult
+    private func load(waiting: Bool) async -> LoadOutcome {
+        let (saved, result) = await session.loadTimeline(waiting: waiting)
+        // A newer load is under way; its result counts.
+        guard !Task.isCancelled else { return .done }
+        chapterUnsaved = !saved
+        switch result {
+        case .success(let timeline):
+            state = .loaded(timeline, timeline.items.map(TimelineEntry.init))
+            placements.loaded()
+            return timeline.mentionsPending ? .pending : .done
+        case .failure(let problem):
+            state = .failed(problem.text)
+            return .done
         }
     }
 
@@ -201,6 +219,15 @@ private struct TimelineChart: View {
                 Text(leftOutText(layout.leftOut))
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            }
+            if timeline.mentionsPending {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Erwähnungen werden ergänzt …")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
             if !timeline.mentionProblem.isEmpty {
                 Text("Erwähnungen fehlen: \(timeline.mentionProblem)")

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use writer_ffi::{
     SeriesError, SeriesTimeline, TimelineItemKind, TimelineTrackKind, load_timeline,
-    load_timeline_in,
+    load_timeline_at_once_in, load_timeline_in,
 };
 use writer_index::MentionIndex;
 use writer_model::ChapterMention;
@@ -215,6 +215,66 @@ fn an_index_that_cannot_be_used_leaves_the_mentions_out_and_says_why() {
     assert!(!inside.exists());
 
     let timeline = load_timeline_in(&path_string(dir.path()), None).expect("timeline");
+    assert_eq!(
+        timeline.mention_problem,
+        "Das System nennt keinen Ordner für den Index."
+    );
+}
+
+/// On the first opening the index is empty: the timeline comes at once without mentions and
+/// says they are pending; the waiting load brings them, and from then on the timeline at
+/// once is the same.
+#[test]
+fn an_empty_index_gives_the_timeline_at_once_and_the_mentions_follow() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_naming_bo(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let path = path_string(dir.path());
+
+    let first = load_timeline_at_once_in(&path, Some(cache.path())).expect("at once");
+    assert!(first.mentions_pending);
+    assert_eq!(first.mention_problem, "");
+    assert_eq!(first.tracks[0].kind, TimelineTrackKind::Rest);
+    assert!(first.items[0].mentioned_only.is_empty());
+    assert!(
+        MentionIndex::open(cache.path(), dir.path())
+            .expect("index")
+            .is_empty()
+            .expect("empty"),
+        "the timeline at once reads no chapter into the index"
+    );
+
+    let full = load_in(dir.path(), &cache).expect("waiting");
+    assert!(!full.mentions_pending);
+    assert_eq!(full.items[0].mentioned_only, [0]);
+
+    let again = load_timeline_at_once_in(&path, Some(cache.path())).expect("at once again");
+    assert_eq!(again, full);
+}
+
+/// A series without chapters has nothing to wait for, and an index that cannot be used is
+/// not pending either: the timeline says why the mentions are missing.
+#[test]
+fn the_timeline_at_once_is_pending_only_for_an_empty_index_of_chapters() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    std::fs::write(dir.path().join("reihe.yml"), "titel: R\n").expect("reihe.yml");
+    let cache = tempfile::tempdir().expect("cache");
+    let bare = load_timeline_at_once_in(&path_string(dir.path()), Some(cache.path()))
+        .expect("no chapters");
+    assert!(!bare.mentions_pending);
+    assert_eq!(bare.mention_problem, "");
+
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_naming_bo(dir.path());
+    let inside = dir.path().join("cache");
+    let timeline =
+        load_timeline_at_once_in(&path_string(dir.path()), Some(&inside)).expect("timeline");
+    assert!(!timeline.mentions_pending);
+    assert!(!timeline.mention_problem.is_empty());
+    assert!(!inside.exists());
+
+    let timeline = load_timeline_at_once_in(&path_string(dir.path()), None).expect("timeline");
+    assert!(!timeline.mentions_pending);
     assert_eq!(
         timeline.mention_problem,
         "Das System nennt keinen Ordner für den Index."

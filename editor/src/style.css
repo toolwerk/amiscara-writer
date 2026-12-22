@@ -263,6 +263,17 @@ body {
   margin: 0.35rem 0 0;
 }
 
+/* Stand zum Datum der Szene: Datum, Alter und Verlaufswerte über den Feldern. */
+#editor .cm-namenkarte-stand {
+  margin-top: 0.35rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+#editor .cm-namenkarte-datum {
+  color: var(--tok-mark);
+}
+
 /*
  * Fokusmodus: Alles außer dem Absatz mit dem Cursor ist zurückgenommen, bei
  * der Stufe Satz auch der Rest dieses Absatzes. Der Text bleibt lesbar und

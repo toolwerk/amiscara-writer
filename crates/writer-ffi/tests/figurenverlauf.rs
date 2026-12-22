@@ -319,7 +319,12 @@ fn after_a_change_of_the_almanac_the_course_comes_at_once() {
     series_with_tanns(dir.path());
     let cache = tempfile::tempdir().expect("cache");
     let path = path_string(dir.path());
-    load(dir.path(), Some("jost"), &cache).expect("Jost");
+    let before = load(dir.path(), Some("jost"), &cache).expect("Jost");
+    let mentioned: Vec<_> = chapters_of(&before)
+        .into_iter()
+        .filter(|(_, only)| *only)
+        .collect();
+    assert!(!mentioned.is_empty(), "Jost is only mentioned somewhere");
     write(dir.path(), "baende/band-1/manuskript/05.md", "Jo kam.\n");
     write(
         dir.path(),
@@ -334,6 +339,12 @@ fn after_a_change_of_the_almanac_the_course_comes_at_once() {
     assert_eq!(at_once.mention_problem, "");
     assert!(at_once.figures.iter().all(|f| f.id != "greta"));
     assert!(!chapters_of(&at_once).contains(&("05.md", true)));
+    // The last state of the mentions stays until the index is rebuilt.
+    assert!(
+        mentioned
+            .iter()
+            .all(|chapter| chapters_of(&at_once).contains(chapter))
+    );
     let index = MentionIndex::open(cache.path(), dir.path()).expect("index");
     assert!(
         !index

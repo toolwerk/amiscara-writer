@@ -360,12 +360,16 @@ fn mentions_of(
         index.try_update(folder)
     }
     .map_err(|e| e.to_string())?;
-    let list = if with_links {
+    let list = match if with_links {
         index.certain_places()
     } else {
         index.certain_names()
-    }
-    .map_err(|e| e.to_string())?;
+    } {
+        Ok(list) => list,
+        // An index from before the write-ahead log, which another program holds alone.
+        Err(e) if e.is_busy() => return Ok(Mentions::later()),
+        Err(e) => return Err(e.to_string()),
+    };
     Ok(Mentions {
         list,
         pending: !updated,

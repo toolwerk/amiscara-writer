@@ -439,3 +439,32 @@ fn a_build_of_another_program_leaves_the_timeline_at_once_pending() {
         .collect();
     assert_eq!(mentioned, ["01.md", "02.md"]);
 }
+
+/// An index from before the write-ahead log that another program holds alone cannot even be
+/// read: the timeline comes without mentions but pending, not with an error.
+#[test]
+fn an_old_index_held_by_another_program_is_pending() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_naming_bo(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let path = path_string(dir.path());
+    load_in(dir.path(), &cache).expect("waiting");
+    let file = MentionIndex::open(cache.path(), dir.path())
+        .expect("index")
+        .path()
+        .to_owned();
+    let other = rusqlite::Connection::open(&file).expect("second connection");
+    let mode: String = other
+        .query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))
+        .expect("journal mode");
+    assert_eq!(mode, "delete");
+    other
+        .execute_batch("BEGIN EXCLUSIVE; DELETE FROM chapter;")
+        .expect("lock");
+
+    let timeline = load_timeline_at_once_in(&path, Some(cache.path())).expect("timeline");
+    assert!(timeline.mentions_pending);
+    assert_eq!(timeline.mention_problem, "");
+    assert!(timeline.items[0].mentioned_only.is_empty());
+    other.execute_batch("ROLLBACK").expect("rollback");
+}

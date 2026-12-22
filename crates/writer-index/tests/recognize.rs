@@ -130,7 +130,7 @@ fn a_title_alone_is_nobody() {
     check("Herr Jost ging.", &[("Jost", NamePart, "jost")]);
     let rules = MentionRules {
         titles: vec!["greta".to_owned()],
-        exceptions: Vec::new(),
+        ..MentionRules::default()
     };
     assert!(found_with("Greta ging.", &rules).is_empty());
 }
@@ -208,6 +208,7 @@ fn exceptions_never_count_alone() {
             "goldener".to_owned(),
             "funden".to_owned(),
         ],
+        ..MentionRules::default()
     };
     let found = found_with(
         "Zwei Stempels, ein Stempel, der Goldene Hirsch. Funden, Frau Funden, Merle Funden. [[Stempel]]",
@@ -218,6 +219,24 @@ fn exceptions_never_count_alone() {
         texts,
         ["Goldene Hirsch", "Funden", "Merle Funden", "[[Stempel]]"]
     );
+}
+
+#[test]
+fn ignored_words_still_count_as_mentions() {
+    let rules = MentionRules {
+        ignored: vec!["stempel".to_owned(), "tann".to_owned()],
+        ..MentionRules::default()
+    };
+    let text = "Ein Stempel lag in Tann.";
+    assert_eq!(
+        found_with(text, &rules),
+        found_with(text, &MentionRules::default())
+    );
+    let texts: Vec<_> = found_with(text, &rules)
+        .into_iter()
+        .map(|(text, ..)| text)
+        .collect();
+    assert_eq!(texts, ["Stempel", "Tann"]);
 }
 
 #[test]

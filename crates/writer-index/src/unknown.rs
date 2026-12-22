@@ -284,8 +284,10 @@ pub fn unknown_names(
                 continue;
             }
             let key = word_key(word);
-            // An exception also in the genitive: "Hannes" where "Hanne" is ignored.
-            let exception = |key: &str| lists.exceptions.contains(key);
+            // An exception or an ignored word also in the genitive: "Hannes" where
+            // "Hanne" is ignored.
+            let exception =
+                |key: &str| lists.exceptions.contains(key) || lists.ignored.contains(key);
             if lists.is_title(&key)
                 || exception(&key)
                 || key.strip_suffix('s').is_some_and(exception)
@@ -700,6 +702,7 @@ mod tests {
         let rules = MentionRules {
             titles: vec!["archivrat".to_owned()],
             exceptions: vec!["stempel".to_owned()],
+            ..MentionRules::default()
         };
         assert_eq!(
             found_with(
@@ -720,6 +723,17 @@ mod tests {
             found_with(&[], "Er sah Stempels Griff.", &rules),
             names(&["Griff"])
         );
+    }
+
+    #[test]
+    fn ignored_words_are_no_new_names() {
+        let text = "Er sah Hanne und Hannes Hut bei Kunz.";
+        assert_eq!(found(&[], text), names(&["Hanne", "Hannes Hut", "Kunz"]));
+        let rules = MentionRules {
+            ignored: vec!["hanne".to_owned()],
+            ..MentionRules::default()
+        };
+        assert_eq!(found_with(&[], text, &rules), names(&["Hut", "Kunz"]));
     }
 
     #[test]

@@ -39,7 +39,7 @@ pub(crate) struct Form {
     pub(crate) strength: Strength,
 }
 
-/// The titles and exceptions of a series, ready to look up.
+/// The titles, exceptions and ignored words of a series, ready to look up.
 #[derive(Debug, Default)]
 pub(crate) struct WordLists {
     /// Without the full stop of an abbreviation.
@@ -47,6 +47,8 @@ pub(crate) struct WordLists {
     /// The titles that are abbreviations, without their full stop.
     abbreviations: HashSet<String>,
     pub(crate) exceptions: HashSet<String>,
+    /// Never a new name, but still a mention.
+    pub(crate) ignored: HashSet<String>,
 }
 
 impl WordLists {
@@ -64,6 +66,7 @@ impl WordLists {
                 .map(str::to_owned)
                 .collect(),
             exceptions: rules.exceptions.iter().cloned().collect(),
+            ignored: rules.ignored.iter().cloned().collect(),
         }
     }
 
@@ -228,7 +231,7 @@ mod tests {
         let entry: Entry = read_entry(kind, "x", &text).value.expect("entry");
         let rules = MentionRules {
             titles: vec!["archivrat".to_owned()],
-            exceptions: Vec::new(),
+            ..MentionRules::default()
         };
         forms(&entry, &WordLists::new(&rules))
             .into_iter()

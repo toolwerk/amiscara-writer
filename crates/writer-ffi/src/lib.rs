@@ -89,7 +89,7 @@ pub use review::{
     review_series, review_series_run, set_finding_intended,
 };
 pub use settings::{
-    SettingFailure, add_series_mention_exception, set_series_calendar, set_series_typography,
+    SettingFailure, add_series_ignored_name, set_series_calendar, set_series_typography,
 };
 pub use timeline::{
     SeriesTimeline, TimelineBook, TimelineItem, TimelineItemKind, TimelineTick, TimelineTrack,

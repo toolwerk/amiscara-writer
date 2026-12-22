@@ -7,12 +7,20 @@ extension SeriesSession {
     /// form of the almanac are saved first, so that what was typed counts; if
     /// the chapter cannot be saved, `saved` is false and the register shows
     /// the files as they are.
-    func loadFigureRegister() async -> (saved: Bool, result: Result<FigureRegister, TimelineProblem>) {
+    ///
+    /// Without `waiting` a build of the index of the mentions by another
+    /// program is not waited for: the register comes at once with the
+    /// mentions of the last finished update and says so in
+    /// `mentionsPending`; a load with `waiting` brings the rest.
+    func loadFigureRegister(waiting: Bool = true) async
+        -> (saved: Bool, result: Result<FigureRegister, TimelineProblem>) {
         let saved = await flush()
         await almanac.flush()
         let path = path
         let result = await Task.detached {
-            Result { try AmiscaraWriter.loadFigureRegister(path: path) }
+            Result {
+                waiting ? try AmiscaraWriter.loadFigureRegister(path: path) : try loadFigureRegisterAtOnce(path: path)
+            }
         }.value
         return (saved, result.mapError { TimelineProblem(text: seriesErrorText($0)) })
     }

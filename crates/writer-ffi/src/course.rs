@@ -230,8 +230,10 @@ pub fn load_figure_course_in(
 ) -> Result<FigureCourses, SeriesError> {
     let folder = writer_model::load_series(Path::new(path))?;
     // Wiki-links are on the course already, as on the timeline.
-    let (mentions, mention_problem) = match certain_mentions(&folder, cache_dir, false) {
-        Ok(mentions) => (mentions, String::new()),
+    // While another program writes the index, the course does without mentions as before.
+    let (mentions, mention_problem) = match certain_mentions(&folder, cache_dir, false, true) {
+        Ok(mentions) if mentions.pending => (Vec::new(), writer_index::BUSY_TEXT.to_owned()),
+        Ok(mentions) => (mentions.list, String::new()),
         Err(problem) => (Vec::new(), problem),
     };
     let courses = folder.figure_course_with(figure, &mentions);

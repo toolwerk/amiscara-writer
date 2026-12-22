@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use writer_ffi::{SeriesError, load_figure_register_in};
+use writer_ffi::{SeriesError, load_figure_register_at_once_in, load_figure_register_in};
 use writer_index::MentionIndex;
 use writer_model::testdaten::reihe_pfad;
 
@@ -70,4 +70,41 @@ fn a_missing_folder_is_an_error() {
     let missing = dir.path().join("fehlt");
     let result: Result<_, SeriesError> = load_figure_register_in(&path_string(&missing), None);
     assert!(result.is_err());
+}
+
+/// While another program writes the index, the register comes with the mentions of the
+/// last finished update and pending: at once without waiting, and after the time the index
+/// waits with waiting. Afterwards it is up to date.
+#[test]
+fn a_build_of_another_program_leaves_the_register_pending() {
+    let root = reihe_pfad();
+    let cache = tempfile::tempdir().expect("cache");
+    let path = path_string(&root);
+    let full = load_figure_register_in(&path, Some(cache.path())).expect("register");
+    assert!(!full.mentions_pending);
+    let file = MentionIndex::open(cache.path(), &root)
+        .expect("index")
+        .path()
+        .to_owned();
+    // A second update would change nothing; the meta row makes it rebuild everything.
+    let other = rusqlite::Connection::open(&file).expect("second connection");
+    other
+        .execute_batch("DELETE FROM meta; BEGIN EXCLUSIVE; DELETE FROM chapter;")
+        .expect("lock");
+
+    let started = std::time::Instant::now();
+    let at_once = load_figure_register_at_once_in(&path, Some(cache.path())).expect("at once");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(at_once.mentions_pending);
+    assert_eq!(at_once.mention_problem, "");
+    assert_eq!(at_once.figures, full.figures);
+
+    let waited = load_figure_register_in(&path, Some(cache.path())).expect("waiting");
+    assert!(waited.mentions_pending);
+    assert_eq!(waited.figures, full.figures);
+
+    other.execute_batch("ROLLBACK").expect("rollback");
+    let later = load_figure_register_at_once_in(&path, Some(cache.path())).expect("later");
+    assert!(!later.mentions_pending);
+    assert_eq!(later.figures, full.figures);
 }

@@ -386,3 +386,85 @@ fn a_large_series_loads_its_timeline() {
     assert!(events.iter().all(|e| e.tracks.len() == 1));
     assert_eq!(timeline.tracks.len(), 1);
 }
+
+/// While another program writes the index, the timeline at once comes without waiting, with
+/// the mentions of the last finished update and pending; afterwards it is up to date.
+#[test]
+fn a_build_of_another_program_leaves_the_timeline_at_once_pending() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_naming_bo(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let path = path_string(dir.path());
+    let full = load_in(dir.path(), &cache).expect("waiting");
+    assert_eq!(full.items[0].mentioned_only, [0]);
+    std::fs::write(
+        dir.path().join("baende/01-eins/manuskript/02.md"),
+        "Bo ging.\n",
+    )
+    .expect("second chapter");
+    let file = MentionIndex::open(cache.path(), dir.path())
+        .expect("index")
+        .path()
+        .to_owned();
+    let other = rusqlite::Connection::open(&file).expect("second connection");
+    other
+        .execute_batch("BEGIN EXCLUSIVE; DELETE FROM chapter;")
+        .expect("lock");
+
+    let started = std::time::Instant::now();
+    let pending = load_timeline_at_once_in(&path, Some(cache.path())).expect("at once");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(pending.mentions_pending);
+    assert_eq!(pending.mention_problem, "");
+    let mentioned: Vec<_> = pending
+        .items
+        .iter()
+        .filter(|item| item.mentioned_only == [0])
+        .filter_map(|item| item.chapter_file.as_deref())
+        .collect();
+    assert_eq!(
+        mentioned,
+        ["01.md"],
+        "the state of the last finished update"
+    );
+
+    other.execute_batch("ROLLBACK").expect("rollback");
+    let later = load_timeline_at_once_in(&path, Some(cache.path())).expect("at once later");
+    assert!(!later.mentions_pending);
+    let mentioned: Vec<_> = later
+        .items
+        .iter()
+        .filter(|item| item.mentioned_only == [0])
+        .filter_map(|item| item.chapter_file.as_deref())
+        .collect();
+    assert_eq!(mentioned, ["01.md", "02.md"]);
+}
+
+/// An index from before the write-ahead log that another program holds alone cannot even be
+/// read: the timeline comes without mentions but pending, not with an error.
+#[test]
+fn an_old_index_held_by_another_program_is_pending() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_naming_bo(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let path = path_string(dir.path());
+    load_in(dir.path(), &cache).expect("waiting");
+    let file = MentionIndex::open(cache.path(), dir.path())
+        .expect("index")
+        .path()
+        .to_owned();
+    let other = rusqlite::Connection::open(&file).expect("second connection");
+    let mode: String = other
+        .query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))
+        .expect("journal mode");
+    assert_eq!(mode, "delete");
+    other
+        .execute_batch("BEGIN EXCLUSIVE; DELETE FROM chapter;")
+        .expect("lock");
+
+    let timeline = load_timeline_at_once_in(&path, Some(cache.path())).expect("timeline");
+    assert!(timeline.mentions_pending);
+    assert_eq!(timeline.mention_problem, "");
+    assert!(timeline.items[0].mentioned_only.is_empty());
+    other.execute_batch("ROLLBACK").expect("rollback");
+}

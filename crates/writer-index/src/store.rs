@@ -55,6 +55,13 @@ CREATE TABLE candidate (
 CREATE INDEX candidate_entry ON candidate (kind, entry);
 ";
 
+/// What the author reads when another program was writing the index for longer than Writer
+/// waits ([`IndexError::is_busy`]).
+pub const BUSY_TEXT: &str = "Ein anderes Programm schreibt gerade am Index. Bitte erneut aufrufen.";
+
+/// How long Writer waits for another program that writes the index.
+const WAIT: Duration = Duration::from_secs(5);
+
 /// Why the index cannot be used. The text is for the author.
 #[derive(Debug)]
 pub enum IndexError {
@@ -69,9 +76,7 @@ impl fmt::Display for IndexError {
         match self {
             Self::Location(why) => f.write_str(why),
             Self::Io(path, e) => write!(f, "{}: {e}", path.display()),
-            Self::Database(_) if self.is_busy() => {
-                f.write_str("Ein anderes Programm schreibt gerade am Index. Bitte erneut aufrufen.")
-            }
+            Self::Database(_) if self.is_busy() => f.write_str(BUSY_TEXT),
             Self::Database(e) => write!(f, "Der Index lässt sich nicht lesen oder schreiben: {e}"),
         }
     }
@@ -170,7 +175,9 @@ impl MentionIndex {
     /// path of the series.
     ///
     /// A file that is damaged or of another version is replaced by an empty index; the next
-    /// [`MentionIndex::update`] fills it.
+    /// [`MentionIndex::update`] fills it. Reading never waits for another program that is
+    /// building the index (write-ahead log); only creating a new file may wait for one that
+    /// creates it at the same time.
     ///
     /// # Errors
     ///
@@ -185,12 +192,16 @@ impl MentionIndex {
                     path.display()
                 )));
             }
-            Ok(_) => {
-                if let Some(db) = usable(&path)? {
+            Ok(_) => match usable(&path)? {
+                Found::Fits(db) => {
+                    use_wal(&db);
                     return Ok(Self { db, path });
                 }
-                discard(&path)?;
-            }
+                // Another program may be creating it right now: deleting would pull the file
+                // away under its feet. Creating below checks again under the lock.
+                Found::Fresh => {}
+                Found::Foreign => discard(&path)?,
+            },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(IndexError::Io(path, e)),
         }
@@ -203,6 +214,7 @@ impl MentionIndex {
             tx.pragma_update(None, "user_version", VERSION)?;
         }
         tx.commit()?;
+        use_wal(&db);
         Ok(Self { db, path })
     }
 
@@ -245,6 +257,25 @@ impl MentionIndex {
     /// If the index cannot be written; then it stays as it was.
     pub fn rebuild(&mut self, folder: &SeriesFolder) -> Result<(), IndexError> {
         self.write(folder, true)
+    }
+
+    /// Like [`MentionIndex::update`], but without waiting for another program that is
+    /// writing the index, as a build started for an earlier load or `amiscara-writer index`
+    /// may be. Returns `false` if one is: then the index stays as it was, and its mentions are
+    /// those of the last finished update.
+    ///
+    /// # Errors
+    ///
+    /// If the index cannot be written for another reason; then it stays as it was.
+    pub fn try_update(&mut self, folder: &SeriesFolder) -> Result<bool, IndexError> {
+        self.db.busy_timeout(Duration::ZERO)?;
+        let updated = self.write(folder, false);
+        self.db.busy_timeout(WAIT)?;
+        match updated {
+            Ok(()) => Ok(true),
+            Err(e) if e.is_busy() => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     fn write(&mut self, folder: &SeriesFolder, all: bool) -> Result<(), IndexError> {
@@ -559,12 +590,37 @@ fn add_mentions(
     Ok(())
 }
 
-/// The index at `path`, or `None` if it is damaged, of another version or no index at all.
-fn usable(path: &Path) -> Result<Option<Connection>, IndexError> {
+/// What lies at the place of the index.
+enum Found {
+    /// An index of this version.
+    Fits(Connection),
+    /// A database without application id, version and tables: empty, or being created by
+    /// another program right now.
+    Fresh,
+    /// Damaged, of another version or no index at all.
+    Foreign,
+}
+
+/// What the file at `path` is.
+fn usable(path: &Path) -> Result<Found, IndexError> {
     let checked = connect(path).and_then(|db| {
-        let fits = version(&db)? == (APPLICATION, VERSION)
+        let found = version(&db)?;
+        // Writer creates tables and version in one transaction: tables without a version
+        // are not its own.
+        if found == (0, 0)
+            && db.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+                row.get::<_, i64>(0)
+            })? == 0
+        {
+            return Ok(Found::Fresh);
+        }
+        let fits = found == (APPLICATION, VERSION)
             && db.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))? == "ok";
-        Ok(fits.then_some(db))
+        Ok(if fits {
+            Found::Fits(db)
+        } else {
+            Found::Foreign
+        })
     });
     match checked {
         Err(e)
@@ -573,10 +629,29 @@ fn usable(path: &Path) -> Result<Option<Connection>, IndexError> {
                 Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
             ) =>
         {
-            Ok(None)
+            Ok(Found::Foreign)
         }
         other => Ok(other?),
     }
+}
+
+/// Keeps the index in a write-ahead log, so that reading never waits for another program
+/// that is building it. Switching needs the file for a moment alone; if another program
+/// holds it, the index stays as it is and the next opening tries again. It works either way.
+fn use_wal(db: &Connection) {
+    let mode = db.busy_timeout(Duration::ZERO).ok().and_then(|()| {
+        db.query_row("PRAGMA journal_mode = WAL", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .ok()
+    });
+    if mode.is_some_and(|mode| mode.eq_ignore_ascii_case("wal")) {
+        // A cache: with the write-ahead log a crash of the system may lose the last update,
+        // but never damages the file, and no commit waits for the disk. Without it the
+        // file keeps the safe default.
+        let _ = db.pragma_update(None, "synchronous", "NORMAL");
+    }
+    let _ = db.busy_timeout(WAIT);
 }
 
 fn connect(path: &Path) -> Result<Connection, rusqlite::Error> {
@@ -585,7 +660,7 @@ fn connect(path: &Path) -> Result<Connection, rusqlite::Error> {
         | OpenFlags::SQLITE_OPEN_NO_MUTEX
         | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let db = Connection::open_with_flags(path, flags)?;
-    db.busy_timeout(Duration::from_secs(5))?;
+    db.busy_timeout(WAIT)?;
     db.pragma_update(None, "foreign_keys", true)?;
     Ok(db)
 }

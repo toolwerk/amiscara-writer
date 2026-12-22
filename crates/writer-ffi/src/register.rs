@@ -16,6 +16,9 @@ pub struct FigureRegister {
     pub figures: Vec<RegisterFigure>,
     /// Why the mentions of the index are missing, for the author; empty if they are there.
     pub mention_problem: String,
+    /// Another program is writing the index: the mentions are those of the last finished
+    /// update, and [`load_figure_register`] brings the rest.
+    pub mentions_pending: bool,
 }
 
 /// A figure in the register.
@@ -86,7 +89,9 @@ impl From<writer_model::RegisterFigure> for RegisterFigure {
 
 /// Loads the series folder at `path` and returns the register of its figures with the
 /// certain mentions of the index in the cache folder of the user, which is brought up to
-/// date first. Writes nothing in the series folder.
+/// date first. If another program is writing the index longer than the index waits, the
+/// register comes with the mentions of the last finished update and with
+/// `mentions_pending`. Writes nothing in the series folder.
 ///
 /// # Errors
 ///
@@ -108,10 +113,46 @@ pub fn load_figure_register_in(
     path: &str,
     cache_dir: Option<&Path>,
 ) -> Result<FigureRegister, SeriesError> {
+    register_of(path, cache_dir, true)
+}
+
+/// Like [`load_figure_register`], but without waiting for another program that writes the
+/// index: then the register comes at once with the mentions of the last finished update and
+/// with `mentions_pending`, and [`load_figure_register`] brings the rest.
+///
+/// # Errors
+///
+/// Like [`load_figure_register`].
+#[uniffi::export]
+pub fn load_figure_register_at_once(path: String) -> Result<FigureRegister, SeriesError> {
+    load_figure_register_at_once_in(&path, writer_index::cache_dir().as_deref())
+}
+
+/// [`load_figure_register_at_once`] with the index in `cache_dir`, like
+/// [`load_figure_register_in`].
+///
+/// # Errors
+///
+/// Like [`load_figure_register`].
+#[doc(hidden)]
+pub fn load_figure_register_at_once_in(
+    path: &str,
+    cache_dir: Option<&Path>,
+) -> Result<FigureRegister, SeriesError> {
+    register_of(path, cache_dir, false)
+}
+
+/// The register of the series at `path`; waits for another program that writes the index
+/// only with `wait`.
+fn register_of(
+    path: &str,
+    cache_dir: Option<&Path>,
+    wait: bool,
+) -> Result<FigureRegister, SeriesError> {
     let folder = writer_model::load_series(Path::new(path))?;
-    let (mentions, problem) = match certain_mentions(&folder, cache_dir, true) {
-        Ok(mentions) => (mentions, String::new()),
-        Err(problem) => (Vec::new(), problem),
+    let (mentions, pending, problem) = match certain_mentions(&folder, cache_dir, true, wait) {
+        Ok(mentions) => (mentions.list, mentions.pending, String::new()),
+        Err(problem) => (Vec::new(), false, problem),
     };
     Ok(FigureRegister {
         figures: folder
@@ -121,5 +162,6 @@ pub fn load_figure_register_in(
             .map(Into::into)
             .collect(),
         mention_problem: problem,
+        mentions_pending: pending,
     })
 }

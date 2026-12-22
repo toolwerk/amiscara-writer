@@ -47,19 +47,35 @@ struct FigureRegisterSheet: View {
         }
         .padding(20)
         .frame(minWidth: 620, idealWidth: 820, minHeight: 440, idealHeight: 620)
-        // Loads again whenever the outline was loaded again.
+        // Loads again whenever the outline was loaded again. While another
+        // program builds the index of the mentions, the register comes at once
+        // with the last state and loads again until the index is free.
         .task(id: session.outlineRevision) {
-            let (saved, result) = await session.loadFigureRegister()
-            // A newer load is under way; its result counts.
-            guard !Task.isCancelled else { return }
-            chapterUnsaved = !saved
-            switch result {
-            case .success(let register):
-                state = .loaded(register)
-                sections = Self.sections(of: register, query: query)
-            case .failure(let problem):
-                state = .failed(problem.text)
+            var pending = await load(waiting: false)
+            while pending, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                pending = await load(waiting: true)
             }
+        }
+    }
+
+    /// Loads the register and shows it; returns whether its mentions are
+    /// still pending. A load that a newer one replaced changes nothing and
+    /// counts as done.
+    private func load(waiting: Bool) async -> Bool {
+        let (saved, result) = await session.loadFigureRegister(waiting: waiting)
+        // A newer load is under way; its result counts.
+        guard !Task.isCancelled else { return false }
+        chapterUnsaved = !saved
+        switch result {
+        case .success(let register):
+            state = .loaded(register)
+            sections = Self.sections(of: register, query: query)
+            return register.mentionsPending
+        case .failure(let problem):
+            state = .failed(problem.text)
+            return false
         }
     }
 
@@ -120,6 +136,13 @@ struct FigureRegisterSheet: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Gezählt werden sichere Erwähnungen; Vorschläge zählen noch nicht.")
+                if register.mentionsPending {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Erwähnungen werden ergänzt …")
+                    }
+                }
                 if !register.mentionProblem.isEmpty {
                     Text("Erwähnungen fehlen: \(register.mentionProblem)")
                         .textSelection(.enabled)

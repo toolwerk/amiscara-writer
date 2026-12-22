@@ -55,9 +55,14 @@ struct TimelineSheet: View {
         // Loads again whenever the outline was loaded again.
         // On the first opening the index of the mentions is empty: the timeline
         // comes at once without them, and a second load waits for the index.
+        // While another program builds the index, it comes with the last state
+        // and loads again until the index is free.
         .task(id: session.outlineRevision) {
             guard await load(waiting: false) == .pending else { return }
-            await load(waiting: true)
+            while await load(waiting: true) == .pending {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+            }
         }
         // Places the entries of the shown view once per load, away from the
         // main thread: a series with very many entries must not freeze the window.
@@ -78,7 +83,8 @@ struct TimelineSheet: View {
 
     private enum LoadOutcome {
         case done
-        /// The timeline came without the mentions of an empty index.
+        /// The mentions are not up to date yet: the index was empty, or
+        /// another program builds it.
         case pending
     }
 

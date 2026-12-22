@@ -182,6 +182,7 @@
     "in %lld von 1 Band": {},
     "in %lld von %lld Bänden": {},
     "dazu %lld ohne Band": {},
+    "davon %lld nur erwähnt": {},
     "(unsicher)": {},
     "Quelle: %@": {}
   },

@@ -1,16 +1,37 @@
 //! The course of a figure in the wrapper matches what the core computes.
 
-use writer_ffi::{CourseLineKind, SeriesError, TimelineItemKind, load_figure_course};
-use writer_model::testdaten::reihe_pfad;
-use writer_model::{HistoryKind, ItemKind};
+use std::fs;
+use std::path::Path;
 
-fn path_string(path: &std::path::Path) -> String {
+use writer_ffi::{
+    CourseLineKind, FigureCourses, SeriesError, TimelineItemKind, load_figure_course_in,
+};
+use writer_index::{EntryRef, MentionDecision, MentionIndex, Places, render_decisions};
+use writer_model::testdaten::reihe_pfad;
+use writer_model::{EntryKind, HistoryKind, ItemKind};
+
+fn path_string(path: &Path) -> String {
     path.to_str().expect("UTF-8 path").to_owned()
+}
+
+/// The course with the index in a folder of its own, never in the cache of the user.
+fn load(
+    root: &Path,
+    figure: Option<&str>,
+    cache: &tempfile::TempDir,
+) -> Result<FigureCourses, SeriesError> {
+    load_figure_course_in(&path_string(root), figure, Some(cache.path()))
 }
 
 #[test]
 fn the_courses_match_the_core() {
     let root = reihe_pfad();
+    let cache = tempfile::tempdir().expect("cache");
+    load(&root, None, &cache).expect("wrapper");
+    let mentions = MentionIndex::open(cache.path(), &root)
+        .expect("index")
+        .certain_names()
+        .expect("names");
     let series = writer_model::load_series(&root).expect("core");
     let ids: Vec<String> = series
         .figure_course(None)
@@ -26,8 +47,9 @@ fn the_courses_match_the_core() {
     let mut elsewhere = 0;
     let mut changed = false;
     for id in &ids {
-        let core = series.figure_course(Some(id));
-        let courses = load_figure_course(path_string(&root), Some(id.clone())).expect("wrapper");
+        let core = series.figure_course_with(Some(id), &mentions);
+        let courses = load(&root, Some(id), &cache).expect("wrapper");
+        assert_eq!(courses.mention_problem, "");
 
         assert_eq!(courses.figures.len(), core.figures.len());
         for (figure, core_figure) in courses.figures.iter().zip(&core.figures) {
@@ -97,7 +119,7 @@ fn the_courses_match_the_core() {
     assert!(appearances > 0 && states > 0 && within > 0 && elsewhere > 0 && changed);
 
     // A chapter names its own file, so a click can open it.
-    let bernadette = load_figure_course(path_string(&root), Some("bernadette".to_owned()))
+    let bernadette = load(&root, Some("bernadette"), &cache)
         .expect("wrapper")
         .course
         .expect("course");
@@ -109,12 +131,13 @@ fn the_courses_match_the_core() {
 
 #[test]
 fn without_a_figure_the_first_with_an_appearance_is_shown() {
-    let root = path_string(&reihe_pfad());
-    let courses = load_figure_course(root.clone(), None).expect("wrapper");
+    let root = reihe_pfad();
+    let cache = tempfile::tempdir().expect("cache");
+    let courses = load(&root, None, &cache).expect("wrapper");
     assert_eq!(courses.figures.len(), 8);
     // Adalbert comes first and takes part in an event.
     assert_eq!(courses.course.expect("course").id, "adalbert");
-    let courses = load_figure_course(root, Some("gibt-es-nicht".to_owned())).expect("wrapper");
+    let courses = load(&root, Some("gibt-es-nicht"), &cache).expect("wrapper");
     assert_eq!(courses.course.expect("course").id, "adalbert");
 }
 
@@ -139,6 +162,8 @@ fn same_appearances(
             appearance.chapter_file,
             core.place.as_ref().and_then(|p| p.chapter.clone())
         );
+        assert_eq!(appearance.mentioned_only, core.mentioned_only);
+        assert!(!appearance.mentioned_only || appearance.kind == TimelineItemKind::Chapter);
     }
 }
 
@@ -146,10 +171,102 @@ fn same_appearances(
 fn a_missing_folder_is_an_error() {
     let dir = tempfile::tempdir().expect("temp folder");
     let missing = dir.path().join("fehlt");
-    let error = load_figure_course(path_string(&missing), None).expect_err("no folder");
+    let cache = tempfile::tempdir().expect("cache");
+    let error = load(&missing, None, &cache).expect_err("no folder");
     assert_eq!(error, SeriesError::NotAFolder);
     assert!(!error.to_string().is_empty());
 
-    let error = load_figure_course(path_string(dir.path()), None).expect_err("no reihe.yml");
+    let error = load(dir.path(), None, &cache).expect_err("no reihe.yml");
     assert_eq!(error, SeriesError::NoSeriesFile);
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+    fs::write(path, text).expect("write");
+}
+
+/// "Tann" may mean Greta and Jost Tann: a suggestion in chapter 1, confirmed for Jost in
+/// chapter 2; "Greta" in chapter 3 surely means Greta; chapter 4 is told by Jost.
+fn series_with_tanns(root: &Path) {
+    write(root, "reihe.yml", "titel: Hafen\n");
+    write(
+        root,
+        "almanach/figuren/greta.md",
+        "---\nname: Greta Tann\n---\n",
+    );
+    write(
+        root,
+        "almanach/figuren/jost.md",
+        "---\nname: Jost Tann\n---\n",
+    );
+    write(root, "baende/band-1/band.yml", "band: 1\ntitel: Eins\n");
+    write(root, "baende/band-1/manuskript/01.md", "Tann schwieg.\n");
+    write(root, "baende/band-1/manuskript/02.md", "Tann ging.\n");
+    write(root, "baende/band-1/manuskript/03.md", "Greta kam.\n");
+    write(
+        root,
+        "baende/band-1/manuskript/04.md",
+        "---\npov: Jost Tann\n---\nText.\n",
+    );
+    let decision = MentionDecision {
+        place: Places::new("Tann ging.\n").at(&(0..4)),
+        entry: Some(EntryRef {
+            kind: EntryKind::Figure,
+            id: "jost".to_owned(),
+        }),
+        file: "baende/band-1/manuskript/02.md".to_owned(),
+    };
+    write(
+        root,
+        "pruefung/erwaehnungen.yml",
+        &render_decisions(&[decision]),
+    );
+}
+
+/// Chapter files and `mentioned_only` of the appearances of `figure`.
+fn chapters_of(courses: &FigureCourses) -> Vec<(&str, bool)> {
+    courses
+        .course
+        .iter()
+        .flat_map(|course| &course.books)
+        .flat_map(|book| &book.appearances)
+        .map(|a| (a.chapter_file.as_deref().unwrap_or(""), a.mentioned_only))
+        .collect()
+}
+
+#[test]
+fn certain_and_confirmed_mentions_count_suggestions_do_not() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_with_tanns(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let jost = load(dir.path(), Some("jost"), &cache).expect("Jost");
+    assert_eq!(jost.mention_problem, "");
+    assert_eq!(chapters_of(&jost), [("02.md", true), ("04.md", false)]);
+    let greta = load(dir.path(), Some("greta"), &cache).expect("Greta");
+    assert_eq!(chapters_of(&greta), [("03.md", true)]);
+    let counts: Vec<_> = greta.figures.iter().map(|f| f.appearances).collect();
+    assert_eq!(counts, [1, 2]);
+}
+
+#[test]
+fn an_index_that_cannot_be_used_leaves_the_mentions_out_and_says_why() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_with_tanns(dir.path());
+    // The index must not lie in the series.
+    let inside = dir.path().join("cache");
+    let courses = load_figure_course_in(&path_string(dir.path()), Some("jost"), Some(&inside))
+        .expect("course");
+    assert!(!courses.mention_problem.is_empty());
+    // What is written down stays.
+    assert_eq!(chapters_of(&courses), [("04.md", false)]);
+    assert!(!inside.exists());
+
+    let courses =
+        load_figure_course_in(&path_string(dir.path()), Some("jost"), None).expect("course");
+    assert_eq!(
+        courses.mention_problem,
+        "Das System nennt keinen Ordner für den Index."
+    );
+    assert_eq!(chapters_of(&courses), [("04.md", false)]);
 }

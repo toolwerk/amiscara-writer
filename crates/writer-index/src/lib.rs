@@ -18,7 +18,7 @@ pub use decision::{
 };
 pub use recognize::{Certainty, MAX_CANDIDATES, Mention, Recognizer};
 pub use store::{
-    Appearances, BookMentions, ChapterAppearance, EntryRef, IndexError, IndexedMention,
+    Appearances, BUSY_TEXT, BookMentions, ChapterAppearance, EntryRef, IndexError, IndexedMention,
     MentionIndex, Place, cache_dir,
 };
 pub use unknown::{

@@ -392,3 +392,102 @@ fn an_index_is_empty_until_it_holds_a_chapter() {
     index.update(&load(&bare)).expect("update");
     assert!(index.is_empty().expect("no chapters"));
 }
+
+/// Another connection that holds the lock of a build: it has emptied the index but not
+/// committed yet, as `amiscara-writer index` does while it reads every chapter.
+fn hold_lock(index: &MentionIndex) -> rusqlite::Connection {
+    let other = rusqlite::Connection::open(index.path()).expect("second connection");
+    other
+        .execute_batch(
+            "BEGIN EXCLUSIVE; DELETE FROM candidate; DELETE FROM mention; DELETE FROM chapter;",
+        )
+        .expect("lock");
+    other
+}
+
+/// Reading waits for no build of another program: opening, `is_empty` and the mentions
+/// come at once, with the state of the last finished update.
+#[test]
+fn reading_does_not_wait_for_a_build() {
+    let dir = tempfile::tempdir().expect("temp");
+    let folder = load(&series(dir.path()));
+    let cache = dir.path().join("cache");
+    let mut index = MentionIndex::open(&cache, &folder.root).expect("open");
+    index.update(&folder).expect("update");
+    let before = index.certain_names().expect("names");
+    assert!(!before.is_empty());
+    let other = hold_lock(&index);
+
+    let started = std::time::Instant::now();
+    let reopened = MentionIndex::open(&cache, &folder.root).expect("open while locked");
+    assert!(!reopened.is_empty().expect("empty"));
+    assert_eq!(reopened.certain_names().expect("names"), before);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "waited {:?}",
+        started.elapsed()
+    );
+    other.execute_batch("ROLLBACK").expect("rollback");
+}
+
+/// `try_update` gives up at once while another program writes, and updates afterwards.
+#[test]
+fn try_update_does_not_wait_for_a_build() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let folder = load(&root);
+    let cache = dir.path().join("cache");
+    let mut index = MentionIndex::open(&cache, &folder.root).expect("open");
+    index.update(&folder).expect("update");
+    write(&root, "baende/band-1/manuskript/02-b.md", "Jost schwieg.\n");
+    let folder = load(&root);
+    let other = hold_lock(&index);
+
+    let started = std::time::Instant::now();
+    assert!(!index.try_update(&folder).expect("busy is no error"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    other.execute_batch("ROLLBACK").expect("rollback");
+
+    assert!(index.try_update(&folder).expect("free"));
+    let jost = index.appearances(EntryKind::Figure, "jost").expect("jost");
+    assert_eq!(jost.first, place("band-1", "02-b.md", 1));
+    // Waiting as before once the lock is free.
+    index.update(&folder).expect("update");
+}
+
+/// A file without version, as another program leaves it for a moment while it creates the
+/// index, is taken over and not deleted under its feet.
+#[test]
+fn a_file_being_created_is_not_deleted() {
+    let dir = tempfile::tempdir().expect("temp");
+    let folder = load(&series(dir.path()));
+    let cache = dir.path().join("cache");
+    let path = MentionIndex::open(&cache, &folder.root)
+        .expect("open")
+        .path()
+        .to_owned();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+    let creator = rusqlite::Connection::open(&path).expect("creator");
+    creator
+        .execute_batch("PRAGMA user_version = 0")
+        .expect("touch");
+    #[cfg(unix)]
+    let inode = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(&path).expect("file").ino()
+    };
+
+    let mut index = MentionIndex::open(&cache, &folder.root).expect("open");
+    index.update(&folder).expect("update");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(fs::metadata(&path).expect("file").ino(), inode);
+    }
+    let application: i32 = creator
+        .query_row("PRAGMA application_id", [], |row| row.get(0))
+        .expect("id");
+    assert_ne!(application, 0);
+}

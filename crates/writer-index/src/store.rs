@@ -826,8 +826,28 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::FIRST_SUGGESTION;
+    use writer_model::MentionRules;
+
+    use super::{FIRST_SUGGESTION, fingerprint};
     use crate::Certainty;
+
+    #[test]
+    fn ignored_words_keep_the_fingerprint() {
+        let rules = MentionRules {
+            exceptions: vec!["stempel".to_owned()],
+            ..MentionRules::default()
+        };
+        let ignoring = MentionRules {
+            ignored: vec!["quastenfels".to_owned()],
+            ..rules.clone()
+        };
+        assert_eq!(fingerprint(&[], &rules), fingerprint(&[], &ignoring));
+        let excepting = MentionRules {
+            exceptions: vec!["stempel".to_owned(), "quastenfels".to_owned()],
+            ..rules.clone()
+        };
+        assert_ne!(fingerprint(&[], &rules), fingerprint(&[], &excepting));
+    }
 
     #[test]
     fn certain_mentions_come_first() {

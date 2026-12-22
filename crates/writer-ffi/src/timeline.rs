@@ -331,9 +331,10 @@ fn timeline_of(folder: &SeriesFolder, cache_dir: Option<&Path>) -> SeriesTimelin
 /// The certain mentions of a series as the index holds them.
 pub(crate) struct Mentions {
     pub(crate) list: Vec<ChapterMention>,
-    /// Another program is writing the index, as a build started for an earlier load or
-    /// `amiscara-writer index` may be: `list` is the state of the last finished update, and
-    /// a later load brings the rest.
+    /// The mentions are not up to date: the index is not current and was not rebuilt for
+    /// this load, or another program is writing it, as a build started for an earlier load
+    /// or `amiscara-writer index` may be. `list` is the state of the last finished update,
+    /// and a later load brings the rest.
     pub(crate) pending: bool,
 }
 

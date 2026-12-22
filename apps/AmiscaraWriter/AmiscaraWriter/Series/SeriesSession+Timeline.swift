@@ -12,10 +12,11 @@ extension SeriesSession {
     /// first, so that its front matter and links count as typed; if that
     /// fails, `saved` is false and the timeline shows the files as they are.
     ///
-    /// Without `waiting` an empty index of the mentions, as on the first
-    /// opening of the series, is not filled: the timeline comes at once
-    /// without mentions and says so in `mentionsPending`; a second load with
-    /// `waiting` brings them.
+    /// Without `waiting` an index of the mentions that is not current, as on
+    /// the first opening of the series or after a change of the almanac or of
+    /// a decision, is not rebuilt: the timeline comes at once with what the
+    /// index holds and says so in `mentionsPending`; a load with `waiting`
+    /// brings the rest.
     func loadTimeline(waiting: Bool = true) async
         -> (saved: Bool, result: Result<SeriesTimeline, TimelineProblem>) {
         let saved = await flush()

@@ -639,10 +639,17 @@ fn usable(path: &Path) -> Result<Found, IndexError> {
 /// that is building it. Switching needs the file for a moment alone; if another program
 /// holds it, the index stays as it is and the next opening tries again. It works either way.
 fn use_wal(db: &Connection) {
-    if db.busy_timeout(Duration::ZERO).is_ok() {
-        let _ = db.query_row("PRAGMA journal_mode = WAL", [], |row| {
+    let mode = db.busy_timeout(Duration::ZERO).ok().and_then(|()| {
+        db.query_row("PRAGMA journal_mode = WAL", [], |row| {
             row.get::<_, String>(0)
-        });
+        })
+        .ok()
+    });
+    if mode.is_some_and(|mode| mode.eq_ignore_ascii_case("wal")) {
+        // A cache: with the write-ahead log a crash of the system may lose the last update,
+        // but never damages the file, and no commit waits for the disk. Without it the
+        // file keeps the safe default.
+        let _ = db.pragma_update(None, "synchronous", "NORMAL");
     }
     let _ = db.busy_timeout(WAIT);
 }
@@ -655,9 +662,6 @@ fn connect(path: &Path) -> Result<Connection, rusqlite::Error> {
     let db = Connection::open_with_flags(path, flags)?;
     db.busy_timeout(WAIT)?;
     db.pragma_update(None, "foreign_keys", true)?;
-    // A cache: with the write-ahead log a crash of the system may lose the last update, but
-    // never damages the file, and no commit waits for the disk.
-    db.pragma_update(None, "synchronous", "NORMAL")?;
     Ok(db)
 }
 

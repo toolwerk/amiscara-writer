@@ -105,7 +105,7 @@ extension SeriesSession {
     /// entry with `key` (`<kind>:<id>`), or none with `nil`, then finds the
     /// names again. The index takes it with its next update.
     func decideName(key: String?) {
-        guard let token = names.shownPlace, let place = namePlaces[token] else { return }
+        guard let place = shownNamePlace() else { return }
         let entry = key.flatMap(Self.entryRef)
         guard key == nil || entry != nil else { return }
         writeNameDecision { path, file in
@@ -116,8 +116,19 @@ extension SeriesSession {
     /// "Entscheidung zurücknehmen": the confirmed place under the cursor is
     /// a suggestion again.
     func forgetNameDecision() {
-        guard let token = names.shownPlace, let place = namePlaces[token] else { return }
+        guard let place = shownNamePlace() else { return }
         writeNameDecision { path, _ in try forgetMention(path: path, place: place) }
+    }
+
+    /// The place of the card shown; `nil` with a word on the side if it
+    /// changed since, e.g. by typing in its line.
+    private func shownNamePlace() -> MentionPlace? {
+        guard let token = names.shownPlace else { return nil }
+        guard let place = namePlaces[token] else {
+            names.say(String(localized: "Die Stelle hat sich geändert. Den Cursor noch einmal auf den Namen setzen."))
+            return nil
+        }
+        return place
     }
 
     private func writeNameDecision(_ work: @escaping @Sendable (String, String) throws -> Void) {

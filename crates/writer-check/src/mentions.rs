@@ -32,7 +32,7 @@ pub fn check_mentions_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Find
     };
     let mut findings = Vec::new();
     let decisions_path = Path::new(DECISIONS_FOLDER).join(DECISIONS_FILE);
-    if let Some(reason) = unreadable {
+    if let (Some(reason), ReviewScope::Series) = (unreadable, scope) {
         findings.push(Finding {
             kind: FindingKind::MentionOrphan,
             path: decisions_path.clone(),

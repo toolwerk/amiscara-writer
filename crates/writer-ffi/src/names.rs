@@ -23,6 +23,10 @@ use crate::review::MentionPlace;
 /// Most marks one scan returns; far more than a chapter has names.
 pub const MAX_NAME_MARKS: usize = 20_000;
 
+/// Longest word of a place handed to the editor; the surface takes a place of at most 1000
+/// UTF-16 units with the fingerprint of the line and the number.
+const MAX_PLACE_WORD_BYTES: usize = 900;
+
 /// Characters of the start of the text an entry card shows at most, before "…".
 const SUMMARY_CHARS: usize = 240;
 
@@ -259,9 +263,12 @@ impl NameScanner {
                     from: units.at(mention.bytes.start),
                     to: units.at(mention.bytes.end),
                     certain: mention.certainty.is_certain(),
+                    // A word longer than the surface takes as a place is not decided here.
                     place: (!mention.certainty.is_certain()
                         || mention.certainty == Certainty::Confirmed)
-                        .then(|| places.at(&mention.bytes).into()),
+                        .then(|| places.at(&mention.bytes))
+                        .filter(|place| place.word.len() <= MAX_PLACE_WORD_BYTES)
+                        .map(Into::into),
                     confirmed: mention.certainty == Certainty::Confirmed,
                     entries: mention
                         .entries

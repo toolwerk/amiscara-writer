@@ -138,6 +138,10 @@ struct NameMarks {
         latest = (version, names)
         let byKey = Dictionary(names.cards.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         shown = shown.map { byKey[$0.key] ?? $0 }
+        // A place no longer found (its line changed) can no longer be decided.
+        if let place = shownPlace, !names.marks.contains(where: { $0.place == place }) {
+            forgetPlace()
+        }
         if let key = cardToShow, let card = byKey[key] {
             shown = [card]
             shownCertain = true

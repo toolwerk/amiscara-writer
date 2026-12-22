@@ -1013,7 +1013,7 @@ Die Entscheidungen stehen in `pruefung/erwaehnungen.yml` im Reihenordner, neben 
 |---|---|---|
 | `wort` | ja | Das Wort, wie es im Text steht |
 | `stelle` | ja | Kennzahl der Zeile, aus ihrem Inhalt errechnet (ohne Leerraum am Rand), wie in `gewollt.yml` |
-| `nr` | ja | Das wievielte Vorkommen des Worts in der Zeile, ab 1 |
+| `nr` | ja | Das wievielte Mal das Wort in der Zeile steht, ab 1; auch als Teil eines längeren Worts gezählt ("Tanne" zählt für "Tann") |
 | `gemeint` | ja | Der gemeinte Eintrag als `<ordner>/<datei>` (Ordner des Typs, Dateiname ohne `.md`) oder `keiner` |
 | `datei` | nein | Das Kapitel, in dem entschieden wurde; nur ein Hinweis für den Autor |
 

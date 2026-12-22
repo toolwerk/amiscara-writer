@@ -16,11 +16,12 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use writer_core::{WriteRefusal, create_folder_below, replace_below};
 use writer_index::{
     DECISIONS_FILE, DECISIONS_FOLDER, EntryRef, MAX_DECISIONS, MAX_DECISIONS_BYTES,
-    MentionDecision, MentionPlace, read_decisions, render_decisions,
+    MentionDecision, MentionPlace, parse_decisions, read_decisions, render_decisions,
 };
 use writer_model::text::{fingerprint, line_print as line_fingerprint, line_starts, lines};
 use writer_model::{
@@ -387,6 +388,9 @@ pub fn decide_mention(
     entry: Option<EntryRef>,
     file: &str,
 ) -> Result<(), ReviewError> {
+    let _one_at_a_time = DECISIONS_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let mut decisions = read_decisions(root).map_err(ReviewError::Decisions)?;
     decisions.retain(|d| d.place != *place);
     if decisions.len() >= MAX_DECISIONS {
@@ -407,6 +411,9 @@ pub fn decide_mention(
 ///
 /// Like [`decide_mention`].
 pub fn forget_mention(root: &Path, place: &MentionPlace) -> Result<(), ReviewError> {
+    let _one_at_a_time = DECISIONS_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let mut decisions = read_decisions(root).map_err(ReviewError::Decisions)?;
     let before = decisions.len();
     decisions.retain(|d| d.place != *place);
@@ -416,10 +423,18 @@ pub fn forget_mention(root: &Path, place: &MentionPlace) -> Result<(), ReviewErr
     write_decisions(root, &decisions)
 }
 
+/// Reading, changing and writing the decisions happens one at a time in this process, so
+/// that two decisions made at once (on the card and in the list) both stay.
+static DECISIONS_LOCK: Mutex<()> = Mutex::new(());
+
 fn write_decisions(root: &Path, decisions: &[MentionDecision]) -> Result<(), ReviewError> {
     let text = render_decisions(decisions);
     if text.len() as u64 > MAX_DECISIONS_BYTES {
         return Err(ReviewError::Full);
+    }
+    // Never write what Writer would refuse to read, e.g. `nr: 0` from outside.
+    if parse_decisions(&text).as_deref() != Ok(decisions) {
+        return Err(ReviewError::Suggestion);
     }
     let refused = |refusal: WriteRefusal| match refusal {
         WriteRefusal::Link => ReviewError::Decisions("Eine Verknüpfung liegt im Weg.".to_owned()),

@@ -171,3 +171,21 @@ fn an_unreadable_file_of_decisions_is_named_and_not_written_over() {
         "- wort: [kaputt\n"
     );
 }
+
+#[test]
+fn a_decision_writer_would_not_read_is_not_written() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let mut place = run(&root, ReviewScope::Series)[0]
+        .finding
+        .mention
+        .clone()
+        .expect("mention")
+        .place;
+    place.nr = 0;
+    assert_eq!(
+        decide_mention(&root, &place, None, CHAPTER),
+        Err(ReviewError::Suggestion)
+    );
+    assert!(!root.join("pruefung/erwaehnungen.yml").exists());
+}

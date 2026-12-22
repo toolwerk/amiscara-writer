@@ -11,6 +11,7 @@
 //! findings writes it (`writer_check::decide_mention`). The file is described for authors
 //! in `docs/format.md`, section "Erwähnungen".
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -72,10 +73,17 @@ pub struct MentionDecision {
     pub file: String,
 }
 
-/// The places of the mentions in one text.
+/// The places of the mentions in one text. Asked by their start in ascending order, each
+/// line is fingerprinted once and each word counted from where it was counted last, so a
+/// long line costs no more than once.
 pub struct Places<'t> {
     text: &'t str,
     starts: Vec<usize>,
+    /// The fingerprints of the lines asked for, by their index.
+    prints: RefCell<HashMap<usize, String>>,
+    /// Per line and word: where counting goes on (behind the last occurrence counted) and
+    /// how many there were before.
+    counted: RefCell<HashMap<(usize, &'t str), (usize, usize)>>,
 }
 
 impl<'t> Places<'t> {
@@ -84,26 +92,52 @@ impl<'t> Places<'t> {
         Self {
             text,
             starts: line_starts(text),
+            prints: RefCell::default(),
+            counted: RefCell::default(),
         }
     }
 
-    /// The place of the text at `bytes`.
+    /// The place of the text at `bytes`. A word over a line break counts with `\n` there,
+    /// whatever ends the line in the file, and belongs to the line it starts in.
     #[must_use]
     pub fn at(&self, bytes: &Range<usize>) -> MentionPlace {
         let index = self.starts.partition_point(|&s| s <= bytes.start) - 1;
         let start = self.starts[index];
-        let end = self
-            .starts
-            .get(index + 1)
-            .copied()
-            .unwrap_or(self.text.len());
-        let line = &self.text[start..end];
+        let line = self
+            .prints
+            .borrow_mut()
+            .entry(index)
+            .or_insert_with(|| {
+                let end = self
+                    .starts
+                    .get(index + 1)
+                    .copied()
+                    .unwrap_or(self.text.len());
+                line_print(self.text[start..end].trim_start_matches('\u{feff}'))
+            })
+            .clone();
         let word = &self.text[bytes.clone()];
-        let before = &self.text[start..bytes.start];
+        let mut counted = self.counted.borrow_mut();
+        let (from, before) = counted.entry((index, word)).or_insert((start, 0));
+        if *from > bytes.start {
+            // Asked out of order: count anew from the start of the line.
+            (*from, *before) = (start, 0);
+        }
+        let base = *from;
+        for (at, _) in self.text[base..bytes.start].match_indices(word) {
+            *before += 1;
+            *from = base + at + word.len();
+        }
+        let nr = *before + 1;
+        let shown = if word.contains('\r') {
+            word.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            word.to_owned()
+        };
         MentionPlace {
-            line: line_print(line.trim_start_matches('\u{feff}')),
-            word: word.to_owned(),
-            nr: before.matches(word).count() + 1,
+            line,
+            word: shown,
+            nr,
         }
     }
 }
@@ -420,6 +454,30 @@ mod tests {
             place("Aktenberg", 2).token(),
             format!("{}:2:Aktenberg", place("x", 1).line)
         );
+    }
+
+    #[test]
+    fn counts_the_same_in_any_order_and_over_a_line_break() {
+        let text = "Tann und Tann, Tanne, Tann.\r\nKonrad von\r\nAktenberg kam.";
+        let starts: Vec<usize> = text.match_indices("Tann").map(|(at, _)| at).collect();
+        let forward = Places::new(text);
+        let nrs: Vec<usize> = starts
+            .iter()
+            .map(|&at| forward.at(&(at..at + 4)).nr)
+            .collect();
+        assert_eq!(nrs, [1, 2, 3, 4]);
+        let backward = Places::new(text);
+        let last = starts[3];
+        assert_eq!(backward.at(&(last..last + 4)).nr, 4);
+        assert_eq!(backward.at(&(starts[1]..starts[1] + 4)).nr, 2);
+        let name = text.find("Konrad").unwrap_or_default();
+        let end = text.find(" kam").unwrap_or_default();
+        let crlf = Places::new(text).at(&(name..end));
+        let lf_text = text.replace("\r\n", "\n");
+        let lf_name = lf_text.find("Konrad").unwrap_or_default();
+        let lf_end = lf_text.find(" kam").unwrap_or_default();
+        assert_eq!(crlf, Places::new(&lf_text).at(&(lf_name..lf_end)));
+        assert_eq!(crlf.word, "Konrad von\nAktenberg");
     }
 
     #[test]

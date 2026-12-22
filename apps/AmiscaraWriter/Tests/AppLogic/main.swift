@@ -2938,6 +2938,17 @@ do {
     check(!names.shownConfirmed, "ohne Stelle ist nichts bestätigt")
     names.cursorNew(name: "Quast", kind: .figure)
     check(names.shownPlace == nil, "ein neuer Name vergisst die Stelle")
+    // Ein neues Ergebnis ohne die Stelle (ihre Zeile hat sich geändert): nichts mehr zu entscheiden.
+    names.cursor(keys: [greta.key, jost.key], certain: false, place: "x:1:Tann")
+    let neue = names.request(chapter: "01/a.md")
+    let mitStelle = ScannedNames(
+        marks: [NameMarkValue(from: 0, to: 4, keys: [greta.key, jost.key], certain: false, place: "x:1:Tann")],
+        cards: [greta, jost])
+    _ = names.finish(generation: neue, chapter: "01/a.md", version: 2, names: mitStelle)
+    check(names.shownPlace == "x:1:Tann", "eine Stelle im neuen Ergebnis bleibt entscheidbar")
+    let spaeter = names.request(chapter: "01/a.md")
+    _ = names.finish(generation: spaeter, chapter: "01/a.md", version: 3, names: ScannedNames(marks: [], cards: [greta, jost]))
+    check(names.shownPlace == nil && names.shown == [greta, jost], "eine verschwundene Stelle bietet nichts mehr an")
     let mention = FindingMentionChoice(line: "x", word: "Tann", nr: 1, candidates: [])
     check(mention.isOrphan, "eine Entscheidung ohne Kandidaten hat keine Stelle mehr")
 }

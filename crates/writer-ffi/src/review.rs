@@ -407,7 +407,7 @@ fn run_on(path: &str, run: &ReviewRun) -> Result<SeriesReview, SeriesError> {
         .flat_map(|m| m.candidates.iter_mut())
     {
         if let Some(name) = names.get(&(candidate.entry.kind, candidate.entry.id.as_str())) {
-            candidate.name = (*name).to_owned();
+            candidate.name = writer_model::one_line(name);
         }
     }
     Ok(SeriesReview {

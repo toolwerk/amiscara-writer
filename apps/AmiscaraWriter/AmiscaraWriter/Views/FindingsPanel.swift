@@ -347,6 +347,20 @@ private struct FindingRow: View {
     }
 
     @ViewBuilder private var findingChoices: some View {
+        // Why the decisions cannot be read: nothing to decide, only to set aside.
+        if item.key.kind == "erwaehnung-ohne-stelle" {
+            if state == .dismissed {
+                Button("Zurücknehmen", action: restore)
+            } else {
+                Button("Verwerfen", action: dismiss)
+                    .help("Ausblenden, solange das Fenster offen ist")
+            }
+        } else {
+            standardChoices
+        }
+    }
+
+    @ViewBuilder private var standardChoices: some View {
         switch state {
         case .open:
             if item.proposal != nil {

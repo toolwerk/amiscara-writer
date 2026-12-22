@@ -34,6 +34,12 @@ type Namen = {
   daten: readonly string[];
   /** Einträge und Datum der letzten Marke unter dem Cursor als Schlüssel, leer vor der ersten. */
   amCursor: string;
+  /**
+   * Anfang der letzten Marke unter dem Cursor, mit dem Text verschoben; -1 vor der ersten. Steht
+   * der Cursor bei einer neuen Erkennung nicht in einer Marke, gilt die Marke hier, damit etwa ein
+   * geändertes Datum ihrer Szene auch an der Karte der Hülle ankommt.
+   */
+  amCursorBei: number;
 };
 
 /** Ein neuer Name: wie ein Eintrag ihn hätte und als was er zuerst angeboten wird. */
@@ -88,10 +94,12 @@ const schluesselVon = (daten: MarkenDaten) =>
     : `${daten.sicher}|${daten.bestaetigt === true}|${daten.stelle ?? ""}|${daten.datum ?? ""}|${daten.eintraege.join("\n")}`;
 
 const namenFeld = StateField.define<Namen>({
-  create: () => ({ staende: [], marken: Decoration.none, karten: new Map(), daten: [], amCursor: "" }),
+  create: () => ({ staende: [], marken: Decoration.none, karten: new Map(), daten: [], amCursor: "", amCursorBei: -1 }),
   update(namen, tr) {
-    let { staende, marken, karten, daten, amCursor } = namen;
+    let { staende, marken, karten, daten, amCursor, amCursorBei } = namen;
+    let neuErkannt = false;
     if (tr.docChanged) {
+      if (amCursorBei >= 0) amCursorBei = tr.changes.mapPos(amCursorBei, 1);
       staende = staende.map((stand) => ({ version: stand.version, changes: stand.changes.compose(tr.changes) }));
       marken = marken.map(tr.changes);
       // Wo getippt wurde, stimmt der Name nicht mehr, auch direkt davor oder dahinter.
@@ -116,14 +124,21 @@ const namenFeld = StateField.define<Namen>({
         karten = new Map(effect.value.karten.map((karte) => [karte.schluessel, karte]));
         // Ältere Antworten sind damit überholt; derselbe Stand darf erneut kommen.
         staende = staende.filter((s) => s.version >= stand.version);
+        neuErkannt = true;
       }
     }
     if (tr.selection || tr.docChanged || marken !== namen.marken) {
       const marke = markeIn(marken, tr.state.selection.main.head);
-      // Ohne Marke unter dem Cursor bleibt die letzte stehen.
-      if (marke) amCursor = schluesselVon(marke.daten);
+      if (marke) {
+        amCursor = schluesselVon(marke.daten);
+        amCursorBei = marke.von;
+      } else if (neuErkannt && amCursorBei >= 0) {
+        // Ohne Marke unter dem Cursor bleibt die letzte stehen, mit dem, was die Erkennung jetzt zu ihr sagt.
+        const zuletzt = markeIn(marken, amCursorBei);
+        if (zuletzt) amCursor = schluesselVon(zuletzt.daten);
+      }
     }
-    return { staende, marken, karten, daten, amCursor };
+    return { staende, marken, karten, daten, amCursor, amCursorBei };
   },
   provide: (feld) => EditorView.decorations.from(feld, (namen) => namen.marken),
 });
@@ -305,7 +320,8 @@ const karteImHover = hoverTooltip((view, pos): Tooltip | null => {
  * Markierung der erkannten Namen mit Karteikarte beim Darüberfahren. `melde` bekommt die
  * Einträge und das Datum der Marke unter dem Cursor, sobald es andere sind als zuletzt gemeldet, `meldeNeu`
  * ebenso einen neuen Namen; ohne Marke unter dem Cursor bleibt es still, die Karte der Hülle
- * bleibt dann stehen. Ein neuer Text (`load`) beginnt ohne gemeldete Marke.
+ * bleibt dann stehen. Sagt eine neue Erkennung zur zuletzt gemeldeten Marke etwas anderes, etwa
+ * ein geändertes Datum ihrer Szene, meldet die Fläche sie erneut, auch wenn der Cursor woanders steht. Ein neuer Text (`load`) beginnt ohne gemeldete Marke.
  */
 export function namen(
   melde: (eintraege: readonly string[], sicher: boolean, stelle: CursorName) => void,
@@ -318,7 +334,9 @@ export function namen(
       const vorher = update.startState.field(namenFeld).amCursor;
       const jetzt = update.state.field(namenFeld);
       if (jetzt.amCursor === vorher || jetzt.amCursor === "") return;
-      const marke = markeIn(jetzt.marken, update.state.selection.main.head);
+      const marke =
+        markeIn(jetzt.marken, update.state.selection.main.head) ??
+        (jetzt.amCursorBei >= 0 ? markeIn(jetzt.marken, jetzt.amCursorBei) : null);
       if (!marke) return;
       if (marke.daten.neu) meldeNeu(marke.daten.neu.name, marke.daten.neu.art);
       else {

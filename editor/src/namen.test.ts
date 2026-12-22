@@ -231,6 +231,23 @@ describe("Datum der Szene", () => {
     expect(stellen).toEqual([{ datum: daten[0] }, { datum: "3. April 1488" }]);
   });
 
+  test("ein geändertes Datum kommt an, auch wenn der Cursor nicht mehr im Namen steht", () => {
+    const { editor, stellen, tippe } = setup(ZWEI);
+    editor.setNamen(0, [datiert(0, 0), datiert(zweite, 1)], [mitStaenden], [], daten);
+    editor.setCursor(zweite + 2);
+    // Der Autor ändert das Datum über dem Namen; der Cursor bleibt in der Zeile davor.
+    tippe(zweite - 2, "!");
+    editor.merkeStand(1);
+    const verschoben = zweite + 1;
+    editor.setNamen(1, [datiert(0, 0), datiert(verschoben, 1)], [mitStaenden], [], [daten[0], "1492"]);
+    expect(stellen.at(-1)).toEqual({ datum: "1492" });
+    // Eine Erkennung ohne Änderung an dieser Marke meldet nichts neu.
+    const anzahl = stellen.length;
+    editor.merkeStand(2);
+    editor.setNamen(2, [datiert(0, 0), datiert(verschoben, 1)], [mitStaenden], [], [daten[0], "1492"]);
+    expect(stellen).toHaveLength(anzahl);
+  });
+
   test("das Datum wandert beim Tippen mit der Marke", () => {
     const { editor, view, tippe } = setup(ZWEI);
     editor.setNamen(0, [datiert(0, 0), datiert(zweite, 1)], [mitStaenden], [], daten);

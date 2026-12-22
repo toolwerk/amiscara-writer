@@ -655,6 +655,9 @@ fn connect(path: &Path) -> Result<Connection, rusqlite::Error> {
     let db = Connection::open_with_flags(path, flags)?;
     db.busy_timeout(WAIT)?;
     db.pragma_update(None, "foreign_keys", true)?;
+    // A cache: with the write-ahead log a crash of the system may lose the last update, but
+    // never damages the file, and no commit waits for the disk.
+    db.pragma_update(None, "synchronous", "NORMAL")?;
     Ok(db)
 }
 

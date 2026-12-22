@@ -468,3 +468,50 @@ fn an_old_index_held_by_another_program_is_pending() {
     assert!(timeline.items[0].mentioned_only.is_empty());
     other.execute_batch("ROLLBACK").expect("rollback");
 }
+
+/// After a change of the almanac the index is not current: the timeline at once comes with
+/// the old mentions and pending, without reading a chapter; the waiting load brings the
+/// new ones, and from then on the timeline at once is current again.
+#[test]
+fn after_a_change_of_the_almanac_the_timeline_comes_at_once() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_naming_bo(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let path = path_string(dir.path());
+    load_in(dir.path(), &cache).expect("waiting");
+    std::fs::write(
+        dir.path().join("baende/01-eins/manuskript/02.md"),
+        "Bobo ging.\n",
+    )
+    .expect("second chapter");
+    std::fs::write(
+        dir.path().join("almanach/figuren/bo.md"),
+        "---\nname: Bo\naliase: [Bobo]\n---\n",
+    )
+    .expect("alias");
+    let mentioned = |timeline: &SeriesTimeline| -> Vec<String> {
+        timeline
+            .items
+            .iter()
+            .filter(|item| item.mentioned_only == [0])
+            .filter_map(|item| item.chapter_file.clone())
+            .collect()
+    };
+
+    let pending = load_timeline_at_once_in(&path, Some(cache.path())).expect("at once");
+    assert!(pending.mentions_pending);
+    assert_eq!(pending.mention_problem, "");
+    assert_eq!(mentioned(&pending), ["01.md"]);
+    let index = MentionIndex::open(cache.path(), dir.path()).expect("index");
+    let folder = writer_model::load_series(dir.path()).expect("series");
+    assert!(
+        !index.is_current(&folder).expect("current"),
+        "no chapter read"
+    );
+
+    let full = load_in(dir.path(), &cache).expect("waiting");
+    assert!(!full.mentions_pending);
+    assert_eq!(mentioned(&full), ["01.md", "02.md"]);
+    let again = load_timeline_at_once_in(&path, Some(cache.path())).expect("again");
+    assert_eq!(again, full);
+}

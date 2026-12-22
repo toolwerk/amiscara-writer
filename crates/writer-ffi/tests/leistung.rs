@@ -9,8 +9,9 @@ use std::thread;
 use std::time::Instant;
 
 use writer_ffi::{
-    NameScanner, SnapshotScope, create_snapshot, load_almanac, load_figure_course_in, load_series,
-    load_timeline_at_once_in, load_timeline_in, manuscript_word_count, review_series,
+    NameScanner, SnapshotScope, create_snapshot, load_almanac, load_figure_course_at_once_in,
+    load_figure_course_in, load_figure_register_at_once_in, load_series, load_timeline_at_once_in,
+    load_timeline_in, manuscript_word_count, review_series,
 };
 use writer_index::MentionIndex;
 
@@ -283,6 +284,16 @@ impl Drop for Restore<'_> {
     }
 }
 
+/// Removes a file when dropped, also when a measurement fails.
+struct RemoveOnDrop<'a>(&'a Path);
+
+impl Drop for RemoveOnDrop<'_> {
+    fn drop(&mut self) {
+        // Nothing more to do if this fails too; the series is written anew for every run.
+        let _ = fs::remove_file(self.0);
+    }
+}
+
 /// Tells the thread beside the measurement to stop when dropped.
 struct StopOnDrop<'a>(&'a AtomicBool);
 
@@ -430,6 +441,45 @@ fn misst_grosse_reihe() {
             assert_eq!(courses.mention_problem, "");
         },
     );
+    // After a change of the almanac the index is not current: the sheets come at once with
+    // what it holds and wait for the build afterwards (#382). The new figure goes again
+    // when dropped, also when a measurement fails.
+    {
+        let added = root.join("almanach/figuren/zz-neu.md");
+        fs::write(&added, "---\nname: Zacharias Neu\n---\n").expect("new figure");
+        let _gone = RemoveOnDrop(&added);
+        measure(
+            &mut over,
+            "Zeitstrahl nach einer Änderung im Almanach",
+            SHEET_LIMIT,
+            || {
+                let timeline =
+                    load_timeline_at_once_in(&path, Some(cache.path())).expect("timeline");
+                assert!(timeline.mentions_pending);
+            },
+        );
+        measure(
+            &mut over,
+            "Figurenverlauf nach einer Änderung im Almanach",
+            SHEET_LIMIT,
+            || {
+                let courses =
+                    load_figure_course_at_once_in(&path, Some("figur-0"), Some(cache.path()))
+                        .expect("course");
+                assert!(courses.mentions_pending);
+            },
+        );
+        measure(
+            &mut over,
+            "Personenregister nach einer Änderung im Almanach",
+            SHEET_LIMIT,
+            || {
+                let register =
+                    load_figure_register_at_once_in(&path, Some(cache.path())).expect("register");
+                assert!(register.mentions_pending);
+            },
+        );
+    }
     measure(&mut over, "Prüflauf", RUN_LIMIT, || {
         review_series(path.clone()).expect("review");
     });

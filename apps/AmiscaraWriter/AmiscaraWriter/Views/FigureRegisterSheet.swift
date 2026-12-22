@@ -47,16 +47,11 @@ struct FigureRegisterSheet: View {
         }
         .padding(20)
         .frame(minWidth: 620, idealWidth: 820, minHeight: 440, idealHeight: 620)
-        // Loads again whenever the outline was loaded again. While another
-        // program builds the index of the mentions, the register comes at once
-        // with the last state and loads again until the index is free.
+        // Loads again whenever the outline was loaded again. While the index
+        // of the mentions is not current or another program builds it, the
+        // register comes at once with what it holds and loads again.
         .task(id: session.outlineRevision) {
-            var pending = await load(waiting: false)
-            while pending, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { return }
-                pending = await load(waiting: true)
-            }
+            await PendingMentions.reload(first: { await load(waiting: false) }, waiting: { await load(waiting: true) })
         }
     }
 

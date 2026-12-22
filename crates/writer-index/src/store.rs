@@ -278,15 +278,27 @@ impl MentionIndex {
         }
     }
 
-    fn write(&mut self, folder: &SeriesFolder, all: bool) -> Result<(), IndexError> {
-        let default = MentionRules::default();
-        let rules = folder.series.as_ref().map_or(&default, |s| &s.mentions);
-        // Unreadable decisions count as none; the list of findings says why.
-        let decisions = Decisions::new(&read_decisions(&folder.root).unwrap_or_default());
-        let mut names = fingerprint(&folder.entries, rules);
-        if !decisions.is_empty() {
-            names = format!("{names}:{}", decisions.fingerprint());
+    /// Whether the index was made with the names, rules and decisions of `folder` and holds
+    /// a chapter. If not, the next [`MentionIndex::update`] reads every chapter of the
+    /// series, which takes a while on a large one. Changed chapters do not count: updating
+    /// reads only them.
+    ///
+    /// # Errors
+    ///
+    /// If the index cannot be read.
+    pub fn is_current(&self, folder: &SeriesFolder) -> Result<bool, IndexError> {
+        if self.is_empty()? {
+            return Ok(false);
         }
+        let (names, _, _) = names_of(folder);
+        Ok(self
+            .db
+            .prepare_cached("SELECT 1 FROM meta WHERE key = 'names' AND value = ?1")?
+            .exists([&names])?)
+    }
+
+    fn write(&mut self, folder: &SeriesFolder, all: bool) -> Result<(), IndexError> {
+        let (names, rules, decisions) = names_of(folder);
         let recognizer = Recognizer::new(&folder.entries, rules);
         let tx = self
             .db
@@ -533,6 +545,21 @@ impl MentionIndex {
         })?;
         Ok(books.collect::<Result<_, _>>()?)
     }
+}
+
+/// What the index of `folder` is made with: the fingerprint of names, rules and decisions,
+/// the rules and the decisions.
+fn names_of(folder: &SeriesFolder) -> (String, &MentionRules, Decisions) {
+    static DEFAULT: std::sync::LazyLock<MentionRules> =
+        std::sync::LazyLock::new(MentionRules::default);
+    let rules = folder.series.as_ref().map_or(&*DEFAULT, |s| &s.mentions);
+    // Unreadable decisions count as none; the list of findings says why.
+    let decisions = Decisions::new(&read_decisions(&folder.root).unwrap_or_default());
+    let mut names = fingerprint(&folder.entries, rules);
+    if !decisions.is_empty() {
+        names = format!("{names}:{}", decisions.fingerprint());
+    }
+    (names, rules, decisions)
 }
 
 /// The number of the first certainty in [`Certainty::ALL`] that is a suggestion; a mention

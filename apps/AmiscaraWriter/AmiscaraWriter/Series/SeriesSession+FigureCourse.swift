@@ -8,12 +8,21 @@ extension SeriesSession {
     /// almanac are saved first, so that what was typed counts; if the chapter
     /// cannot be saved, `saved` is false and the course shows the files as
     /// they are.
-    func loadFigureCourse(figure: String?) async -> (saved: Bool, result: Result<FigureCourses, TimelineProblem>) {
+    ///
+    /// Without `waiting` a build of the index of the mentions is not waited
+    /// for: the course comes at once with what the index holds and says so
+    /// in `mentionsPending`; a load with `waiting` brings the rest.
+    func loadFigureCourse(figure: String?, waiting: Bool = true) async
+        -> (saved: Bool, result: Result<FigureCourses, TimelineProblem>) {
         let saved = await flush()
         await almanac.flush()
         let path = path
         let result = await Task.detached {
-            Result { try AmiscaraWriter.loadFigureCourse(path: path, figure: figure) }
+            Result {
+                waiting
+                    ? try AmiscaraWriter.loadFigureCourse(path: path, figure: figure)
+                    : try loadFigureCourseAtOnce(path: path, figure: figure)
+            }
         }.value
         return (saved, result.mapError { TimelineProblem(text: seriesErrorText($0)) })
     }

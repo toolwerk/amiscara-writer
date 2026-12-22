@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use writer_index::MentionIndex;
+use writer_index::{IndexError, MentionIndex};
 use writer_model::{ChapterMention, SeriesFolder};
 
 use crate::SeriesError;
@@ -26,10 +26,11 @@ pub struct SeriesTimeline {
     pub ticks: Vec<TimelineTick>,
     /// Why the mentions of the index are missing, for the author; empty if they are there.
     pub mention_problem: String,
-    /// The mentions are not up to date yet, [`load_timeline`] brings them: the index was
-    /// still empty, and the timeline comes without them so as not to wait for every chapter
-    /// to be read (only from [`load_timeline_at_once`]), or another program is writing the
-    /// index, and the timeline comes with those of the last finished update.
+    /// The mentions are not up to date yet, [`load_timeline`] brings them: the index is not
+    /// current, as on the first opening or after a change of the almanac or of a decision,
+    /// and the timeline comes with what it holds so as not to wait for every chapter to be
+    /// read (only from [`load_timeline_at_once`]), or another program is writing the index,
+    /// and the timeline comes with the mentions of the last finished update.
     pub mentions_pending: bool,
 }
 
@@ -230,12 +231,13 @@ pub fn load_timeline_in(
     Ok(timeline_of(&folder, cache_dir))
 }
 
-/// Like [`load_timeline`], but without waiting for an empty index: is it still empty, as on
-/// the first opening of a series, and has the series chapters, the timeline comes at once
-/// without mentions and with `mentions_pending`, and [`load_timeline`] brings them. Neither
-/// does it wait for another program that writes the index: then the timeline comes with the
-/// mentions of the last finished update and with `mentions_pending`. Otherwise it is
-/// [`load_timeline`].
+/// Like [`load_timeline`], but without waiting for a build of the index: is it not current,
+/// as on the first opening of a series (then empty) or after a change of the almanac or of
+/// a decision, and has the series chapters, the timeline comes at once with the mentions
+/// the index holds and with `mentions_pending`, and [`load_timeline`] brings the rest.
+/// Neither does it wait for another program that writes the index: then the timeline comes
+/// with the mentions of the last finished update and with `mentions_pending`. Otherwise it
+/// is [`load_timeline`].
 ///
 /// # Errors
 ///
@@ -256,26 +258,51 @@ pub fn load_timeline_at_once_in(
     cache_dir: Option<&Path>,
 ) -> Result<SeriesTimeline, SeriesError> {
     let folder = writer_model::load_series(Path::new(path))?;
-    let Some(cache_dir) = cache_dir else {
-        return Ok(timeline_of(&folder, None));
-    };
-    // An index that cannot be opened is not pending: the timeline says why it is missing.
-    let mut index = match open_index(cache_dir, &folder) {
-        Ok(Some(index)) => index,
-        Ok(None) => return Ok(timeline_with_mentions(&folder, &Mentions::later())),
-        Err(problem) => return Ok(timeline_with_problem(&folder, problem)),
-    };
-    let has_chapters = folder.books.iter().any(|book| !book.chapters.is_empty());
-    // An index that cannot be read is not pending either; the update says why.
-    if has_chapters && index.is_empty().unwrap_or(false) {
-        let mut timeline: SeriesTimeline = folder.timeline_with(&[]).into();
-        timeline.mentions_pending = true;
-        return Ok(timeline);
-    }
-    Ok(match mentions_of(&mut index, &folder, false, false) {
+    Ok(match mentions_at_once(&folder, cache_dir, false) {
         Ok(mentions) => timeline_with_mentions(&folder, &mentions),
         Err(problem) => timeline_with_problem(&folder, problem),
     })
+}
+
+/// The certain mentions of the series without waiting for a build of its index: is the
+/// index not current ([`MentionIndex::is_current`]), as on the first opening or after a
+/// change of the almanac or of a decision, and has the series chapters, they are those the
+/// index holds now, without reading a chapter, and pending; [`certain_mentions`] with
+/// waiting brings the rest. Else the index is brought up to date first, which reads only
+/// changed chapters, unless another program is writing it. Wiki-links only `with_links`.
+pub(crate) fn mentions_at_once(
+    folder: &SeriesFolder,
+    cache_dir: Option<&Path>,
+    with_links: bool,
+) -> Result<Mentions, String> {
+    let cache_dir =
+        cache_dir.ok_or_else(|| "Das System nennt keinen Ordner für den Index.".to_owned())?;
+    // An index that cannot be opened is not pending: the caller says why it is missing.
+    let Some(mut index) = open_index(cache_dir, folder)? else {
+        return Ok(Mentions::later());
+    };
+    let has_chapters = folder.books.iter().any(|book| !book.chapters.is_empty());
+    // An index that cannot be read counts as current; updating it says why.
+    if has_chapters && !index.is_current(folder).unwrap_or(true) {
+        return Ok(match read(&index, with_links) {
+            Ok(list) => Mentions {
+                list,
+                pending: true,
+            },
+            Err(e) if e.is_busy() => Mentions::later(),
+            Err(e) => return Err(e.to_string()),
+        });
+    }
+    mentions_of(&mut index, folder, with_links, false)
+}
+
+/// The certain mentions `index` holds now; wiki-links only `with_links`.
+fn read(index: &MentionIndex, with_links: bool) -> Result<Vec<ChapterMention>, IndexError> {
+    if with_links {
+        index.certain_places()
+    } else {
+        index.certain_names()
+    }
 }
 
 /// The timeline of `folder` with `mentions`, pending if they are not up to date yet.
@@ -304,9 +331,10 @@ fn timeline_of(folder: &SeriesFolder, cache_dir: Option<&Path>) -> SeriesTimelin
 /// The certain mentions of a series as the index holds them.
 pub(crate) struct Mentions {
     pub(crate) list: Vec<ChapterMention>,
-    /// Another program is writing the index, as a build started for an earlier load or
-    /// `amiscara-writer index` may be: `list` is the state of the last finished update, and
-    /// a later load brings the rest.
+    /// The mentions are not up to date: the index is not current and was not rebuilt for
+    /// this load, or another program is writing it, as a build started for an earlier load
+    /// or `amiscara-writer index` may be. `list` is the state of the last finished update,
+    /// and a later load brings the rest.
     pub(crate) pending: bool,
 }
 
@@ -367,11 +395,7 @@ fn mentions_of(
         index.try_update(folder)
     }
     .map_err(|e| e.to_string())?;
-    let list = match if with_links {
-        index.certain_places()
-    } else {
-        index.certain_names()
-    } {
+    let list = match read(index, with_links) {
         Ok(list) => list,
         // An index from before the write-ahead log, which another program holds alone.
         Err(e) if e.is_busy() => return Ok(Mentions::later()),

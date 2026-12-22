@@ -50,18 +50,31 @@ struct FigureCourseSheet: View {
         .frame(minWidth: 760, idealWidth: 1000, minHeight: 440, idealHeight: 560)
         // Loads again whenever the outline was loaded again or another figure
         // is chosen; only the figure shown is loaded.
+        // While the index of the mentions is not current or another program
+        // builds it, the course comes at once with what it holds and loads again.
         .task(id: FigureCourseRequest(revision: session.outlineRevision, figure: chosen)) {
             let figure = FigureCourseRequest.figure(chosen: chosen, shown: shown)
-            let (saved, result) = await session.loadFigureCourse(figure: figure)
-            // A newer load is under way; its result counts.
-            guard !Task.isCancelled else { return }
-            chapterUnsaved = !saved
-            switch result {
-            case .success(let courses):
-                state = .loaded(courses)
-            case .failure(let problem):
-                state = .failed(problem.text)
-            }
+            await PendingMentions.reload(
+                first: { await load(figure: figure, waiting: false) },
+                waiting: { await load(figure: figure, waiting: true) })
+        }
+    }
+
+    /// Loads the course of `figure` and shows it; returns whether its
+    /// mentions are still pending. A load that a newer one replaced changes
+    /// nothing and counts as done.
+    private func load(figure: String?, waiting: Bool) async -> Bool {
+        let (saved, result) = await session.loadFigureCourse(figure: figure, waiting: waiting)
+        // A newer load is under way; its result counts.
+        guard !Task.isCancelled else { return false }
+        chapterUnsaved = !saved
+        switch result {
+        case .success(let courses):
+            state = .loaded(courses)
+            return courses.mentionsPending
+        case .failure(let problem):
+            state = .failed(problem.text)
+            return false
         }
     }
 
@@ -85,7 +98,9 @@ struct FigureCourseSheet: View {
                             .help(figure.name)
                     }
                     .frame(width: 220)
-                    FigureCourseDetail(session: session, course: course, mentionProblem: courses.mentionProblem)
+                    FigureCourseDetail(
+                        session: session, course: course, mentionProblem: courses.mentionProblem,
+                        mentionsPending: courses.mentionsPending)
                 }
             } else {
                 Text("Noch keine Figuren im Almanach.")
@@ -114,6 +129,8 @@ private struct FigureCourseDetail: View {
     let course: FigureCourse
     /// Why the chapters that only mention the figure are missing; empty if they are there.
     let mentionProblem: String
+    /// Whether the chapters that only mention the figure are not up to date yet.
+    let mentionsPending: Bool
 
     /// Width of one book on the line.
     private static let bookWidth: CGFloat = 250
@@ -154,6 +171,15 @@ private struct FigureCourseDetail: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            if mentionsPending {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Erwähnungen werden ergänzt …")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
             if !mentionProblem.isEmpty {
                 Text("Erwähnungen fehlen: \(mentionProblem)")

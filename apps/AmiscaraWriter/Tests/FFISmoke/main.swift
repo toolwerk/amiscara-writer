@@ -569,6 +569,11 @@ do {
 
     // Der Index ist nutzbar; ein Kapitel, das eine Figur nur mit Namen nennt, kommt als nur erwähnt an.
     guard courses.mentionProblem.isEmpty else { fail("Figurenverlauf: Erwähnungen fehlen: \(courses.mentionProblem)") }
+    // Mit gefülltem Index ist der Figurenverlauf ohne Warten derselbe.
+    let courseAtOnce = try loadFigureCourseAtOnce(path: seriesPath, figure: "bernadette")
+    guard !courseAtOnce.mentionsPending, courseAtOnce == courses else {
+        fail("Figurenverlauf ohne Warten weicht ab: \(courseAtOnce.mentionsPending)")
+    }
     let named = temp.appendingPathComponent("nur-erwaehnt")
     let namedBook = named.appendingPathComponent("baende/01/manuskript")
     try FileManager.default.createDirectory(at: namedBook, withIntermediateDirectories: true)

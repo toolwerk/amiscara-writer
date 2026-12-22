@@ -9,9 +9,9 @@ Die Grenzen gelten auf einem Mac mit Apple Silicon für den Release-Bau. Eine im
 | Was der Autor tut | Grenze | Grund |
 |---|---|---|
 | Ein Zeichen tippen | 16 ms | ein Bild bei 60 Bildern je Sekunde |
-| Reihe öffnen, Almanach, Zeitstrahl, Figurenverlauf | je 0,5 s | darauf wartet er oft und mitten in der Arbeit |
+| Reihe öffnen, Almanach, Zeitstrahl, Figurenverlauf, Personenregister | je 0,5 s | darauf wartet er oft und mitten in der Arbeit |
 | Prüflauf und Schnappschuss der Reihe | je 3 s | selten und mit Absicht gestartet |
-| Erwähnungsindex der ganzen Reihe neu aufbauen, mit dem Laden der Reihe | 3 s | selten: beim ersten Öffnen des Zeitstrahls, nach einer neuen Version der Erkennung oder mit `amiscara-writer index`; der Zeitstrahl erscheint dann schon vorher ohne Erwähnungen (#367) |
+| Erwähnungsindex der ganzen Reihe neu aufbauen, mit dem Laden der Reihe | 3 s | selten: beim ersten Öffnen des Zeitstrahls, nach einer neuen Version der Erkennung, nach einer Änderung im Almanach oder einer Entscheidung über einen Vorschlag oder mit `amiscara-writer index`; Zeitstrahl, Figurenverlauf und Personenregister erscheinen dann schon vorher, ohne die neuen Erwähnungen (#367, #382) |
 | Erwähnungsindex nach dem Sichern eines Kapitels nachziehen | 0,5 s | nach jedem Sichern, wenn danach der Zeitstrahl kommt |
 
 Während nebenher ein Erwähnungsindex aufgebaut wird, gelten für Tippen, Öffnen und Blätter dieselben Grenzen. Die Grenzen des Index hat der Maintainer am 2026-12-21 festgelegt (#302).
@@ -25,7 +25,7 @@ Das größte Kapitel soll dazu in höchstens 0,1 s im Editor stehen, und die Nam
 - 8 Bände mit je 30 Kapiteln, rund 5 Mio. Zeichen Manuskript, in jedem Satz ein Verweis; das größte Kapitel (Band 5, Kapitel 1) hat 400 000 Zeichen, und jede seiner Szenen beginnt mit einer Datumszeile, einem Kommentar `<!-- datum: … -->` (#366),
 - 1500 Einträge im Almanach (Figuren mit Verlauf, Orte, Ereignisse) mit zusammen über 1 Mio. Zeichen, untereinander verknüpft.
 
-Gemessen werden dazu der Erwähnungsindex (Neuaufbau mit dem Laden der Reihe, Nachziehen nach dem Sichern des größten Kapitels, nur das Nachziehen zählt), der Zeitstrahl beim ersten Öffnen mit leerem Index, einmal sofort ohne Erwähnungen, wie die App ihn zuerst zeigt, und einmal mit ihnen nach dem Aufbau des Index, der Figurenverlauf beim ersten Öffnen mit leerem Index, und, mit dem Zusatz "(Index im Hintergrund)", Laden, Almanach, Zeitstrahl, Figurenverlauf, Wortzählung und Tippen ein zweites Mal, während ein anderer Faden bzw. der Befehl `amiscara-writer index` den Index der Messreihe ohne Pause neu aufbaut. Jeder Index liegt dabei in einem eigenen temporären Ordner, nicht im Cache des Benutzers.
+Gemessen werden dazu der Erwähnungsindex (Neuaufbau mit dem Laden der Reihe, Nachziehen nach dem Sichern des größten Kapitels, nur das Nachziehen zählt), der Zeitstrahl beim ersten Öffnen mit leerem Index, einmal sofort ohne Erwähnungen, wie die App ihn zuerst zeigt, und einmal mit ihnen nach dem Aufbau des Index, der Figurenverlauf beim ersten Öffnen mit leerem Index, Zeitstrahl, Figurenverlauf und Personenregister sofort nach einer Änderung im Almanach, wie die App sie zuerst zeigt ("… nach einer Änderung im Almanach"), und, mit dem Zusatz "(Index im Hintergrund)", Laden, Almanach, Zeitstrahl, Figurenverlauf, Wortzählung und Tippen ein zweites Mal, während ein anderer Faden bzw. der Befehl `amiscara-writer index` den Index der Messreihe ohne Pause neu aufbaut. Jeder Index liegt dabei in einem eigenen temporären Ordner, nicht im Cache des Benutzers.
 
 Jeder Messpunkt läuft fünfmal, es zählt der mittlere Wert (Median). Ein Lauf beim Tippen sind 50 Tastendrücke in der Mitte des größten Kapitels, sein Wert ist das 95. Perzentil: So fällt auch auf, wenn nur jeder zehnte Tastendruck stockt. Die Editor-Fläche läuft dabei ohne Fenster: Gemessen wird, was sie je Taste rechnet, nicht das Zeichnen. "Wörter im größten Kapitel" ist die Wortzählung für die Statistik unter dem Editor.
 
@@ -225,3 +225,22 @@ Seit #377 merkt sich der Namen-Erkenner beim Öffnen neben den gewöhnlichen Wö
 | Tastendruck mit neuen Namen im Text (95. Perzentil) | 0,0002 in allen drei (0,0002) | 0,016 |
 
 Alle übrigen Messpunkte blieben in allen drei Durchgängen unter ihren Grenzen. Die 0,440 s beim Öffnen fielen in den Durchgang bei Last 35. Vorher lag das Öffnen bei 0,40 bis 0,41 s und die Erkennung bei 0,071 s (#35); die neue Arbeit fällt in der Messung nicht auf, weil sie nur großgeschriebene Wörter betrifft und dieselben Schlüssel benutzt.
+
+## Blätter sofort nach einer Änderung (#382)
+
+Nach einer Änderung im Almanach oder einer Entscheidung über einen Vorschlag baut Writer den Index ganz neu auf. Bisher warteten Zeitstrahl, Figurenverlauf und Personenregister darauf, auf der Messreihe rund 0,9 s. Nach der Entscheidung des Maintainers vom 2026-12-22 erscheinen sie dann sofort mit den Erwähnungen des letzten Stands und reichen die neuen nach, sobald der Index fertig ist; der Figurenverlauf wartet damit auch beim ersten Öffnen nicht mehr. Die drei Messpunkte "… nach einer Änderung im Almanach" legen dafür eine Figur in den Almanach und messen den ersten Schritt, wie die App ihn zeigt, mit der Grenze der Blätter (0,5 s). "Figurenverlauf beim ersten Öffnen mit Erwähnungen" misst weiter den zweiten, wartenden Schritt.
+
+Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, Stand `0c6afe9` (auf `e291b86`) mit den Änderungen aus #382, ein Durchgang bei Last 9 bis 13. Median in Sekunden, dahinter der schnellste Lauf.
+
+| Messpunkt | Median s | Grenze s |
+|---|---|---|
+| Zeitstrahl | 0,41 (0,40) | 0,5 |
+| Figurenverlauf | 0,41 (0,41) | 0,5 |
+| Zeitstrahl nach einer Änderung im Almanach | 0,40 (0,38) | 0,5 |
+| Figurenverlauf nach einer Änderung im Almanach | 0,39 (0,38) | 0,5 |
+| Personenregister nach einer Änderung im Almanach | 0,43 (0,43) | 0,5 |
+| Figurenverlauf beim ersten Öffnen mit Erwähnungen | 0,89 (0,89) | 3 |
+| Zeitstrahl (Index im Hintergrund) | 0,43 (0,42) | 0,5 |
+| Figurenverlauf (Index im Hintergrund) | 0,43 (0,43) | 0,5 |
+
+Alle übrigen Messpunkte blieben unter ihren Grenzen. Die Prüfung, ob der Index aktuell ist, bildet den Fingerabdruck aus Namen, Regeln und Entscheidungen und vergleicht ihn mit einer Zeile des Index; gegen einen Lauf ohne diese Prüfung ist sie nicht gemessen, Zeitstrahl und Figurenverlauf liegen aber auf dem Stand von vorher (0,40 bis 0,41 s).

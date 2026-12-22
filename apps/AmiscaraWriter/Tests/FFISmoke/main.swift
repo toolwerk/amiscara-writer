@@ -449,7 +449,8 @@ do {
     guard suggested.count == 1, let open = suggested.first, open.origin == "Erwähnungen",
         let mention = open.mention, mention.candidates.map(\.name) == ["Greta Tann", "Jost Tann"]
     else { fail("Erwähnung weicht ab: \(suggested)") }
-    try decideMention(path: named.path, place: mention.place, entry: mention.candidates[1].entry, file: open.path)
+    try decideMention(
+        path: named.path, place: mention.place, entry: mention.candidates[1].entry, file: open.path, saved: true)
     guard try reviewSeriesRun(path: named.path, scope: .series, checks: ["erwaehnungen"]).findings.isEmpty else {
         fail("die bestätigte Erwähnung steht noch in der Fundliste")
     }

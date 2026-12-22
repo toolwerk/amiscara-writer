@@ -236,9 +236,10 @@ fn a_decided_suggestion_is_confirmed_or_gone_and_can_be_taken_back() {
         first.clone(),
         Some(entry(EntryType::Figure, "jost")),
         "baende/01/manuskript/01.md".to_owned(),
+        false,
     )
     .expect("decide");
-    writer_ffi::decide_mention(path.clone(), second, None, String::new()).expect("decide");
+    writer_ffi::decide_mention(path.clone(), second, None, String::new(), false).expect("decide");
     let found = scanner(root).scan(text.clone());
     assert!(found.unknown.is_empty(), "{:?}", found.unknown);
     let marks = found.marks;
@@ -275,4 +276,26 @@ fn the_list_of_findings_offers_the_candidates_by_name() {
         mention.candidates[1].entry,
         entry(EntryType::Figure, "jost")
     );
+}
+
+#[test]
+fn a_very_long_suggested_name_gets_no_place_for_the_editor() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    series(root);
+    let long = vec![format!("Q{}", "u".repeat(63)); 15].join(" ");
+    assert!(long.len() > 900);
+    write(
+        &root.join("almanach/figuren/lang.md"),
+        &format!("---\nname: {long}\n---\n"),
+    );
+    write(
+        &root.join("almanach/orte/lang.md"),
+        &format!("---\nname: {long}\n---\n"),
+    );
+    let marks = scanner(root).scan(format!("{long} kam. Tann ging.")).marks;
+    let long_mark = marks.iter().find(|m| m.from == 0).expect("long name");
+    assert!(!long_mark.certain && long_mark.place.is_none());
+    let tann = marks.iter().find(|m| m.from > 0).expect("Tann");
+    assert!(!tann.certain && tann.place.is_some());
 }

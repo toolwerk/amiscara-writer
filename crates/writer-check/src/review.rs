@@ -33,14 +33,14 @@ use yaml_rust2::scanner::TScalarStyle;
 
 use crate::consistency::{MAX_FINDINGS, check_consistency};
 use crate::finding::{Finding, Origin, Suggestion};
-use crate::mentions::check_mentions_in;
+use crate::mentions::{check_mentions_in, suggested_in};
 use crate::names::check_names_in;
 use crate::style::check_style_in;
 use crate::time::check_time_in;
 use crate::typography::{check_chapter_typography, check_typography_in};
 
 /// Folder of the series that holds what the author decided about findings.
-pub const REVIEW_FOLDER: &str = "pruefung";
+pub const REVIEW_FOLDER: &str = writer_index::DECISIONS_FOLDER;
 
 /// File in [`REVIEW_FOLDER`] with the findings marked as intended.
 pub const INTENDED_FILE: &str = "gewollt.yml";
@@ -376,18 +376,27 @@ pub fn set_intended(root: &Path, mark: &IntendedMark, intended: bool) -> Result<
 /// the series folder, as a hint for the author. A decision for the same place before is
 /// replaced. The index and the marks in the editor take it with their next update.
 ///
+/// With `saved`, the decision comes from a finding of the saved file: then the chapter
+/// `file` must still have the place as a suggestion, with `entry` among its candidates.
+/// Without it (the editor, whose text may be ahead of the file) nothing is looked up.
+///
 /// # Errors
 ///
+/// [`ReviewError::Changed`] if, with `saved`, the place is no longer in the file,
 /// [`ReviewError::Decisions`] if the file is there but cannot be read as the list Writer
 /// wrote, [`ReviewError::Full`] at [`MAX_DECISIONS`] decisions or beyond
-/// [`MAX_DECISIONS_BYTES`], [`ReviewError::Write`] if writing fails. Nothing is written
-/// then.
+/// [`MAX_DECISIONS_BYTES`], [`ReviewError::Write`] if writing fails or Writer could not
+/// read the decision back. Nothing is written then.
 pub fn decide_mention(
     root: &Path,
     place: &MentionPlace,
     entry: Option<EntryRef>,
     file: &str,
+    saved: bool,
 ) -> Result<(), ReviewError> {
+    if saved && !suggested_in(root, Path::new(file), place, entry.as_ref()) {
+        return Err(ReviewError::Changed);
+    }
     let _one_at_a_time = DECISIONS_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -434,7 +443,10 @@ fn write_decisions(root: &Path, decisions: &[MentionDecision]) -> Result<(), Rev
     }
     // Never write what Writer would refuse to read, e.g. `nr: 0` from outside.
     if parse_decisions(&text).as_deref() != Ok(decisions) {
-        return Err(ReviewError::Suggestion);
+        return Err(ReviewError::Write(
+            "Writer könnte die Entscheidung nicht wieder lesen (Nummer oder Eintrag ungültig)."
+                .to_owned(),
+        ));
     }
     let refused = |refusal: WriteRefusal| match refusal {
         WriteRefusal::Link => ReviewError::Decisions("Eine Verknüpfung liegt im Weg.".to_owned()),

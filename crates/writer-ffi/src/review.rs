@@ -471,7 +471,10 @@ pub fn apply_finding_suggestion(
 
 /// Remembers in `pruefung/erwaehnungen.yml` of the series at `path` which entry the
 /// place means, `None` for none; `file` is the chapter, relative to the series folder, as
-/// a hint. The index and the marks of the editor take it with their next update.
+/// a hint. The index and the marks of the editor take it with their next update. With
+/// `saved` (a finding of the list) the saved chapter must still have the place as a
+/// suggestion, else nothing is written (`Changed`); the editor passes `false`, its text
+/// may be ahead of the file.
 ///
 /// # Errors
 ///
@@ -483,6 +486,7 @@ pub fn decide_mention(
     place: MentionPlace,
     entry: Option<EntryRef>,
     file: String,
+    saved: bool,
 ) -> Result<(), ReviewFailure> {
     let place = place.to_core().ok_or(ReviewFailure::Changed)?;
     let entry = entry.map(|entry| writer_index::EntryRef {
@@ -494,6 +498,7 @@ pub fn decide_mention(
         &place,
         entry,
         &file,
+        saved,
     )?)
 }
 

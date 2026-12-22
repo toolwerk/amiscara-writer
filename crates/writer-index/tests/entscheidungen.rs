@@ -165,3 +165,46 @@ fn a_decision_for_no_candidate_or_an_unreadable_file_changes_nothing() {
         .expect("update");
     assert_eq!(certainties(&index).len(), 2);
 }
+
+#[test]
+fn taking_back_the_last_decision_makes_a_suggestion_again() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let cache = dir.path().join("cache");
+    decide(&root, TEXT, 0, Some("jost"));
+    let mut index = MentionIndex::open(&cache, &root).expect("open");
+    index
+        .update(&load_series(&root).expect("series"))
+        .expect("update");
+    assert_eq!(certainties(&index)[0].0, Certainty::Confirmed);
+
+    write(&root, "pruefung/erwaehnungen.yml", &render_decisions(&[]));
+    assert!(read_decisions(&root).expect("read").is_empty());
+    index
+        .update(&load_series(&root).expect("series"))
+        .expect("update");
+    assert!(
+        certainties(&index)
+            .iter()
+            .all(|(c, _)| *c == Certainty::Ambiguous)
+    );
+}
+
+#[test]
+fn a_byte_order_mark_does_not_change_the_first_line() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let cache = dir.path().join("cache");
+    let first = "Tann schwieg.\n";
+    // Decided in the editor, which shows no byte order mark.
+    decide(&root, first, 0, Some("greta"));
+    write(&root, CHAPTER, &format!("\u{feff}{first}"));
+    let mut index = MentionIndex::open(&cache, &root).expect("open");
+    index
+        .update(&load_series(&root).expect("series"))
+        .expect("update");
+    assert_eq!(
+        certainties(&index),
+        [(Certainty::Confirmed, vec!["greta".to_owned()])]
+    );
+}

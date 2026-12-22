@@ -109,7 +109,7 @@ extension SeriesSession {
         let entry = key.flatMap(Self.entryRef)
         guard key == nil || entry != nil else { return }
         writeNameDecision { path, file in
-            try decideMention(path: path, place: place, entry: entry, file: file)
+            try decideMention(path: path, place: place, entry: entry, file: file, saved: false)
         }
     }
 
@@ -150,11 +150,9 @@ extension SeriesSession {
 
     /// The entry of a key `<kind>:<id>` of a mark.
     nonisolated static func entryRef(_ key: String) -> EntryRef? {
-        guard let colon = key.firstIndex(of: ":") else { return nil }
-        let kindKey = String(key[..<colon])
-        let id = String(key[key.index(after: colon)...])
+        guard let (kindKey, id) = NameKey.split(key) else { return nil }
         let kinds: [EntryType] = [.figure, .place, .item, .group, .term, .event, .rule, .thread]
-        guard let kind = kinds.first(where: { $0.nameKey == kindKey }), !id.isEmpty else { return nil }
+        guard let kind = kinds.first(where: { $0.nameKey == kindKey }) else { return nil }
         return EntryRef(kind: kind, id: id)
     }
 

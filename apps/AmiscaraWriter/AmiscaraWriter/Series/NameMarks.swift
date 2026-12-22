@@ -34,6 +34,18 @@ struct NameMarkValue: Equatable, Sendable {
     var confirmed = false
 }
 
+/// The key `<kind>:<id>` of an entry, as marks and cards name it.
+enum NameKey {
+    /// Kind and id of `key`; `nil` without a colon or with an empty part.
+    static func split(_ key: String) -> (kind: String, id: String)? {
+        guard let colon = key.firstIndex(of: ":") else { return nil }
+        let kind = String(key[..<colon])
+        let id = String(key[key.index(after: colon)...])
+        guard !kind.isEmpty, !id.isEmpty else { return nil }
+        return (kind, id)
+    }
+}
+
 /// The kind a new name is offered as first; the surface names it so.
 enum NewNameKind: String, Equatable, Sendable {
     case figure

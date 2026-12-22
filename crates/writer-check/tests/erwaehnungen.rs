@@ -90,14 +90,14 @@ fn a_suggestion_is_a_finding_until_it_is_decided() {
     );
     assert_eq!((tann.place.word.as_str(), tann.place.nr), ("Tann", 1));
 
-    decide_mention(&root, &tann.place, figure("jost"), CHAPTER).expect("decide");
+    decide_mention(&root, &tann.place, figure("jost"), CHAPTER, true).expect("decide");
     let greta = found[1].finding.mention.clone().expect("mention");
-    decide_mention(&root, &greta.place, None, CHAPTER).expect("decide");
+    decide_mention(&root, &greta.place, None, CHAPTER, true).expect("decide");
     assert!(run(&root, ReviewScope::Series).is_empty());
     assert_eq!(read_decisions(&root).expect("read").len(), 2);
 
     // A second decision for the same place replaces the first.
-    decide_mention(&root, &tann.place, figure("greta"), CHAPTER).expect("decide");
+    decide_mention(&root, &tann.place, figure("greta"), CHAPTER, true).expect("decide");
     let decisions = read_decisions(&root).expect("read");
     assert_eq!(decisions.len(), 2);
     assert_eq!(decisions[1].entry, figure("greta"));
@@ -117,7 +117,7 @@ fn a_decision_without_its_place_is_named_on_the_whole_series() {
         .mention
         .clone()
         .expect("mention");
-    decide_mention(&root, &tann.place, figure("jost"), CHAPTER).expect("decide");
+    decide_mention(&root, &tann.place, figure("jost"), CHAPTER, true).expect("decide");
     write(&root, CHAPTER, "Erst.\n\nTann schwieg lange.\n");
 
     let found = run(&root, ReviewScope::Series);
@@ -163,7 +163,7 @@ fn an_unreadable_file_of_decisions_is_named_and_not_written_over() {
     );
     assert_eq!(found.len(), 3);
     assert!(matches!(
-        decide_mention(&root, &tann.place, None, CHAPTER),
+        decide_mention(&root, &tann.place, None, CHAPTER, true),
         Err(ReviewError::Decisions(_))
     ));
     assert_eq!(
@@ -184,8 +184,35 @@ fn a_decision_writer_would_not_read_is_not_written() {
         .place;
     place.nr = 0;
     assert_eq!(
-        decide_mention(&root, &place, None, CHAPTER),
-        Err(ReviewError::Suggestion)
+        decide_mention(&root, &place, None, CHAPTER, false),
+        Err(ReviewError::Write(
+            "Writer könnte die Entscheidung nicht wieder lesen (Nummer oder Eintrag ungültig)."
+                .to_owned()
+        ))
     );
     assert!(!root.join("pruefung/erwaehnungen.yml").exists());
+}
+
+#[test]
+fn a_finding_of_a_line_changed_since_decides_nothing() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = series(dir.path());
+    let tann = run(&root, ReviewScope::Series)[0]
+        .finding
+        .mention
+        .clone()
+        .expect("mention");
+    assert_eq!(
+        decide_mention(&root, &tann.place, figure("merle"), CHAPTER, true),
+        Err(ReviewError::Changed)
+    );
+    write(&root, CHAPTER, "Erst.\n\nTann schwieg lange.\n");
+    assert_eq!(
+        decide_mention(&root, &tann.place, figure("jost"), CHAPTER, true),
+        Err(ReviewError::Changed)
+    );
+    assert!(!root.join("pruefung/erwaehnungen.yml").exists());
+    // The editor may be ahead of the file: it decides without looking.
+    decide_mention(&root, &tann.place, figure("jost"), CHAPTER, false).expect("decide");
+    assert_eq!(read_decisions(&root).expect("read").len(), 1);
 }

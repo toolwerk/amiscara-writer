@@ -229,7 +229,11 @@ final class FindingsReview {
         let place = MentionPlace(line: mention.line, word: mention.word, nr: mention.nr)
         let path = path
         let file = item.path
-        await decided(item) { try decideMentionCore(path: path, place: place, entry: entry, file: file) }
+        // The finding is about the saved file: what is typed must be in it
+        // first, then the core checks that the place is still there.
+        await decided(item, needsChapterSaved: true) {
+            try decideMentionCore(path: path, place: place, entry: entry, file: file)
+        }
     }
 
     /// "Entfernen" on a decision that no longer finds its place, or taking
@@ -241,9 +245,11 @@ final class FindingsReview {
         await decided(item) { try forgetMentionCore(path: path, place: place) }
     }
 
-    private func decided(_ item: FindingItem, _ work: @escaping @Sendable () throws -> Void) async {
+    private func decided(
+        _ item: FindingItem, needsChapterSaved: Bool = false, _ work: @escaping @Sendable () throws -> Void
+    ) async {
         isActing = true
-        let done = await act(work)
+        let done = await act(needsChapterSaved: needsChapterSaved, work)
         isActing = false
         guard done else { return }
         session?.openNameScanner()
@@ -361,7 +367,7 @@ func reviewFailureText(_ error: Error) -> String {
 /// The functions of the core, under names that do not clash with the
 /// methods of `FindingsReview`.
 private func decideMentionCore(path: String, place: MentionPlace, entry: EntryRef?, file: String) throws {
-    try decideMention(path: path, place: place, entry: entry, file: file)
+    try decideMention(path: path, place: place, entry: entry, file: file, saved: true)
 }
 
 private func forgetMentionCore(path: String, place: MentionPlace) throws {

@@ -136,6 +136,36 @@ pub fn check_mentions_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Find
     findings
 }
 
+/// Whether the chapter `file` of the series in `root` has `place` as a suggestion, as it
+/// is saved now, and `entry` among its candidates if one is given.
+pub(crate) fn suggested_in(
+    root: &Path,
+    file: &Path,
+    place: &writer_index::MentionPlace,
+    entry: Option<&EntryRef>,
+) -> bool {
+    let Ok(folder) = writer_model::load_series(root) else {
+        return false;
+    };
+    let Ok(text) = read_text(root, file, MAX_MARKDOWN_BYTES) else {
+        return false;
+    };
+    let default = MentionRules::default();
+    let rules = folder.series.as_ref().map_or(&default, |s| &s.mentions);
+    let places = Places::new(&text);
+    Recognizer::new(&folder.entries, rules)
+        .mentions(&text)
+        .into_iter()
+        .filter(|m| !m.certainty.is_certain() && places.at(&m.bytes) == *place)
+        .any(|m| {
+            entry.is_none_or(|entry| {
+                m.entries.iter().any(|&at| {
+                    folder.entries[at].kind == entry.kind && folder.entries[at].id == entry.id
+                })
+            })
+        })
+}
+
 fn orphan(decision: &MentionDecision, path: &Path) -> Finding {
     let hint = if decision.file.is_empty() {
         String::new()

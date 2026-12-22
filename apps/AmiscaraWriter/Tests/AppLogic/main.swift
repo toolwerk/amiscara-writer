@@ -2949,6 +2949,10 @@ do {
     let spaeter = names.request(chapter: "01/a.md")
     _ = names.finish(generation: spaeter, chapter: "01/a.md", version: 3, names: ScannedNames(marks: [], cards: [greta, jost]))
     check(names.shownPlace == nil && names.shown == [greta, jost], "eine verschwundene Stelle bietet nichts mehr an")
+    check(NameKey.split("figure:jost-tann").map { [$0.kind, $0.id] } == ["figure", "jost-tann"], "Schlüssel in Art und Id")
+    check(NameKey.split("place:a:b").map { [$0.kind, $0.id] } == ["place", "a:b"], "nur der erste Doppelpunkt trennt")
+    check(NameKey.split("figure:") == nil && NameKey.split(":x") == nil && NameKey.split("x") == nil,
+          "ein Schlüssel ohne Art oder Id gilt nicht")
     let mention = FindingMentionChoice(line: "x", word: "Tann", nr: 1, candidates: [])
     check(mention.isOrphan, "eine Entscheidung ohne Kandidaten hat keine Stelle mehr")
 }

@@ -26,9 +26,10 @@ pub struct SeriesTimeline {
     pub ticks: Vec<TimelineTick>,
     /// Why the mentions of the index are missing, for the author; empty if they are there.
     pub mention_problem: String,
-    /// The index was still empty, the timeline comes without its mentions so as not to wait
-    /// for every chapter to be read; [`load_timeline`] brings them. Only from
-    /// [`load_timeline_at_once`].
+    /// The mentions are not up to date yet, [`load_timeline`] brings them: the index was
+    /// still empty, and the timeline comes without them so as not to wait for every chapter
+    /// to be read (only from [`load_timeline_at_once`]), or another program is writing the
+    /// index, and the timeline comes with those of the last finished update.
     pub mentions_pending: bool,
 }
 
@@ -200,8 +201,10 @@ impl From<writer_model::TimelineItem> for TimelineItem {
 }
 
 /// Loads the series folder at `path` and returns its timeline with the certain mentions of
-/// the index in the cache folder of the user, which is brought up to date first. Writes
-/// nothing in the series folder.
+/// the index in the cache folder of the user, which is brought up to date first. If another
+/// program is writing the index longer than the index waits, the timeline comes with the
+/// mentions of the last finished update and with `mentions_pending`. Writes nothing in the
+/// series folder.
 ///
 /// # Errors
 ///
@@ -229,8 +232,10 @@ pub fn load_timeline_in(
 
 /// Like [`load_timeline`], but without waiting for an empty index: is it still empty, as on
 /// the first opening of a series, and has the series chapters, the timeline comes at once
-/// without mentions and with `mentions_pending`, and [`load_timeline`] brings them. With an
-/// index that holds chapters it is [`load_timeline`].
+/// without mentions and with `mentions_pending`, and [`load_timeline`] brings them. Neither
+/// does it wait for another program that writes the index: then the timeline comes with the
+/// mentions of the last finished update and with `mentions_pending`. Otherwise it is
+/// [`load_timeline`].
 ///
 /// # Errors
 ///
@@ -266,10 +271,17 @@ pub fn load_timeline_at_once_in(
         timeline.mentions_pending = true;
         return Ok(timeline);
     }
-    Ok(match mentions_of(&mut index, &folder, false) {
-        Ok(mentions) => folder.timeline_with(&mentions).into(),
+    Ok(match mentions_of(&mut index, &folder, false, false) {
+        Ok(mentions) => timeline_with_mentions(&folder, &mentions),
         Err(problem) => timeline_with_problem(&folder, problem),
     })
+}
+
+/// The timeline of `folder` with `mentions`, pending if they are not up to date yet.
+fn timeline_with_mentions(folder: &SeriesFolder, mentions: &Mentions) -> SeriesTimeline {
+    let mut timeline: SeriesTimeline = folder.timeline_with(&mentions.list).into();
+    timeline.mentions_pending = mentions.pending;
+    timeline
 }
 
 /// The timeline of `folder` without mentions, with the reason why they are missing.
@@ -282,45 +294,63 @@ fn timeline_with_problem(folder: &SeriesFolder, problem: String) -> SeriesTimeli
 /// The timeline of `folder` with the certain mentions of the index in `cache_dir`, brought
 /// up to date first, or with the reason why they are missing.
 fn timeline_of(folder: &SeriesFolder, cache_dir: Option<&Path>) -> SeriesTimeline {
-    let (mentions, problem) = match certain_mentions(folder, cache_dir, false) {
-        Ok(mentions) => (mentions, String::new()),
-        Err(problem) => (Vec::new(), problem),
-    };
-    let mut timeline: SeriesTimeline = folder.timeline_with(&mentions).into();
-    timeline.mention_problem = problem;
-    timeline
+    match certain_mentions(folder, cache_dir, false, true) {
+        Ok(mentions) => timeline_with_mentions(folder, &mentions),
+        Err(problem) => timeline_with_problem(folder, problem),
+    }
+}
+
+/// The certain mentions of a series as the index holds them.
+pub(crate) struct Mentions {
+    pub(crate) list: Vec<ChapterMention>,
+    /// Another program is writing the index, as a build started for an earlier load or
+    /// `amiscara-writer index` may be: `list` is the state of the last finished update, and
+    /// a later load brings the rest.
+    pub(crate) pending: bool,
 }
 
 /// The certain mentions of the series after updating its index, or why there are none;
-/// wiki-links only `with_links`.
+/// wiki-links only `with_links`. Waits for another program that writes the index only
+/// with `wait`, and then no longer than the index waits.
 pub(crate) fn certain_mentions(
     folder: &SeriesFolder,
     cache_dir: Option<&Path>,
     with_links: bool,
-) -> Result<Vec<ChapterMention>, String> {
+    wait: bool,
+) -> Result<Mentions, String> {
     let cache_dir =
         cache_dir.ok_or_else(|| "Das System nennt keinen Ordner für den Index.".to_owned())?;
     let mut index = MentionIndex::open(cache_dir, &folder.root).map_err(|e| e.to_string())?;
-    mentions_of(&mut index, folder, with_links)
+    mentions_of(&mut index, folder, with_links, wait)
 }
 
 /// The certain mentions of `index` after updating it; wiki-links only `with_links`. If
-/// another program is writing the index, as a build started for an earlier load may still
-/// be, it tries once more after that program's time.
+/// another program is writing the index, they are those of the last finished update and
+/// pending; with `wait` only after the time the index waits for that program.
 fn mentions_of(
     index: &mut MentionIndex,
     folder: &SeriesFolder,
     with_links: bool,
-) -> Result<Vec<ChapterMention>, String> {
-    match index.update(folder) {
-        Err(e) if e.is_busy() => index.update(folder),
-        updated => updated,
+    wait: bool,
+) -> Result<Mentions, String> {
+    let updated = if wait {
+        match index.update(folder) {
+            Ok(()) => Ok(true),
+            Err(e) if e.is_busy() => Ok(false),
+            Err(e) => Err(e),
+        }
+    } else {
+        index.try_update(folder)
     }
     .map_err(|e| e.to_string())?;
-    if with_links {
+    let list = if with_links {
         index.certain_places()
     } else {
         index.certain_names()
     }
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    Ok(Mentions {
+        list,
+        pending: !updated,
+    })
 }

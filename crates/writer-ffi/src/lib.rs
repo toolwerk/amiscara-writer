@@ -73,7 +73,7 @@ pub use names::{
 };
 pub use register::{
     FigureRegister, RegisterBook, RegisterChapter, RegisterFigure, load_figure_register,
-    load_figure_register_in,
+    load_figure_register_at_once, load_figure_register_at_once_in, load_figure_register_in,
 };
 pub use reorder::{
     ChapterMove, ChapterMoveUndone, ChapterRename, ChapterReorder, KeptSource, NumberChange,

@@ -3002,6 +3002,31 @@ do {
     check(mention.isOrphan, "eine Entscheidung ohne Kandidaten hat keine Stelle mehr")
 }
 
+// Ausstehende Erwähnungen: das Blatt kommt sofort und lädt nach, bis sie vollständig sind.
+do {
+    final class Calls { var first = 0, waiting = 0 }
+    let done = Calls()
+    await PendingMentions.reload(first: { done.first += 1; return false }, waiting: { done.waiting += 1; return false })
+    check(done.first == 1 && done.waiting == 0, "vollständige Erwähnungen laden nicht nach")
+    let later = Calls()
+    var answers = [true, false]
+    await PendingMentions.reload(
+        first: { later.first += 1; return true },
+        waiting: { later.waiting += 1; return answers.removeFirst() })
+    check(later.first == 1 && later.waiting == 2, "ausstehende Erwähnungen laden nach, bis sie vollständig sind")
+    let gone = Calls()
+    await Task { @MainActor in
+        await PendingMentions.reload(
+            first: { gone.first += 1; return true },
+            waiting: {
+                gone.waiting += 1
+                withUnsafeCurrentTask { $0?.cancel() }
+                return true
+            })
+    }.value
+    check(gone.waiting == 1, "ein geschlossenes Blatt lädt nicht weiter nach")
+}
+
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))
     exit(1)

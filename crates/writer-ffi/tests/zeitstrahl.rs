@@ -297,6 +297,28 @@ fn the_timeline_at_once_is_pending_only_for_an_empty_index_of_chapters() {
     );
 }
 
+/// An index that opens but cannot be read is not pending: the timeline says why the
+/// mentions are missing instead of promising them.
+#[test]
+fn an_index_that_cannot_be_read_is_not_pending() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_naming_bo(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let file = MentionIndex::open(cache.path(), dir.path())
+        .expect("index")
+        .path()
+        .to_owned();
+    rusqlite::Connection::open(&file)
+        .expect("database")
+        .execute_batch("DROP TABLE chapter")
+        .expect("drop");
+
+    let timeline =
+        load_timeline_at_once_in(&path_string(dir.path()), Some(cache.path())).expect("timeline");
+    assert!(!timeline.mentions_pending);
+    assert!(!timeline.mention_problem.is_empty());
+}
+
 /// Measures the timeline of a large generated series: one book with 2,000
 /// chapters and 20,000 events on the same day without anyone taking part, so
 /// they all lie on one track. Runs only on request:

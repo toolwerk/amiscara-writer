@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    CardField, EntryCard, EntryRef, EntryType, NameMark, NameScanner, RecognizedNames,
+    CardField, EntryCard, EntryRef, EntryType, NameMark, NameScanner, RecognizedNames, UnknownMark,
 };
 
 fn write(path: &Path, text: &str) {
@@ -160,6 +160,55 @@ fn an_empty_text_or_almanac_has_no_names() {
     write(&bare.path().join("reihe.yml"), "titel: Leer\n");
     let names = scanner(bare.path()).scan("Merle Fanholt".to_owned());
     assert!(names.marks.is_empty() && names.cards.is_empty());
+    // Without almanac every name is new; at the start of the text only where it counts
+    // elsewhere.
+    let unknown: Vec<String> = names.unknown.into_iter().map(|u| u.name).collect();
+    assert_eq!(unknown, ["Fanholt"]);
+}
+
+/// The text of an unknown mark, counted in UTF-16.
+fn unknown_text(text: &str, mark: &UnknownMark) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    String::from_utf16(&units[mark.from as usize..mark.to as usize]).expect("UTF-16")
+}
+
+#[test]
+fn new_names_are_marked_beside_the_known_ones() {
+    let temp = tempfile::tempdir().expect("temp folder");
+    series(temp.path());
+    // The chapters of the series use the market as an ordinary word.
+    write(
+        &temp.path().join("baende/01-band/manuskript/01-kapitel.md"),
+        "---\ntitel: Eins\n---\n\nDer Markt war voll. Sie gingen zum Markt.\n",
+    );
+    write(
+        &temp.path().join("baende/01-band/band.yml"),
+        "band: 1\ntitel: Eins\n",
+    );
+    let text = "Gestern traf Merle 😀 Quastenfels am Markt, dann ging sie nach Ödwald.\n\n\
+                In Ödwald stand der Stempel. Dort kam Hanne Kunz-Rode mit [[Aktenberg]].\n";
+    let names = scanner(temp.path()).scan(text.to_owned());
+    let shown: Vec<(String, String, EntryType)> = names
+        .unknown
+        .iter()
+        .map(|m| (unknown_text(text, m), m.name.clone(), m.kind))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                "Quastenfels".to_owned(),
+                "Quastenfels".to_owned(),
+                EntryType::Figure
+            ),
+            ("Ödwald".to_owned(), "Ödwald".to_owned(), EntryType::Place),
+            ("Ödwald".to_owned(), "Ödwald".to_owned(), EntryType::Place),
+            ("Hanne".to_owned(), "Hanne".to_owned(), EntryType::Figure),
+        ]
+    );
+    // Known names stay marks of their entries.
+    let marked: Vec<String> = names.marks.iter().map(|m| marked(text, m)).collect();
+    assert_eq!(marked, ["Merle", "[[Aktenberg]]"]);
 }
 
 #[test]

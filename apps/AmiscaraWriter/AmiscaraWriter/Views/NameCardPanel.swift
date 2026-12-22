@@ -3,7 +3,8 @@ import SwiftUI
 /// The card of the name under the cursor, beside the text: name and kind of
 /// the entry, whether it is a draft, its filled fields and the start of its
 /// text. For a suggestion every entry it may mean. The card stays while the
-/// author writes on, until the cursor comes to another name.
+/// author writes on, until the cursor comes to another name. At a new name,
+/// one the almanac does not know, it offers to add it as a draft.
 struct NameCardPanel: View {
     let session: SeriesSession
 
@@ -23,7 +24,22 @@ struct NameCardPanel: View {
 
     @ViewBuilder private var content: some View {
         let cards = session.names.shown
-        if cards.isEmpty {
+        if let new = session.names.shownNew, cards.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    NewNameView(session: session, new: new)
+                    notice
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else if cards.isEmpty, session.names.notice != nil || session.names.creating != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                notice
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if cards.isEmpty {
             Text("Cursor auf einen markierten Namen setzen")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -45,11 +61,91 @@ struct NameCardPanel: View {
                         if index > 0 { Divider() }
                         NameCardView(card: card)
                     }
+                    notice
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+}
+
+extension NameCardPanel {
+    /// What is being added and why the last step with a new name failed.
+    @ViewBuilder fileprivate var notice: some View {
+        if let creating = session.names.creating {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("„\(creating)“ wird angelegt …")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        if let notice = session.names.notice {
+            Label {
+                Text(verbatim: notice)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A new name: "Neuer Name", the name, and the ways to add it to the almanac
+/// as a draft, the kind it is offered as first in front; or to ignore it, if
+/// it is a single word.
+private struct NewNameView: View {
+    let session: SeriesSession
+    let new: NewName
+
+    private var first: EntryType { new.kind == .place ? .place : .figure }
+    private var second: EntryType { new.kind == .place ? .figure : .place }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Neuer Name")
+                .foregroundStyle(.secondary)
+            Text(verbatim: new.name)
+                .font(.title3.weight(.semibold))
+                .textSelection(.enabled)
+            button(first)
+                .buttonStyle(.borderedProminent)
+            button(second)
+            HStack {
+                Menu("Andere Art") {
+                    ForEach(others, id: \.self) { kind in
+                        Button(kind.label) { session.createName(new.name, kind: kind) }
+                    }
+                }
+                .fixedSize()
+                if !new.name.contains(" ") {
+                    Button("Ignorieren") { session.ignoreName(new.name) }
+                        .help("Das Wort gilt in dieser Reihe nie mehr allein als Name (erwaehnungen.ausnahmen in reihe.yml)")
+                }
+            }
+        }
+        .disabled(session.names.creating != nil || session.names.awaitsCard)
+    }
+
+    private var others: [EntryType] {
+        session.almanac.forms.map(\.kind).filter { $0 != first && $0 != second }
+    }
+
+    private func button(_ kind: EntryType) -> some View {
+        Button {
+            session.createName(new.name, kind: kind)
+        } label: {
+            HStack {
+                Text(kind == .place ? "Als Ort anlegen" : "Als Figur anlegen")
+                Spacer()
+                Text(verbatim: kind == .place ? "⌃⌥⌘N" : "⌃⌘N")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .help("Legt den Namen als Entwurf im Almanach an, der Almanach-Bildschirm bleibt zu")
     }
 }
 

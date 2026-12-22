@@ -86,6 +86,20 @@ test.skipIf(!kapitel)("das größte Kapitel bleibt beim Tippen flüssig", () => 
   const mitNamen = sortiert(Array.from({ length: LAEUFE }, lauf));
   expect(parent.querySelector(".cm-name")).not.toBeNull();
 
+  // Dazu ein neuer Name je Satz: das Wort hinter dem Verweis.
+  editor.setText(text);
+  const neue = [...text.matchAll(/\]\] ([^\s.,]+)/g)].map((treffer) => {
+    const von = treffer.index + 3;
+    return { von, bis: von + treffer[1].length, name: treffer[1], art: "figure" as const };
+  });
+  expect(neue.length).toBeGreaterThan(1000);
+  editor.merkeStand(0);
+  editor.setNamen(0, marken, [], neue);
+  for (let stand = 1; stand <= 3; stand++) editor.merkeStand(stand);
+  expect(parent.querySelector(".cm-name-neu")).not.toBeNull();
+  const mitNeuen = sortiert(Array.from({ length: LAEUFE }, lauf));
+  expect(parent.querySelector(".cm-name-neu")).not.toBeNull();
+
   expect(aufbauLaeuft(), "kein Aufbau des Index am Ende der Messung").toBe(true);
 
   const mittlerer = Math.floor(LAEUFE / 2);
@@ -93,6 +107,7 @@ test.skipIf(!kapitel)("das größte Kapitel bleibt beim Tippen flüssig", () => 
     [`Größtes Kapitel in den Editor${zusatz}`, laden[mittlerer], laden[0], LADEN_MS],
     [`Tastendruck im Editor (95. Perzentil)${zusatz}`, tasten[mittlerer], tasten[0], TASTE_MS],
     [`Tastendruck mit Namen im Text (95. Perzentil)${zusatz}`, mitNamen[mittlerer], mitNamen[0], TASTE_MS],
+    [`Tastendruck mit neuen Namen im Text (95. Perzentil)${zusatz}`, mitNeuen[mittlerer], mitNeuen[0], TASTE_MS],
   ];
   const s = (ms: number) => (ms / 1000).toFixed(4);
   console.log(

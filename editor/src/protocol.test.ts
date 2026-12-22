@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { parseHostMessage, PROTOCOL_VERSION } from "./protocol";
 
 describe("parseHostMessage", () => {
-  test("kennt Protokollversion 7", () => {
-    expect(PROTOCOL_VERSION).toBe(7);
+  test("kennt Protokollversion 8", () => {
+    expect(PROTOCOL_VERSION).toBe(8);
   });
 
   test.each([
@@ -35,7 +35,7 @@ describe("parseHostMessage", () => {
     { type: "settings", schreibmodus: { fokus: "absatz" } },
     { type: "settings", schreibmodus: { fokus: "satz", schreibmaschine: true } },
     { type: "settings", schreibgeschuetzt: false, schreibmodus: { schreibmaschine: true } },
-    { type: "names", version: 0, marken: [], karten: [] },
+    { type: "names", version: 0, marken: [], karten: [], neue: [] },
     {
       type: "names",
       version: 4,
@@ -47,7 +47,13 @@ describe("parseHostMessage", () => {
         { schluessel: "figure:merle", name: "Merle", art: "Figur", entwurf: true, zeilen: [{ label: "Beruf", wert: "Schreiberin" }], text: "Kurz." },
         { schluessel: "place:a", name: "A", art: "Ort", zeilen: [] },
       ],
+      neue: [
+        { von: 20, bis: 31, name: "Quastenfels", art: "figure" },
+        { von: 40, bis: 46, name: "Ödwald", art: "place" },
+      ],
     },
+    { type: "askName", anfrage: 0 },
+    { type: "askName", anfrage: 12 },
   ])("liest $type als Objekt und als JSON-String", (message) => {
     expect(parseHostMessage(message)).toEqual({ message });
     expect(parseHostMessage(JSON.stringify(message))).toEqual({ message });
@@ -170,6 +176,40 @@ describe("parseHostMessage", () => {
       { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", zeilen: [{ label: "Art" }] }] },
       "names braucht jede Zeile mit label und wert als String",
     ],
+    ["names ohne neue", { type: "names", version: 0, marken: [], karten: [] }, "names braucht neue als Liste"],
+    [
+      "names mit neuem Namen als Zahl",
+      { type: "names", version: 0, marken: [], karten: [], neue: [1] },
+      "names braucht jeden neuen Namen als Objekt",
+    ],
+    [
+      "names mit leerem neuen Namen",
+      { type: "names", version: 0, marken: [], karten: [], neue: [{ von: 3, bis: 3, name: "A", art: "figure" }] },
+      "names braucht von und bis eines neuen Namens als ganze Zahlen mit 0 ≤ von < bis",
+    ],
+    [
+      "names mit neuem Namen ohne name",
+      { type: "names", version: 0, marken: [], karten: [], neue: [{ von: 0, bis: 3, name: "", art: "figure" }] },
+      "names braucht name eines neuen Namens als String mit 1 bis 200 Zeichen",
+    ],
+    [
+      "names mit zu langem neuen Namen",
+      { type: "names", version: 0, marken: [], karten: [], neue: [{ von: 0, bis: 3, name: "x".repeat(201), art: "figure" }] },
+      "names braucht name eines neuen Namens als String mit 1 bis 200 Zeichen",
+    ],
+    [
+      "names mit unbekannter Art",
+      { type: "names", version: 0, marken: [], karten: [], neue: [{ von: 0, bis: 3, name: "A", art: "term" }] },
+      "names braucht art eines neuen Namens als einen dieser Werte: figure, place",
+    ],
+    [
+      "names mit zu vielen neuen Namen",
+      { type: "names", version: 0, marken: [], karten: [], neue: Array.from({ length: 20001 }, () => ({})) },
+      "names nimmt höchstens 20000 neue Namen",
+    ],
+    ["askName ohne anfrage", { type: "askName" }, "askName braucht anfrage als ganze Zahl ab 0"],
+    ["askName mit negativer anfrage", { type: "askName", anfrage: -1 }, "askName braucht anfrage als ganze Zahl ab 0"],
+    ["askName mit anfrage als String", { type: "askName", anfrage: "1" }, "askName braucht anfrage als ganze Zahl ab 0"],
     ["selectLine ohne zeile", { type: "selectLine" }, "selectLine braucht zeile als ganze Zahl"],
     ["selectLine mit zeile als String", { type: "selectLine", zeile: "3" }, "selectLine braucht zeile als ganze Zahl"],
     ["replace ohne text", { type: "replace", version: 0 }, "replace braucht das Feld text als String"],

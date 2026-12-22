@@ -1,17 +1,20 @@
 //! The names of the almanac in the text the editor shows, for the marks in the editor and
 //! the cards beside it.
 //!
-//! The rules of recognition stay in `writer_index::Recognizer`. Here the text comes from
+//! The rules of recognition stay in `writer_index::Recognizer`, those of new names in
+//! `writer_index::unknown_names`. Here the text comes from
 //! the editor as it stands now, not from the file, and nothing is written: the mention
 //! index keeps the places of the saved files, which no longer fit while the author types.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread;
 
-use writer_index::{Mention, Recognizer};
-use writer_model::{Entry, FieldValue, MentionRules};
+use writer_index::{Mention, Recognizer, UnknownName, Vocabulary, unknown_names};
+use writer_model::{BOOKS, Entry, FieldValue, MANUSCRIPT, MAX_MARKDOWN_BYTES, MentionRules};
 
 use crate::SeriesError;
-use crate::almanac::EntryRef;
+use crate::almanac::{EntryRef, EntryType};
 
 /// Most marks one scan returns; far more than a chapter has names.
 pub const MAX_NAME_MARKS: usize = 20_000;
@@ -33,11 +36,27 @@ const HIDDEN_FIELDS: [&str; 6] = [
 /// Knows the names of the almanac of a series and finds them in a text.
 ///
 /// Made once when the series opens and again after the almanac changed; it holds no text
-/// of a chapter.
+/// of a chapter, only which words the chapters use as ordinary words.
 #[derive(uniffi::Object)]
 pub struct NameScanner {
     entries: Vec<Entry>,
     rules: MentionRules,
+    /// The ordinary words of all chapters, as saved when it was made.
+    vocabulary: Vocabulary,
+}
+
+/// A name in the text the almanac does not know yet, which the author may add as a draft.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UnknownMark {
+    /// Start in UTF-16 units of the text scanned.
+    pub from: u64,
+    /// End in UTF-16 units, exclusive.
+    pub to: u64,
+    /// The name as an entry would have it.
+    pub name: String,
+    /// The kind it is offered as first: `Place` if it stands somewhere behind "in",
+    /// "nach" or "aus", else `Figure`.
+    pub kind: EntryType,
 }
 
 /// Where the editor shows a name and which entries it may mean.
@@ -87,12 +106,15 @@ pub struct RecognizedNames {
     /// One card per entry of `marks`, in the order of their first mark; at most
     /// [`MAX_NAME_MARKS`].
     pub cards: Vec<EntryCard>,
+    /// The new names, by their start; none overlaps a mark. At most [`MAX_NAME_MARKS`].
+    pub unknown: Vec<UnknownMark>,
 }
 
 #[uniffi::export]
 impl NameScanner {
     /// Loads the almanac and the rules for names (`erwaehnungen` in `reihe.yml`) of the
-    /// series folder at `path`. Writes nothing.
+    /// series folder at `path`, and the ordinary words of all its chapters; a chapter that
+    /// cannot be read is left out. Writes nothing.
     ///
     /// # Errors
     ///
@@ -104,26 +126,103 @@ impl NameScanner {
             .series
             .map(|series| series.mentions)
             .unwrap_or_default();
+        let files: Vec<PathBuf> = folder
+            .books
+            .iter()
+            .flat_map(|book| {
+                book.chapters.iter().map(|chapter| {
+                    Path::new(BOOKS)
+                        .join(&book.folder)
+                        .join(MANUSCRIPT)
+                        .join(&chapter.file)
+                })
+            })
+            .collect();
+        let vocabulary = vocabulary(Path::new(&path), &files);
         Ok(Arc::new(Self {
             entries: folder.entries,
             rules,
+            vocabulary,
         }))
     }
 
-    /// The names in `text`, a chapter as the editor shows it, and the cards of their
-    /// entries. Workshop, comments, code and front matter have none.
+    /// The names in `text`, a chapter as the editor shows it, the cards of their entries
+    /// and the new names. Workshop, comments, code and front matter have none.
     #[must_use]
     pub fn scan(&self, text: String) -> RecognizedNames {
-        if text.is_empty() || self.entries.is_empty() {
+        if text.is_empty() {
             return RecognizedNames {
                 marks: Vec::new(),
                 cards: Vec::new(),
+                unknown: Vec::new(),
             };
         }
-        let mut mentions = Recognizer::new(&self.entries, &self.rules).mentions(&text);
-        mentions.truncate(MAX_NAME_MARKS);
-        self.names(&text, &mentions)
+        let mentions = if self.entries.is_empty() {
+            Vec::new()
+        } else {
+            Recognizer::new(&self.entries, &self.rules).mentions(&text)
+        };
+        let mut unknown = unknown_names(&text, &mentions, &self.vocabulary, &self.rules);
+        unknown.truncate(MAX_NAME_MARKS);
+        let mut names = self.names(&text, &mentions[..mentions.len().min(MAX_NAME_MARKS)]);
+        names.unknown = unknown_marks(&text, &unknown);
+        names
     }
+}
+
+/// The ordinary words of the chapter `files` below `root`, read in parallel; a file that
+/// cannot be read, or whose thread failed, is left out.
+fn vocabulary(root: &Path, files: &[PathBuf]) -> Vocabulary {
+    let mut vocabulary = Vocabulary::new();
+    if files.is_empty() {
+        return vocabulary;
+    }
+    let threads = thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .min(files.len());
+    let parts: Vec<Vocabulary> = thread::scope(|scope| {
+        let handles: Vec<_> = files
+            .chunks(files.len().div_ceil(threads))
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let mut part = Vocabulary::new();
+                    for file in chunk {
+                        if let Ok(text) = writer_model::read_text(root, file, MAX_MARKDOWN_BYTES) {
+                            part.add(&text);
+                        }
+                    }
+                    part
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .collect()
+    });
+    for part in parts {
+        vocabulary.merge(part);
+    }
+    vocabulary
+}
+
+/// The new names as marks in UTF-16 units of `text`.
+fn unknown_marks(text: &str, unknown: &[UnknownName]) -> Vec<UnknownMark> {
+    let mut units = Utf16Units::new(text);
+    unknown
+        .iter()
+        .map(|name| UnknownMark {
+            from: units.at(name.bytes.start),
+            to: units.at(name.bytes.end),
+            name: name.name.clone(),
+            kind: if name.place {
+                EntryType::Place
+            } else {
+                EntryType::Figure
+            },
+        })
+        .collect()
 }
 
 impl NameScanner {
@@ -152,7 +251,11 @@ impl NameScanner {
                 }
             })
             .collect();
-        RecognizedNames { marks, cards }
+        RecognizedNames {
+            marks,
+            cards,
+            unknown: Vec::new(),
+        }
     }
 }
 

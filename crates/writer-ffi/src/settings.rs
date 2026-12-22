@@ -1,5 +1,5 @@
 //! The settings a series keeps in its `reihe.yml`, for the Mac app: the typography
-//! rules and the calendar file.
+//! rules, the calendar file and the words that alone are never a name.
 //!
 //! The rules stay in `writer_model::setting`; here the file is read, changed in the
 //! lines of the setting and saved, never over a change from outside and never through
@@ -123,6 +123,26 @@ pub fn set_series_calendar(
     let root = PathBuf::from(series_path);
     change_file(&root, &[SERIES_FILE], |text| {
         writer_model::set_calendar(text, path.as_deref())
+    })?;
+    Ok(())
+}
+
+/// Adds `word` to `erwaehnungen.ausnahmen` in the `reihe.yml` of the series folder at
+/// `series_path`, so that it alone never counts as a name: "Ignorieren" at a new name.
+/// Changes only the lines of that list; a word the list has already changes nothing.
+///
+/// # Errors
+///
+/// See [`SettingFailure`]; nothing is written then. A text that is not a single word is
+/// refused.
+#[uniffi::export]
+pub fn add_series_mention_exception(
+    series_path: String,
+    word: String,
+) -> Result<(), SettingFailure> {
+    let root = PathBuf::from(series_path);
+    change_file(&root, &[SERIES_FILE], |text| {
+        writer_model::add_mention_exception(text, &word)
     })?;
     Ok(())
 }

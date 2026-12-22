@@ -2825,6 +2825,93 @@ do {
     check(names.shown.isEmpty, "danach leert ein anderes Kapitel die Karte wieder")
 }
 
+// Neue Namen: die Seite bietet sie an, legt einen nach dem anderen an und zeigt danach die Karte
+do {
+    let merle = NameCard(key: "figure:merle", name: "Merle", kind: "Figur", draft: false, fields: [], summary: nil)
+    let quasten = NameCard(
+        key: "figure:quastenfels", name: "Quastenfels", kind: "Figur", draft: true, fields: [], summary: nil)
+    var names = NameMarks()
+    let erste = names.request(chapter: "a")
+    let neu = NewNameMark(from: 6, to: 17, name: "Quastenfels", kind: .figure)
+    check(names.finish(generation: erste, chapter: "a", version: 0,
+                       names: ScannedNames(marks: [], cards: [merle], unknown: [neu])),
+          "ein Ergebnis mit neuen Namen zählt")
+    check(names.latest?.names.unknown == [neu], "die neuen Namen bleiben beim Ergebnis")
+    names.cursor(keys: [merle.key], certain: true)
+    names.cursorNew(name: "Quastenfels", kind: .figure)
+    check(names.shownNew == NewName(name: "Quastenfels", kind: .figure) && names.shown.isEmpty,
+          "am neuen Namen bietet die Seite ihn an statt einer Karte")
+    names.cursor(keys: [merle.key], certain: true)
+    check(names.shownNew == nil && names.shown == [merle], "eine Karte nimmt das Angebot weg")
+    names.cursorNew(name: "Ödwald", kind: .place)
+    check(names.startCreating("Ödwald"), "das Anlegen beginnt")
+    check(!names.startCreating("Quastenfels"), "solange eins angelegt wird, beginnt kein zweites")
+    names.finishCreating(error: "Die Datei gibt es schon.", key: nil)
+    check(names.creating == nil && names.notice == "Die Datei gibt es schon.", "ein Fehler steht auf der Seite")
+    check(names.shownNew == NewName(name: "Ödwald", kind: .place), "nach einem Fehler bleibt das Angebot")
+    names.say("Text auswählen")
+    check(names.notice == "Text auswählen", "die Seite sagt, was fehlt")
+    names.cursorNew(name: "Quastenfels", kind: .figure)
+    check(names.notice == nil, "ein anderer Name nimmt die Meldung weg")
+    check(names.startCreating("Quastenfels"), "das nächste Anlegen beginnt")
+    names.finishCreating(error: nil, key: quasten.key)
+    check(names.creating == nil && names.notice == nil && names.awaitsCard, "angelegt ohne Meldung, die Karte wird erwartet")
+    check(names.startCreating("Quastenfels"), "ein zweiter Versuch beginnt")
+    names.finishCreating(error: "Die Datei gibt es schon.", key: nil)
+    check(names.awaitsCard, "ein gescheiterter zweiter Versuch behält die erwartete Karte")
+    check(names.shownNew == NewName(name: "Quastenfels", kind: .figure), "bis zum neuen Ergebnis bleibt das Angebot")
+    let zweite = names.request(chapter: "a")
+    check(names.finish(generation: zweite, chapter: "a", version: 3,
+                       names: ScannedNames(marks: [], cards: [merle], unknown: [])),
+          "ein Ergebnis ohne die neue Karte zählt")
+    check(names.shownNew != nil, "ohne ihre Karte bleibt das Angebot")
+    let dritte = names.request(chapter: "a")
+    check(names.finish(generation: dritte, chapter: "a", version: 4,
+                       names: ScannedNames(marks: [], cards: [merle, quasten], unknown: [])),
+          "das Ergebnis mit dem neuen Eintrag zählt")
+    check(names.shown == [quasten] && names.shownNew == nil && names.shownCertain && !names.awaitsCard,
+          "danach zeigt die Seite die Karte des neuen Eintrags")
+    check(names.startCreating("Ort"), "anlegen")
+    names.finishCreating(error: nil, key: "place:ort")
+    names.cursor(keys: [merle.key], certain: true)
+    check(!names.awaitsCard, "ein anderer Name am Cursor nimmt die erwartete Karte weg")
+    let vierte = names.request(chapter: "a")
+    check(names.finish(generation: vierte, chapter: "a", version: 5,
+                       names: ScannedNames(marks: [], cards: [merle, NameCard(key: "place:ort", name: "Ort", kind: "Ort", draft: true, fields: [], summary: nil)], unknown: [])),
+          "ein späteres Ergebnis zählt")
+    check(names.shown == [merle], "die Karte springt nicht später auf den angelegten Eintrag")
+    names.cursorNew(name: "Kunz", kind: .figure)
+    _ = names.request(chapter: "b")
+    check(names.shownNew == nil, "ein anderes Kapitel nimmt das Angebot weg")
+    names.cursorNew(name: "Kunz", kind: .figure)
+    check(names.startCreating("Kunz"), "anlegen")
+    names.close()
+    check(names.shownNew == nil && names.notice == nil, "ohne Kapitel ist das Angebot weg")
+    check(names.creating == "Kunz", "ein laufendes Anlegen bleibt bis zu seinem Ende")
+    names.finishCreating(error: nil, key: "figure:kunz")
+    check(names.creating == nil, "danach ist es vorbei")
+    let kunz = NameCard(key: "figure:kunz", name: "Kunz", kind: "Figur", draft: true, fields: [], summary: nil)
+    let fuenfte = names.request(chapter: "c")
+    check(names.finish(generation: fuenfte, chapter: "c", version: 0,
+                       names: ScannedNames(marks: [], cards: [kunz], unknown: [])),
+          "ein Ergebnis im nächsten Kapitel zählt")
+    check(names.shown.isEmpty, "die Karte eines Namens aus einem anderen Kapitel springt nicht auf")
+
+    // Angelegt wird eine Auswahl, nicht der angebotene Name: das Angebot bleibt frei.
+    names.cursorNew(name: "Quastenfels", kind: .figure)
+    check(names.startCreating("Reichsarchiv der Verstorbenen"), "eine Auswahl wird angelegt")
+    names.finishCreating(error: nil, key: "place:reichsarchiv-der-verstorbenen")
+    check(!names.awaitsCard, "das Angebot eines anderen Namens bleibt frei")
+
+    // Beim Umordnen ist das Kapitel kurz losgelassen, bleibt aber dasselbe.
+    names.cursorNew(name: "Ödwald", kind: .place)
+    names.release()
+    check(names.startCreating("Ödwald"), "angelegt wird auch beim Umordnen")
+    _ = names.request(chapter: "d")
+    names.finishCreating(error: nil, key: "place:odwald")
+    check(names.awaitsCard, "nach dem Umordnen wird die Karte erwartet")
+}
+
 if failures > 0 {
     FileHandle.standardError.write(Data("app-logic: \(failures) von \(checks) Prüfungen fehlgeschlagen\n".utf8))
     exit(1)

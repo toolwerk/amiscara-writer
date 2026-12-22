@@ -3,6 +3,7 @@ import {
   type Fund,
   type NamenKarte,
   type NamenMarke,
+  type NeueMarke,
   parseHostMessage,
   type Schreibmodus,
   SCHREIBMODUS_AUS,
@@ -42,12 +43,22 @@ export interface BridgeEditor {
   /** Merkt sich den Text als gemeldet unter `version`, für die Antwort `names`; `setText` vergisst alle. */
   merkeStand(version: number): void;
   /**
-   * Setzt die erkannten Namen im Text der Version `version`, verschoben über die Änderungen seither.
-   * Zu einer Version, die die Fläche nicht gemerkt hat, ändert sich nichts. Ändert keinen Text.
+   * Setzt die erkannten und die neuen Namen im Text der Version `version`, verschoben über die
+   * Änderungen seither. Zu einer Version, die die Fläche nicht gemerkt hat, ändert sich nichts.
+   * Ändert keinen Text. Ohne `neue` gibt es keine neuen Namen.
    */
-  setNamen(version: number, marken: readonly NamenMarke[], karten: readonly NamenKarte[]): void;
+  setNamen(
+    version: number,
+    marken: readonly NamenMarke[],
+    karten: readonly NamenKarte[],
+    neue?: readonly NeueMarke[],
+  ): void;
   /** Ruft `listener`, wenn der Cursor an eine Marke mit anderen Einträgen als zuletzt kommt. */
   onCursorNames(listener: (eintraege: readonly string[], sicher: boolean) => void): void;
+  /** Ruft `listener`, wenn der Cursor an einen anderen neuen Namen als zuletzt kommt. */
+  onCursorNew(listener: (name: string, art: NeueMarke["art"]) => void): void;
+  /** Die Auswahl als Name oder der neue Name am Cursor, sonst `null` (siehe `nameAtCursor`). */
+  nameAmCursor(): string | null;
 }
 
 export interface BridgeOptions {
@@ -94,6 +105,7 @@ export function createBridge(
     post({ type: "changed", version });
   });
   editor.onCursorNames((eintraege, sicher) => post({ type: "cursorNames", eintraege: [...eintraege], sicher }));
+  editor.onCursorNew((name, art) => post({ type: "cursorNew", name, art }));
 
   return {
     receive(raw) {
@@ -134,7 +146,10 @@ export function createBridge(
           editor.setFunde(message.funde, message.behalten === true);
           break;
         case "names":
-          editor.setNamen(message.version, message.marken, message.karten);
+          editor.setNamen(message.version, message.marken, message.karten, message.neue);
+          break;
+        case "askName":
+          post({ type: "nameAtCursor", anfrage: message.anfrage, name: editor.nameAmCursor() });
           break;
         case "selectLine":
           editor.springeZuZeile(message.zeile);

@@ -75,6 +75,28 @@ Die übrigen Werte desselben Durchgangs blieben unter ihren Grenzen. Nicht gemes
 
 Das Laden hat #40 nicht beschleunigt: Das Verzeichnis der Namen, das dabei rund zwei Drittel der Zeit spart, kam schon mit #226 in den Kern. In der Planung von #40 dauerte das Laden noch 0,93 bis 1,12 s.
 
+### Neue Namen (#28)
+
+Seit #28 sucht die Erkennung im Kapitel auch nach neuen Namen, und der Namen-Erkenner liest beim Öffnen, welche Wörter die Reihe gewöhnlich benutzt (alle Kapitel, parallel). Dazu kamen zwei Messpunkte: "Namen-Erkenner öffnen" ist das Öffnen mit Almanach und Wortschatz der ganzen Messreihe, das nach dem Öffnen der Reihe und nach jedem Neuladen des Almanachs im Hintergrund läuft; es gilt die Grenze von 0,5 s wie beim Laden. "Tastendruck mit neuen Namen im Text" tippt wie der Lauf mit Namen, mit zusätzlich einem neuen Namen je Satz (über 1000). Gemessen am 2026-12-21 auf demselben Mac, Release-Bau, Stand `d396724` (auf `main` `d87b923`), bei Last 5 bis 7; die Zeilen mit dem Index im Hintergrund (#302) stehen hier nicht, sie blieben ebenfalls unter ihren Grenzen:
+
+| Messpunkt | Median s | Schnellster s | Grenze s | Ergebnis |
+|---|---|---|---|---|
+| Reihe laden (einmal) | 0,3517 | 0,3493 | 0,5 | ok |
+| Almanach | 0,3679 | 0,3669 | 0,5 | ok |
+| Zeitstrahl | 0,4067 | 0,4020 | 0,5 | ok |
+| Figurenverlauf | 0,3594 | 0,3565 | 0,5 | ok |
+| Prüflauf | 0,7227 | 0,7188 | 3 | ok |
+| Wörter im größten Kapitel | 0,0079 | 0,0079 | 0,016 | ok |
+| Namen-Erkenner öffnen | 0,3854 | 0,3838 | 0,5 | ok |
+| Namen im größten Kapitel erkennen | 0,0590 | 0,0588 | 0,1 | ok |
+| Schnappschuss der Reihe | 0,2558 | 0,2536 | 3 | ok |
+| Größtes Kapitel in den Editor | 0,0018 | 0,0013 | 0,1 | ok |
+| Tastendruck im Editor (95. Perzentil) | 0,0002 | 0,0002 | 0,016 | ok |
+| Tastendruck mit Namen im Text (95. Perzentil) | 0,0002 | 0,0002 | 0,016 | ok |
+| Tastendruck mit neuen Namen im Text (95. Perzentil) | 0,0002 | 0,0002 | 0,016 | ok |
+
+Die Erkennung im größten Kapitel braucht mit den neuen Namen 0,06 statt 0,035 s, bleibt aber unter 0,1 s; sie läuft nach einer Tipp-Pause im Hintergrund, nicht je Taste. Der Aufwand wächst linear mit der Länge eines Absatzes: Auch ein Kapitel von 4 MB in einem einzigen Absatz mit lauter großgeschriebenen Wörtern braucht rund 0,4 s. Liest der Namen-Erkenner die Kapitel nacheinander statt parallel, braucht sein Öffnen 0,64 s und liegt über der Grenze.
+
 ## Was geändert wurde
 
 - **Verweise auflösen.** Der Almanach, der Zeitstrahl und mit ihm Figurenverlauf und Prüflauf gingen für jeden neuen Namen einmal durch alle Einträge. Jetzt entsteht je Laden ein Verzeichnis der Kennungen, Namen und Aliase, in dem jeder Name direkt zu finden ist. Die Regeln in `docs/format.md`, Abschnitt "Verweise", gelten unverändert.

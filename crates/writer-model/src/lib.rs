@@ -106,7 +106,10 @@ pub use reorder::{
 };
 pub use scene::{Scene, SceneInfo, read_scenes};
 pub use series::{Dash, Quotes, Series, Typography, read_series};
-pub use setting::{CALENDAR_KEY, SettingError, set_calendar, set_typography, set_typography_rules};
+pub use setting::{
+    CALENDAR_KEY, MENTIONS_KEY, SettingError, add_mention_exception, set_calendar, set_typography,
+    set_typography_rules,
+};
 pub use stats::{count_words, manuscript_words};
 pub use story::StorySpan;
 pub use style::{

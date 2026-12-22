@@ -10,7 +10,7 @@ import type { BridgeEditor } from "./bridge";
 import { funde, fundStelle, setzeFunde } from "./funde";
 import { merkeStand, nameAmCursor, namen, setzeNamen } from "./namen";
 import { fuegeFussnoteEin, fussnotenMarkdown, fussnoteTag, springeZuFussnote } from "./fussnoten";
-import { type NeueMarke, type Schreibmodus, SCHREIBMODUS_AUS, type Typografie, TYPOGRAFIE_AUS } from "./protocol";
+import { type CursorName, type NeueMarke, type Schreibmodus, SCHREIBMODUS_AUS, type Typografie, TYPOGRAFIE_AUS } from "./protocol";
 import { ohneZentrieren, schreibmodus, schreibmodusConfig, zentriere } from "./schreibmodus";
 import { typografie, typografieConfig } from "./typografie";
 import { werkstatt } from "./werkstatt";
@@ -56,7 +56,7 @@ const schreibschutzFilter = EditorState.transactionFilter.of((tr) =>
 
 export function createEditor(parent: HTMLElement): BridgeEditor {
   let onDocChange = () => {};
-  let onCursorNames: (eintraege: readonly string[], sicher: boolean) => void = () => {};
+  let onCursorNames: (eintraege: readonly string[], sicher: boolean, stelle: CursorName) => void = () => {};
   let onCursorNew: (name: string, art: NeueMarke["art"]) => void = () => {};
   // Die Regeln der Reihe gelten auch nach `setText`, das einen neuen State baut.
   let typografieStand: Typografie = TYPOGRAFIE_AUS;
@@ -89,7 +89,7 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     schreibmodus(),
     funde(),
     namen(
-      (eintraege, sicher) => onCursorNames(eintraege, sicher),
+      (eintraege, sicher, stelle) => onCursorNames(eintraege, sicher, stelle),
       (name, art) => onCursorNew(name, art),
     ),
     schreibschutzFilter,

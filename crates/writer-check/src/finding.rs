@@ -3,6 +3,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use writer_index::{EntryRef, MentionPlace};
 use writer_model::{Message, Severity};
 
 /// What a check found.
@@ -39,6 +40,11 @@ pub enum FindingKind {
     Quotes,
     /// A dash, or a hyphen written for one, that is not the dash of the series.
     Dash,
+    /// A place the recognition only suggests: several entries may be meant, or a name
+    /// stands inside a word with hyphens.
+    Mention,
+    /// A decision in `pruefung/erwaehnungen.yml` that no longer finds its place.
+    MentionOrphan,
 }
 
 impl FindingKind {
@@ -60,6 +66,8 @@ impl FindingKind {
             FindingKind::StyleRule => "stilregel",
             FindingKind::Quotes => "anfuehrungszeichen",
             FindingKind::Dash => "gedankenstrich",
+            FindingKind::Mention => "erwaehnung",
+            FindingKind::MentionOrphan => "erwaehnung-ohne-stelle",
         }
     }
 
@@ -78,6 +86,7 @@ impl FindingKind {
             | FindingKind::DialogueShare
             | FindingKind::StyleRule => Origin::Style,
             FindingKind::Quotes | FindingKind::Dash => Origin::Typography,
+            FindingKind::Mention | FindingKind::MentionOrphan => Origin::Mentions,
         }
     }
 }
@@ -93,17 +102,20 @@ pub enum Origin {
     Names,
     /// The style rules of the series, see [`crate::style`].
     Style,
+    /// The suggestions of the recognition of names, see [`crate::mentions`].
+    Mentions,
     /// The quotation marks and the dash of the series, see [`crate::typography`].
     Typography,
 }
 
 impl Origin {
     /// Every check, in the order in which they run and share the room in the list.
-    pub const ALL: [Origin; 5] = [
+    pub const ALL: [Origin; 6] = [
         Origin::Consistency,
         Origin::Time,
         Origin::Names,
         Origin::Style,
+        Origin::Mentions,
         Origin::Typography,
     ];
 
@@ -121,6 +133,7 @@ impl Origin {
             Origin::Time => "zeit",
             Origin::Names => "namen",
             Origin::Style => "stil",
+            Origin::Mentions => "erwaehnungen",
             Origin::Typography => "typografie",
         }
     }
@@ -133,6 +146,7 @@ impl Origin {
             Origin::Time => "Zeit",
             Origin::Names => "Namen",
             Origin::Style => "Stil",
+            Origin::Mentions => "Erwähnungen",
             Origin::Typography => "Typografie",
         }
     }
@@ -182,6 +196,18 @@ pub struct Finding {
     pub message: String,
     /// What Writer proposes; most findings have no proposal.
     pub suggestion: Option<Suggestion>,
+    /// Of a finding of the check "Erwähnungen": the place and the entries it may mean.
+    pub mention: Option<MentionFinding>,
+}
+
+/// A place the recognition only suggests, or a decision about one that no longer finds its
+/// place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MentionFinding {
+    pub place: MentionPlace,
+    /// The entries the place may mean, as the recognition offers them; empty for a decision
+    /// without its place.
+    pub candidates: Vec<EntryRef>,
 }
 
 /// `pfad: Zeile 3: text`, without a line `pfad: text`, like a [`Message`].
@@ -211,6 +237,7 @@ mod tests {
             line: Some(3),
             message: "Text.".to_owned(),
             suggestion: None,
+            mention: None,
         };
         assert_eq!(
             finding.to_string(),

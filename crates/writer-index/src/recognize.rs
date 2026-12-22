@@ -30,6 +30,8 @@ pub enum Certainty {
     Name,
     /// A part of a name that only one figure has.
     NamePart,
+    /// A suggestion the author confirmed for one entry (`pruefung/erwaehnungen.yml`).
+    Confirmed,
     /// Several entries may be meant.
     Ambiguous,
     /// A name inside a word with hyphens.
@@ -37,10 +39,11 @@ pub enum Certainty {
 }
 
 impl Certainty {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Link,
         Self::Name,
         Self::NamePart,
+        Self::Confirmed,
         Self::Ambiguous,
         Self::Compound,
     ];
@@ -48,7 +51,10 @@ impl Certainty {
     /// Whether the place counts as an appearance; if not, it is a suggestion.
     #[must_use]
     pub fn is_certain(self) -> bool {
-        matches!(self, Self::Link | Self::Name | Self::NamePart)
+        matches!(
+            self,
+            Self::Link | Self::Name | Self::NamePart | Self::Confirmed
+        )
     }
 }
 

@@ -273,6 +273,7 @@ impl Paragraph<'_> {
                 old: old.to_owned(),
                 new: new.to_string(),
             }),
+            mention: None,
         });
     }
 

@@ -27,6 +27,23 @@ struct NameMarkValue: Equatable, Sendable {
     let keys: [String]
     /// Exactly one entry is meant; if not, a suggestion.
     let certain: Bool
+    /// The place as the decisions of the author know it (`token` of the
+    /// core), of a suggestion and of a confirmed place.
+    var place: String? = nil
+    /// The author confirmed the entry for this place.
+    var confirmed = false
+}
+
+/// The key `<kind>:<id>` of an entry, as marks and cards name it.
+enum NameKey {
+    /// Kind and id of `key`; `nil` without a colon or with an empty part.
+    static func split(_ key: String) -> (kind: String, id: String)? {
+        guard let colon = key.firstIndex(of: ":") else { return nil }
+        let kind = String(key[..<colon])
+        let id = String(key[key.index(after: colon)...])
+        guard !kind.isEmpty, !id.isEmpty else { return nil }
+        return (kind, id)
+    }
 }
 
 /// The kind a new name is offered as first; the surface names it so.
@@ -79,6 +96,13 @@ struct NameMarks {
     private(set) var shown: [NameCard] = []
     /// Whether the shown cards are those of a certain mark; if not, a suggestion.
     private(set) var shownCertain = true
+    /// The place of the mark whose cards are shown, if the author can decide
+    /// about it: a suggestion, or a place confirmed before.
+    private(set) var shownPlace: String?
+    /// Whether the shown mark is a place the author confirmed.
+    private(set) var shownConfirmed = false
+    /// A decision about the shown place is being written; no second starts.
+    private(set) var deciding = false
     /// The new name the side offers instead of cards, if the cursor came to one last.
     private(set) var shownNew: NewName?
     /// The name being added to the almanac; no second one starts meanwhile.
@@ -106,6 +130,7 @@ struct NameMarks {
             if !keepShown {
                 shown = []
                 shownCertain = true
+                forgetPlace()
                 shownNew = nil
                 notice = nil
                 cardToShow = nil
@@ -125,9 +150,14 @@ struct NameMarks {
         latest = (version, names)
         let byKey = Dictionary(names.cards.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         shown = shown.map { byKey[$0.key] ?? $0 }
+        // A place no longer found (its line changed) can no longer be decided.
+        if let place = shownPlace, !names.marks.contains(where: { $0.place == place }) {
+            forgetPlace()
+        }
         if let key = cardToShow, let card = byKey[key] {
             shown = [card]
             shownCertain = true
+            forgetPlace()
             shownNew = nil
             cardToShow = nil
         }
@@ -136,13 +166,15 @@ struct NameMarks {
 
     /// The cursor came to a mark with `keys`: the side shows their cards.
     /// Keys without a card leave what is shown.
-    mutating func cursor(keys: [String], certain: Bool) {
+    mutating func cursor(keys: [String], certain: Bool, place: String? = nil, confirmed: Bool = false) {
         guard let names = latest?.names else { return }
         let byKey = Dictionary(names.cards.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let cards = keys.compactMap { byKey[$0] }
         guard !cards.isEmpty else { return }
         shown = cards
         shownCertain = certain
+        shownPlace = place
+        shownConfirmed = confirmed && place != nil
         shownNew = nil
         notice = nil
         cardToShow = nil
@@ -154,6 +186,7 @@ struct NameMarks {
         shownNew = NewName(name: name, kind: kind)
         shown = []
         shownCertain = true
+        forgetPlace()
         notice = nil
         cardToShow = nil
     }
@@ -190,6 +223,30 @@ struct NameMarks {
         notice = error
     }
 
+    /// The cards shown no longer belong to a place to decide about.
+    private mutating func forgetPlace() {
+        shownPlace = nil
+        shownConfirmed = false
+    }
+
+    /// Starts writing a decision about the shown place; `false` without one
+    /// or while another is written.
+    mutating func startDeciding() -> Bool {
+        guard shownPlace != nil, !deciding else { return false }
+        deciding = true
+        notice = nil
+        return true
+    }
+
+    /// Writing the decision ended: with `error` the side says why it failed.
+    /// Else the place is decided: the cards stay until the next result shows
+    /// the place as it is now, but no longer offer to decide.
+    mutating func finishDeciding(error: String?) {
+        deciding = false
+        notice = error
+        if error == nil { forgetPlace() }
+    }
+
     /// The new name offered is no longer new (it was ignored).
     mutating func forgetNew() {
         shownNew = nil
@@ -210,6 +267,7 @@ struct NameMarks {
         latest = nil
         shown = []
         shownCertain = true
+        forgetPlace()
         shownNew = nil
         notice = nil
         cardToShow = nil

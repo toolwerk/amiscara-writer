@@ -8,7 +8,7 @@ use crate::diagnostic::{Diagnostic, push};
 use crate::style::{word_key, word_len};
 use crate::yaml::{Fields, shown};
 
-/// Most words `anreden` and `ausnahmen` have each.
+/// Most words `anreden`, `ausnahmen` and `ignoriert` have each.
 pub const MAX_MENTION_WORDS: usize = 500;
 
 /// The titles and forms of address every series has, in the form of [`word_key`]; an
@@ -77,15 +77,19 @@ pub struct MentionRules {
     pub titles: Vec<String>,
     /// `ausnahmen`: words that alone never count, in the form of [`word_key`].
     pub exceptions: Vec<String>,
+    /// `ignoriert`: words that are never offered as a new name, in the form of
+    /// [`word_key`]. Unlike `ausnahmen` they still count as mentions of an entry.
+    pub ignored: Vec<String>,
 }
 
-const KEYS: &[&str] = &["anreden", "ausnahmen"];
+const KEYS: &[&str] = &["anreden", "ausnahmen", "ignoriert"];
 
 /// Reads the fields of `erwaehnungen`.
 pub(crate) fn read_mentions(f: &Fields<'_>, d: &mut Vec<Diagnostic>) -> MentionRules {
     let rules = MentionRules {
         titles: single_words(f, "anreden", true, d),
         exceptions: single_words(f, "ausnahmen", false, d),
+        ignored: single_words(f, "ignoriert", false, d),
     };
     f.unknown(KEYS, d);
     rules
@@ -158,14 +162,15 @@ mod tests {
     use crate::style::word_key;
 
     #[test]
-    fn both_lists_hold_single_words() {
+    fn the_lists_hold_single_words() {
         let read = read_series(
-            "titel: Reihe\nerwaehnungen:\n  anreden: [Archivrat, Dr., archivrat]\n  ausnahmen: Stempel\n",
+            "titel: Reihe\nerwaehnungen:\n  anreden: [Archivrat, Dr., archivrat]\n  ausnahmen: Stempel\n  ignoriert: [Quastenfels, quastenfels, Hanne.]\n",
         );
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
         let rules = read.value.expect("series").mentions;
         assert_eq!(rules.titles, ["archivrat", "dr."]);
         assert_eq!(rules.exceptions, ["stempel"]);
+        assert_eq!(rules.ignored, ["quastenfels", "hanne"]);
         let without = read_series("titel: Reihe\n").value.expect("series");
         assert_eq!(without.mentions, MentionRules::default());
     }
@@ -174,7 +179,7 @@ mod tests {
     fn what_is_no_word_or_too_much_is_a_hint() {
         let many: Vec<_> = (0..=MAX_MENTION_WORDS).map(|n| format!("w{n}")).collect();
         let read = read_series(&format!(
-            "titel: Reihe\nerwaehnungen:\n  anreden: [Hoher Rat, Rat]\n  ausnahmen: [{}]\n  namen: x\n",
+            "titel: Reihe\nerwaehnungen:\n  anreden: [Hoher Rat, Rat]\n  ausnahmen: [{0}]\n  namen: x\n  ignoriert: [Zwei Worte, {0}]\n",
             many.join(", ")
         ));
         let found: Vec<_> = read
@@ -187,12 +192,15 @@ mod tests {
             [
                 (Severity::Hint, 3, "erwaehnungen.anreden"),
                 (Severity::Hint, 4, "erwaehnungen.ausnahmen"),
+                (Severity::Hint, 6, "erwaehnungen.ignoriert"),
+                (Severity::Hint, 6, "erwaehnungen.ignoriert"),
                 (Severity::Hint, 5, "erwaehnungen.namen"),
             ]
         );
         let rules = read.value.expect("series").mentions;
         assert_eq!(rules.titles, ["rat"]);
         assert_eq!(rules.exceptions.len(), MAX_MENTION_WORDS);
+        assert_eq!(rules.ignored.len(), MAX_MENTION_WORDS);
     }
 
     #[test]

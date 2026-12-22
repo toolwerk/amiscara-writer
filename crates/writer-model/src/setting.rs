@@ -1,6 +1,7 @@
 //! Sets the settings a series keeps in its `reihe.yml`: the typography rules
-//! (`typografie`), the calendar file (`kalender`) and the words that alone are never a
-//! name (`erwaehnungen.ausnahmen`).
+//! (`typografie`), the calendar file (`kalender`), the words that alone are never a
+//! name (`erwaehnungen.ausnahmen`) and the words never offered as a new name
+//! (`erwaehnungen.ignoriert`).
 //!
 //! Only the lines of the changed fields change; everything else stays as it was,
 //! character by character. Every change is read back: if anything but the setting would
@@ -14,7 +15,7 @@ use crate::goal::{
     after_key, continued, indent_of, line_of, read_back, set_line, split_comment, unusual_start,
     value_and_comment, with_line_end,
 };
-use crate::mention::MAX_MENTION_WORDS;
+use crate::mention::{MAX_MENTION_WORDS, MentionRules};
 use crate::series::{
     DASH_KEY, DASHES, Dash, QUOTES, QUOTES_KEY, Quotes, Series, Typography, read_series,
 };
@@ -29,6 +30,8 @@ pub const CALENDAR_KEY: &str = "kalender";
 pub const MENTIONS_KEY: &str = "erwaehnungen";
 /// `ausnahmen` in `erwaehnungen`, the words that alone are never a name.
 const EXCEPTIONS_KEY: &str = "ausnahmen";
+/// `ignoriert` in `erwaehnungen`, the words never offered as a new name.
+const IGNORED_KEY: &str = "ignoriert";
 
 /// Why a setting was not set. The text stays unchanged then.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,10 +51,10 @@ pub enum SettingError {
     /// The change would have changed more than the setting, or not given it the wanted
     /// value.
     NotKept,
-    /// What should become an exception is not a single word.
+    /// What should go in a list of `erwaehnungen` is not a single word.
     NotAWord,
-    /// The exceptions have as many words as are read already.
-    TooManyExceptions,
+    /// The list of `erwaehnungen` named has as many words as are read already.
+    TooManyWords(&'static str),
 }
 
 impl fmt::Display for SettingError {
@@ -79,9 +82,9 @@ impl fmt::Display for SettingError {
             Self::NotAWord => f.write_str(
                 "Ignorieren lässt sich nur ein einzelnes Wort aus Buchstaben und Ziffern.",
             ),
-            Self::TooManyExceptions => write!(
+            Self::TooManyWords(key) => write!(
                 f,
-                "Die Liste `ausnahmen` hat schon {MAX_MENTION_WORDS} Wörter, mehr liest Writer nicht. Bitte zuerst ein Wort daraus entfernen."
+                "Die Liste `{key}` hat schon {MAX_MENTION_WORDS} Wörter, mehr liest Writer nicht. Bitte zuerst ein Wort daraus entfernen."
             ),
         }
     }
@@ -185,6 +188,30 @@ pub fn set_calendar(text: &str, path: Option<&str>) -> Result<String, SettingErr
 ///
 /// See [`SettingError`]; [`SettingError::NotAWord`] if `word` is not a single word.
 pub fn add_mention_exception(text: &str, word: &str) -> Result<String, SettingError> {
+    add_mention_word(text, word, EXCEPTIONS_KEY, |rules| &mut rules.exceptions)
+}
+
+/// Adds `word` to `erwaehnungen.ignoriert` in the text of a `reihe.yml`, so that it is
+/// never offered as a new name; as a mention of an entry it still counts, and
+/// `ausnahmen` stays as it is. Returns the new text; if the list has the word already
+/// (in any case), `text` unchanged. "Ignorieren" at a new name.
+///
+/// The list is written like `ausnahmen`, see [`add_mention_exception`].
+///
+/// # Errors
+///
+/// See [`SettingError`]; [`SettingError::NotAWord`] if `word` is not a single word.
+pub fn add_ignored_name(text: &str, word: &str) -> Result<String, SettingError> {
+    add_mention_word(text, word, IGNORED_KEY, |rules| &mut rules.ignored)
+}
+
+/// Adds `word` to the list `field` of `erwaehnungen`; `list` is that list as read.
+fn add_mention_word(
+    text: &str,
+    word: &str,
+    field: &'static str,
+    list: fn(&mut MentionRules) -> &mut Vec<String>,
+) -> Result<String, SettingError> {
     let word = word.trim();
     if word.is_empty() || word_len(word) != word.len() {
         return Err(SettingError::NotAWord);
@@ -192,15 +219,16 @@ pub fn add_mention_exception(text: &str, word: &str) -> Result<String, SettingEr
     let before = read_series(text);
     let series = readable(&before)?;
     let key = word_key(word);
-    if series.mentions.exceptions.contains(&key) {
+    let mut wanted = series.clone();
+    let words = list(&mut wanted.mentions);
+    if words.contains(&key) {
         return Ok(text.to_owned());
     }
-    if series.mentions.exceptions.len() >= MAX_MENTION_WORDS {
-        return Err(SettingError::TooManyExceptions);
+    if words.len() >= MAX_MENTION_WORDS {
+        return Err(SettingError::TooManyWords(field));
     }
-    let changed = write_exception(text, &plain_word(word))?;
-    let mut wanted = series.clone();
-    wanted.mentions.exceptions.push(key);
+    words.push(key);
+    let changed = write_word(text, field, &plain_word(word))?;
     // Every message stays as it was, and no new one comes (more words than are read).
     kept(&|_| false, &before, &read_series(&changed), &wanted)?;
     Ok(changed)
@@ -217,9 +245,9 @@ fn plain_word(word: &str) -> String {
     }
 }
 
-/// Adds the YAML value `value` to `ausnahmen` in the block `erwaehnungen:` of `text`, or
-/// adds the field or the block.
-fn write_exception(text: &str, value: &str) -> Result<String, SettingError> {
+/// Adds the YAML value `value` to the list `field` in the block `erwaehnungen:` of `text`,
+/// or adds the field or the block.
+fn write_word(text: &str, field: &'static str, value: &str) -> Result<String, SettingError> {
     let unusual = SettingError::Unusual(MENTIONS_KEY);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut found = lines
@@ -232,7 +260,7 @@ fn write_exception(text: &str, value: &str) -> Result<String, SettingError> {
     }
     let Some((head, rest)) = first else {
         let mut out = with_line_end(text);
-        out.push_str(&format!("{MENTIONS_KEY}:\n  {EXCEPTIONS_KEY}: [{value}]\n"));
+        out.push_str(&format!("{MENTIONS_KEY}:\n  {field}: [{value}]\n"));
         return Ok(out);
     };
     // A value behind the key (braces, `~`, a text) is no block of lines.
@@ -258,7 +286,7 @@ fn write_exception(text: &str, value: &str) -> Result<String, SettingError> {
     let mut places = fields.iter().filter_map(|&i| {
         let line = lines[i];
         (indent_of(line) == indent)
-            .then(|| after_key(&line[indent..], EXCEPTIONS_KEY))
+            .then(|| after_key(&line[indent..], field))
             .flatten()
             .map(|rest| (i, rest))
     });
@@ -270,11 +298,7 @@ fn write_exception(text: &str, value: &str) -> Result<String, SettingError> {
     let (at, replace, line) = match place {
         None => {
             let last = fields.last().copied().unwrap_or(head);
-            (
-                last,
-                false,
-                format!("{indent_text}{EXCEPTIONS_KEY}: [{value}]\n"),
-            )
+            (last, false, format!("{indent_text}{field}: [{value}]\n"))
         }
         Some((i, rest)) => {
             let (written, comment) = value_and_comment(rest).ok_or(unusual.clone())?;
@@ -312,7 +336,7 @@ fn write_exception(text: &str, value: &str) -> Result<String, SettingError> {
                         true,
                         line_of(
                             &indent_text,
-                            EXCEPTIONS_KEY,
+                            field,
                             &format!("[{value}]"),
                             comment,
                             line_end,
@@ -344,7 +368,7 @@ fn write_exception(text: &str, value: &str) -> Result<String, SettingError> {
                 (
                     i,
                     true,
-                    line_of(&indent_text, EXCEPTIONS_KEY, &list, comment, line_end),
+                    line_of(&indent_text, field, &list, comment, line_end),
                 )
             }
         }
@@ -557,7 +581,8 @@ fn write_typography(
 #[cfg(test)]
 mod tests {
     use super::{
-        SettingError, add_mention_exception, set_calendar, set_typography, set_typography_rules,
+        SettingError, add_ignored_name, add_mention_exception, set_calendar, set_typography,
+        set_typography_rules,
     };
     use crate::series::{Dash, Quotes, Typography, read_series};
 
@@ -957,7 +982,70 @@ mod tests {
         );
         assert_eq!(
             add_mention_exception(&text, "Markt"),
-            Err(SettingError::TooManyExceptions)
+            Err(SettingError::TooManyWords("ausnahmen"))
+        );
+    }
+
+    #[test]
+    fn an_ignored_name_is_added_in_every_way_the_list_is_written() {
+        for (text, expected) in [
+            (
+                "titel: A\n",
+                "titel: A\nerwaehnungen:\n  ignoriert: [Markt]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Markt] # alt\nziel: 1\n",
+                "titel: A\nerwaehnungen:\n  ausnahmen: [Markt] # alt\n  ignoriert: [Markt]\nziel: 1\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ignoriert: [Stempel, Akte] # alt\n  ausnahmen: [Rat]\n",
+                "titel: A\nerwaehnungen:\n  ignoriert: [Stempel, Akte, Markt] # alt\n  ausnahmen: [Rat]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ignoriert:\n    - Stempel\n    # zuletzt\n    - Akte\n  ausnahmen:\n    - Rat\n",
+                "titel: A\nerwaehnungen:\n  ignoriert:\n    - Stempel\n    # zuletzt\n    - Akte\n    - Markt\n  ausnahmen:\n    - Rat\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ignoriert: Stempel\n",
+                "titel: A\nerwaehnungen:\n  ignoriert: [Stempel, Markt]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ignoriert: ~\n",
+                "titel: A\nerwaehnungen:\n  ignoriert: [Markt]\n",
+            ),
+        ] {
+            assert_eq!(
+                add_ignored_name(text, "Markt").as_deref(),
+                Ok(expected),
+                "{text}"
+            );
+        }
+        // Twice is once, in any case.
+        let text = "titel: A\nerwaehnungen:\n  ignoriert: [markt]\n";
+        assert_eq!(add_ignored_name(text, "Markt").as_deref(), Ok(text));
+        assert_eq!(
+            add_ignored_name("titel: A\n", "zwei Worte"),
+            Err(SettingError::NotAWord)
+        );
+    }
+
+    #[test]
+    fn a_full_list_of_ignored_names_takes_no_more() {
+        let words: Vec<String> = (0..super::MAX_MENTION_WORDS)
+            .map(|n| format!("Wort{n}"))
+            .collect();
+        let text = format!(
+            "titel: A\nerwaehnungen:\n  ignoriert: [{}]\n",
+            words.join(", ")
+        );
+        assert_eq!(
+            add_ignored_name(&text, "Markt"),
+            Err(SettingError::TooManyWords("ignoriert"))
+        );
+        assert!(
+            SettingError::TooManyWords("ignoriert")
+                .to_string()
+                .contains("`ignoriert`")
         );
     }
 

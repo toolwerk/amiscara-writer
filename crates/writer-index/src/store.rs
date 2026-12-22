@@ -802,7 +802,8 @@ fn fingerprint(entries: &[Entry], rules: &MentionRules) -> String {
         }
         add("");
     }
-    // The order of the rules says nothing.
+    // The order of the rules says nothing. `ignored` only holds back new names and
+    // changes no mention, so ignoring a word keeps the index.
     for words in [&rules.titles, &rules.exceptions] {
         let words: HashSet<&str> = words.iter().map(String::as_str).collect();
         let mut words: Vec<&str> = words.into_iter().collect();

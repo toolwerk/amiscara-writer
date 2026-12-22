@@ -236,9 +236,14 @@ fn a_full_name_at_the_start_of_a_sentence_is_offered_whole() {
         new_names(temp.path(), "Hanne Quastenfels lachte.\n"),
         ["Hanne Quastenfels"]
     );
-    // The saved form of the open chapter does not confirm its own pair.
+    // The saved form of the open chapter does not confirm its own pair, also behind
+    // another chapter, which is read in another thread.
     let temp = tempfile::tempdir().expect("temp folder");
     series(temp.path());
+    write(
+        &temp.path().join("baende/01-band/manuskript/01-kapitel.md"),
+        "Er ging.\n",
+    );
     assert_eq!(
         new_names(temp.path(), "Gestern Quastenfels lachte.\n"),
         ["Quastenfels"]

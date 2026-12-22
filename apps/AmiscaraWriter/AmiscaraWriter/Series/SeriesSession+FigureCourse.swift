@@ -39,6 +39,11 @@ extension FigureCourse {
         books.reduce(0) { $0 + $1.appearances.count }
     }
 
+    /// Chapters in the books that only mention the figure.
+    var mentionedOnlyInBooks: Int {
+        books.reduce(0) { $0 + $1.appearances.count(where: \.mentionedOnly) }
+    }
+
     /// The line of the history at `index`; `nil` for an index the core did
     /// not pass a line for.
     func line(_ index: UInt32) -> CourseLine? {

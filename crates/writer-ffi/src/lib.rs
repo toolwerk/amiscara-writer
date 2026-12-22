@@ -56,7 +56,7 @@ pub use versions::{
 
 pub use course::{
     CourseAppearance, CourseBook, CourseFigure, CourseLine, CourseLineKind, CourseState,
-    FigureCourse, FigureCourses, load_figure_course,
+    FigureCourse, FigureCourses, load_figure_course, load_figure_course_in,
 };
 pub use export::{ExportFailure, ExportedFile, ManuscriptLayout, export_ebook, export_manuscript};
 pub use goals::{GoalFailure, manuscript_word_count, set_book_word_goal, set_daily_word_goal};

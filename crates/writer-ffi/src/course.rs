@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use crate::SeriesError;
-use crate::timeline::{TimelineItemKind, count};
+use crate::timeline::{TimelineItemKind, certain_mentions, count};
 
 /// The figures of a series and the course of one of them, mirrors
 /// `writer_model::FigureCourses`.
@@ -15,6 +15,8 @@ pub struct FigureCourses {
     pub figures: Vec<CourseFigure>,
     /// The course of the figure asked for; `None` only without figures.
     pub course: Option<FigureCourse>,
+    /// Why the mentions of the index are missing, for the author; empty if they are there.
+    pub mention_problem: String,
 }
 
 /// A figure to choose from.
@@ -24,7 +26,7 @@ pub struct CourseFigure {
     pub id: String,
     /// Name of the figure.
     pub name: String,
-    /// Number of its appearances.
+    /// Number of its appearances, chapters that only mention it included.
     pub appearances: u32,
 }
 
@@ -82,6 +84,9 @@ pub struct CourseAppearance {
     /// File name in `manuskript/` of the chapter that tells it; `None` if only the book
     /// is known.
     pub chapter_file: Option<String>,
+    /// Whether the chapter only mentions the figure, without anything written down for
+    /// it; always `false` for an event.
+    pub mentioned_only: bool,
 }
 
 /// A statement that holds for the figure at the start of a book.
@@ -135,6 +140,7 @@ impl From<writer_model::CourseAppearance> for CourseAppearance {
             told_in: appearance.told_in,
             book_folder,
             chapter_file,
+            mentioned_only: appearance.mentioned_only,
         }
     }
 }
@@ -190,17 +196,45 @@ impl From<writer_model::FigureCourse> for FigureCourse {
 
 /// Loads the series folder at `path` and returns the figures of its almanac and the
 /// course of one of them: of the figure with the id `figure`, without one or if it is
-/// gone of the first figure with an appearance, else of the first figure. Writes nothing.
+/// gone of the first figure with an appearance, else of the first figure. Chapters that
+/// only mention a figure come from the index in the cache folder of the user, which is
+/// brought up to date first. Writes nothing in the series folder.
 ///
 /// # Errors
 ///
-/// If `path` is not a folder, cannot be read or has no `reihe.yml`.
+/// If `path` is not a folder, cannot be read or has no `reihe.yml`. An index that cannot be
+/// used is no error: the course comes without mentions and says why in `mention_problem`.
 #[uniffi::export]
 pub fn load_figure_course(
     path: String,
     figure: Option<String>,
 ) -> Result<FigureCourses, SeriesError> {
-    let courses = writer_model::load_series(Path::new(&path))?.figure_course(figure.as_deref());
+    load_figure_course_in(
+        &path,
+        figure.as_deref(),
+        writer_index::cache_dir().as_deref(),
+    )
+}
+
+/// [`load_figure_course`] with the index in `cache_dir`; `None` stands for a system that
+/// names no cache folder. For tests, which must not write in the cache folder of the user.
+///
+/// # Errors
+///
+/// Like [`load_figure_course`].
+#[doc(hidden)]
+pub fn load_figure_course_in(
+    path: &str,
+    figure: Option<&str>,
+    cache_dir: Option<&Path>,
+) -> Result<FigureCourses, SeriesError> {
+    let folder = writer_model::load_series(Path::new(path))?;
+    // Wiki-links are on the course already, as on the timeline.
+    let (mentions, mention_problem) = match certain_mentions(&folder, cache_dir, false) {
+        Ok(mentions) => (mentions, String::new()),
+        Err(problem) => (Vec::new(), problem),
+    };
+    let courses = folder.figure_course_with(figure, &mentions);
     Ok(FigureCourses {
         figures: courses
             .figures
@@ -212,5 +246,6 @@ pub fn load_figure_course(
             })
             .collect(),
         course: courses.course.map(Into::into),
+        mention_problem,
     })
 }

@@ -21,7 +21,7 @@ use crate::event::SourcePlace;
 use crate::folder::{BookFolder, SeriesFolder};
 use crate::history::{HistoryKind, HistoryLine, state_at};
 use crate::story::StorySpan;
-use crate::timeline::{ItemKind, Timeline, TimelineItem, TrackKind};
+use crate::timeline::{ChapterMention, ItemKind, Timeline, TimelineItem, TrackKind};
 
 /// The figures of a series and the course of one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -40,7 +40,8 @@ pub struct CourseFigure {
     pub id: String,
     /// Name of the figure.
     pub name: String,
-    /// Number of its appearances: the items of the timeline on its track.
+    /// Number of its appearances: the items of the timeline on its track, chapters that
+    /// only mention it included.
     pub appearances: usize,
 }
 
@@ -103,6 +104,9 @@ pub struct CourseAppearance {
     pub place: Option<SourcePlace>,
     /// Place in the order of publication, from 0.
     pub slot: Option<usize>,
+    /// Whether the chapter lies on the track of the figure only because it surely mentions
+    /// it, without `pov`, `perspektive`, link or `quelle`; always `false` for an event.
+    pub mentioned_only: bool,
 }
 
 /// A statement that holds for the figure at the start of a book.
@@ -203,7 +207,19 @@ impl SeriesFolder {
     /// series without figures has no course.
     #[must_use]
     pub fn figure_course(&self, figure: Option<&str>) -> FigureCourses {
-        let timeline = self.chapter_timeline();
+        self.figure_course_with(figure, &[])
+    }
+
+    /// Like [`SeriesFolder::figure_course`], with the certain `mentions` of the index as on
+    /// the timeline ([`SeriesFolder::timeline_with`]): a chapter that only mentions the
+    /// figure is an appearance too, marked [`CourseAppearance::mentioned_only`].
+    #[must_use]
+    pub fn figure_course_with(
+        &self,
+        figure: Option<&str>,
+        mentions: &[ChapterMention],
+    ) -> FigureCourses {
+        let timeline = self.chapter_timeline_with(mentions);
         let track_of: HashMap<&str, usize> = timeline
             .tracks
             .iter()
@@ -281,7 +297,7 @@ impl SeriesFolder {
                             .as_ref()
                             .is_some_and(|place| place.book == book.folder)
                     })
-                    .map(|item| appearance(item))
+                    .map(|item| appearance(item, track))
                     .collect();
                 // Stable: an event stands behind the chapter with its slot.
                 appearances.sort_by_key(|a| (a.slot.is_none(), a.slot, a.kind == ItemKind::Event));
@@ -317,7 +333,7 @@ impl SeriesFolder {
                         !timeline.books.iter().any(|book| book.folder == place.book)
                     })
                 })
-                .map(|item| appearance(item))
+                .map(|item| appearance(item, track))
                 .collect(),
             lines: history
                 .iter()
@@ -381,8 +397,10 @@ fn book_number(book: &BookFolder) -> Option<&str> {
         .filter(|number| !number.is_empty())
 }
 
-fn appearance(item: &TimelineItem) -> CourseAppearance {
+/// The appearance of `item` on the line of the figure with `track`.
+fn appearance(item: &TimelineItem, track: Option<usize>) -> CourseAppearance {
     CourseAppearance {
+        mentioned_only: track.is_some_and(|track| item.mentioned_only.contains(&track)),
         kind: item.kind,
         name: item.name.clone(),
         date_text: item.date_text.clone(),

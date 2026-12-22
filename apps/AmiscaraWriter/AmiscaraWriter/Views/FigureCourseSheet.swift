@@ -85,7 +85,7 @@ struct FigureCourseSheet: View {
                             .help(figure.name)
                     }
                     .frame(width: 220)
-                    FigureCourseDetail(session: session, course: course)
+                    FigureCourseDetail(session: session, course: course, mentionProblem: courses.mentionProblem)
                 }
             } else {
                 Text("Noch keine Figuren im Almanach.")
@@ -112,6 +112,8 @@ struct FigureCourseSheet: View {
 private struct FigureCourseDetail: View {
     let session: SeriesSession
     let course: FigureCourse
+    /// Why the chapters that only mention the figure are missing; empty if they are there.
+    let mentionProblem: String
 
     /// Width of one book on the line.
     private static let bookWidth: CGFloat = 250
@@ -123,7 +125,8 @@ private struct FigureCourseDetail: View {
             Text(
                 FigureCourseText.summary(
                     inBooks: course.appearancesInBooks, elsewhere: course.elsewhere.count,
-                    booksWith: course.books.count(where: { !$0.appearances.isEmpty }), books: course.books.count)
+                    booksWith: course.books.count(where: { !$0.appearances.isEmpty }), books: course.books.count,
+                    mentionedOnly: course.mentionedOnlyInBooks)
             )
             .foregroundStyle(.secondary)
             if course.books.isEmpty {
@@ -151,6 +154,11 @@ private struct FigureCourseDetail: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            if !mentionProblem.isEmpty {
+                Text("Erwähnungen fehlen: \(mentionProblem)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -213,9 +221,7 @@ private struct FigureCourseBookColumn: View {
                     .fill(.separator)
                     .frame(width: 1, height: Self.lineHeight)
                 ForEach(Array(positions.enumerated()), id: \.offset) { index, position in
-                    Circle()
-                        .fill(book.appearances[index].kind == .event ? Color.orange : Color.accentColor)
-                        .frame(width: Self.pointSize, height: Self.pointSize)
+                    FigureCoursePoint(appearance: book.appearances[index], size: Self.pointSize)
                         .offset(
                             x: position * geometry.size.width - Self.pointSize / 2,
                             y: (Self.lineHeight - Self.pointSize) / 2)
@@ -293,14 +299,12 @@ private struct FigureCourseAppearanceRow: View {
             session.jumpFromFigureCourse(to: appearance.chapter)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Circle()
-                    .fill(appearance.kind == .event ? Color.orange : Color.accentColor)
-                    .frame(width: 7, height: 7)
+                FigureCoursePoint(appearance: appearance, size: 7)
                 Text(appearance.name)
                     .font(.callout)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(canJump ? .primary : .secondary)
+                    .foregroundStyle(canJump && !appearance.mentionedOnly ? .primary : .secondary)
             }
             .contentShape(Rectangle())
         }
@@ -313,9 +317,32 @@ private struct FigureCourseAppearanceRow: View {
     private var help: String {
         let kind = appearance.kind == .event ? String(localized: "Ereignis") : String(localized: "Kapitel")
         let told = appearance.toldIn.isEmpty ? "" : String(localized: "erzählt in \(appearance.toldIn)")
-        let text = TimelineText.help(name: "\(appearance.name) (\(kind))", date: appearance.dateText, toldIn: told)
+        let text = TimelineText.help(
+            name: "\(appearance.name) (\(kind))", date: appearance.dateText, toldIn: told,
+            mentionedOnly: appearance.mentionedOnly)
         // Only an appearance whose sources name no chapter says so; one that cannot be opened right now does not.
         guard appearance.chapter == nil else { return text }
         return text + "\n" + String(localized: "Keine Quelle nennt ein Kapitel, kein Sprung möglich.")
+    }
+}
+
+/// The point of an appearance: filled for a chapter or event the figure is
+/// written down for, a dashed and paler ring for a chapter that only
+/// mentions it, as on the timeline.
+private struct FigureCoursePoint: View {
+    let appearance: CourseAppearance
+    let size: CGFloat
+
+    var body: some View {
+        let color = appearance.kind == .event ? Color.orange : Color.accentColor
+        if appearance.mentionedOnly {
+            Circle()
+                .strokeBorder(color.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [2, 1.5]))
+                .frame(width: size, height: size)
+        } else {
+            Circle()
+                .fill(color)
+                .frame(width: size, height: size)
+        }
     }
 }

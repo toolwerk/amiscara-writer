@@ -6,7 +6,8 @@ use std::path::Path;
 use tempfile::TempDir;
 use writer_model::testdaten::reihe_pfad;
 use writer_model::{
-    CourseBook, FigureCourse, HistoryKind, ItemKind, SeriesFolder, TrackKind, load_series,
+    ChapterMention, CourseBook, EntryKind, FigureCourse, HistoryKind, ItemKind, SeriesFolder,
+    TrackKind, load_series,
 };
 
 fn write(root: &Path, path: &str, content: &str) {
@@ -698,4 +699,78 @@ fn a_chapter_counts_once_however_many_scenes_stand_on_the_timeline() {
         assert_eq!(names(book), ["Hafen"], "{id}");
         assert_eq!(book.appearances[0].kind, ItemKind::Chapter);
     }
+}
+
+fn mention(book: &str, chapter: &str, kind: EntryKind, id: &str) -> ChapterMention {
+    ChapterMention {
+        book: book.to_owned(),
+        chapter: chapter.to_owned(),
+        line: 6,
+        kind,
+        id: id.to_owned(),
+    }
+}
+
+/// Name and `mentioned_only` of the appearances in `book`.
+fn marked(book: &CourseBook) -> Vec<(&str, bool)> {
+    book.appearances
+        .iter()
+        .map(|a| (a.name.as_str(), a.mentioned_only))
+        .collect()
+}
+
+#[test]
+fn a_chapter_that_only_mentions_the_figure_is_an_appearance_marked_as_such() {
+    let dir = small_series();
+    let folder = load_series(dir.path()).expect("series");
+    let mentions = [
+        // Only mentioned.
+        mention("02-zwei", "01.md", EntryKind::Figure, "bo"),
+        // Written down and mentioned: one appearance, not only mentioned.
+        mention("01-eins", "02.md", EntryKind::Figure, "bo"),
+        mention("01-eins", "01.md", EntryKind::Figure, "ada"),
+    ];
+    let courses = folder.figure_course_with(Some("bo"), &mentions);
+    let bo = courses.course.expect("Bo");
+    assert_eq!(marked(&bo.books[0]), [("Mitte", false)]);
+    // The chapter stands before the event of the book, like any appearance.
+    assert_eq!(
+        marked(&bo.books[1]),
+        [("Wiedersehen", true), ("Rat", false)]
+    );
+    let count = courses.figures.iter().find(|f| f.id == "bo").expect("Bo");
+    assert_eq!(count.appearances, 3);
+
+    let ada = folder
+        .figure_course_with(Some("ada"), &mentions)
+        .course
+        .expect("Ada");
+    assert_eq!(
+        marked(&ada.books[0]),
+        [("Anfang", false), ("Fund", false), ("Mitte", false)]
+    );
+}
+
+#[test]
+fn mentions_of_other_kinds_or_chapters_change_nothing_on_the_course() {
+    let dir = small_series();
+    let folder = load_series(dir.path()).expect("series");
+    let plain = folder.figure_course(Some("bo"));
+    let ignored = folder.figure_course_with(
+        Some("bo"),
+        &[
+            mention("02-zwei", "fehlt.md", EntryKind::Figure, "bo"),
+            mention("02-zwei", "01.md", EntryKind::Place, "bo"),
+            mention("02-zwei", "01.md", EntryKind::Figure, "niemand"),
+        ],
+    );
+    assert_eq!(ignored, plain);
+    assert!(
+        plain
+            .course
+            .iter()
+            .flat_map(|c| &c.books)
+            .flat_map(|b| &b.appearances)
+            .all(|a| !a.mentioned_only)
+    );
 }

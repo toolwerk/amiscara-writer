@@ -272,10 +272,10 @@ impl SeriesFolder {
         self.timeline_in(Detail::Scenes, mentions)
     }
 
-    /// The timeline with every chapter as one item; it lies also on the tracks of the
-    /// perspectives its scenes name.
-    pub(crate) fn chapter_timeline(&self) -> Timeline {
-        self.timeline_in(Detail::Chapters, &[])
+    /// The timeline with every chapter as one item and the certain `mentions`; it lies also
+    /// on the tracks of the perspectives its scenes name.
+    pub(crate) fn chapter_timeline_with(&self, mentions: &[ChapterMention]) -> Timeline {
+        self.timeline_in(Detail::Chapters, mentions)
     }
 
     fn timeline_in(&self, detail: Detail, mentions: &[ChapterMention]) -> Timeline {

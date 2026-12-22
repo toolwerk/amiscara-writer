@@ -557,6 +557,10 @@ do {
     else { fail("Figurenverlauf: Band 2 weicht ab: \(bernadette.books[1])") }
 
     // Ohne Wahl zeigt der Kern die erste Figur mit Auftritt.
+    // Nur erwähnt sind nur Kapitel, und der Index ist nutzbar.
+    guard courses.mentionProblem.isEmpty,
+        bernadette.books.allSatisfy({ $0.appearances.allSatisfy { !$0.mentionedOnly || $0.kind == .chapter } })
+    else { fail("Figurenverlauf: Erwähnungen weichen ab: \(courses.mentionProblem)") }
     guard let adalbert = try loadFigureCourse(path: seriesPath, figure: nil).course, adalbert.id == "adalbert",
         adalbert.elsewhere.map(\.name) == ["Aktenfurt-Untersuchungskommission"],
         adalbert.elsewhere[0].kind == .event, adalbert.elsewhere[0].bookFolder == nil

@@ -68,6 +68,7 @@ pub fn check_time_in(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding>
                         line,
                         message: message(),
                         suggestion: None,
+                        mention: None,
                     });
                 }
             };
@@ -344,6 +345,7 @@ fn jump_findings(
                 line: Some(line),
                 message: jump_message(text, calendar, gap)?,
                 suggestion: None,
+                mention: None,
             })
         })
         .take(limit)

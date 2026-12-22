@@ -41,6 +41,9 @@ export type Fund = {
 /** Mehr Funde nimmt die Fläche in einer Nachricht nicht an. */
 export const MAX_FUNDE = 1000;
 
+/** So lang darf die Stelle einer Marke höchstens sein, in UTF-16-Einheiten. */
+export const MAX_STELLE = 1000;
+
 /** Eine Stelle im Text, die einen Eintrag des Almanachs nennt. */
 export type NamenMarke = {
   /** Anfang in UTF-16-Einheiten des Textes, zu dem die Nachricht gehört. */
@@ -51,6 +54,13 @@ export type NamenMarke = {
   eintraege: string[];
   /** Genau ein Eintrag ist gemeint; sonst ein Vorschlag. */
   sicher: boolean;
+  /**
+   * Die Stelle, wie die Entscheidungen des Autors sie wiedererkennen, an einem Vorschlag und an
+   * einer bestätigten Stelle; die Fläche gibt sie nur mit `cursorNames` zurück.
+   */
+  stelle?: string;
+  /** Der Autor hat den Eintrag dieser Stelle bestätigt. */
+  bestaetigt?: boolean;
   /** Index in `daten` der Nachricht: das Datum der Szene, in der die Marke steht; fehlt ohne lesbares Datum. */
   datum?: number;
 };
@@ -71,6 +81,12 @@ export type KartenStand = {
   alter?: string;
   werte: KartenWert[];
 };
+
+/**
+ * Was die Fläche zu einer bekannten Marke unter dem Cursor außer den Einträgen meldet: die Stelle
+ * und das Datum ihrer Szene als Text (nicht als Index, der nur je Nachricht gilt).
+ */
+export type CursorName = Pick<NamenMarke, "stelle" | "bestaetigt"> & { datum?: string };
 
 /** Eine Zeile einer Karteikarte: ein ausgefülltes Feld des Eintrags. */
 export type KartenZeile = { label: string; wert: string };
@@ -160,7 +176,7 @@ export type EditorMessage =
    * mit anderem Datum als zuletzt gemeldet. `datum` ist das Datum der Szene als Text, wie in
    * `daten`; fehlt ohne lesbares Datum.
    */
-  | { type: "cursorNames"; eintraege: string[]; sicher: boolean; datum?: string }
+  | { type: "cursorNames"; eintraege: string[]; sicher: boolean; stelle?: string; bestaetigt?: boolean; datum?: string }
   /** Der Cursor steht in oder an einem neuen Namen, einem anderen als zuletzt gemeldet. */
   | { type: "cursorNew"; name: string; art: NeueMarke["art"] }
   /**
@@ -346,7 +362,7 @@ function parseNamen(
   const gelesen: NamenMarke[] = [];
   for (const marke of marken as unknown[]) {
     if (!isObject(marke)) return { error: "names braucht jede Marke als Objekt" };
-    const { von, bis, eintraege, sicher, datum } = marke;
+    const { von, bis, eintraege, sicher, stelle, bestaetigt, datum } = marke;
     if (!isInteger(von) || !isInteger(bis) || von < 0 || bis <= von) {
       return { error: "names braucht von und bis als ganze Zahlen mit 0 ≤ von < bis" };
     }
@@ -354,12 +370,20 @@ function parseNamen(
       return { error: "names braucht eintraege als nicht leere Liste von Strings" };
     }
     if (typeof sicher !== "boolean") return { error: "names braucht sicher als Boolean" };
+    if (stelle !== undefined && (typeof stelle !== "string" || stelle.length > MAX_STELLE)) {
+      return { error: `names braucht stelle als String bis ${MAX_STELLE} Zeichen` };
+    }
+    if (bestaetigt !== undefined && typeof bestaetigt !== "boolean") {
+      return { error: "names braucht bestaetigt als Boolean" };
+    }
     if (datum !== undefined && !istDatum(datum, daten)) {
       return { error: "names braucht datum einer Marke als Index in daten" };
     }
-    const gelesenMarke: NamenMarke = { von, bis, eintraege: [...eintraege], sicher };
-    if (datum !== undefined) gelesenMarke.datum = datum;
-    gelesen.push(gelesenMarke);
+    const gelesene: NamenMarke = { von, bis, eintraege: [...eintraege], sicher };
+    if (stelle !== undefined) gelesene.stelle = stelle;
+    if (bestaetigt) gelesene.bestaetigt = true;
+    if (datum !== undefined) gelesene.datum = datum;
+    gelesen.push(gelesene);
   }
   const gelesenKarten: NamenKarte[] = [];
   let staendeGesamt = 0;

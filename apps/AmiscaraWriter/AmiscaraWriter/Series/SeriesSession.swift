@@ -146,6 +146,9 @@ final class SeriesSession {
     @ObservationIgnored var nameTask: Task<Void, Never>?
     /// The text last asked for, with the open file it belongs to (`nameDocument`) and its version.
     @ObservationIgnored var lastNameInput: (document: Int, version: Int, text: String)?
+    /// The places of the marks of the latest result by their token, to
+    /// write a decision about the place under the cursor.
+    @ObservationIgnored var namePlaces: [String: MentionPlace] = [:]
     /// Counts every chapter file opened or closed: the names belong to one
     /// open file, also if reordering renames it.
     @ObservationIgnored var nameDocument = 0
@@ -312,8 +315,8 @@ final class SeriesSession {
         self.editor = editor
         editor.onChanged = { [weak self] version in self?.editorChanged(version: version) }
         editor.onText = { [weak self] text in self?.editorText(text) }
-        editor.onCursorNames = { [weak self] keys, certain, date in
-            self?.cursorNames(keys: keys, certain: certain, date: date)
+        editor.onCursorNames = { [weak self] keys, certain, place, confirmed, date in
+            self?.cursorNames(keys: keys, certain: certain, place: place, confirmed: confirmed, date: date)
         }
         editor.onCursorNew = { [weak self] name, kind in self?.cursorNew(name: name, kind: kind) }
         editor.onNameAtCursor = { [weak self] request, name in self?.nameAtCursor(request: request, name: name) }

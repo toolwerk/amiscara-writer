@@ -82,9 +82,10 @@ pub use reorder::{
     undo_text_steps,
 };
 pub use review::{
-    FindingChapter, FindingCheck, FindingMark, FindingScope, FindingSuggestion, LineAnchor,
-    ReviewFailure, ReviewFinding, SeriesReview, apply_finding_suggestion, finding_checks,
-    line_of_finding, review_series, review_series_run, set_finding_intended,
+    FindingChapter, FindingCheck, FindingMark, FindingMention, FindingScope, FindingSuggestion,
+    LineAnchor, MentionCandidate, MentionPlace, ReviewFailure, ReviewFinding, SeriesReview,
+    apply_finding_suggestion, decide_mention, finding_checks, forget_mention, line_of_finding,
+    review_series, review_series_run, set_finding_intended,
 };
 pub use settings::{
     SettingFailure, add_series_mention_exception, set_series_calendar, set_series_typography,

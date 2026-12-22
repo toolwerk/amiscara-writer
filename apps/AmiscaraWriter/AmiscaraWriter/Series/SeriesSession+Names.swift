@@ -84,6 +84,7 @@ extension SeriesSession {
             let found = await Task.detached { scanner.scan(text: text, chapter: chapterPath) }.value
             guard !Task.isCancelled else { return }
             if names.finish(generation: generation, chapter: key, version: version, names: Self.scanned(found)) {
+                namePlaces = Self.places(found)
                 namesRevision += 1
             }
         }
@@ -95,10 +96,69 @@ extension SeriesSession {
         text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
-    /// The cursor came to a name with the entries `keys`, in a scene with
-    /// `date` (text, `nil` without a readable one).
-    func cursorNames(keys: [String], certain: Bool, date: String? = nil) {
-        names.cursor(keys: keys, certain: certain, date: date)
+    /// The cursor came to a name with the entries `keys`; `place` is the
+    /// token of a suggestion or of a place the author confirmed, `date` the
+    /// date of its scene (text, `nil` without a readable one).
+    func cursorNames(
+        keys: [String], certain: Bool, place: String? = nil, confirmed: Bool = false, date: String? = nil
+    ) {
+        names.cursor(keys: keys, certain: certain, place: place, confirmed: confirmed, date: date)
+    }
+
+    /// "Gemeint" or "Keiner gemeint" on the card: remembers in
+    /// `pruefung/erwaehnungen.yml` that the place under the cursor means the
+    /// entry with `key` (`<kind>:<id>`), or none with `nil`, then finds the
+    /// names again. The index takes it with its next update.
+    func decideName(key: String?) {
+        guard let place = shownNamePlace() else { return }
+        let entry = key.flatMap(Self.entryRef)
+        guard key == nil || entry != nil else { return }
+        writeNameDecision { path, file in
+            try decideMention(path: path, place: place, entry: entry, file: file, saved: false)
+        }
+    }
+
+    /// "Entscheidung zurücknehmen": the confirmed place under the cursor is
+    /// a suggestion again.
+    func forgetNameDecision() {
+        guard let place = shownNamePlace() else { return }
+        writeNameDecision { path, _ in try forgetMention(path: path, place: place) }
+    }
+
+    /// The place of the card shown; `nil` with a word on the side if it
+    /// changed since, e.g. by typing in its line.
+    private func shownNamePlace() -> MentionPlace? {
+        guard let token = names.shownPlace else { return nil }
+        guard let place = namePlaces[token] else {
+            names.say(String(localized: "Die Stelle hat sich geändert. Den Cursor noch einmal auf den Namen setzen."))
+            return nil
+        }
+        return place
+    }
+
+    private func writeNameDecision(_ work: @escaping @Sendable (String, String) throws -> Void) {
+        guard names.startDeciding() else { return }
+        let path = path
+        let file = shownChapter.map { "baende/\($0.bookFolder)/manuskript/\($0.file)" } ?? ""
+        Task {
+            let result = await Task.detached { Result { try work(path, file) } }.value
+            switch result {
+            case .success:
+                names.finishDeciding(error: nil)
+                openNameScanner()
+                review.mentionsDecided()
+            case .failure(let error):
+                names.finishDeciding(error: reviewFailureText(error))
+            }
+        }
+    }
+
+    /// The entry of a key `<kind>:<id>` of a mark.
+    nonisolated static func entryRef(_ key: String) -> EntryRef? {
+        guard let (kindKey, id) = NameKey.split(key) else { return nil }
+        let kinds: [EntryType] = [.figure, .place, .item, .group, .term, .event, .rule, .thread]
+        guard let kind = kinds.first(where: { $0.nameKey == kindKey }) else { return nil }
+        return EntryRef(kind: kind, id: id)
     }
 
     /// The cursor came to a new name, the almanac does not know it.
@@ -187,11 +247,24 @@ extension SeriesSession {
         nameTask?.cancel()
         nameTask = nil
         lastNameInput = nil
+        namePlaces = [:]
         if keepNameCard { names.release() } else { names.close() }
     }
 
     private nonisolated static func key(_ entry: EntryRef) -> String {
         entry.kind.nameKey + ":" + entry.id
+    }
+
+    private static func token(_ place: MentionPlace) -> String {
+        "\(place.line):\(place.nr):\(place.word)"
+    }
+
+    private static func places(_ found: RecognizedNames) -> [String: MentionPlace] {
+        var places: [String: MentionPlace] = [:]
+        for mark in found.marks {
+            if let place = mark.place { places[token(place)] = place }
+        }
+        return places
     }
 
     private static func scanned(_ found: RecognizedNames) -> ScannedNames {
@@ -200,7 +273,8 @@ extension SeriesSession {
         return ScannedNames(
             marks: found.marks.map {
                 NameMarkValue(
-                    from: $0.from, to: $0.to, keys: $0.entries.map(key), certain: $0.certain, date: date($0.date))
+                    from: $0.from, to: $0.to, keys: $0.entries.map(key), certain: $0.certain,
+                    place: $0.place.map(token), confirmed: $0.confirmed, date: date($0.date))
             },
             cards: found.cards.map { card in
                 NameCard(

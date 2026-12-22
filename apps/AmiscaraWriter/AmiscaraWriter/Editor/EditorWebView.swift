@@ -27,9 +27,10 @@ final class EditorController {
     /// `text` with version and whole text, for the text loaded last.
     @ObservationIgnored var onText: ((EditorText) -> Void)?
     /// `cursorNames`: the cursor came to a name with these entries (keys
-    /// `<kind>:<id>`), certain or a suggestion, in a scene with this date
-    /// (text, `nil` without a readable one).
-    @ObservationIgnored var onCursorNames: (([String], Bool, String?) -> Void)?
+    /// `<kind>:<id>`), certain or a suggestion, with the place of a
+    /// suggestion or confirmed place, whether it is confirmed, and the date
+    /// of its scene (text, `nil` without a readable one).
+    @ObservationIgnored var onCursorNames: (([String], Bool, String?, Bool, String?) -> Void)?
     /// `cursorNew`: the cursor came to a new name, the almanac does not know it.
     @ObservationIgnored var onCursorNew: ((String, NewNameKind) -> Void)?
     /// `nameAtCursor`: the answer to `askName(request:)`, the name to add or `nil`.
@@ -138,6 +139,8 @@ final class EditorController {
             "version": version,
             "marken": names.marks.map {
                 var mark: [String: Any] = ["von": $0.from, "bis": $0.to, "eintraege": $0.keys, "sicher": $0.certain]
+                if let place = $0.place { mark["stelle"] = place }
+                if $0.confirmed { mark["bestaetigt"] = true }
                 if let date = $0.date { mark["datum"] = date }
                 return mark
             },
@@ -228,7 +231,9 @@ final class EditorController {
             guard pendingLoads == 0, let keys = message["eintraege"] as? [String],
                 let certain = message["sicher"] as? Bool
             else { return }
-            onCursorNames?(keys, certain, message["datum"] as? String)
+            onCursorNames?(
+                keys, certain, message["stelle"] as? String, message["bestaetigt"] as? Bool ?? false,
+                message["datum"] as? String)
         case "cursorNew":
             guard pendingLoads == 0, let name = message["name"] as? String,
                 let kind = (message["art"] as? String).flatMap(NewNameKind.init(rawValue:))

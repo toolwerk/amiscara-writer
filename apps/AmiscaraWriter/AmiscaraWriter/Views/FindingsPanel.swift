@@ -164,7 +164,9 @@ struct FindingsPanel: View {
                                 accept: { Task { await review.accept(item) } },
                                 dismiss: { review.dismiss(item) },
                                 restore: { review.restore(item) },
-                                setIntended: { intended in Task { await review.setIntended(item, intended) } })
+                                setIntended: { intended in Task { await review.setIntended(item, intended) } },
+                                decide: { key in Task { await review.decideMention(item, key: key) } },
+                                forgetDecision: { Task { await review.forgetMention(item) } })
                             Divider()
                         }
                     }
@@ -248,6 +250,10 @@ private struct FindingRow: View {
     let dismiss: () -> Void
     let restore: () -> Void
     let setIntended: (Bool) -> Void
+    /// A finding of the check "Erwähnungen": the entry meant, `nil` for none.
+    let decide: (String?) -> Void
+    /// A decision without its place: removes it.
+    let forgetDecision: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -275,6 +281,8 @@ private struct FindingRow: View {
             if let proposal = item.proposal {
                 Text("Vorschlag: \(proposal.text)")
                     .font(.callout)
+            } else if item.mention != nil {
+                EmptyView()
             } else {
                 Text("Kein Vorschlag")
                     .font(.callout)
@@ -305,21 +313,10 @@ private struct FindingRow: View {
 
     @ViewBuilder private var choices: some View {
         HStack {
-            switch state {
-            case .open:
-                if item.proposal != nil {
-                    Button("Annehmen", action: accept)
-                        .help("Den Vorschlag in die Datei schreiben")
-                }
-                Button("Verwerfen", action: dismiss)
-                    .help("Ausblenden, solange das Fenster offen ist")
-                Button("Gewollt") { setIntended(true) }
-                    .help("In der Reihe merken, dass diese Stelle so gewollt ist")
-            case .intended:
-                Button("Zurücknehmen") { setIntended(false) }
-            case .dismissed:
-                Button("Zurücknehmen", action: restore)
-                Button("Gewollt") { setIntended(true) }
+            if let mention = item.mention {
+                mentionChoices(mention)
+            } else {
+                findingChoices
             }
             if open == nil {
                 Button("Datei zeigen", action: reveal)
@@ -328,6 +325,58 @@ private struct FindingRow: View {
         }
         .controlSize(.small)
         .disabled(busy)
+    }
+
+    /// A suggestion of the recognition: which entry is meant, kept in
+    /// `pruefung/erwaehnungen.yml`; a decision without its place can go.
+    @ViewBuilder private func mentionChoices(_ mention: FindingMentionChoice) -> some View {
+        if mention.isOrphan {
+            Button("Entfernen", action: forgetDecision)
+                .help("Die Entscheidung aus pruefung/erwaehnungen.yml entfernen")
+        } else {
+            Menu("Bestätigen") {
+                ForEach(mention.candidates, id: \.key) { candidate in
+                    Button(candidate.name) { decide(candidate.key) }
+                }
+            }
+            .fixedSize()
+            .help("In der Reihe merken, welcher Eintrag hier gemeint ist")
+            Button("Verwerfen") { decide(nil) }
+                .help("In der Reihe merken, dass hier kein Eintrag gemeint ist")
+        }
+    }
+
+    @ViewBuilder private var findingChoices: some View {
+        // Why the decisions cannot be read: nothing to decide, only to set aside.
+        if item.key.kind == "erwaehnung-ohne-stelle" {
+            if state == .dismissed {
+                Button("Zurücknehmen", action: restore)
+            } else {
+                Button("Verwerfen", action: dismiss)
+                    .help("Ausblenden, solange das Fenster offen ist")
+            }
+        } else {
+            standardChoices
+        }
+    }
+
+    @ViewBuilder private var standardChoices: some View {
+        switch state {
+        case .open:
+            if item.proposal != nil {
+                Button("Annehmen", action: accept)
+                    .help("Den Vorschlag in die Datei schreiben")
+            }
+            Button("Verwerfen", action: dismiss)
+                .help("Ausblenden, solange das Fenster offen ist")
+            Button("Gewollt") { setIntended(true) }
+                .help("In der Reihe merken, dass diese Stelle so gewollt ist")
+        case .intended:
+            Button("Zurücknehmen") { setIntended(false) }
+        case .dismissed:
+            Button("Zurücknehmen", action: restore)
+            Button("Gewollt") { setIntended(true) }
+        }
     }
 
     private func stateLabel(_ text: LocalizedStringKey) -> some View {

@@ -1,4 +1,5 @@
 import {
+  type CursorName,
   type EditorMessage,
   type Fund,
   type NamenKarte,
@@ -55,10 +56,10 @@ export interface BridgeEditor {
     daten?: readonly string[],
   ): void;
   /**
-   * Ruft `listener`, wenn der Cursor an eine Marke mit anderen Einträgen oder einem anderen
-   * Datum der Szene als zuletzt kommt; `datum` als Text, ohne lesbares Datum `undefined`.
+   * Ruft `listener`, wenn der Cursor an eine Marke mit anderen Einträgen, an einer anderen Stelle
+   * oder in einer Szene mit anderem Datum als zuletzt kommt; das Datum als Text.
    */
-  onCursorNames(listener: (eintraege: readonly string[], sicher: boolean, datum?: string) => void): void;
+  onCursorNames(listener: (eintraege: readonly string[], sicher: boolean, stelle?: CursorName) => void): void;
   /** Ruft `listener`, wenn der Cursor an einen anderen neuen Namen als zuletzt kommt. */
   onCursorNew(listener: (name: string, art: NeueMarke["art"]) => void): void;
   /** Die Auswahl als Name oder der neue Name am Cursor, sonst `null` (siehe `nameAtCursor`). */
@@ -108,12 +109,8 @@ export function createBridge(
     timer = setTimeout(sendText, debounceMs);
     post({ type: "changed", version });
   });
-  editor.onCursorNames((eintraege, sicher, datum) =>
-    post(
-      datum === undefined
-        ? { type: "cursorNames", eintraege: [...eintraege], sicher }
-        : { type: "cursorNames", eintraege: [...eintraege], sicher, datum },
-    ),
+  editor.onCursorNames((eintraege, sicher, stelle) =>
+    post({ type: "cursorNames", eintraege: [...eintraege], sicher, ...stelle }),
   );
   editor.onCursorNew((name, art) => post({ type: "cursorNew", name, art }));
 

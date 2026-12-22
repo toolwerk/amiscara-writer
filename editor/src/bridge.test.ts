@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { type BridgeEditor, createBridge } from "./bridge";
-import type { EditorMessage } from "./protocol";
+import type { CursorName, EditorMessage } from "./protocol";
 
 /** Editor ohne Seite: hält Text und Auswahl, `type` ahmt Tippen nach. */
 function fakeEditor() {
   let text = "";
   let selection = { cursor: 0, anchor: 0 };
   let listener = () => {};
-  let cursorListener: (eintraege: readonly string[], sicher: boolean, datum?: string) => void = () => {};
+  let cursorListener: (eintraege: readonly string[], sicher: boolean, stelle?: CursorName) => void = () => {};
   let neuListener: (name: string, art: "figure" | "place") => void = () => {};
   let amCursor: string | null = null;
   const editor = {
@@ -39,11 +39,11 @@ function fakeEditor() {
     },
     merkeStand: vi.fn(),
     setNamen: vi.fn(),
-    onCursorNames: (next: (eintraege: readonly string[], sicher: boolean, datum?: string) => void) => {
+    onCursorNames: (next: (eintraege: readonly string[], sicher: boolean, stelle?: CursorName) => void) => {
       cursorListener = next;
     },
-    cursorAnName(eintraege: string[], sicher: boolean, datum?: string) {
-      cursorListener(eintraege, sicher, datum);
+    cursorAnName(eintraege: string[], sicher: boolean, stelle?: CursorName) {
+      cursorListener(eintraege, sicher, stelle);
     },
     onCursorNew: (next: (name: string, art: "figure" | "place") => void) => {
       neuListener = next;
@@ -433,7 +433,27 @@ describe("names und cursorNames", () => {
 
   test("meldet mit den Einträgen das Datum der Szene als Text", () => {
     const { editor, sent } = setup();
-    editor.cursorAnName(["figure:merle"], true, "2. April 1488");
+    editor.cursorAnName(["figure:merle"], true, { datum: "2. April 1488" });
     expect(sent).toEqual([{ type: "cursorNames", eintraege: ["figure:merle"], sicher: true, datum: "2. April 1488" }]);
+  });
+
+  test("meldet die Stelle eines Vorschlags und einer bestätigten Stelle", () => {
+    const { editor, sent } = setup();
+    editor.cursorAnName(["place:a", "place:b"], false, { stelle: "abc:1:A" });
+    editor.cursorAnName(["place:a"], true, { stelle: "abc:1:A", bestaetigt: true });
+    expect(sent).toEqual([
+      { type: "cursorNames", eintraege: ["place:a", "place:b"], sicher: false, stelle: "abc:1:A" },
+      { type: "cursorNames", eintraege: ["place:a"], sicher: true, stelle: "abc:1:A", bestaetigt: true },
+    ]);
+  });
+
+  test("nimmt Stelle und Bestätigung an und weist falsche ab", () => {
+    const { editor, sent, bridge } = setup();
+    const mit = [{ von: 0, bis: 4, eintraege: ["figure:a"], sicher: true, stelle: "x:1:Tann", bestaetigt: true }];
+    bridge.receive({ type: "names", version: 1, marken: mit, karten: [], neue: [] });
+    expect(editor.setNamen).toHaveBeenCalledWith(1, mit, [], [], []);
+    bridge.receive({ type: "names", version: 1, marken: [{ ...mit[0], stelle: 3 }], karten: [], neue: [] });
+    bridge.receive({ type: "names", version: 1, marken: [{ ...mit[0], bestaetigt: "ja" }], karten: [], neue: [] });
+    expect(sent.map((m) => m.type)).toEqual(["error", "error"]);
   });
 });

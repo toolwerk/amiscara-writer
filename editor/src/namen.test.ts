@@ -27,10 +27,12 @@ function setup(text: string) {
   const view = EditorView.findFromDOM(parent.querySelector<HTMLElement>(".cm-editor")!)!;
   editor.setText(text);
   editor.merkeStand(0);
-  const gemeldet: [readonly string[], boolean, string?][] = [];
-  editor.onCursorNames((eintraege, sicher, datum) =>
-    gemeldet.push(datum === undefined ? [eintraege, sicher] : [eintraege, sicher, datum]),
-  );
+  const gemeldet: [readonly string[], boolean][] = [];
+  const stellen: unknown[] = [];
+  editor.onCursorNames((eintraege, sicher, stelle) => {
+    gemeldet.push([eintraege, sicher]);
+    stellen.push(stelle);
+  });
   const neuGemeldet: [string, string][] = [];
   editor.onCursorNew((name, art) => neuGemeldet.push([name, art]));
   /** Text und Klassen jeder Marke im DOM. */
@@ -41,7 +43,7 @@ function setup(text: string) {
     markenIn(view.state).map((m) => [view.state.sliceDoc(m.von, m.bis), m.eintraege.join(","), m.sicher]);
   const tippe = (pos: number, insert: string, bis = pos) =>
     view.dispatch({ changes: { from: pos, to: bis, insert }, selection: { anchor: pos + insert.length }, userEvent: "input.type" });
-  return { editor, view, markiert, marken, gemeldet, neuGemeldet, tippe };
+  return { editor, view, markiert, marken, gemeldet, stellen, neuGemeldet, tippe };
 }
 
 afterEach(() => void document.body.replaceChildren());
@@ -143,6 +145,31 @@ describe("Namen im Text", () => {
 });
 
 describe("Cursor an einem Namen", () => {
+  test("meldet die Stelle eines Vorschlags, auch bei gleichen Einträgen an einer anderen Stelle", () => {
+    const text = "Tann sah Tann.";
+    const { editor, view, gemeldet, stellen, markiert } = setup(text);
+    const zwei = ["figure:greta", "figure:jost"];
+    editor.setNamen(
+      0,
+      [
+        { ...marke(0, 4, zwei, false), stelle: "x:1:Tann" },
+        { ...marke(9, 13, ["figure:jost"]), stelle: "x:2:Tann", bestaetigt: true },
+      ],
+      karten,
+    );
+    view.dispatch({ selection: { anchor: 10 } });
+    expect(gemeldet).toEqual([
+      [zwei, false],
+      [["figure:jost"], true],
+    ]);
+    expect(stellen).toEqual([{ stelle: "x:1:Tann" }, { stelle: "x:2:Tann", bestaetigt: true }]);
+    // Bestätigt ist durchgezogen wie ein sicherer Name.
+    expect(markiert()).toEqual([
+      ["Tann", "cm-name cm-name-vorschlag"],
+      ["Tann", "cm-name"],
+    ]);
+  });
+
   test("meldet die Einträge, wenn der Cursor in oder an eine Marke kommt", () => {
     const { editor, view, gemeldet } = setup(TEXT);
     editor.setNamen(0, [marke(0, 5, ["figure:merle"]), marke(10, 14, ["figure:greta", "figure:jost"], false)], karten);
@@ -186,23 +213,22 @@ describe("Datum der Szene", () => {
   const datiert = (von: number, datum: number): NamenMarke => ({ ...marke(von, von + 5, ["figure:merle"]), datum });
 
   test("meldet dieselbe Figur in einer anderen Szene erneut, mit dem Datum als Text", () => {
-    const { editor, gemeldet } = setup(ZWEI);
+    const { editor, gemeldet, stellen } = setup(ZWEI);
     editor.setNamen(0, [datiert(0, 0), datiert(zweite, 1)], [mitStaenden], [], daten);
-    expect(gemeldet).toEqual([[["figure:merle"], true, daten[0]]]);
+    expect(gemeldet).toEqual([[["figure:merle"], true]]);
+    expect(stellen).toEqual([{ datum: daten[0] }]);
     editor.setCursor(zweite + 2);
-    expect(gemeldet.at(-1)).toEqual([["figure:merle"], true, daten[1]]);
+    expect(gemeldet).toHaveLength(2);
+    expect(stellen.at(-1)).toEqual({ datum: daten[1] });
     editor.setCursor(2);
-    expect(gemeldet).toHaveLength(3);
+    expect(stellen).toEqual([{ datum: daten[0] }, { datum: daten[1] }, { datum: daten[0] }]);
   });
 
   test("meldet ein geändertes Datum nach der nächsten Erkennung, auch an derselben Marke", () => {
-    const { editor, gemeldet } = setup(ZWEI);
+    const { editor, stellen } = setup(ZWEI);
     editor.setNamen(0, [datiert(0, 0)], [mitStaenden], [], daten);
     editor.setNamen(0, [datiert(0, 0)], [mitStaenden], [], ["3. April 1488"]);
-    expect(gemeldet).toEqual([
-      [["figure:merle"], true, daten[0]],
-      [["figure:merle"], true, "3. April 1488"],
-    ]);
+    expect(stellen).toEqual([{ datum: daten[0] }, { datum: "3. April 1488" }]);
   });
 
   test("das Datum wandert beim Tippen mit der Marke", () => {

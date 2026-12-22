@@ -43,8 +43,10 @@ struct FigureCourseRequest: Hashable, Sendable {
 enum FigureCourseText {
     /// The line under the name: how often the figure appears and in how many
     /// of the books, e.g. "3 Auftritte in 1 von 3 Bänden, dazu 1 ohne Band".
-    /// `inBooks` counts the appearances in books, `elsewhere` those beside.
-    static func summary(inBooks: Int, elsewhere: Int, booksWith: Int, books: Int) -> String {
+    /// `inBooks` counts the appearances in books, `elsewhere` those beside;
+    /// `mentionedOnly` of those in books are chapters that only mention the
+    /// figure, e.g. "3 Auftritte in 1 von 3 Bänden, davon 1 nur erwähnt".
+    static func summary(inBooks: Int, elsewhere: Int, booksWith: Int, books: Int, mentionedOnly: Int = 0) -> String {
         guard inBooks > 0 || elsewhere > 0 else { return String(localized: "Kein Auftritt") }
         var text: String
         if inBooks == 0 {
@@ -55,6 +57,7 @@ enum FigureCourseText {
                 ? String(localized: "in \(booksWith) von 1 Band")
                 : String(localized: "in \(booksWith) von \(books) Bänden")
             text = count + " " + among
+            if mentionedOnly > 0 { text += ", " + String(localized: "davon \(mentionedOnly) nur erwähnt") }
         }
         if elsewhere > 0 { text += ", " + String(localized: "dazu \(elsewhere) ohne Band") }
         return text

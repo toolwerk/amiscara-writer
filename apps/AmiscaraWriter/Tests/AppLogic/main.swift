@@ -1709,6 +1709,8 @@ do {
     check(FigureCourseText.summary(inBooks: 1, elsewhere: 0, booksWith: 1, books: 1) == "1 Auftritt in 1 von 1 Band", "ein Auftritt, ein Band")
     check(FigureCourseText.summary(inBooks: 2, elsewhere: 1, booksWith: 2, books: 3) == "2 Auftritte in 2 von 3 Bänden, dazu 1 ohne Band",
           "Auftritte in und neben den Bänden")
+    check(FigureCourseText.summary(inBooks: 3, elsewhere: 1, booksWith: 2, books: 3, mentionedOnly: 2)
+          == "3 Auftritte in 2 von 3 Bänden, davon 2 nur erwähnt, dazu 1 ohne Band", "nur erwähnte Kapitel")
     check(FigureCourseText.summary(inBooks: 0, elsewhere: 2, booksWith: 0, books: 3) == "Kein Auftritt in einem Band, dazu 2 ohne Band",
           "nur Auftritte ohne Band")
 

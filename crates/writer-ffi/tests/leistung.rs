@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Instant;
 
 use writer_ffi::{
-    NameScanner, SnapshotScope, create_snapshot, load_almanac, load_figure_course, load_series,
+    NameScanner, SnapshotScope, create_snapshot, load_almanac, load_figure_course_in, load_series,
     load_timeline_at_once_in, load_timeline_in, manuscript_word_count, review_series,
 };
 use writer_index::MentionIndex;
@@ -328,7 +328,7 @@ fn measure_beside_index(over: &mut Vec<String>, root: &Path, path: &str, large: 
             &format!("Figurenverlauf{beside}"),
             SHEET_LIMIT,
             || {
-                load_figure_course(path.to_owned(), Some("figur-0".to_owned())).expect("course");
+                load_figure_course_in(path, Some("figur-0"), Some(cache.path())).expect("course");
             },
         );
         measure(
@@ -413,9 +413,23 @@ fn misst_grosse_reihe() {
         },
     );
     measure(&mut over, "Figurenverlauf", SHEET_LIMIT, || {
-        let courses = load_figure_course(path.clone(), Some("figur-0".to_owned())).expect("course");
+        let courses =
+            load_figure_course_in(&path, Some("figur-0"), Some(cache.path())).expect("course");
+        assert_eq!(courses.mention_problem, "");
         assert_eq!(courses.course.expect("figure").lines.len(), 8);
     });
+    // With an empty index the course waits for it, as the register does.
+    measure(
+        &mut over,
+        "Figurenverlauf beim ersten Öffnen mit Erwähnungen",
+        INDEX_LIMIT,
+        || {
+            let empty = tempfile::tempdir().expect("cache folder");
+            let courses =
+                load_figure_course_in(&path, Some("figur-0"), Some(empty.path())).expect("course");
+            assert_eq!(courses.mention_problem, "");
+        },
+    );
     measure(&mut over, "Prüflauf", RUN_LIMIT, || {
         review_series(path.clone()).expect("review");
     });

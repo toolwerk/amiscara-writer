@@ -25,7 +25,7 @@ Das größte Kapitel soll dazu in höchstens 0,1 s im Editor stehen, und die Nam
 - 8 Bände mit je 30 Kapiteln, rund 5 Mio. Zeichen Manuskript, in jedem Satz ein Verweis; das größte Kapitel (Band 5, Kapitel 1) hat 400 000 Zeichen, und jede seiner Szenen beginnt mit einer Datumszeile, einem Kommentar `<!-- datum: … -->` (#366),
 - 1500 Einträge im Almanach (Figuren mit Verlauf, Orte, Ereignisse) mit zusammen über 1 Mio. Zeichen, untereinander verknüpft.
 
-Gemessen werden dazu der Erwähnungsindex (Neuaufbau mit dem Laden der Reihe, Nachziehen nach dem Sichern des größten Kapitels, nur das Nachziehen zählt), der Zeitstrahl beim ersten Öffnen mit leerem Index, einmal sofort ohne Erwähnungen, wie die App ihn zuerst zeigt, und einmal mit ihnen nach dem Aufbau des Index, und, mit dem Zusatz "(Index im Hintergrund)", Laden, Almanach, Zeitstrahl, Figurenverlauf, Wortzählung und Tippen ein zweites Mal, während ein anderer Faden bzw. der Befehl `amiscara-writer index` den Index der Messreihe ohne Pause neu aufbaut. Jeder Index liegt dabei in einem eigenen temporären Ordner, nicht im Cache des Benutzers.
+Gemessen werden dazu der Erwähnungsindex (Neuaufbau mit dem Laden der Reihe, Nachziehen nach dem Sichern des größten Kapitels, nur das Nachziehen zählt), der Zeitstrahl beim ersten Öffnen mit leerem Index, einmal sofort ohne Erwähnungen, wie die App ihn zuerst zeigt, und einmal mit ihnen nach dem Aufbau des Index, der Figurenverlauf beim ersten Öffnen mit leerem Index, und, mit dem Zusatz "(Index im Hintergrund)", Laden, Almanach, Zeitstrahl, Figurenverlauf, Wortzählung und Tippen ein zweites Mal, während ein anderer Faden bzw. der Befehl `amiscara-writer index` den Index der Messreihe ohne Pause neu aufbaut. Jeder Index liegt dabei in einem eigenen temporären Ordner, nicht im Cache des Benutzers.
 
 Jeder Messpunkt läuft fünfmal, es zählt der mittlere Wert (Median). Ein Lauf beim Tippen sind 50 Tastendrücke in der Mitte des größten Kapitels, sein Wert ist das 95. Perzentil: So fällt auch auf, wenn nur jeder zehnte Tastendruck stockt. Die Editor-Fläche läuft dabei ohne Fenster: Gemessen wird, was sie je Taste rechnet, nicht das Zeichnen. "Wörter im größten Kapitel" ist die Wortzählung für die Statistik unter dem Editor.
 
@@ -178,6 +178,20 @@ Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, `main` im Stand `d10d048`
 | Zeitstrahl beim ersten Öffnen | 0,38 (0,37) | 0,5 |
 | Zeitstrahl beim ersten Öffnen mit Erwähnungen | 0,90 (0,88) | 3 |
 | Zeitstrahl (Index im Hintergrund) | 0,44 (0,43) | 0,5 |
+
+## Figurenverlauf mit Erwähnungen (#368)
+
+Der Figurenverlauf zeigt seit #368 auch die Kapitel, die eine Figur nur erwähnen, und bringt dafür vor dem Anzeigen den Index auf den Stand, wie Zeitstrahl und Personenregister. "Figurenverlauf" misst das mit gefülltem Index, "Figurenverlauf beim ersten Öffnen mit Erwähnungen" mit leerem Index und der Grenze des Neuaufbaus (3 s): Anders als der Zeitstrahl wartet der Figurenverlauf dann auf den Aufbau.
+
+Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, `main` im Stand `77a2c40` mit den Änderungen aus #368, ein Durchgang bei Last 10 bis 18. Median in Sekunden, dahinter der schnellste Lauf.
+
+| Messpunkt | Median s | Grenze s |
+|---|---|---|
+| Figurenverlauf | 0,41 (0,40) | 0,5 |
+| Figurenverlauf beim ersten Öffnen mit Erwähnungen | 0,89 (0,88) | 3 |
+| Figurenverlauf (Index im Hintergrund) | 0,42 (0,41) | 0,5 |
+
+Vorher lag "Figurenverlauf" bei 0,36 bis 0,38 s; das Nachziehen des Index und die Erwähnungen kosten rund 0,04 s.
 
 ## Karteikarte zum Datum der Szene (#35)
 

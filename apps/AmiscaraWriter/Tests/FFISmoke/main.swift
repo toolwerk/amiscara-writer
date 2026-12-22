@@ -567,6 +567,21 @@ do {
         bernadette.books[1].states.contains(where: { lines[Int($0.named)].statement == "Beruf" && $0.changed && lines[Int($0.line)].line > 0 })
     else { fail("Figurenverlauf: Band 2 weicht ab: \(bernadette.books[1])") }
 
+    // Der Index ist nutzbar; ein Kapitel, das eine Figur nur mit Namen nennt, kommt als nur erwähnt an.
+    guard courses.mentionProblem.isEmpty else { fail("Figurenverlauf: Erwähnungen fehlen: \(courses.mentionProblem)") }
+    let named = temp.appendingPathComponent("nur-erwaehnt")
+    let namedBook = named.appendingPathComponent("baende/01/manuskript")
+    try FileManager.default.createDirectory(at: namedBook, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(
+        at: named.appendingPathComponent("almanach/figuren"), withIntermediateDirectories: true)
+    try Data("titel: R\n".utf8).write(to: named.appendingPathComponent("reihe.yml"))
+    try Data("band: 1\ntitel: Eins\n".utf8).write(to: named.appendingPathComponent("baende/01/band.yml"))
+    try Data("Bo kam.\n".utf8).write(to: namedBook.appendingPathComponent("01.md"))
+    try Data("---\nname: Bo\n---\n".utf8).write(to: named.appendingPathComponent("almanach/figuren/bo.md"))
+    let bo = try loadFigureCourse(path: named.path, figure: "bo")
+    guard bo.mentionProblem.isEmpty, let boCourse = bo.course,
+        boCourse.books.flatMap(\.appearances).map({ "\($0.chapterFile ?? ""):\($0.mentionedOnly)" }) == ["01.md:true"]
+    else { fail("Figurenverlauf: nur erwähntes Kapitel weicht ab: \(String(describing: bo.course)) \(bo.mentionProblem)") }
     // Ohne Wahl zeigt der Kern die erste Figur mit Auftritt.
     guard let adalbert = try loadFigureCourse(path: seriesPath, figure: nil).course, adalbert.id == "adalbert",
         adalbert.elsewhere.map(\.name) == ["Aktenfurt-Untersuchungskommission"],

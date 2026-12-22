@@ -248,6 +248,20 @@ describe("Datum der Szene", () => {
     expect(stellen).toHaveLength(anzahl);
   });
 
+  test("ein überschriebener Name meldet nach dem Wegklicken keinen anderen an seiner Stelle", () => {
+    const { editor, gemeldet, tippe } = setup(ZWEI);
+    editor.setNamen(0, [datiert(0, 0), datiert(zweite, 1)], [mitStaenden], [], daten);
+    editor.setCursor(zweite + 2);
+    // Der Autor ersetzt den Namen und klickt vor der Erkennung in die erste Zeile.
+    tippe(zweite, "Merit", zweite + 5);
+    editor.setCursor(9);
+    editor.merkeStand(1);
+    const anzahl = gemeldet.length;
+    // An derselben Stelle erkennt sie etwas anderes, hier mit dem Datum der ersten Szene.
+    editor.setNamen(1, [datiert(0, 0), datiert(zweite, 0)], [mitStaenden], [], daten);
+    expect(gemeldet).toHaveLength(anzahl);
+  });
+
   test("das Datum wandert beim Tippen mit der Marke", () => {
     const { editor, view, tippe } = setup(ZWEI);
     editor.setNamen(0, [datiert(0, 0), datiert(zweite, 1)], [mitStaenden], [], daten);

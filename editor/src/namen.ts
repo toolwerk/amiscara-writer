@@ -110,6 +110,8 @@ const namenFeld = StateField.define<Namen>({
           filterTo: bis,
         });
       });
+      // Fiel die zuletzt gemeldete Marke durch Tippen weg, gibt es nichts mehr erneut zu melden.
+      if (amCursorBei >= 0 && markeIn(marken, amCursorBei)?.von !== amCursorBei) amCursorBei = -1;
     }
     for (const effect of tr.effects) {
       if (effect.is(merkeStand)) {

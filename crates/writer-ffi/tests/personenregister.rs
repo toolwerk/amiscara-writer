@@ -104,7 +104,50 @@ fn a_build_of_another_program_leaves_the_register_pending() {
     assert_eq!(waited.figures, full.figures);
 
     other.execute_batch("ROLLBACK").expect("rollback");
-    let later = load_figure_register_at_once_in(&path, Some(cache.path())).expect("later");
+    // Without the row of the names the index is not current: the waiting load rebuilds it.
+    let later = load_figure_register_in(&path, Some(cache.path())).expect("later");
     assert!(!later.mentions_pending);
     assert_eq!(later.figures, full.figures);
+}
+
+/// After a change of the almanac the register at once comes with the old mentions and
+/// pending; the waiting load brings the new ones.
+#[test]
+fn after_a_change_of_the_almanac_the_register_comes_at_once() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    let root = dir.path();
+    let write = |file: &str, text: &str| {
+        let file = root.join(file);
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("folders");
+        std::fs::write(file, text).expect("write");
+    };
+    write("reihe.yml", "titel: R\n");
+    write("baende/01-eins/band.yml", "band: 1\ntitel: Eins\n");
+    write("baende/01-eins/manuskript/01.md", "Bo kam.\n");
+    write("baende/01-eins/manuskript/02.md", "Bobo ging.\n");
+    write("almanach/figuren/bo.md", "---\nname: Bo\n---\n");
+    let cache = tempfile::tempdir().expect("cache");
+    let path = path_string(root);
+    let chapters = |register: &writer_ffi::FigureRegister| -> Vec<String> {
+        register.figures[0]
+            .books
+            .iter()
+            .flat_map(|book| book.chapters.iter().map(|c| c.file.clone()))
+            .collect()
+    };
+    let first = load_figure_register_in(&path, Some(cache.path())).expect("register");
+    assert_eq!(chapters(&first), ["01.md"]);
+    write(
+        "almanach/figuren/bo.md",
+        "---\nname: Bo\naliase: [Bobo]\n---\n",
+    );
+
+    let at_once = load_figure_register_at_once_in(&path, Some(cache.path())).expect("at once");
+    assert!(at_once.mentions_pending);
+    assert_eq!(chapters(&at_once), ["01.md"]);
+    let full = load_figure_register_in(&path, Some(cache.path())).expect("waiting");
+    assert!(!full.mentions_pending);
+    assert_eq!(chapters(&full), ["01.md", "02.md"]);
+    let again = load_figure_register_at_once_in(&path, Some(cache.path())).expect("again");
+    assert!(!again.mentions_pending);
 }

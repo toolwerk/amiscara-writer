@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use crate::SeriesError;
-use crate::timeline::{certain_mentions, count};
+use crate::timeline::{certain_mentions, count, mentions_at_once};
 
 /// Every figure of a series with where it is mentioned, mirrors
 /// `writer_model::FigureRegister`.
@@ -16,8 +16,9 @@ pub struct FigureRegister {
     pub figures: Vec<RegisterFigure>,
     /// Why the mentions of the index are missing, for the author; empty if they are there.
     pub mention_problem: String,
-    /// Another program is writing the index: the mentions are those of the last finished
-    /// update, and [`load_figure_register`] brings the rest.
+    /// The mentions are not up to date yet, [`load_figure_register`] brings them: the index
+    /// is not current (only from [`load_figure_register_at_once`]) or another program is
+    /// writing it, and the register comes with the mentions the index holds.
     pub mentions_pending: bool,
 }
 
@@ -116,9 +117,10 @@ pub fn load_figure_register_in(
     register_of(path, cache_dir, true)
 }
 
-/// Like [`load_figure_register`], but without waiting for another program that writes the
-/// index: then the register comes at once with the mentions of the last finished update and
-/// with `mentions_pending`, and [`load_figure_register`] brings the rest.
+/// Like [`load_figure_register`], but without waiting for a build of the index, like
+/// [`crate::load_timeline_at_once`]: is the index not current, or is another program
+/// writing it, the register comes at once with the mentions the index holds and with
+/// `mentions_pending`, and [`load_figure_register`] brings the rest.
 ///
 /// # Errors
 ///
@@ -150,7 +152,12 @@ fn register_of(
     wait: bool,
 ) -> Result<FigureRegister, SeriesError> {
     let folder = writer_model::load_series(Path::new(path))?;
-    let (mentions, pending, problem) = match certain_mentions(&folder, cache_dir, true, wait) {
+    let found = if wait {
+        certain_mentions(&folder, cache_dir, true, true)
+    } else {
+        mentions_at_once(&folder, cache_dir, true)
+    };
+    let (mentions, pending, problem) = match found {
         Ok(mentions) => (mentions.list, mentions.pending, String::new()),
         Err(problem) => (Vec::new(), false, problem),
     };

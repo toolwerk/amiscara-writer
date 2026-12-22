@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    CourseLineKind, FigureCourses, SeriesError, TimelineItemKind, load_figure_course_in,
+    CourseLineKind, FigureCourses, SeriesError, TimelineItemKind, load_figure_course_at_once_in,
+    load_figure_course_in,
 };
 use writer_index::{EntryRef, MentionDecision, MentionIndex, Places, render_decisions};
 use writer_model::testdaten::reihe_pfad;
@@ -271,10 +272,10 @@ fn an_index_that_cannot_be_used_leaves_the_mentions_out_and_says_why() {
     assert_eq!(chapters_of(&courses), [("04.md", false)]);
 }
 
-/// While another program writes the index, the course stays without mentions and says
-/// why, as before (#372, decision 3).
+/// While another program writes the index, the course comes with the mentions of the last
+/// finished update and pending (#382, replaces decision 3 of #372).
 #[test]
-fn a_build_of_another_program_leaves_the_mentions_out_of_the_course() {
+fn a_build_of_another_program_leaves_the_course_pending() {
     let dir = tempfile::tempdir().expect("temp folder");
     series_with_tanns(dir.path());
     let cache = tempfile::tempdir().expect("cache");
@@ -290,8 +291,61 @@ fn a_build_of_another_program_leaves_the_mentions_out_of_the_course() {
         .execute_batch("BEGIN EXCLUSIVE; DELETE FROM chapter;")
         .expect("lock");
 
-    let busy = load(dir.path(), Some("jost"), &cache).expect("Jost while locked");
-    assert_eq!(busy.mention_problem, writer_index::BUSY_TEXT);
-    assert_eq!(chapters_of(&busy), [("04.md", false)]);
+    let at_once =
+        load_figure_course_at_once_in(&path_string(dir.path()), Some("jost"), Some(cache.path()))
+            .expect("at once while locked");
+    assert!(at_once.mentions_pending);
+    assert_eq!(at_once.mention_problem, "");
+    assert_eq!(chapters_of(&at_once), [("02.md", true), ("04.md", false)]);
+    let waited = load(dir.path(), Some("jost"), &cache).expect("waiting while locked");
+    assert!(waited.mentions_pending);
+    assert_eq!(chapters_of(&waited), [("02.md", true), ("04.md", false)]);
     other.execute_batch("ROLLBACK").expect("rollback");
+
+    let later = load(dir.path(), Some("jost"), &cache).expect("later");
+    assert!(!later.mentions_pending);
+    assert_eq!(
+        chapters_of(&later),
+        [("02.md", true), ("04.md", false), ("05.md", true)]
+    );
+}
+
+/// After a change of the almanac the course comes at once with the old mentions and
+/// pending, without reading a chapter; the waiting load brings the new ones. A figure that
+/// is gone leaves no trace.
+#[test]
+fn after_a_change_of_the_almanac_the_course_comes_at_once() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_with_tanns(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let path = path_string(dir.path());
+    load(dir.path(), Some("jost"), &cache).expect("Jost");
+    write(dir.path(), "baende/band-1/manuskript/05.md", "Jo kam.\n");
+    write(
+        dir.path(),
+        "almanach/figuren/jost.md",
+        "---\nname: Jost Tann\naliase: [Jo]\n---\n",
+    );
+    fs::remove_file(dir.path().join("almanach/figuren/greta.md")).expect("greta gone");
+
+    let at_once =
+        load_figure_course_at_once_in(&path, Some("jost"), Some(cache.path())).expect("at once");
+    assert!(at_once.mentions_pending);
+    assert_eq!(at_once.mention_problem, "");
+    assert!(at_once.figures.iter().all(|f| f.id != "greta"));
+    assert!(!chapters_of(&at_once).contains(&("05.md", true)));
+    let index = MentionIndex::open(cache.path(), dir.path()).expect("index");
+    assert!(
+        !index
+            .is_current(&writer_model::load_series(dir.path()).expect("series"))
+            .expect("current")
+    );
+
+    let waited = load(dir.path(), Some("jost"), &cache).expect("waiting");
+    assert!(!waited.mentions_pending);
+    assert!(chapters_of(&waited).contains(&("05.md", true)));
+    let again =
+        load_figure_course_at_once_in(&path, Some("jost"), Some(cache.path())).expect("again");
+    assert!(!again.mentions_pending);
+    assert_eq!(chapters_of(&again), chapters_of(&waited));
 }

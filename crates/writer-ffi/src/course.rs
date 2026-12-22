@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use crate::SeriesError;
-use crate::timeline::{TimelineItemKind, certain_mentions, count};
+use crate::timeline::{TimelineItemKind, certain_mentions, count, mentions_at_once};
 
 /// The figures of a series and the course of one of them, mirrors
 /// `writer_model::FigureCourses`.
@@ -17,6 +17,10 @@ pub struct FigureCourses {
     pub course: Option<FigureCourse>,
     /// Why the mentions of the index are missing, for the author; empty if they are there.
     pub mention_problem: String,
+    /// The mentions are not up to date yet, [`load_figure_course`] brings them: the index
+    /// is not current (only from [`load_figure_course_at_once`]) or another program is
+    /// writing it, and the course comes with the mentions the index holds.
+    pub mentions_pending: bool,
 }
 
 /// A figure to choose from.
@@ -198,7 +202,9 @@ impl From<writer_model::FigureCourse> for FigureCourse {
 /// course of one of them: of the figure with the id `figure`, without one or if it is
 /// gone of the first figure with an appearance, else of the first figure. Chapters that
 /// only mention a figure come from the index in the cache folder of the user, which is
-/// brought up to date first. Writes nothing in the series folder.
+/// brought up to date first. If another program is writing the index longer than the index
+/// waits, the course comes with the mentions of the last finished update and with
+/// `mentions_pending`. Writes nothing in the series folder.
 ///
 /// # Errors
 ///
@@ -228,13 +234,62 @@ pub fn load_figure_course_in(
     figure: Option<&str>,
     cache_dir: Option<&Path>,
 ) -> Result<FigureCourses, SeriesError> {
+    course_of(path, figure, cache_dir, true)
+}
+
+/// Like [`load_figure_course`], but without waiting for a build of the index, like
+/// [`crate::load_timeline_at_once`]: is the index not current, or is another program
+/// writing it, the course comes at once with the mentions the index holds and with
+/// `mentions_pending`, and [`load_figure_course`] brings the rest.
+///
+/// # Errors
+///
+/// Like [`load_figure_course`].
+#[uniffi::export]
+pub fn load_figure_course_at_once(
+    path: String,
+    figure: Option<String>,
+) -> Result<FigureCourses, SeriesError> {
+    load_figure_course_at_once_in(
+        &path,
+        figure.as_deref(),
+        writer_index::cache_dir().as_deref(),
+    )
+}
+
+/// [`load_figure_course_at_once`] with the index in `cache_dir`, like
+/// [`load_figure_course_in`].
+///
+/// # Errors
+///
+/// Like [`load_figure_course`].
+#[doc(hidden)]
+pub fn load_figure_course_at_once_in(
+    path: &str,
+    figure: Option<&str>,
+    cache_dir: Option<&Path>,
+) -> Result<FigureCourses, SeriesError> {
+    course_of(path, figure, cache_dir, false)
+}
+
+/// The figures and the course of `figure` of the series at `path`; waits for a build of
+/// the index only with `wait`.
+fn course_of(
+    path: &str,
+    figure: Option<&str>,
+    cache_dir: Option<&Path>,
+    wait: bool,
+) -> Result<FigureCourses, SeriesError> {
     let folder = writer_model::load_series(Path::new(path))?;
     // Wiki-links are on the course already, as on the timeline.
-    // While another program writes the index, the course does without mentions as before.
-    let (mentions, mention_problem) = match certain_mentions(&folder, cache_dir, false, true) {
-        Ok(mentions) if mentions.pending => (Vec::new(), writer_index::BUSY_TEXT.to_owned()),
-        Ok(mentions) => (mentions.list, String::new()),
-        Err(problem) => (Vec::new(), problem),
+    let found = if wait {
+        certain_mentions(&folder, cache_dir, false, true)
+    } else {
+        mentions_at_once(&folder, cache_dir, false)
+    };
+    let (mentions, mentions_pending, mention_problem) = match found {
+        Ok(mentions) => (mentions.list, mentions.pending, String::new()),
+        Err(problem) => (Vec::new(), false, problem),
     };
     let courses = folder.figure_course_with(figure, &mentions);
     Ok(FigureCourses {
@@ -249,5 +304,6 @@ pub fn load_figure_course_in(
             .collect(),
         course: courses.course.map(Into::into),
         mention_problem,
+        mentions_pending,
     })
 }

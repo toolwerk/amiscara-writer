@@ -441,14 +441,35 @@ fn misst_grosse_reihe() {
     measure(&mut over, "Namen-Erkenner öffnen", SHEET_LIMIT, || {
         NameScanner::open(path.clone()).expect("scanner");
     });
+    // With the date of each scene and the cards at it, as the app asks.
+    let chapter = format!("baende/{LARGE_BOOK:02}-band/manuskript/01-kapitel.md");
+    let scan = |scanner: &NameScanner| {
+        let names = scanner.scan(large.clone(), Some(chapter.clone()));
+        assert!(!names.marks.is_empty());
+        assert_eq!(names.dates.len(), SCENES);
+        assert!(names.cards.iter().any(|card| !card.stands.is_empty()));
+    };
+    // The first scan after opening also reads the histories of the entries.
+    let mut times: Vec<f64> = (0..RUNS)
+        .map(|_| {
+            let scanner = NameScanner::open(path.clone()).expect("scanner");
+            let began = Instant::now();
+            scan(&scanner);
+            began.elapsed().as_secs_f64()
+        })
+        .collect();
+    report(
+        &mut over,
+        "Namen im größten Kapitel erkennen, erster Lauf",
+        NAMES_LIMIT,
+        &mut times,
+    );
     let scanner = NameScanner::open(path.clone()).expect("scanner");
     measure(
         &mut over,
         "Namen im größten Kapitel erkennen",
         NAMES_LIMIT,
-        || {
-            assert!(!scanner.scan(large.clone()).marks.is_empty());
-        },
+        || scan(&scanner),
     );
     measure_index(&mut over, &root, &large_path, &large);
     measure_beside_index(&mut over, &root, &path, &large);

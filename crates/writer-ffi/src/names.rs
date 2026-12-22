@@ -6,15 +6,19 @@
 //! the editor as it stands now, not from the file, and nothing is written: the mention
 //! index keeps the places of the saved files, which no longer fit while the author types.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use writer_index::{
     Certainty, Decisions, Mention, Places, Recognizer, UnknownName, Vocabulary, read_decisions,
     unknown_names,
 };
-use writer_model::{BOOKS, Entry, FieldValue, MANUSCRIPT, MAX_MARKDOWN_BYTES, MentionRules};
+use writer_model::{
+    Anchors, BOOKS, DateSpan, Entry, FieldValue, HistoryLine, MANUSCRIPT, MAX_MARKDOWN_BYTES,
+    MentionRules, SeriesFolder, StorySpan, TextDates, card_at,
+};
 
 use crate::SeriesError;
 use crate::almanac::{EntryRef, EntryType};
@@ -47,7 +51,14 @@ const HIDDEN_FIELDS: [&str; 6] = [
 /// of a chapter, only which words the chapters use as ordinary words.
 #[derive(uniffi::Object)]
 pub struct NameScanner {
-    entries: Vec<Entry>,
+    /// The series as loaded when it was made, for the entries, the calendar and the story
+    /// times of the books.
+    folder: SeriesFolder,
+    /// [`SeriesFolder::anchors`], worked out once.
+    anchors: Anchors,
+    /// The readable history of each entry of `folder.entries`, read when a card first
+    /// needs it; empty without a calendar.
+    histories: Vec<OnceLock<Vec<HistoryLine>>>,
     rules: MentionRules,
     /// The ordinary words of all chapters, as saved when it was made.
     vocabulary: Vocabulary,
@@ -86,6 +97,30 @@ pub struct NameMark {
     pub place: Option<MentionPlace>,
     /// The author confirmed the entry for this place (`pruefung/erwaehnungen.yml`).
     pub confirmed: bool,
+    /// Index in [`RecognizedNames::dates`] of the date of the scene it stands in; `None`
+    /// without a readable date there.
+    pub date: Option<u32>,
+}
+
+/// A statement of the history that holds at a date, for a card.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CardState {
+    pub statement: String,
+    /// Shortened like the summary.
+    pub value: String,
+    /// `false` if the value may not hold yet or any more at that date.
+    pub certain: bool,
+}
+
+/// What the card of an entry shows at one date of [`RecognizedNames::dates`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CardStand {
+    /// Index in [`RecognizedNames::dates`].
+    pub date: u32,
+    /// The age of a figure as a whole line, e.g. "Alter 31" or "verstorben"; see
+    /// `writer_model::card_at`.
+    pub age: Option<String>,
+    pub states: Vec<CardState>,
 }
 
 /// A filled field of the form of an entry, for its card.
@@ -111,6 +146,9 @@ pub struct EntryCard {
     /// wiki-links as their text,
     /// shortened at a word to about 240 characters with "…"; `None` without text.
     pub summary: Option<String>,
+    /// What it shows at each date at which it has a mark and an age or a state there, in
+    /// the order of their first mark.
+    pub stands: Vec<CardStand>,
 }
 
 /// The names in a text and the cards of the entries they mean.
@@ -123,6 +161,9 @@ pub struct RecognizedNames {
     pub cards: Vec<EntryCard>,
     /// The new names, by their start; none overlaps a mark. At most [`MAX_NAME_MARKS`].
     pub unknown: Vec<UnknownMark>,
+    /// The readable dates of the scenes the marks stand in, as text for the author, each
+    /// once, in the order of their first mark.
+    pub dates: Vec<String>,
 }
 
 #[uniffi::export]
@@ -139,7 +180,8 @@ impl NameScanner {
         let folder = writer_model::load_series(std::path::Path::new(&path))?;
         let rules = folder
             .series
-            .map(|series| series.mentions)
+            .as_ref()
+            .map(|series| series.mentions.clone())
             .unwrap_or_default();
         let files: Vec<PathBuf> = folder
             .books
@@ -154,9 +196,13 @@ impl NameScanner {
             })
             .collect();
         let vocabulary = vocabulary(Path::new(&path), &files);
+        let anchors = folder.anchors();
+        let histories = folder.entries.iter().map(|_| OnceLock::new()).collect();
         let decisions = Decisions::new(&read_decisions(Path::new(&path)).unwrap_or_default());
         Ok(Arc::new(Self {
-            entries: folder.entries,
+            folder,
+            anchors,
+            histories,
             rules,
             vocabulary,
             decisions,
@@ -165,25 +211,42 @@ impl NameScanner {
 
     /// The names in `text`, a chapter as the editor shows it, the cards of their entries
     /// and the new names. Workshop, comments, code and front matter have none.
+    ///
+    /// With `chapter`, the path of the chapter in the series folder
+    /// (`baende/<band>/manuskript/<datei>`), each mark gets the date of its scene (its own,
+    /// else that of the chapter in `text`, else that of its book) and each card what it
+    /// shows at that date. Without it or without a readable calendar there are no dates.
     #[must_use]
-    pub fn scan(&self, text: String) -> RecognizedNames {
+    pub fn scan(&self, text: String, chapter: Option<String>) -> RecognizedNames {
         if text.is_empty() {
             return RecognizedNames {
                 marks: Vec::new(),
                 cards: Vec::new(),
                 unknown: Vec::new(),
+                dates: Vec::new(),
             };
         }
-        let found = if self.entries.is_empty() {
+        let entries = &self.folder.entries;
+        let found = if entries.is_empty() {
             Vec::new()
         } else {
-            Recognizer::new(&self.entries, &self.rules).mentions(&text)
+            Recognizer::new(entries, &self.rules).mentions(&text)
         };
         // A place decided for no entry is still a known name, never a new one.
         let mut unknown = unknown_names(&text, &found, &self.vocabulary, &self.rules);
         unknown.truncate(MAX_NAME_MARKS);
-        let mentions = self.decisions.apply(&text, found, &self.entries).mentions;
-        let mut names = self.names(&text, &mentions[..mentions.len().min(MAX_NAME_MARKS)]);
+        let mentions = self.decisions.apply(&text, found, entries).mentions;
+        let dates = chapter
+            .filter(|_| self.folder.calendar.is_some() && !mentions.is_empty())
+            .map(|chapter| {
+                self.folder
+                    .text_scene_dates(Path::new(&chapter), &text, &self.anchors)
+            });
+        let mut names = self.names(
+            &text,
+            &mentions[..mentions.len().min(MAX_NAME_MARKS)],
+            dates.as_ref(),
+        );
         names.unknown = unknown_marks(&text, &unknown);
         names
     }
@@ -245,18 +308,39 @@ fn unknown_marks(text: &str, unknown: &[UnknownName]) -> Vec<UnknownMark> {
 }
 
 impl NameScanner {
-    fn names(&self, text: &str, mentions: &[Mention]) -> RecognizedNames {
+    fn names(
+        &self,
+        text: &str,
+        mentions: &[Mention],
+        text_dates: Option<&TextDates>,
+    ) -> RecognizedNames {
+        let entries = &self.folder.entries;
         let mut units = Utf16Units::new(text);
         let places = Places::new(text);
-        let mut shown = vec![false; self.entries.len()];
-        let mut cards = Vec::new();
+        // The card of each entry in `cards`, once it has one.
+        let mut card_of: Vec<Option<usize>> = vec![None; entries.len()];
+        let mut cards: Vec<EntryCard> = Vec::new();
+        let mut dates = Dates::default();
+        // Which entry has its stand at which date already, and how many there are.
+        let mut stood: HashSet<(usize, u32)> = HashSet::new();
         let marks = mentions
             .iter()
             .map(|mention| {
+                let date = text_dates.and_then(|d| match d.at(mention.bytes.start) {
+                    StorySpan::Span(span) => Some(dates.index(&self.folder, span)),
+                    StorySpan::Missing | StorySpan::Unreadable => None,
+                });
                 for &at in &mention.entries {
-                    if !shown[at] && cards.len() < MAX_NAME_MARKS {
-                        shown[at] = true;
-                        cards.push(card(&self.entries[at]));
+                    if card_of[at].is_none() && cards.len() < MAX_NAME_MARKS {
+                        card_of[at] = Some(cards.len());
+                        cards.push(card(&entries[at]));
+                    }
+                    if let (Some(date), Some(card)) = (date, card_of[at])
+                        && stood.len() < MAX_NAME_MARKS
+                        && stood.insert((at, date))
+                        && let Some(stand) = self.stand(at, date, &dates.spans[date as usize])
+                    {
+                        cards[card].stands.push(stand);
                     }
                 }
                 NameMark {
@@ -273,8 +357,9 @@ impl NameScanner {
                     entries: mention
                         .entries
                         .iter()
-                        .map(|&at| entry_ref(&self.entries[at]))
+                        .map(|&at| entry_ref(&entries[at]))
                         .collect(),
+                    date,
                 }
             })
             .collect();
@@ -282,7 +367,65 @@ impl NameScanner {
             marks,
             cards,
             unknown: Vec::new(),
+            dates: dates.texts,
         }
+    }
+
+    /// What the card of the entry at `at` shows at `on`, the date with index `date`.
+    fn stand(&self, at: usize, date: u32, on: &DateSpan) -> Option<CardStand> {
+        let entry = &self.folder.entries[at];
+        let history = self.histories[at].get_or_init(|| {
+            self.folder
+                .history_with(entry, &self.anchors)
+                .unwrap_or_default()
+        });
+        let card = card_at(&self.folder, entry, history, on, &self.anchors)?;
+        Some(CardStand {
+            date,
+            age: card.age,
+            states: card
+                .states
+                .into_iter()
+                .map(|state| CardState {
+                    statement: shortened(state.statement),
+                    value: shortened(state.value),
+                    certain: state.certain,
+                })
+                .collect(),
+        })
+    }
+}
+
+/// The dates of one scan: each readable date once by its text.
+#[derive(Default)]
+struct Dates {
+    /// The text of each date, as [`RecognizedNames::dates`].
+    texts: Vec<String>,
+    /// The first period of each text.
+    spans: Vec<DateSpan>,
+    /// Each period asked for with its index; few, one per scene at most.
+    known: Vec<(DateSpan, u32)>,
+}
+
+impl Dates {
+    /// The index of `span`, added if it is new.
+    fn index(&mut self, folder: &SeriesFolder, span: &DateSpan) -> u32 {
+        if let Some((_, at)) = self.known.iter().find(|(known, _)| known == span) {
+            return *at;
+        }
+        let text = folder.date_text(Some(span));
+        let at = match self.texts.iter().position(|known| *known == text) {
+            Some(at) => at,
+            None => {
+                self.texts.push(text);
+                self.spans.push(span.clone());
+                self.texts.len() - 1
+            }
+        };
+        // At most one date per scene of a text far below `u32::MAX` bytes.
+        let at = u32::try_from(at).unwrap_or(u32::MAX);
+        self.known.push((span.clone(), at));
+        at
     }
 }
 
@@ -323,6 +466,7 @@ fn card(entry: &Entry) -> EntryCard {
         stage: entry.stage.map(|stage| stage.name().to_owned()),
         fields,
         summary: summary(&entry.prose),
+        stands: Vec::new(),
     }
 }
 

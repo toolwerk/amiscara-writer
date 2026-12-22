@@ -176,8 +176,8 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     merkeStand(version) {
       view.dispatch({ effects: merkeStand.of(version) });
     },
-    setNamen(version, marken, karten, neue = []) {
-      view.dispatch({ effects: setzeNamen.of({ version, marken, karten, neue }) });
+    setNamen(version, marken, karten, neue = [], daten = []) {
+      view.dispatch({ effects: setzeNamen.of({ version, marken, karten, neue, daten }) });
     },
     onCursorNames(listener) {
       onCursorNames = listener;

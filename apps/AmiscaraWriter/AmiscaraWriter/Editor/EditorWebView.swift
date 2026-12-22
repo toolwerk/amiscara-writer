@@ -10,7 +10,7 @@ import WebKit
 @Observable
 final class EditorController {
     /// Protocol version of the surface this app speaks.
-    static let expectedProtocol = 8
+    static let expectedProtocol = 9
 
     enum Status: Equatable {
         case loading
@@ -27,8 +27,10 @@ final class EditorController {
     /// `text` with version and whole text, for the text loaded last.
     @ObservationIgnored var onText: ((EditorText) -> Void)?
     /// `cursorNames`: the cursor came to a name with these entries (keys
-    /// `<kind>:<id>`), certain or a suggestion.
-    @ObservationIgnored var onCursorNames: (([String], Bool, String?, Bool) -> Void)?
+    /// `<kind>:<id>`), certain or a suggestion, with the place of a
+    /// suggestion or confirmed place, whether it is confirmed, and the date
+    /// of its scene (text, `nil` without a readable one).
+    @ObservationIgnored var onCursorNames: (([String], Bool, String?, Bool, String?) -> Void)?
     /// `cursorNew`: the cursor came to a new name, the almanac does not know it.
     @ObservationIgnored var onCursorNew: ((String, NewNameKind) -> Void)?
     /// `nameAtCursor`: the answer to `askName(request:)`, the name to add or `nil`.
@@ -139,6 +141,7 @@ final class EditorController {
                 var mark: [String: Any] = ["von": $0.from, "bis": $0.to, "eintraege": $0.keys, "sicher": $0.certain]
                 if let place = $0.place { mark["stelle"] = place }
                 if $0.confirmed { mark["bestaetigt"] = true }
+                if let date = $0.date { mark["datum"] = date }
                 return mark
             },
             "karten": names.cards.map { card in
@@ -148,8 +151,23 @@ final class EditorController {
                 ]
                 if card.draft { value["entwurf"] = true }
                 if let summary = card.summary { value["text"] = summary }
+                let stands: [[String: Any]] = card.stands.compactMap { stand in
+                    guard let index = names.dates.firstIndex(of: stand.date) else { return nil }
+                    var entry: [String: Any] = [
+                        "datum": index,
+                        "werte": stand.states.map { state in
+                            var row: [String: Any] = ["aussage": state.statement, "wert": state.value]
+                            if !state.certain { row["unsicher"] = true }
+                            return row
+                        },
+                    ]
+                    if let age = stand.age { entry["alter"] = age }
+                    return entry
+                }
+                if !stands.isEmpty { value["staende"] = stands }
                 return value
             },
+            "daten": names.dates,
             "neue": names.unknown.map {
                 ["von": $0.from, "bis": $0.to, "name": $0.name, "art": $0.kind.rawValue] as [String: Any]
             },
@@ -213,7 +231,9 @@ final class EditorController {
             guard pendingLoads == 0, let keys = message["eintraege"] as? [String],
                 let certain = message["sicher"] as? Bool
             else { return }
-            onCursorNames?(keys, certain, message["stelle"] as? String, message["bestaetigt"] as? Bool ?? false)
+            onCursorNames?(
+                keys, certain, message["stelle"] as? String, message["bestaetigt"] as? Bool ?? false,
+                message["datum"] as? String)
         case "cursorNew":
             guard pendingLoads == 0, let name = message["name"] as? String,
                 let kind = (message["art"] as? String).flatMap(NewNameKind.init(rawValue:))

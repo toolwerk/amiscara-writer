@@ -192,3 +192,21 @@ Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, `main` im Stand `77a2c40`
 | Figurenverlauf (Index im Hintergrund) | 0,42 (0,41) | 0,5 |
 
 Vorher lag "Figurenverlauf" bei 0,36 bis 0,38 s; das Nachziehen des Index und die Erwähnungen kosten rund 0,04 s.
+
+## Karteikarte zum Datum der Szene (#35)
+
+Seit #35 bekommt jede Marke das Datum ihrer Szene und jede Karte ihren Stand zu diesem Datum (Alter und Verlaufswerte). In der Messreihe beginnt dafür jede der drei Szenen des größten Kapitels mit einer Zeile `<!-- datum: … -->`, und "Namen im größten Kapitel erkennen" übergibt das Kapitel wie die App. Neu ist "Namen im größten Kapitel erkennen, erster Lauf": die erste Erkennung nach dem Öffnen des Erkenners, die auch die Verläufe der Einträge liest. Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, Stand `478c72a` (mit #366), zwei Durchgänge von `scripts/leistung.sh` hintereinander bei Last 15 bis 20. Je Messpunkt die beiden Mediane in Sekunden, dahinter der schnellste einzelne Lauf.
+
+| Messpunkt | Median s | Grenze s |
+|---|---|---|
+| Reihe laden (einmal) | 0,36 und 0,45 (0,36) | 0,5 |
+| Wörter im größten Kapitel | 0,011 und 0,011 (0,011) | 0,016 |
+| Namen-Erkenner öffnen | 0,40 und 0,41 (0,39) | 0,5 |
+| Namen im größten Kapitel erkennen, erster Lauf | 0,074 und 0,073 (0,072) | 0,1 |
+| Namen im größten Kapitel erkennen | 0,071 und 0,071 (0,070) | 0,1 |
+| Tastendruck im Editor (95. Perzentil) | 0,0003 und 0,0003 (0,0002) | 0,016 |
+| Tastendruck mit Namen im Text (95. Perzentil) | 0,0003 und 0,0003 (0,0002) | 0,016 |
+
+Alle übrigen Messpunkte blieben in beiden Durchgängen unter ihren Grenzen. Vor #366 lag "Wörter im größten Kapitel" mit den Zeilen `<!-- datum: … -->` schon ohne #35 bei 0,017 s über der Grenze, weil jeder Kommentar einen zweiten Durchgang über den Text auslöste. Die Daten der Szenen und die Stände kosten die Erkennung rund 0,005 bis 0,009 s: Die Szenen liest Writer nur, wenn der Text einen Kommentar mit `datum` oder `ende` hat, das Datum jeder Marke findet er per binärer Suche, und Alter und Stand rechnet er je Eintrag und Datum nur einmal.
+
+Ein dritter Durchgang auf dem Stand nach dem Nachziehen von `main` (mit #370, Merge `a7cd9d2`) bei Last 15 bis 26 blieb ebenfalls unter allen Grenzen: Reihe laden 0,36 s, Wörter im größten Kapitel 0,011 s, Namen-Erkenner öffnen 0,40 s, Namen erkennen im ersten Lauf und danach je 0,071 s, Tastendruck 0,0002 bis 0,0003 s.

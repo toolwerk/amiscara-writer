@@ -199,6 +199,109 @@ describe("Cursor an einem Namen", () => {
   });
 });
 
+describe("Datum der Szene", () => {
+  const ZWEI = "Merle am Kai.\n\n---\n\nMerle kam zurück.";
+  const zweite = ZWEI.lastIndexOf("Merle");
+  const mitStaenden: NamenKarte = {
+    ...merle,
+    staende: [
+      { datum: 0, alter: "Alter 31", werte: [{ aussage: "Beruf", wert: "Schreiberin" }] },
+      { datum: 1, alter: "Alter 33 oder 34", werte: [{ aussage: "Beruf", wert: "Rätin", unsicher: true }] },
+    ],
+  };
+  const daten = ["2. April 1488", "1. Januar 1491 bis 31. Dezember 1491"];
+  const datiert = (von: number, datum: number): NamenMarke => ({ ...marke(von, von + 5, ["figure:merle"]), datum });
+
+  test("meldet dieselbe Figur in einer anderen Szene erneut, mit dem Datum als Text", () => {
+    const { editor, gemeldet, stellen } = setup(ZWEI);
+    editor.setNamen(0, [datiert(0, 0), datiert(zweite, 1)], [mitStaenden], [], daten);
+    expect(gemeldet).toEqual([[["figure:merle"], true]]);
+    expect(stellen).toEqual([{ datum: daten[0] }]);
+    editor.setCursor(zweite + 2);
+    expect(gemeldet).toHaveLength(2);
+    expect(stellen.at(-1)).toEqual({ datum: daten[1] });
+    editor.setCursor(2);
+    expect(stellen).toEqual([{ datum: daten[0] }, { datum: daten[1] }, { datum: daten[0] }]);
+  });
+
+  test("meldet ein geändertes Datum nach der nächsten Erkennung, auch an derselben Marke", () => {
+    const { editor, stellen } = setup(ZWEI);
+    editor.setNamen(0, [datiert(0, 0)], [mitStaenden], [], daten);
+    editor.setNamen(0, [datiert(0, 0)], [mitStaenden], [], ["3. April 1488"]);
+    expect(stellen).toEqual([{ datum: daten[0] }, { datum: "3. April 1488" }]);
+  });
+
+  test("ein geändertes Datum kommt an, auch wenn der Cursor nicht mehr im Namen steht", () => {
+    const { editor, stellen, tippe } = setup(ZWEI);
+    editor.setNamen(0, [datiert(0, 0), datiert(zweite, 1)], [mitStaenden], [], daten);
+    editor.setCursor(zweite + 2);
+    // Der Autor ändert das Datum über dem Namen; der Cursor bleibt in der Zeile davor.
+    tippe(zweite - 2, "!");
+    editor.merkeStand(1);
+    const verschoben = zweite + 1;
+    editor.setNamen(1, [datiert(0, 0), datiert(verschoben, 1)], [mitStaenden], [], [daten[0], "1492"]);
+    expect(stellen.at(-1)).toEqual({ datum: "1492" });
+    // Eine Erkennung ohne Änderung an dieser Marke meldet nichts neu.
+    const anzahl = stellen.length;
+    editor.merkeStand(2);
+    editor.setNamen(2, [datiert(0, 0), datiert(verschoben, 1)], [mitStaenden], [], [daten[0], "1492"]);
+    expect(stellen).toHaveLength(anzahl);
+  });
+
+  test("ein überschriebener Name meldet nach dem Wegklicken keinen anderen an seiner Stelle", () => {
+    const { editor, gemeldet, tippe } = setup(ZWEI);
+    editor.setNamen(0, [datiert(0, 0), datiert(zweite, 1)], [mitStaenden], [], daten);
+    editor.setCursor(zweite + 2);
+    // Der Autor ersetzt den Namen und klickt vor der Erkennung in die erste Zeile.
+    tippe(zweite, "Merit", zweite + 5);
+    editor.setCursor(9);
+    editor.merkeStand(1);
+    const anzahl = gemeldet.length;
+    // An derselben Stelle erkennt sie etwas anderes, hier mit dem Datum der ersten Szene.
+    editor.setNamen(1, [datiert(0, 0), datiert(zweite, 0)], [mitStaenden], [], daten);
+    expect(gemeldet).toHaveLength(anzahl);
+  });
+
+  test("das Datum wandert beim Tippen mit der Marke", () => {
+    const { editor, view, tippe } = setup(ZWEI);
+    editor.setNamen(0, [datiert(0, 0), datiert(zweite, 1)], [mitStaenden], [], daten);
+    tippe(6, "dort ");
+    expect(markenIn(view.state).map((m) => [view.state.sliceDoc(m.von, m.bis), m.datum])).toEqual([
+      ["Merle", daten[0]],
+      ["Merle", daten[1]],
+    ]);
+  });
+
+  test("die Karte zeigt Datum, Alter und Werte der Szene, unsichere markiert", () => {
+    const karten = new Map([[merle.schluessel, mitStaenden]]);
+    const dom = karteDom({ eintraege: ["figure:merle"], sicher: true, datum: daten[1] }, karten, daten)!;
+    expect(dom.querySelector(".cm-namenkarte-datum")?.textContent).toBe(`Stand am ${daten[1]}`);
+    expect(dom.querySelector(".cm-namenkarte-alter")?.textContent).toBe("Alter 33 oder 34");
+    expect([...dom.querySelectorAll(".cm-namenkarte-stand dt, .cm-namenkarte-stand dd")].map((e) => e.textContent)).toEqual([
+      "Beruf",
+      "Rätin (unsicher)",
+    ]);
+    // Die Felder des Eintrags bleiben darunter.
+    expect([...dom.querySelectorAll("dd")].map((e) => e.textContent)).toEqual(["Rätin (unsicher)", "Schreiberin"]);
+  });
+
+  test("ohne Datum oder ohne Stand an diesem Datum bleibt die Karte wie bisher", () => {
+    const karten = new Map([[merle.schluessel, mitStaenden]]);
+    for (const datum of [undefined, "1500"]) {
+      const dom = karteDom({ eintraege: ["figure:merle"], sicher: true, datum }, karten, daten)!;
+      expect(dom.querySelector(".cm-namenkarte-stand")).toBeNull();
+      expect([...dom.querySelectorAll("dd")].map((e) => e.textContent)).toEqual(["Schreiberin"]);
+    }
+  });
+
+  test("ohne Alter nur die Werte", () => {
+    const ohneAlter: NamenKarte = { ...merle, staende: [{ datum: 0, werte: [{ aussage: "Rang", wert: "Gehilfin" }] }] };
+    const dom = karteDom({ eintraege: ["figure:merle"], sicher: true, datum: daten[0] }, new Map([[merle.schluessel, ohneAlter]]), daten)!;
+    expect(dom.querySelector(".cm-namenkarte-alter")).toBeNull();
+    expect(dom.querySelector(".cm-namenkarte-datum")?.textContent).toBe(`Stand am ${daten[0]}`);
+  });
+});
+
 const NEU_TEXT = "Merle traf Quastenfels in Ödwald.";
 
 function neu(von: number, bis: number, name: string, art: NeueMarke["art"] = "figure"): NeueMarke {

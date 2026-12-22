@@ -384,9 +384,18 @@ describe("names und cursorNames", () => {
   test("reicht die Namen an den Editor und meldet nichts", () => {
     const { editor, sent, bridge } = setup();
     bridge.receive({ type: "names", version: 3, marken, karten, neue });
-    expect(editor.setNamen).toHaveBeenCalledWith(3, marken, karten, neue);
+    expect(editor.setNamen).toHaveBeenCalledWith(3, marken, karten, neue, []);
     vi.runAllTimers();
     expect(sent).toEqual([]);
+  });
+
+  test("reicht die Daten der Szenen und die Stände an den Editor", () => {
+    const { editor, bridge } = setup();
+    const datiert = [{ ...marken[0], datum: 1 }];
+    const mitStand = [{ ...karten[0], staende: [{ datum: 1, alter: "Alter 31", werte: [{ aussage: "Beruf", wert: "Rätin", unsicher: true }] }] }];
+    const daten = ["1488", "2. April 1488"];
+    bridge.receive({ type: "names", version: 3, marken: datiert, karten: mitStand, neue, daten });
+    expect(editor.setNamen).toHaveBeenCalledWith(3, datiert, mitStand, neue, daten);
   });
 
   test("meldet falsche Namen als Fehler und ändert nichts", () => {
@@ -422,6 +431,12 @@ describe("names und cursorNames", () => {
     expect(sent).toEqual([{ type: "cursorNames", eintraege: ["place:a", "place:b"], sicher: false }]);
   });
 
+  test("meldet mit den Einträgen das Datum der Szene als Text", () => {
+    const { editor, sent } = setup();
+    editor.cursorAnName(["figure:merle"], true, { datum: "2. April 1488" });
+    expect(sent).toEqual([{ type: "cursorNames", eintraege: ["figure:merle"], sicher: true, datum: "2. April 1488" }]);
+  });
+
   test("meldet die Stelle eines Vorschlags und einer bestätigten Stelle", () => {
     const { editor, sent } = setup();
     editor.cursorAnName(["place:a", "place:b"], false, { stelle: "abc:1:A" });
@@ -436,7 +451,7 @@ describe("names und cursorNames", () => {
     const { editor, sent, bridge } = setup();
     const mit = [{ von: 0, bis: 4, eintraege: ["figure:a"], sicher: true, stelle: "x:1:Tann", bestaetigt: true }];
     bridge.receive({ type: "names", version: 1, marken: mit, karten: [], neue: [] });
-    expect(editor.setNamen).toHaveBeenCalledWith(1, mit, [], []);
+    expect(editor.setNamen).toHaveBeenCalledWith(1, mit, [], [], []);
     bridge.receive({ type: "names", version: 1, marken: [{ ...mit[0], stelle: 3 }], karten: [], neue: [] });
     bridge.receive({ type: "names", version: 1, marken: [{ ...mit[0], bestaetigt: "ja" }], karten: [], neue: [] });
     expect(sent.map((m) => m.type)).toEqual(["error", "error"]);

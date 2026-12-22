@@ -669,7 +669,10 @@ impl SeriesFolder {
         tracks
     }
 
-    fn date_text(&self, date: Option<&DateSpan>) -> String {
+    /// `date` as the author reads it: one day, or "<erster> bis <letzter>"; empty without a
+    /// date or a readable calendar.
+    #[must_use]
+    pub fn date_text(&self, date: Option<&DateSpan>) -> String {
         match (&self.calendar, date) {
             (Some(calendar), Some(date)) if date.first == date.last => calendar.format(date.first),
             (Some(calendar), Some(date)) => format!(

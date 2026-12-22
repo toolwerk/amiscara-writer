@@ -72,6 +72,8 @@ extension SeriesSession {
             return
         }
         lastNameInput = (nameDocument, version, text)
+        // For the date of each scene: its own, else the chapter in the text, else the book.
+        let chapterPath = shownChapter?.path
         // Not the file name: reordering renames the open file, and the cards stay.
         let key = String(nameDocument)
         let generation = names.request(chapter: key)
@@ -79,7 +81,7 @@ extension SeriesSession {
         // The scanner comes later; it scans the latest text then.
         guard let scanner = nameScanner else { return }
         nameTask = Task {
-            let found = await Task.detached { scanner.scan(text: text) }.value
+            let found = await Task.detached { scanner.scan(text: text, chapter: chapterPath) }.value
             guard !Task.isCancelled else { return }
             if names.finish(generation: generation, chapter: key, version: version, names: Self.scanned(found)) {
                 namePlaces = Self.places(found)
@@ -95,9 +97,12 @@ extension SeriesSession {
     }
 
     /// The cursor came to a name with the entries `keys`; `place` is the
-    /// token of a suggestion or of a place the author confirmed.
-    func cursorNames(keys: [String], certain: Bool, place: String? = nil, confirmed: Bool = false) {
-        names.cursor(keys: keys, certain: certain, place: place, confirmed: confirmed)
+    /// token of a suggestion or of a place the author confirmed, `date` the
+    /// date of its scene (text, `nil` without a readable one).
+    func cursorNames(
+        keys: [String], certain: Bool, place: String? = nil, confirmed: Bool = false, date: String? = nil
+    ) {
+        names.cursor(keys: keys, certain: certain, place: place, confirmed: confirmed, date: date)
     }
 
     /// "Gemeint" or "Keiner gemeint" on the card: remembers in
@@ -263,21 +268,33 @@ extension SeriesSession {
     }
 
     private static func scanned(_ found: RecognizedNames) -> ScannedNames {
-        ScannedNames(
+        let dates = found.dates
+        let date = { (index: UInt32?) -> Int? in index.map(Int.init).flatMap { dates.indices.contains($0) ? $0 : nil } }
+        return ScannedNames(
             marks: found.marks.map {
                 NameMarkValue(
                     from: $0.from, to: $0.to, keys: $0.entries.map(key), certain: $0.certain,
-                    place: $0.place.map(token), confirmed: $0.confirmed)
+                    place: $0.place.map(token), confirmed: $0.confirmed, date: date($0.date))
             },
             cards: found.cards.map { card in
                 NameCard(
                     key: key(card.entry), name: card.name, kind: card.entry.kind.label,
                     draft: card.stage == "entwurf",
                     fields: card.fields.map { NameCardField(label: $0.label, value: $0.value) },
-                    summary: card.summary)
+                    summary: card.summary,
+                    stands: card.stands.compactMap { stand in
+                        date(stand.date).map { index in
+                            NameCardStand(
+                                date: dates[index], age: stand.age,
+                                states: stand.states.map {
+                                    NameCardState(statement: $0.statement, value: $0.value, certain: $0.certain)
+                                })
+                        }
+                    })
             },
             unknown: found.unknown.map {
                 NewNameMark(from: $0.from, to: $0.to, name: $0.name, kind: $0.kind == .place ? .place : .figure)
-            })
+            },
+            dates: dates)
     }
 }

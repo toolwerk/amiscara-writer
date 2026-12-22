@@ -34,6 +34,7 @@
 
 pub mod book;
 pub mod calendar;
+pub mod card;
 pub mod chapter;
 pub mod convert;
 pub mod course;
@@ -73,6 +74,7 @@ pub use calendar::{
     Anchors, Calendar, DateError, DateSpan, Day, Holiday, LAST_YEAR, Precision, Section,
     read_calendar,
 };
+pub use card::{CardAt, card_at};
 pub use chapter::{Chapter, ChapterStage, read_chapter};
 pub use course::{
     CourseAppearance, CourseBook, CourseFigure, CourseLine, CourseState, FigureCourse,
@@ -111,7 +113,7 @@ pub use setting::{
     set_typography_rules,
 };
 pub use stats::{count_words, manuscript_words};
-pub use story::StorySpan;
+pub use story::{StorySpan, TextDates};
 pub use style::{
     DialogueShare, MAX_FILLERS, MAX_FORBIDDEN, MAX_FORBIDDEN_CHARS, MAX_FORBIDDEN_WORDS,
     MAX_STYLE_RULES, MAX_STYLE_WORDS, STANDARD_FILLERS, StyleRule, StyleRules, word_char, word_key,

@@ -5,7 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    CardField, EntryCard, EntryRef, EntryType, NameMark, NameScanner, RecognizedNames, UnknownMark,
+    CardField, CardStand, CardState, EntryCard, EntryRef, EntryType, NameMark, NameScanner,
+    RecognizedNames, UnknownMark,
 };
 
 fn write(path: &Path, text: &str) {
@@ -78,7 +79,7 @@ fn names_parts_links_and_suggestions_are_marked() {
     let text = "---\ntitel: Eins\n---\n\nÄrger 😀 in Aktenberg: Merle Fanholt sah Mertchen und [[Greta Tann]].\n\
                 Dann kam Tann, und Fanholt ging. Die Aktenberg-Akte lag unter dem Stempel.\n\n\
                 ## Werkstatt\n\nMerle Fanholt fehlt hier.\n";
-    let names = scanner(temp.path()).scan(text.to_owned());
+    let names = scanner(temp.path()).scan(text.to_owned(), None);
     let shown: Vec<(String, bool, Vec<&str>)> = names
         .marks
         .iter()
@@ -116,7 +117,8 @@ fn names_parts_links_and_suggestions_are_marked() {
 fn cards_show_the_filled_fields_and_the_start_of_the_text() {
     let temp = tempfile::tempdir().expect("temp folder");
     series(temp.path());
-    let names = scanner(temp.path()).scan("Merle Fanholt, Jost Tann und Aktenberg.".to_owned());
+    let names =
+        scanner(temp.path()).scan("Merle Fanholt, Jost Tann und Aktenberg.".to_owned(), None);
     let merle = card(&names, "merle");
     assert_eq!(merle.name, "Merle Fanholt");
     assert_eq!(merle.entry, entry(EntryType::Figure, "merle"));
@@ -153,12 +155,12 @@ fn cards_show_the_filled_fields_and_the_start_of_the_text() {
 fn an_empty_text_or_almanac_has_no_names() {
     let temp = tempfile::tempdir().expect("temp folder");
     series(temp.path());
-    let names = scanner(temp.path()).scan(String::new());
+    let names = scanner(temp.path()).scan(String::new(), None);
     assert!(names.marks.is_empty() && names.cards.is_empty());
 
     let bare = tempfile::tempdir().expect("temp folder");
     write(&bare.path().join("reihe.yml"), "titel: Leer\n");
-    let names = scanner(bare.path()).scan("Merle Fanholt".to_owned());
+    let names = scanner(bare.path()).scan("Merle Fanholt".to_owned(), None);
     assert!(names.marks.is_empty() && names.cards.is_empty());
     // Without almanac every name is new; at the start of the text only where it counts
     // elsewhere.
@@ -187,7 +189,7 @@ fn new_names_are_marked_beside_the_known_ones() {
     );
     let text = "Gestern traf Merle 😀 Quastenfels am Markt, dann ging sie nach Ödwald.\n\n\
                 In Ödwald stand der Stempel. Dort kam Hanne Kunz-Rode mit [[Aktenberg]].\n";
-    let names = scanner(temp.path()).scan(text.to_owned());
+    let names = scanner(temp.path()).scan(text.to_owned(), None);
     let shown: Vec<(String, String, EntryType)> = names
         .unknown
         .iter()
@@ -212,6 +214,88 @@ fn new_names_are_marked_beside_the_known_ones() {
 }
 
 #[test]
+fn each_mark_has_the_date_of_its_scene_and_each_card_its_stand_there() {
+    let temp = tempfile::tempdir().expect("temp folder");
+    series(temp.path());
+    write(
+        &temp.path().join("baende/01-band/band.yml"),
+        "band: 1\ntitel: Eins\nerzaehlzeit:\n  beginn: 1488\n",
+    );
+    write(
+        &temp.path().join("almanach/figuren/greta.md"),
+        "---\nname: Greta Tann\ngeburt: 1457-04-02\n---\n\n## Verlauf\n\n\
+         - ab 1480 | Beruf | Schreiberin\n- ab 1491-06 | Beruf | Rätin\n",
+    );
+    // The chapter on disk has no dates; the text in the editor counts.
+    let chapter = "baende/01-band/manuskript/01-kapitel.md";
+    write(
+        &temp.path().join(chapter),
+        "---\ntitel: Eins\n---\n\nText.\n",
+    );
+    let text = "---\ntitel: Eins\n---\n\n<!-- datum: 1488-04-02 -->\nGreta Tann am Kai.\n\n---\n\n\
+                <!-- datum: 1491 -->\nGreta Tann kam zurück, mit Aktenberg.\n\n---\n\n\
+                Wieder Greta Tann.\n";
+    let scanner = scanner(temp.path());
+    let names = scanner.scan(text.to_owned(), Some(chapter.to_owned()));
+    assert_eq!(
+        names.dates,
+        [
+            "2. April 1488",
+            "1. Januar 1491 bis 31. Dezember 1491",
+            "1. Januar 1488 bis 31. Dezember 1488"
+        ]
+    );
+    let dates: Vec<(String, Option<u32>)> = names
+        .marks
+        .iter()
+        .map(|m| (marked(text, m), m.date))
+        .collect();
+    let row = |t: &str, date: u32| (t.to_owned(), Some(date));
+    assert_eq!(
+        dates,
+        [
+            row("Greta Tann", 0),
+            row("Greta Tann", 1),
+            row("Aktenberg", 1),
+            row("Greta Tann", 2)
+        ]
+    );
+    let state = |value: &str, certain: bool| CardState {
+        statement: "Beruf".to_owned(),
+        value: value.to_owned(),
+        certain,
+    };
+    assert_eq!(
+        card(&names, "greta").stands,
+        [
+            CardStand {
+                date: 0,
+                age: Some("Alter 31".to_owned()),
+                states: vec![state("Schreiberin", true)],
+            },
+            CardStand {
+                date: 1,
+                age: Some("Alter 33 oder 34".to_owned()),
+                states: vec![state("Schreiberin", false), state("Rätin", false)],
+            },
+            CardStand {
+                date: 2,
+                age: Some("Alter 30 oder 31".to_owned()),
+                states: vec![state("Schreiberin", true)],
+            },
+        ]
+    );
+    // A place without history has nothing at a date.
+    assert!(card(&names, "aktenberg").stands.is_empty());
+
+    // Without the chapter, no dates.
+    let names = scanner.scan(text.to_owned(), None);
+    assert!(names.dates.is_empty());
+    assert!(names.marks.iter().all(|m| m.date.is_none()));
+    assert!(names.cards.iter().all(|c| c.stands.is_empty()));
+}
+
+#[test]
 fn a_folder_without_series_is_refused() {
     let temp = tempfile::tempdir().expect("temp folder");
     assert!(NameScanner::open(temp.path().to_str().expect("UTF-8").to_owned()).is_err());
@@ -224,7 +308,7 @@ fn a_decided_suggestion_is_confirmed_or_gone_and_can_be_taken_back() {
     series(root);
     let path = root.to_str().expect("UTF-8 path").to_owned();
     let text = "Tann kam. Dann Tann.".to_owned();
-    let marks = scanner(root).scan(text.clone()).marks;
+    let marks = scanner(root).scan(text.clone(), None).marks;
     assert_eq!(marks.len(), 2);
     assert!(marks.iter().all(|m| !m.certain && !m.confirmed));
     let first = marks[0].place.clone().expect("place");
@@ -240,7 +324,7 @@ fn a_decided_suggestion_is_confirmed_or_gone_and_can_be_taken_back() {
     )
     .expect("decide");
     writer_ffi::decide_mention(path.clone(), second, None, String::new(), false).expect("decide");
-    let found = scanner(root).scan(text.clone());
+    let found = scanner(root).scan(text.clone(), None);
     assert!(found.unknown.is_empty(), "{:?}", found.unknown);
     let marks = found.marks;
     assert_eq!(marks.len(), 1);
@@ -249,7 +333,7 @@ fn a_decided_suggestion_is_confirmed_or_gone_and_can_be_taken_back() {
     assert_eq!(marks[0].place, Some(first.clone()));
 
     writer_ffi::forget_mention(path, first).expect("forget");
-    let marks = scanner(root).scan(text).marks;
+    let marks = scanner(root).scan(text, None).marks;
     assert_eq!(marks.len(), 1);
     assert!(!marks[0].certain && !marks[0].confirmed);
 }
@@ -293,7 +377,9 @@ fn a_very_long_suggested_name_gets_no_place_for_the_editor() {
         &root.join("almanach/orte/lang.md"),
         &format!("---\nname: {long}\n---\n"),
     );
-    let marks = scanner(root).scan(format!("{long} kam. Tann ging.")).marks;
+    let marks = scanner(root)
+        .scan(format!("{long} kam. Tann ging."), None)
+        .marks;
     let long_mark = marks.iter().find(|m| m.from == 0).expect("long name");
     assert!(!long_mark.certain && long_mark.place.is_none());
     let tann = marks.iter().find(|m| m.from > 0).expect("Tann");

@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { parseHostMessage, PROTOCOL_VERSION } from "./protocol";
 
 describe("parseHostMessage", () => {
-  test("kennt Protokollversion 8", () => {
-    expect(PROTOCOL_VERSION).toBe(8);
+  test("kennt Protokollversion 9", () => {
+    expect(PROTOCOL_VERSION).toBe(9);
   });
 
   test.each([
@@ -51,6 +51,28 @@ describe("parseHostMessage", () => {
         { von: 20, bis: 31, name: "Quastenfels", art: "figure" },
         { von: 40, bis: 46, name: "Ödwald", art: "place" },
       ],
+    },
+    {
+      type: "names",
+      version: 5,
+      marken: [
+        { von: 0, bis: 5, eintraege: ["figure:merle"], sicher: true, datum: 1 },
+        { von: 9, bis: 18, eintraege: ["place:a"], sicher: false },
+      ],
+      karten: [
+        {
+          schluessel: "figure:merle",
+          name: "Merle",
+          art: "Figur",
+          zeilen: [],
+          staende: [
+            { datum: 0, werte: [] },
+            { datum: 1, alter: "Alter 31", werte: [{ aussage: "Beruf", wert: "Rätin", unsicher: true }, { aussage: "Rang", wert: "Gehilfin" }] },
+          ],
+        },
+      ],
+      neue: [],
+      daten: ["1488", "2. April 1488"],
     },
     { type: "askName", anfrage: 0 },
     { type: "askName", anfrage: 12 },
@@ -177,6 +199,67 @@ describe("parseHostMessage", () => {
       "names braucht jede Zeile mit label und wert als String",
     ],
     ["names ohne neue", { type: "names", version: 0, marken: [], karten: [] }, "names braucht neue als Liste"],
+    ["names mit daten als Zahl", { type: "names", version: 0, marken: [], karten: [], neue: [], daten: 1 }, "names braucht daten als Liste von höchstens 20000 Strings"],
+    [
+      "names mit zu vielen daten",
+      { type: "names", version: 0, marken: [], karten: [], neue: [], daten: Array.from({ length: 20001 }, () => "") },
+      "names braucht daten als Liste von höchstens 20000 Strings",
+    ],
+    [
+      "names mit datum einer Marke außerhalb von daten",
+      { type: "names", version: 0, marken: [{ von: 0, bis: 2, eintraege: ["a"], sicher: true, datum: 1 }], karten: [], neue: [], daten: ["1488"] },
+      "names braucht datum einer Marke als Index in daten",
+    ],
+    [
+      "names mit datum einer Marke ohne daten",
+      { type: "names", version: 0, marken: [{ von: 0, bis: 2, eintraege: ["a"], sicher: true, datum: 0 }], karten: [], neue: [] },
+      "names braucht datum einer Marke als Index in daten",
+    ],
+    [
+      "names mit staende als Objekt",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", zeilen: [], staende: {} }], neue: [] },
+      "names braucht staende als Liste",
+    ],
+    [
+      "names mit Stand außerhalb von daten",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", zeilen: [], staende: [{ datum: 0.5, werte: [] }] }], neue: [], daten: ["1488"] },
+      "names braucht datum eines Stands als Index in daten",
+    ],
+    [
+      "names mit alter als Zahl",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", zeilen: [], staende: [{ datum: 0, alter: 31, werte: [] }] }], neue: [], daten: ["1488"] },
+      "names braucht alter als String",
+    ],
+    [
+      "names mit Stand ohne werte",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", zeilen: [], staende: [{ datum: 0 }] }], neue: [], daten: ["1488"] },
+      "names braucht werte eines Stands als Liste",
+    ],
+    [
+      "names mit Wert ohne aussage",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", zeilen: [], staende: [{ datum: 0, werte: [{ wert: "x" }] }] }], neue: [], daten: ["1488"] },
+      "names braucht jeden Wert mit aussage und wert als String",
+    ],
+    [
+      "names mit unsicher als String",
+      { type: "names", version: 0, marken: [], karten: [{ schluessel: "a", name: "A", art: "Ort", zeilen: [], staende: [{ datum: 0, werte: [{ aussage: "a", wert: "x", unsicher: "ja" }] }] }], neue: [], daten: ["1488"] },
+      "names braucht unsicher als Boolean",
+    ],
+    [
+      "names mit zu vielen Ständen",
+      {
+        type: "names",
+        version: 0,
+        marken: [],
+        karten: [
+          { schluessel: "a", name: "A", art: "Ort", zeilen: [], staende: Array.from({ length: 10000 }, () => ({ datum: 0, werte: [] })) },
+          { schluessel: "b", name: "B", art: "Ort", zeilen: [], staende: Array.from({ length: 10001 }, () => ({ datum: 0, werte: [] })) },
+        ],
+        neue: [],
+        daten: ["1488"],
+      },
+      "names nimmt höchstens 20000 Stände",
+    ],
     [
       "names mit neuem Namen als Zahl",
       { type: "names", version: 0, marken: [], karten: [], neue: [1] },

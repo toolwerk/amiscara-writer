@@ -46,15 +46,19 @@ export interface BridgeEditor {
   /**
    * Setzt die erkannten und die neuen Namen im Text der Version `version`, verschoben über die
    * Änderungen seither. Zu einer Version, die die Fläche nicht gemerkt hat, ändert sich nichts.
-   * Ändert keinen Text. Ohne `neue` gibt es keine neuen Namen.
+   * Ändert keinen Text. Ohne `neue` gibt es keine neuen Namen, ohne `daten` keine Stände.
    */
   setNamen(
     version: number,
     marken: readonly NamenMarke[],
     karten: readonly NamenKarte[],
     neue?: readonly NeueMarke[],
+    daten?: readonly string[],
   ): void;
-  /** Ruft `listener`, wenn der Cursor an eine Marke mit anderen Einträgen als zuletzt kommt. */
+  /**
+   * Ruft `listener`, wenn der Cursor an eine Marke mit anderen Einträgen, an einer anderen Stelle
+   * oder in einer Szene mit anderem Datum als zuletzt kommt; das Datum als Text.
+   */
   onCursorNames(listener: (eintraege: readonly string[], sicher: boolean, stelle?: CursorName) => void): void;
   /** Ruft `listener`, wenn der Cursor an einen anderen neuen Namen als zuletzt kommt. */
   onCursorNew(listener: (name: string, art: NeueMarke["art"]) => void): void;
@@ -149,7 +153,7 @@ export function createBridge(
           editor.setFunde(message.funde, message.behalten === true);
           break;
         case "names":
-          editor.setNamen(message.version, message.marken, message.karten, message.neue);
+          editor.setNamen(message.version, message.marken, message.karten, message.neue, message.daten ?? []);
           break;
         case "askName":
           post({ type: "nameAtCursor", anfrage: message.anfrage, name: editor.nameAmCursor() });

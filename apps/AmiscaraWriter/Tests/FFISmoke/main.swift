@@ -454,7 +454,7 @@ do {
     guard try reviewSeriesRun(path: named.path, scope: .series, checks: ["erwaehnungen"]).findings.isEmpty else {
         fail("die bestätigte Erwähnung steht noch in der Fundliste")
     }
-    let confirmed = try NameScanner.open(path: named.path).scan(text: "Tann kam.\n").marks
+    let confirmed = try NameScanner.open(path: named.path).scan(text: "Tann kam.\n", chapter: nil).marks
     guard confirmed.count == 1, confirmed[0].confirmed, confirmed[0].certain, confirmed[0].place == mention.place
     else { fail("Marke der bestätigten Erwähnung weicht ab: \(confirmed)") }
     try forgetMention(path: named.path, place: mention.place)
@@ -471,7 +471,7 @@ try? FileManager.default.removeItem(at: temp)
 do {
     let scanner = try NameScanner.open(path: seriesPath)
     let text = "Ärger 😀 für Bernadette."
-    let names = scanner.scan(text: text)
+    let names = scanner.scan(text: text, chapter: nil)
     let units = Array(text.utf16)
     guard let mark = names.marks.first(where: { $0.entries.contains(EntryRef(kind: .figure, id: "bernadette")) }),
         String(decoding: units[Int(mark.from)..<Int(mark.to)], as: UTF16.self) == "Bernadette", mark.certain
@@ -483,6 +483,17 @@ do {
         card.summary?.hasPrefix("Bernadette arbeitet") == true
     else {
         fail("Karte weicht ab: \(names.cards)")
+    }
+    // Mit dem Kapitel: das Datum der Szene und der Stand der Karte dazu (#35).
+    let dated = "<!-- datum: 2027-04-10 -->\nBernadette kam."
+    let atDate = scanner.scan(text: dated, chapter: "baende/01-steuerpruefung/manuskript/01-kapitel.md")
+    guard atDate.dates.count == 1,
+        let datedMark = atDate.marks.first(where: { $0.entries.contains(EntryRef(kind: .figure, id: "bernadette")) }),
+        datedMark.date == 0,
+        let stand = atDate.cards.first(where: { $0.entry.id == "bernadette" })?.stands.first,
+        stand.date == 0, stand.age == "Alter 35"
+    else {
+        fail("Stand zum Datum weicht ab: \(atDate.dates) \(atDate.marks) \(atDate.cards.map(\.stands))")
     }
 } catch {
     fail("Namen nicht geladen: \(error)")

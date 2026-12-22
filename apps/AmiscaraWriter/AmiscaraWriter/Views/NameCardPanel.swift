@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The card of the name under the cursor, beside the text: name and kind of
-/// the entry, whether it is a draft, its filled fields and the start of its
-/// text. For a suggestion every entry it may mean. The card stays while the
+/// the entry, whether it is a draft, at the date of the scene the age and the
+/// values of the history, its filled fields and the start of its text. For a suggestion every entry it may mean. The card stays while the
 /// author writes on, until the cursor comes to another name. At a new name,
 /// one the almanac does not know, it offers to add it as a draft.
 struct NameCardPanel: View {
@@ -59,7 +59,7 @@ struct NameCardPanel: View {
                     }
                     ForEach(Array(cards.enumerated()), id: \.element.key) { index, card in
                         if index > 0 { Divider() }
-                        NameCardView(card: card)
+                        NameCardView(card: card, stand: session.names.stand(of: card))
                     }
                     notice
                 }
@@ -149,9 +149,10 @@ private struct NewNameView: View {
     }
 }
 
-/// One card of an entry.
+/// One card of an entry, with its stand at the date of the scene if it has one.
 private struct NameCardView: View {
     let card: NameCard
+    let stand: NameCardStand?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -167,6 +168,10 @@ private struct NameCardView: View {
                 Text("Entwurf")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            if let stand {
+                StandView(stand: stand)
+                Divider()
             }
             if !card.fields.isEmpty {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
@@ -185,6 +190,36 @@ private struct NameCardView: View {
                 Text(verbatim: summary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// "Stand am …", the age and the values of the history at the date of the
+/// scene; values that may not hold then are marked "(unsicher)".
+private struct StandView: View {
+    let stand: NameCardStand
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Stand am \(stand.date)")
+                .foregroundStyle(.secondary)
+            if let age = stand.age {
+                Text(verbatim: age)
+                    .textSelection(.enabled)
+            }
+            if !stand.states.isEmpty {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
+                    ForEach(Array(stand.states.enumerated()), id: \.offset) { _, state in
+                        GridRow {
+                            Text(verbatim: state.statement)
+                                .foregroundStyle(.secondary)
+                            Text(verbatim: NameMarks.valueText(state))
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
             }
         }
     }

@@ -6,6 +6,23 @@ struct NameCardField: Equatable, Sendable {
     let value: String
 }
 
+/// A value of the history of an entry that holds at a date.
+struct NameCardState: Equatable, Sendable {
+    let statement: String
+    let value: String
+    /// `false` if the value may not hold yet or any more at that date.
+    let certain: Bool
+}
+
+/// What the card of an entry shows at the date of a scene.
+struct NameCardStand: Equatable, Sendable {
+    /// The date as text, as `ScannedNames.dates` and the surface name it.
+    let date: String
+    /// The age of a figure as a whole line, e.g. "Alter 31" or "verstorben".
+    let age: String?
+    let states: [NameCardState]
+}
+
 /// What the card of an entry shows, beside the editor and on hover.
 struct NameCard: Equatable, Sendable {
     /// `<kind>:<id>`, as the marks of the surface name the entry.
@@ -17,6 +34,8 @@ struct NameCard: Equatable, Sendable {
     let fields: [NameCardField]
     /// The start of the text of the entry.
     let summary: String?
+    /// What it shows at each date at which it has a mark.
+    var stands: [NameCardStand] = []
 }
 
 /// A place in the text that names entries, in UTF-16 units of the text it was found in.
@@ -27,6 +46,9 @@ struct NameMarkValue: Equatable, Sendable {
     let keys: [String]
     /// Exactly one entry is meant; if not, a suggestion.
     let certain: Bool
+    /// Index in `ScannedNames.dates`: the date of the scene it stands in;
+    /// `nil` without a readable one.
+    var date: Int? = nil
 }
 
 /// The kind a new name is offered as first; the surface names it so.
@@ -57,6 +79,8 @@ struct ScannedNames: Equatable, Sendable {
     var cards: [NameCard] = []
     /// The names the almanac does not know, by their start.
     var unknown: [NewNameMark] = []
+    /// The readable dates of the scenes the marks stand in, as text.
+    var dates: [String] = []
 }
 
 /// Which recognition of names counts and which cards the side shows.
@@ -67,7 +91,9 @@ struct ScannedNames: Equatable, Sendable {
 /// The side keeps the last cards under the cursor until the cursor comes to
 /// another name or the chapter changes. At a new name it offers to add it as
 /// a draft; one at a time, and once it is added, its card follows as soon as
-/// a result has it.
+/// a result has it. Each card shows its stand at the date of the scene of
+/// the mark under the cursor, found by the text of the date, so that a new
+/// result finds it again; without one, none.
 struct NameMarks {
     /// Counts every request; a result of an older one is dropped.
     private(set) var generation = 0
@@ -79,6 +105,8 @@ struct NameMarks {
     private(set) var shown: [NameCard] = []
     /// Whether the shown cards are those of a certain mark; if not, a suggestion.
     private(set) var shownCertain = true
+    /// The date of the scene of the mark the cards are shown for, as text.
+    private(set) var shownDate: String?
     /// The new name the side offers instead of cards, if the cursor came to one last.
     private(set) var shownNew: NewName?
     /// The name being added to the almanac; no second one starts meanwhile.
@@ -106,6 +134,7 @@ struct NameMarks {
             if !keepShown {
                 shown = []
                 shownCertain = true
+                shownDate = nil
                 shownNew = nil
                 notice = nil
                 cardToShow = nil
@@ -128,21 +157,24 @@ struct NameMarks {
         if let key = cardToShow, let card = byKey[key] {
             shown = [card]
             shownCertain = true
+            shownDate = nil
             shownNew = nil
             cardToShow = nil
         }
         return true
     }
 
-    /// The cursor came to a mark with `keys`: the side shows their cards.
-    /// Keys without a card leave what is shown.
-    mutating func cursor(keys: [String], certain: Bool) {
+    /// The cursor came to a mark with `keys` in a scene with `date` (text):
+    /// the side shows their cards at that date. Keys without a card leave
+    /// what is shown.
+    mutating func cursor(keys: [String], certain: Bool, date: String? = nil) {
         guard let names = latest?.names else { return }
         let byKey = Dictionary(names.cards.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let cards = keys.compactMap { byKey[$0] }
         guard !cards.isEmpty else { return }
         shown = cards
         shownCertain = certain
+        shownDate = date
         shownNew = nil
         notice = nil
         cardToShow = nil
@@ -154,8 +186,22 @@ struct NameMarks {
         shownNew = NewName(name: name, kind: kind)
         shown = []
         shownCertain = true
+        shownDate = nil
         notice = nil
         cardToShow = nil
+    }
+
+    /// What `card` shows at the date of the mark under the cursor; `nil`
+    /// without a date or without a stand there.
+    func stand(of card: NameCard) -> NameCardStand? {
+        guard let shownDate else { return nil }
+        return card.stands.first { $0.date == shownDate }
+    }
+
+    /// A value of a stand as the card shows it: one that may not hold at
+    /// the date with " (unsicher)".
+    static func valueText(_ state: NameCardState) -> String {
+        state.certain ? state.value : state.value + " (unsicher)"
     }
 
     /// Whether the new name offered was just added and its card has not come
@@ -210,6 +256,7 @@ struct NameMarks {
         latest = nil
         shown = []
         shownCertain = true
+        shownDate = nil
         shownNew = nil
         notice = nil
         cardToShow = nil

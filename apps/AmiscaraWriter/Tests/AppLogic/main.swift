@@ -2825,6 +2825,49 @@ do {
     check(names.shown.isEmpty, "danach leert ein anderes Kapitel die Karte wieder")
 }
 
+// Karteikarte zum Datum der Szene: der Stand folgt dem Datum der Marke unter dem Cursor (#35)
+do {
+    let frueh = NameCardStand(
+        date: "2. April 1488", age: "Alter 31",
+        states: [NameCardState(statement: "Beruf", value: "Schreiberin", certain: true)])
+    let spaet = NameCardStand(
+        date: "1491", age: "Alter 33 oder 34",
+        states: [NameCardState(statement: "Beruf", value: "Rätin", certain: false)])
+    let merle = NameCard(
+        key: "figure:merle", name: "Merle", kind: "Figur", draft: false, fields: [], summary: nil,
+        stands: [frueh, spaet])
+    let gefunden = ScannedNames(
+        marks: [
+            NameMarkValue(from: 0, to: 5, keys: [merle.key], certain: true, date: 0),
+            NameMarkValue(from: 20, to: 25, keys: [merle.key], certain: true, date: 1),
+        ],
+        cards: [merle], dates: ["2. April 1488", "1491"])
+    var names = NameMarks()
+    let erste = names.request(chapter: "01/a.md")
+    check(names.finish(generation: erste, chapter: "01/a.md", version: 1, names: gefunden), "das Ergebnis zählt")
+    names.cursor(keys: [merle.key], certain: true, date: "2. April 1488")
+    check(names.stand(of: names.shown[0]) == frueh, "die Karte zeigt den Stand der ersten Szene")
+    names.cursor(keys: [merle.key], certain: true, date: "1491")
+    check(names.stand(of: names.shown[0]) == spaet, "in der zweiten Szene den Stand der zweiten")
+    names.cursor(keys: [merle.key], certain: true, date: nil)
+    check(names.stand(of: names.shown[0]) == nil, "ohne Datum kein Stand")
+    names.cursor(keys: [merle.key], certain: true, date: "1500")
+    check(names.stand(of: names.shown[0]) == nil, "ohne Stand an diesem Datum keiner")
+    // Ein neues Ergebnis: der Stand mit demselben Datum gilt weiter, ein geändertes Datum fehlt.
+    names.cursor(keys: [merle.key], certain: true, date: "1491")
+    let neu = NameCard(
+        key: merle.key, name: "Merle", kind: "Figur", draft: false, fields: [], summary: nil,
+        stands: [NameCardStand(date: "1491", age: "Alter 34", states: [])])
+    let zweite = names.request(chapter: "01/a.md")
+    check(names.finish(generation: zweite, chapter: "01/a.md", version: 2, names: ScannedNames(cards: [neu])),
+          "das neue Ergebnis zählt")
+    check(names.stand(of: names.shown[0])?.age == "Alter 34", "der Stand kommt aus dem neuen Ergebnis")
+    _ = names.request(chapter: "01/b.md")
+    check(names.shownDate == nil, "im anderen Kapitel ist das Datum vergessen")
+    check(NameMarks.valueText(spaet.states[0]) == "Rätin (unsicher)", "ein unsicherer Wert ist markiert")
+    check(NameMarks.valueText(frueh.states[0]) == "Schreiberin", "ein sicherer Wert steht allein")
+}
+
 // Neue Namen: die Seite bietet sie an, legt einen nach dem anderen an und zeigt danach die Karte
 do {
     let merle = NameCard(key: "figure:merle", name: "Merle", kind: "Figur", draft: false, fields: [], summary: nil)

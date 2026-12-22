@@ -312,7 +312,9 @@ final class SeriesSession {
         self.editor = editor
         editor.onChanged = { [weak self] version in self?.editorChanged(version: version) }
         editor.onText = { [weak self] text in self?.editorText(text) }
-        editor.onCursorNames = { [weak self] keys, certain in self?.cursorNames(keys: keys, certain: certain) }
+        editor.onCursorNames = { [weak self] keys, certain, date in
+            self?.cursorNames(keys: keys, certain: certain, date: date)
+        }
         editor.onCursorNew = { [weak self] name, kind in self?.cursorNew(name: name, kind: kind) }
         editor.onNameAtCursor = { [weak self] request, name in self?.nameAtCursor(request: request, name: name) }
     }

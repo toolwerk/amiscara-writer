@@ -221,7 +221,7 @@ fn an_ignored_word_is_added_to_the_exceptions_and_no_longer_new() {
     let text = "Sie traf Quastenfels mit Markt.";
     let scanner = NameScanner::open(path.clone()).expect("scanner");
     let unknown: Vec<String> = scanner
-        .scan(text.to_owned())
+        .scan(text.to_owned(), None)
         .unknown
         .into_iter()
         .map(|u| u.name)
@@ -241,7 +241,7 @@ fn an_ignored_word_is_added_to_the_exceptions_and_no_longer_new() {
     );
     let scanner = NameScanner::open(path.clone()).expect("scanner");
     let unknown: Vec<String> = scanner
-        .scan(text.to_owned())
+        .scan(text.to_owned(), None)
         .unknown
         .into_iter()
         .map(|u| u.name)

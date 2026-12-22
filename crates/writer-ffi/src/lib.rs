@@ -68,7 +68,8 @@ pub use import::{
     import_apply, import_inspect, import_plan, import_targets,
 };
 pub use names::{
-    CardField, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner, RecognizedNames, UnknownMark,
+    CardField, CardStand, CardState, EntryCard, MAX_NAME_MARKS, NameMark, NameScanner,
+    RecognizedNames, UnknownMark,
 };
 pub use register::{
     FigureRegister, RegisterBook, RegisterChapter, RegisterFigure, load_figure_register,

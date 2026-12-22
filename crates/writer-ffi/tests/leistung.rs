@@ -53,14 +53,21 @@ fn write(path: &Path, text: &str) {
 }
 
 /// `chars` characters of text or a little more in `scenes` scenes, one wiki-link in
-/// every sentence; `seed` varies the names without chance.
-fn prose(chars: usize, scenes: usize, seed: usize) -> String {
+/// every sentence; `seed` varies the names without chance. With `year` each scene begins
+/// with a date of its own in that year.
+fn prose(chars: usize, scenes: usize, seed: usize, year: Option<usize>) -> String {
     let mut text = String::new();
     let mut length = 0;
     let mut sentence = 0;
     for scene in 0..scenes {
         if scene > 0 {
             text.push_str("\n\n---\n\n");
+        }
+        if let Some(year) = year {
+            text.push_str(&format!(
+                "<!-- datum: {year}-{:02}-15 -->\n",
+                1 + scene % 12
+            ));
         }
         while length < chars * (scene + 1) / scenes {
             let name = format!("Figur {}", (seed * 31 + sentence * 7) % ENTRIES);
@@ -149,7 +156,8 @@ fn write_series(root: &Path) {
             ),
         );
         for chapter in 1..=CHAPTERS {
-            let chars = if (book, chapter) == (LARGE_BOOK, 1) {
+            let large = (book, chapter) == (LARGE_BOOK, 1);
+            let chars = if large {
                 LARGE_CHAPTER_CHARS
             } else {
                 CHAPTER_CHARS
@@ -162,7 +170,7 @@ fn write_series(root: &Path) {
                     book * chapter,
                     1 + (chapter - 1) * 12 / CHAPTERS,
                     1 + chapter % 28,
-                    prose(chars, SCENES, book * 100 + chapter),
+                    prose(chars, SCENES, book * 100 + chapter, large.then_some(year)),
                 ),
             );
         }
@@ -405,14 +413,35 @@ fn misst_grosse_reihe() {
     measure(&mut over, "Namen-Erkenner öffnen", SHEET_LIMIT, || {
         NameScanner::open(path.clone()).expect("scanner");
     });
+    // With the date of each scene and the cards at it, as the app asks.
+    let chapter = format!("baende/{LARGE_BOOK:02}-band/manuskript/01-kapitel.md");
+    let scan = |scanner: &NameScanner| {
+        let names = scanner.scan(large.clone(), Some(chapter.clone()));
+        assert!(!names.marks.is_empty());
+        assert_eq!(names.dates.len(), SCENES);
+        assert!(names.cards.iter().any(|card| !card.stands.is_empty()));
+    };
+    // The first scan after opening also reads the histories of the entries.
+    let mut times: Vec<f64> = (0..RUNS)
+        .map(|_| {
+            let scanner = NameScanner::open(path.clone()).expect("scanner");
+            let began = Instant::now();
+            scan(&scanner);
+            began.elapsed().as_secs_f64()
+        })
+        .collect();
+    report(
+        &mut over,
+        "Namen im größten Kapitel erkennen, erster Lauf",
+        NAMES_LIMIT,
+        &mut times,
+    );
     let scanner = NameScanner::open(path.clone()).expect("scanner");
     measure(
         &mut over,
         "Namen im größten Kapitel erkennen",
         NAMES_LIMIT,
-        || {
-            assert!(!scanner.scan(large.clone()).marks.is_empty());
-        },
+        || scan(&scanner),
     );
     measure_index(&mut over, &root, &large_path, &large);
     measure_beside_index(&mut over, &root, &path, &large);

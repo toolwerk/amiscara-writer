@@ -270,3 +270,28 @@ fn an_index_that_cannot_be_used_leaves_the_mentions_out_and_says_why() {
     );
     assert_eq!(chapters_of(&courses), [("04.md", false)]);
 }
+
+/// While another program writes the index, the course stays without mentions and says
+/// why, as before (#372, decision 3).
+#[test]
+fn a_build_of_another_program_leaves_the_mentions_out_of_the_course() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    series_with_tanns(dir.path());
+    let cache = tempfile::tempdir().expect("cache");
+    let jost = load(dir.path(), Some("jost"), &cache).expect("Jost");
+    assert_eq!(chapters_of(&jost), [("02.md", true), ("04.md", false)]);
+    write(dir.path(), "baende/band-1/manuskript/05.md", "Jost kam.\n");
+    let file = MentionIndex::open(cache.path(), dir.path())
+        .expect("index")
+        .path()
+        .to_owned();
+    let other = rusqlite::Connection::open(&file).expect("second connection");
+    other
+        .execute_batch("BEGIN EXCLUSIVE; DELETE FROM chapter;")
+        .expect("lock");
+
+    let busy = load(dir.path(), Some("jost"), &cache).expect("Jost while locked");
+    assert_eq!(busy.mention_problem, writer_index::BUSY_TEXT);
+    assert_eq!(chapters_of(&busy), [("04.md", false)]);
+    other.execute_batch("ROLLBACK").expect("rollback");
+}

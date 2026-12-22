@@ -60,6 +60,16 @@ fn series(calendar: bool) -> TempDir {
     );
     write(
         root,
+        "almanach/figuren/wache.md",
+        "---\nname: Die Wache\ngeburt: 1450\ntod: Band 1\n---\n",
+    );
+    write(
+        root,
+        "almanach/figuren/findling.md",
+        "---\nname: Der Findling\ngeburt: Band 1\n---\n",
+    );
+    write(
+        root,
         "almanach/figuren/greta.md",
         "---\nname: Greta Tann\n---\n\n## Verlauf\n\n- ab 1485 | Rang | Gehilfin\n",
     );
@@ -184,6 +194,22 @@ fn the_age_is_sharp_vague_dead_or_unborn() {
     assert_eq!(age("alte", "1479").as_deref(), Some("Alter 78 oder 79"));
     assert_eq!(age("kind", "1488").as_deref(), Some("noch nicht geboren"));
     assert_eq!(age("kind", "1500").as_deref(), Some("Alter 0"));
+}
+
+#[test]
+fn the_same_book_is_the_same_time_for_death_and_birth() {
+    let dir = series(true);
+    let folder = load_series(dir.path()).expect("series");
+    let age = |id: &str, on: &str| card(&folder, id, on).and_then(|c| c.age);
+    // Died in `Band 1`: in a scene dated `Band 1` the figure is still there.
+    assert_eq!(age("wache", "Band 1").as_deref(), Some("Alter 37 oder 38"));
+    assert_eq!(age("wache", "1489").as_deref(), Some("verstorben"));
+    // Born in `Band 1`: in a scene dated `Band 1` the figure is already born.
+    assert_eq!(age("findling", "Band 1").as_deref(), Some("Alter 0"));
+    assert_eq!(
+        age("findling", "1487").as_deref(),
+        Some("noch nicht geboren")
+    );
 }
 
 #[test]

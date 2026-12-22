@@ -187,7 +187,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 /// "Tann" may mean Greta and Jost Tann: a suggestion in chapter 1, confirmed for Jost in
-/// chapter 2; "Greta" in chapter 3 surely means Greta.
+/// chapter 2; "Greta" in chapter 3 surely means Greta; chapter 4 is told by Jost.
 fn series_with_tanns(root: &Path) {
     write(root, "reihe.yml", "titel: Hafen\n");
     write(
@@ -204,6 +204,11 @@ fn series_with_tanns(root: &Path) {
     write(root, "baende/band-1/manuskript/01.md", "Tann schwieg.\n");
     write(root, "baende/band-1/manuskript/02.md", "Tann ging.\n");
     write(root, "baende/band-1/manuskript/03.md", "Greta kam.\n");
+    write(
+        root,
+        "baende/band-1/manuskript/04.md",
+        "---\npov: Jost Tann\n---\nText.\n",
+    );
     let decision = MentionDecision {
         place: Places::new("Tann ging.\n").at(&(0..4)),
         entry: Some(EntryRef {
@@ -237,11 +242,11 @@ fn certain_and_confirmed_mentions_count_suggestions_do_not() {
     let cache = tempfile::tempdir().expect("cache");
     let jost = load(dir.path(), Some("jost"), &cache).expect("Jost");
     assert_eq!(jost.mention_problem, "");
-    assert_eq!(chapters_of(&jost), [("02.md", true)]);
+    assert_eq!(chapters_of(&jost), [("02.md", true), ("04.md", false)]);
     let greta = load(dir.path(), Some("greta"), &cache).expect("Greta");
     assert_eq!(chapters_of(&greta), [("03.md", true)]);
     let counts: Vec<_> = greta.figures.iter().map(|f| f.appearances).collect();
-    assert_eq!(counts, [1, 1]);
+    assert_eq!(counts, [1, 2]);
 }
 
 #[test]
@@ -253,7 +258,8 @@ fn an_index_that_cannot_be_used_leaves_the_mentions_out_and_says_why() {
     let courses = load_figure_course_in(&path_string(dir.path()), Some("jost"), Some(&inside))
         .expect("course");
     assert!(!courses.mention_problem.is_empty());
-    assert!(chapters_of(&courses).is_empty());
+    // What is written down stays.
+    assert_eq!(chapters_of(&courses), [("04.md", false)]);
     assert!(!inside.exists());
 
     let courses =
@@ -262,4 +268,5 @@ fn an_index_that_cannot_be_used_leaves_the_mentions_out_and_says_why() {
         courses.mention_problem,
         "Das System nennt keinen Ordner für den Index."
     );
+    assert_eq!(chapters_of(&courses), [("04.md", false)]);
 }

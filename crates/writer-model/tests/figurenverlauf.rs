@@ -749,6 +749,11 @@ fn a_chapter_that_only_mentions_the_figure_is_an_appearance_marked_as_such() {
         marked(&ada.books[0]),
         [("Anfang", false), ("Fund", false), ("Mitte", false)]
     );
+    // The chapter only mentions Bo; Ada stands there with a link and stays a real appearance.
+    assert_eq!(
+        marked(&ada.books[1]),
+        [("Wiedersehen", false), ("Rat", false)]
+    );
 }
 
 #[test]

@@ -328,7 +328,8 @@ private struct FigureCourseAppearanceRow: View {
 
 /// The point of an appearance: filled for a chapter or event the figure is
 /// written down for, a dashed and paler ring for a chapter that only
-/// mentions it, as on the timeline.
+/// mentions it. The same idea as the bars of the timeline; the dash is
+/// finer, because a point is much smaller than a bar.
 private struct FigureCoursePoint: View {
     let appearance: CourseAppearance
     let size: CGFloat

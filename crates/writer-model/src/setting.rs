@@ -1013,6 +1013,26 @@ mod tests {
                 "titel: A\nerwaehnungen:\n  ignoriert: ~\n",
                 "titel: A\nerwaehnungen:\n  ignoriert: [Markt]\n",
             ),
+            (
+                "titel: A",
+                "titel: A\nerwaehnungen:\n  ignoriert: [Markt]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ignoriert: []\n",
+                "titel: A\nerwaehnungen:\n  ignoriert: [Markt]\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ignoriert:\n  - Stempel\n",
+                "titel: A\nerwaehnungen:\n  ignoriert:\n  - Stempel\n  - Markt\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ignoriert:\nziel: 1\n",
+                "titel: A\nerwaehnungen:\n  ignoriert: [Markt]\nziel: 1\n",
+            ),
+            (
+                "titel: A\nerwaehnungen:\n  ignoriert: null # leer\n",
+                "titel: A\nerwaehnungen:\n  ignoriert: [Markt] # leer\n",
+            ),
         ] {
             assert_eq!(
                 add_ignored_name(text, "Markt").as_deref(),

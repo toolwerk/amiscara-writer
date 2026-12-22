@@ -1,12 +1,12 @@
-//! Setting typography, calendar file and the exceptions of names of a series in its
+//! Setting typography, calendar file and the ignored names of a series in its
 //! `reihe.yml`.
 
 use std::fs;
 use std::path::Path;
 
 use writer_ffi::{
-    DashStyle, NameScanner, QuoteStyle, SeriesTypography, SettingFailure,
-    add_series_mention_exception, load_series, set_series_calendar, set_series_typography,
+    DashStyle, NameScanner, QuoteStyle, SeriesTypography, SettingFailure, add_series_ignored_name,
+    load_series, set_series_calendar, set_series_typography,
 };
 
 const SERIES: &str = "# Reihe\ntitel: Reihe\nkalender: almanach/zeit/kalender.md # eigener\ntypografie:\n  anfuehrungszeichen: deutsch\ntagesziel_woerter: 500\n";
@@ -215,7 +215,7 @@ fn a_missing_or_linked_file_is_not_changed() {
 }
 
 #[test]
-fn an_ignored_word_is_added_to_the_exceptions_and_no_longer_new() {
+fn an_ignored_word_is_added_to_the_ignored_names_and_no_longer_new() {
     let dir = series(SERIES);
     let path = path_string(dir.path());
     let text = "Sie traf Quastenfels mit Markt.";
@@ -228,16 +228,16 @@ fn an_ignored_word_is_added_to_the_exceptions_and_no_longer_new() {
         .collect();
     assert_eq!(unknown, ["Quastenfels", "Markt"]);
 
-    add_series_mention_exception(path.clone(), "Markt".to_owned()).expect("add");
+    add_series_ignored_name(path.clone(), "Markt".to_owned()).expect("add");
     assert_eq!(
         file(&dir),
-        format!("{SERIES}erwaehnungen:\n  ausnahmen: [Markt]\n")
+        format!("{SERIES}erwaehnungen:\n  ignoriert: [Markt]\n")
     );
     // Twice is once.
-    add_series_mention_exception(path.clone(), "markt".to_owned()).expect("again");
+    add_series_ignored_name(path.clone(), "markt".to_owned()).expect("again");
     assert_eq!(
         file(&dir),
-        format!("{SERIES}erwaehnungen:\n  ausnahmen: [Markt]\n")
+        format!("{SERIES}erwaehnungen:\n  ignoriert: [Markt]\n")
     );
     let scanner = NameScanner::open(path.clone()).expect("scanner");
     let unknown: Vec<String> = scanner
@@ -248,10 +248,18 @@ fn an_ignored_word_is_added_to_the_exceptions_and_no_longer_new() {
         .collect();
     assert_eq!(unknown, ["Quastenfels"]);
 
-    let refused = add_series_mention_exception(path, "zwei Worte".to_owned());
+    let refused = add_series_ignored_name(path, "zwei Worte".to_owned());
     assert!(
         matches!(refused, Err(SettingFailure::Refused { .. })),
         "{refused:?}"
     );
     assert_eq!(names(&dir), ["reihe.yml"]);
+}
+
+#[test]
+fn ignoring_leaves_the_exceptions_alone() {
+    let text = format!("{SERIES}erwaehnungen:\n  ausnahmen: [Stempel] # Ämter\n");
+    let dir = series(&text);
+    add_series_ignored_name(path_string(dir.path()), "Quastenfels".to_owned()).expect("add");
+    assert_eq!(file(&dir), format!("{text}  ignoriert: [Quastenfels]\n"));
 }

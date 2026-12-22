@@ -151,7 +151,7 @@ private struct NewNameView: View {
                 .fixedSize()
                 if !new.name.contains(" ") {
                     Button("Ignorieren") { session.ignoreName(new.name) }
-                        .help("Das Wort gilt in dieser Reihe nie mehr allein als Name (erwaehnungen.ausnahmen in reihe.yml)")
+                        .help("Writer bietet das Wort in dieser Reihe nicht mehr als neuen Namen an (erwaehnungen.ignoriert in reihe.yml)")
                 }
             }
         }

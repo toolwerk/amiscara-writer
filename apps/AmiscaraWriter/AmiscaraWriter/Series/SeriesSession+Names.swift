@@ -204,14 +204,15 @@ extension SeriesSession {
         }
     }
 
-    /// "Ignorieren": puts the single word `word` in the exceptions of the
-    /// series (`erwaehnungen.ausnahmen` in `reihe.yml`), so that it never
-    /// counts as a name alone, then loads the series again.
+    /// "Ignorieren": puts the single word `word` in the ignored names of the
+    /// series (`erwaehnungen.ignoriert` in `reihe.yml`), so that it is never
+    /// offered as a new name; as a mention of an entry it still counts. Then
+    /// loads the series again.
     func ignoreName(_ word: String) {
         let path = path
         Task {
             let result = await Task.detached {
-                Result { try addSeriesMentionException(seriesPath: path, word: word) }
+                Result { try addSeriesIgnoredName(seriesPath: path, word: word) }
             }.value
             switch result {
             case .success:

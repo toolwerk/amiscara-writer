@@ -194,3 +194,5 @@ Seit #35 bekommt jede Marke das Datum ihrer Szene und jede Karte ihren Stand zu 
 | Tastendruck mit Namen im Text (95. Perzentil) | 0,0003 und 0,0003 (0,0002) | 0,016 |
 
 Alle übrigen Messpunkte blieben in beiden Durchgängen unter ihren Grenzen. Vor #366 lag "Wörter im größten Kapitel" mit den Zeilen `<!-- datum: … -->` schon ohne #35 bei 0,017 s über der Grenze, weil jeder Kommentar einen zweiten Durchgang über den Text auslöste. Die Daten der Szenen und die Stände kosten die Erkennung rund 0,005 bis 0,009 s: Die Szenen liest Writer nur, wenn der Text einen Kommentar mit `datum` oder `ende` hat, das Datum jeder Marke findet er per binärer Suche, und Alter und Stand rechnet er je Eintrag und Datum nur einmal.
+
+Ein dritter Durchgang auf dem Stand nach dem Nachziehen von `main` (mit #370, Merge `a7cd9d2`) bei Last 15 bis 26 blieb ebenfalls unter allen Grenzen: Reihe laden 0,36 s, Wörter im größten Kapitel 0,011 s, Namen-Erkenner öffnen 0,40 s, Namen erkennen im ersten Lauf und danach je 0,071 s, Tastendruck 0,0002 bis 0,0003 s.

@@ -129,7 +129,7 @@ impl<'a> LineIndex<'a> {
     }
 
     /// Rounds a byte offset in `body` down to a character boundary.
-    fn floor(&self, mut byte: usize) -> usize {
+    pub(crate) fn floor(&self, mut byte: usize) -> usize {
         byte = byte.min(self.body.len());
         while !self.body.is_char_boundary(byte) {
             byte -= 1;

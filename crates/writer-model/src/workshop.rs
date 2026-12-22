@@ -31,14 +31,20 @@ pub struct Workshop {
 /// Reads the workshop of a chapter file. Never fails.
 #[must_use]
 pub fn read_workshop(markdown: &str) -> Workshop {
-    let all = blocks(markdown);
-    let section =
-        workshop_start(&all).map(|i| span(all[i].pos, all.last().map_or(all[i].pos, |b| b.pos)));
+    let section = workshop_section(markdown);
     let comments = comments(markdown)
         .into_iter()
         .filter(|c| section.is_none_or(|s| c.bytes.start < s.bytes.start))
         .collect();
     Workshop { section, comments }
+}
+
+/// From the start of the heading that opens the workshop of a chapter file to the end of
+/// its last block, as [`Workshop::section`]; `None` without such a heading. Without the
+/// comments, which [`read_workshop`] looks for as well. Never fails.
+pub(crate) fn workshop_section(markdown: &str) -> Option<Pos> {
+    let all = blocks(markdown);
+    workshop_start(&all).map(|i| span(all[i].pos, all.last().map_or(all[i].pos, |b| b.pos)))
 }
 
 /// The manuscript text of a chapter file: without byte order mark, front matter (with
@@ -54,7 +60,7 @@ pub fn read_workshop(markdown: &str) -> Workshop {
 /// plain text, the comments are cut as text and nothing is written anew. Never fails.
 #[must_use]
 pub fn manuscript_text(markdown: &str) -> String {
-    let workshop = read_workshop(markdown);
+    let section = workshop_section(markdown);
     let model = parse(markdown);
     let comments = comment_cuts(markdown);
     let mut cut: Vec<CommentCut> = Vec::new();
@@ -80,7 +86,7 @@ pub fn manuscript_text(markdown: &str) -> String {
     if writer_markdown::too_many_marks(markdown).is_some() {
         return plain_manuscript(&markdown[body_start..]);
     }
-    let Some(section) = workshop.section else {
+    let Some(section) = section else {
         cut.extend(comments);
         return without(markdown, 0, markdown.len(), cut);
     };

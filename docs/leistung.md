@@ -167,3 +167,19 @@ Gemessen am 2026-12-21 auf demselben Mac (Apple M4 Max, 16 Kerne, 128 GB, macOS 
 Vier der fünf Durchgänge blieben unter allen Grenzen. Im dritten stieg die Last während der Messung von 10 auf 23; dort lagen Laden (0,87 s), Almanach (0,70 s) und Zeitstrahl (0,59 s) mit Index im Hintergrund über 0,5 s, Laden und Almanach auch im schnellsten Lauf. In den übrigen Durchgängen kostete der Aufbau nebenher höchstens 0,02 s; der Ausreißer kam von der Last, nicht vom Index. Bei einem sechsten Durchgang und bei elf weiteren Läufen nur der Messung des Kerns lag der Zeitstrahl zweimal über der Grenze (0,61 und 0,77 s, schnellster Lauf 0,42 und 0,63 s, Last 5 bis 9), alle anderen Messpunkte darunter; in den übrigen Läufen lag er bei 0,40 bis 0,46 s. Ein Nachziehen ohne Änderung schreibt nichts in den Index, das Stocken kommt also nicht vom Schreiben. Die Ausreißer fielen in Zeiten, in denen andere Bauten liefen. Ein Durchgang nach dem Nachziehen von `main` (mit der Erkennung der Namen im Editor, #27) blieb bei einer Last von 16 bis 30 unter allen Grenzen. Eine Messung auf einem ruhigen Rechner steht weiter aus.
 
 Der Zeitstrahl brauchte mit dem Index aus #198 vor diesen Änderungen 0,53 s (Last 12 bis 15), knapp über der Grenze. Er holte aus dem Index auch alle Verweise, auf der Messreihe rund 65 000 Stellen, obwohl er die Verweise beim Laden schon selbst liest. Jetzt holt er nur Namen, Aliase und Namensteile; das Ergebnis bleibt gleich, und der Zeitstrahl liegt bei 0,40 bis 0,42 s. Vom Rest des Mehraufwands entfallen rund 0,025 s auf das Nachziehen des Index: Writer liest dafür jedes Kapitel und vergleicht seine Prüfsumme.
+
+## Karteikarte zum Datum der Szene (#35)
+
+Seit #35 bekommt jede Marke das Datum ihrer Szene und jede Karte ihren Stand zu diesem Datum (Alter und Verlaufswerte). In der Messreihe beginnt dafür jede der drei Szenen des größten Kapitels mit einer Zeile `<!-- datum: … -->`, und "Namen im größten Kapitel erkennen" übergibt das Kapitel wie die App. Neu ist "Namen im größten Kapitel erkennen, erster Lauf": die erste Erkennung nach dem Öffnen des Erkenners, die auch die Verläufe der Einträge liest. Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, Stand `478c72a` (mit #366), zwei Durchgänge von `scripts/leistung.sh` hintereinander bei Last 15 bis 20. Je Messpunkt die beiden Mediane in Sekunden, dahinter der schnellste einzelne Lauf.
+
+| Messpunkt | Median s | Grenze s |
+|---|---|---|
+| Reihe laden (einmal) | 0,36 und 0,45 (0,36) | 0,5 |
+| Wörter im größten Kapitel | 0,011 und 0,011 (0,011) | 0,016 |
+| Namen-Erkenner öffnen | 0,40 und 0,41 (0,39) | 0,5 |
+| Namen im größten Kapitel erkennen, erster Lauf | 0,074 und 0,073 (0,072) | 0,1 |
+| Namen im größten Kapitel erkennen | 0,071 und 0,071 (0,070) | 0,1 |
+| Tastendruck im Editor (95. Perzentil) | 0,0003 und 0,0003 (0,0002) | 0,016 |
+| Tastendruck mit Namen im Text (95. Perzentil) | 0,0003 und 0,0003 (0,0002) | 0,016 |
+
+Alle übrigen Messpunkte blieben in beiden Durchgängen unter ihren Grenzen. Vor #366 lag "Wörter im größten Kapitel" mit den Zeilen `<!-- datum: … -->` schon ohne #35 bei 0,017 s über der Grenze, weil jeder Kommentar einen zweiten Durchgang über den Text auslöste. Die Daten der Szenen und die Stände kosten die Erkennung rund 0,005 bis 0,009 s: Die Szenen liest Writer nur, wenn der Text einen Kommentar mit `datum` oder `ende` hat, das Datum jeder Marke findet er per binärer Suche, und Alter und Stand rechnet er je Eintrag und Datum nur einmal.

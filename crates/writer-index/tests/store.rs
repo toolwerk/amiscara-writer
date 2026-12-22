@@ -446,13 +446,15 @@ fn try_update_does_not_wait_for_a_build() {
     let started = std::time::Instant::now();
     assert!(!index.try_update(&folder).expect("busy is no error"));
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    // Afterwards `update` waits for the other program as before.
+    let started = std::time::Instant::now();
+    assert!(index.update(&folder).is_err_and(|e| e.is_busy()));
+    assert!(started.elapsed() >= std::time::Duration::from_secs(4));
     other.execute_batch("ROLLBACK").expect("rollback");
 
     assert!(index.try_update(&folder).expect("free"));
     let jost = index.appearances(EntryKind::Figure, "jost").expect("jost");
     assert_eq!(jost.first, place("band-1", "02-b.md", 1));
-    // Waiting as before once the lock is free.
-    index.update(&folder).expect("update");
 }
 
 /// A file without version, as another program leaves it for a moment while it creates the
@@ -512,5 +514,44 @@ fn tables_without_a_version_are_replaced() {
 
     let mut index = MentionIndex::open(&cache, &folder.root).expect("open");
     index.update(&folder).expect("update");
+    assert!(!index.is_empty().expect("empty"));
+}
+
+/// An index from before the write-ahead log is switched on the next opening and keeps what
+/// it holds.
+#[test]
+fn an_old_index_is_switched_to_the_log_and_kept() {
+    let dir = tempfile::tempdir().expect("temp");
+    let folder = load(&series(dir.path()));
+    let cache = dir.path().join("cache");
+    let path = {
+        let mut index = MentionIndex::open(&cache, &folder.root).expect("open");
+        index.update(&folder).expect("update");
+        index.path().to_owned()
+    };
+    let mode = |db: &rusqlite::Connection, set: &str| -> String {
+        db.query_row(&format!("PRAGMA journal_mode{set}"), [], |row| row.get(0))
+            .expect("journal mode")
+    };
+    {
+        let old = rusqlite::Connection::open(&path).expect("old");
+        assert_eq!(mode(&old, " = DELETE"), "delete");
+    }
+    let before = {
+        let old = rusqlite::Connection::open(&path).expect("old");
+        let count: i64 = old
+            .query_row("SELECT count(*) FROM mention", [], |row| row.get(0))
+            .expect("count");
+        count
+    };
+    assert!(before > 0);
+
+    let index = MentionIndex::open(&cache, &folder.root).expect("open");
+    let check = rusqlite::Connection::open(&path).expect("check");
+    assert_eq!(mode(&check, ""), "wal");
+    let after: i64 = check
+        .query_row("SELECT count(*) FROM mention", [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(after, before);
     assert!(!index.is_empty().expect("empty"));
 }

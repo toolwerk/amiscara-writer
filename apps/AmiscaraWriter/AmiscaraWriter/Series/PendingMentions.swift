@@ -6,6 +6,7 @@ import Foundation
 /// another program builds it. The sheet comes at once with what the index
 /// holds and loads again, waiting for the index, until the mentions are
 /// complete or the sheet goes away.
+@MainActor
 enum PendingMentions {
     /// Calls `first`, which does not wait for the index; while a load says
     /// its mentions are still pending, calls `waiting`, with a pause of a

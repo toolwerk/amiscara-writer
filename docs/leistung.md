@@ -9,7 +9,7 @@ Die Grenzen gelten auf einem Mac mit Apple Silicon für den Release-Bau. Eine im
 | Was der Autor tut | Grenze | Grund |
 |---|---|---|
 | Ein Zeichen tippen | 16 ms | ein Bild bei 60 Bildern je Sekunde |
-| Reihe öffnen, Almanach, Zeitstrahl, Figurenverlauf | je 0,5 s | darauf wartet er oft und mitten in der Arbeit |
+| Reihe öffnen, Almanach, Zeitstrahl, Figurenverlauf, Personenregister | je 0,5 s | darauf wartet er oft und mitten in der Arbeit |
 | Prüflauf und Schnappschuss der Reihe | je 3 s | selten und mit Absicht gestartet |
 | Erwähnungsindex der ganzen Reihe neu aufbauen, mit dem Laden der Reihe | 3 s | selten: beim ersten Öffnen des Zeitstrahls, nach einer neuen Version der Erkennung, nach einer Änderung im Almanach oder einer Entscheidung über einen Vorschlag oder mit `amiscara-writer index`; Zeitstrahl, Figurenverlauf und Personenregister erscheinen dann schon vorher, ohne die neuen Erwähnungen (#367, #382) |
 | Erwähnungsindex nach dem Sichern eines Kapitels nachziehen | 0,5 s | nach jedem Sichern, wenn danach der Zeitstrahl kommt |

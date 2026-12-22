@@ -10,14 +10,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 
-use writer_index::{Mention, Recognizer, UnknownName, Vocabulary, unknown_names};
+use writer_index::{
+    Certainty, Decisions, Mention, Places, Recognizer, UnknownName, Vocabulary, read_decisions,
+    unknown_names,
+};
 use writer_model::{BOOKS, Entry, FieldValue, MANUSCRIPT, MAX_MARKDOWN_BYTES, MentionRules};
 
 use crate::SeriesError;
 use crate::almanac::{EntryRef, EntryType};
+use crate::review::MentionPlace;
 
 /// Most marks one scan returns; far more than a chapter has names.
 pub const MAX_NAME_MARKS: usize = 20_000;
+
+/// Longest word of a place handed to the editor; the surface takes a place of at most 1000
+/// UTF-16 units with the fingerprint of the line and the number.
+const MAX_PLACE_WORD_BYTES: usize = 900;
 
 /// Characters of the start of the text an entry card shows at most, before "…".
 const SUMMARY_CHARS: usize = 240;
@@ -43,6 +51,8 @@ pub struct NameScanner {
     rules: MentionRules,
     /// The ordinary words of all chapters, as saved when it was made.
     vocabulary: Vocabulary,
+    /// What the author decided about suggestions; none if the file cannot be read.
+    decisions: Decisions,
 }
 
 /// A name in the text the almanac does not know yet, which the author may add as a draft.
@@ -71,6 +81,11 @@ pub struct NameMark {
     pub certain: bool,
     /// The entries it may mean, at least one, at most `writer_index::MAX_CANDIDATES`.
     pub entries: Vec<EntryRef>,
+    /// The place as the decisions know it, of a suggestion and of a confirmed place;
+    /// `None` of a place that is certain by itself.
+    pub place: Option<MentionPlace>,
+    /// The author confirmed the entry for this place (`pruefung/erwaehnungen.yml`).
+    pub confirmed: bool,
 }
 
 /// A filled field of the form of an entry, for its card.
@@ -139,10 +154,12 @@ impl NameScanner {
             })
             .collect();
         let vocabulary = vocabulary(Path::new(&path), &files);
+        let decisions = Decisions::new(&read_decisions(Path::new(&path)).unwrap_or_default());
         Ok(Arc::new(Self {
             entries: folder.entries,
             rules,
             vocabulary,
+            decisions,
         }))
     }
 
@@ -157,13 +174,15 @@ impl NameScanner {
                 unknown: Vec::new(),
             };
         }
-        let mentions = if self.entries.is_empty() {
+        let found = if self.entries.is_empty() {
             Vec::new()
         } else {
             Recognizer::new(&self.entries, &self.rules).mentions(&text)
         };
-        let mut unknown = unknown_names(&text, &mentions, &self.vocabulary, &self.rules);
+        // A place decided for no entry is still a known name, never a new one.
+        let mut unknown = unknown_names(&text, &found, &self.vocabulary, &self.rules);
         unknown.truncate(MAX_NAME_MARKS);
+        let mentions = self.decisions.apply(&text, found, &self.entries).mentions;
         let mut names = self.names(&text, &mentions[..mentions.len().min(MAX_NAME_MARKS)]);
         names.unknown = unknown_marks(&text, &unknown);
         names
@@ -228,6 +247,7 @@ fn unknown_marks(text: &str, unknown: &[UnknownName]) -> Vec<UnknownMark> {
 impl NameScanner {
     fn names(&self, text: &str, mentions: &[Mention]) -> RecognizedNames {
         let mut units = Utf16Units::new(text);
+        let places = Places::new(text);
         let mut shown = vec![false; self.entries.len()];
         let mut cards = Vec::new();
         let marks = mentions
@@ -243,6 +263,13 @@ impl NameScanner {
                     from: units.at(mention.bytes.start),
                     to: units.at(mention.bytes.end),
                     certain: mention.certainty.is_certain(),
+                    // A word longer than the surface takes as a place is not decided here.
+                    place: (!mention.certainty.is_certain()
+                        || mention.certainty == Certainty::Confirmed)
+                        .then(|| places.at(&mention.bytes))
+                        .filter(|place| place.word.len() <= MAX_PLACE_WORD_BYTES)
+                        .map(Into::into),
+                    confirmed: mention.certainty == Certainty::Confirmed,
                     entries: mention
                         .entries
                         .iter()

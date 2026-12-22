@@ -1,6 +1,6 @@
 import { ChangeSet, type EditorState, type Extension, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, hoverTooltip, type Tooltip } from "@codemirror/view";
-import type { NamenKarte, NamenMarke, NeueMarke } from "./protocol";
+import type { CursorName, NamenKarte, NamenMarke, NeueMarke } from "./protocol";
 
 /**
  * Erkannte Namen im Text: Die Hülle erkennt sie in einer Tipp-Pause im Text, den die Fläche
@@ -34,7 +34,13 @@ type Namen = {
 type NeuerName = { name: string; art: NeueMarke["art"] };
 
 /** Daten einer Marke, an der Dekoration gemerkt. Ein neuer Name hat keine Einträge. */
-type MarkenDaten = { eintraege: readonly string[]; sicher: boolean; neu?: NeuerName };
+type MarkenDaten = {
+  eintraege: readonly string[];
+  sicher: boolean;
+  stelle?: string;
+  bestaetigt?: boolean;
+  neu?: NeuerName;
+};
 
 /** Merkt sich den Text als gemeldet unter `version`; die Antwort der Hülle bezieht sich darauf. */
 export const merkeStand = StateEffect.define<number>();
@@ -49,6 +55,8 @@ export const setzeNamen = StateEffect.define<{
 
 function dekoration(marke: NamenMarke): Decoration {
   const namen: MarkenDaten = { eintraege: marke.eintraege, sicher: marke.sicher };
+  if (marke.stelle !== undefined) namen.stelle = marke.stelle;
+  if (marke.bestaetigt) namen.bestaetigt = true;
   return Decoration.mark({ class: marke.sicher ? "cm-name" : "cm-name cm-name-vorschlag", namen });
 }
 
@@ -63,7 +71,9 @@ function daten(deko: Decoration): MarkenDaten {
 }
 
 const schluesselVon = (daten: MarkenDaten) =>
-  daten.neu ? `neu|${daten.neu.art}|${daten.neu.name}` : `${daten.sicher}|${daten.eintraege.join("\n")}`;
+  daten.neu
+    ? `neu|${daten.neu.art}|${daten.neu.name}`
+    : `${daten.sicher}|${daten.bestaetigt === true}|${daten.stelle ?? ""}|${daten.eintraege.join("\n")}`;
 
 const namenFeld = StateField.define<Namen>({
   create: () => ({ staende: [], marken: Decoration.none, karten: new Map(), amCursor: "" }),
@@ -242,7 +252,7 @@ const karteImHover = hoverTooltip((view, pos): Tooltip | null => {
  * bleibt dann stehen. Ein neuer Text (`load`) beginnt ohne gemeldete Marke.
  */
 export function namen(
-  melde: (eintraege: readonly string[], sicher: boolean) => void,
+  melde: (eintraege: readonly string[], sicher: boolean, stelle: CursorName) => void,
   meldeNeu: (name: string, art: NeueMarke["art"]) => void = () => {},
 ): Extension {
   return [
@@ -255,7 +265,12 @@ export function namen(
       const marke = markeIn(jetzt.marken, update.state.selection.main.head);
       if (!marke) return;
       if (marke.daten.neu) meldeNeu(marke.daten.neu.name, marke.daten.neu.art);
-      else melde(marke.daten.eintraege, marke.daten.sicher);
+      else {
+        const stelle: CursorName = {};
+        if (marke.daten.stelle !== undefined) stelle.stelle = marke.daten.stelle;
+        if (marke.daten.bestaetigt) stelle.bestaetigt = true;
+        melde(marke.daten.eintraege, marke.daten.sicher, stelle);
+      }
     }),
   ];
 }

@@ -28,6 +28,7 @@ meine-reihe/
   fassungen/       Schnappschüsse und benannte Fassungen, legt Writer an
   pruefung/
     gewollt.yml    Funde, die als gewollt markiert sind; legt Writer bei Bedarf an
+    erwaehnungen.yml  welcher Eintrag an einer Stelle gemeint ist; legt Writer bei Bedarf an
   schreibverlauf/  Wörter je Tag, je Gerät eine Datei, legt Writer an
 ```
 
@@ -731,7 +732,7 @@ Der Zeitstrahl zeigt die Kapitel aller Bände, wo Szenen eigene Angaben haben di
 
 **Szenen.** Sagt mindestens eine Szene eines Kapitels, aus wessen Sicht oder wann sie spielt (`perspektive`, `datum` oder `ende` in ihrer Kommentarzeile, siehe "Szenen"), stehen alle Szenen dieses Kapitels einzeln auf dem Zeitstrahl, mit der Nummer hinter dem Namen des Kapitels. Eine Szene ohne eigene Perspektive oder ohne eigenes Datum übernimmt die Angabe des Kapitels. Ein Klick auf eine Szene springt an ihren Anfang. Ein `ort` allein teilt ein Kapitel nicht. Ein Kapitel mit nur einer Szene bleibt ein Eintrag; nennt sie Perspektive oder Datum, gelten sie für den Eintrag. Ein Kapitel mit mehr als 50 Szenen bleibt ebenfalls ein Eintrag, auf dem Datum des Kapitels und den Spuren aller seiner Szenen (siehe "Größengrenzen"). Alle anderen Kapitel stehen als ein Eintrag da.
 
-**Spuren.** Es zählt, was ausdrücklich geschrieben steht, und dazu jede sichere Erwähnung aus dem Index (siehe "Erwähnungen"): ein Name, ein Alias oder ein Namensteil, der genau einen Eintrag meint. Vorschläge des Index, also mehrdeutige Namen und Namen in Wörtern mit Bindestrich, zählen nicht.
+**Spuren.** Es zählt, was ausdrücklich geschrieben steht, und dazu jede sichere Erwähnung aus dem Index (siehe "Erwähnungen"): ein Name, ein Alias oder ein Namensteil, der genau einen Eintrag meint, und ein Vorschlag, den der Autor für einen Eintrag bestätigt hat. Andere Vorschläge des Index, also mehrdeutige Namen und Namen in Wörtern mit Bindestrich, zählen nicht.
 
 | Eintrag | liegt auf der Spur einer Figur | liegt auf der Spur eines Strangs |
 |---|---|---|
@@ -761,7 +762,7 @@ Ohne lesbaren Kalender und für einen Band ohne lesbare `erzaehlzeit` kennt Writ
 
 Das Personenregister zeigt alle Figuren des Almanachs mit ihren Lebensdaten und, je Band, den Kapiteln, in denen sie vorkommen. Es liest nur und ändert im Reihenordner nichts; die App sichert vorher nur das offene Kapitel und das Formular des Almanachs, damit zählt, was gerade getippt wurde. In der Mac-App öffnet es "Darstellung > Personenregister" (⇧⌘R); vor dem Anzeigen bringt es den Index der Erwähnungen auf den Stand der Dateien, wie der Zeitstrahl. Ein Klick auf ein Kapitel öffnet es.
 
-**Was zählt.** Ein Kapitel steht bei einer Figur, wenn es sie mindestens einmal sicher erwähnt (siehe "Erwähnungen"): mit Name, Alias, einem Namensteil, den nur sie trägt, oder einem Verweis `[[Name]]`. Die Zahl hinter dem Kapitel nennt diese Stellen. Vorschläge des Index, also mehrdeutige Namen und Namen in Wörtern mit Bindestrich, zählen nicht. Anders als im Figurenverlauf zählen `pov`, `perspektive` und `quelle` allein nicht; das Register beruht nur auf dem Text.
+**Was zählt.** Ein Kapitel steht bei einer Figur, wenn es sie mindestens einmal sicher erwähnt (siehe "Erwähnungen"): mit Name, Alias, einem Namensteil, den nur sie trägt, einem Verweis `[[Name]]` oder einem Vorschlag, den der Autor für sie bestätigt hat (siehe "Erwähnungen", "Vorschläge entscheiden"). Die Zahl hinter dem Kapitel nennt diese Stellen. Andere Vorschläge des Index, also mehrdeutige Namen und Namen in Wörtern mit Bindestrich, zählen nicht. Anders als im Figurenverlauf zählen `pov`, `perspektive` und `quelle` allein nicht; das Register beruht nur auf dem Text.
 
 **Aufbau.** Die Figuren stehen nach ihrem Namen, wie er im Almanach steht, nicht nach dem Nachnamen; Groß- und Kleinschreibung und Akzente zählen nicht: `ä`, `ö` und `ü` stehen wie `a`, `o` und `u`, `é` wie `e`, `ß` wie `ss`. Bei gleichem Namen entscheidet der Dateiname. Die App gruppiert sie unter ihrem ersten Buchstaben, ohne Akzente (`ß` unter S); ein Name, der nicht mit einem Buchstaben beginnt, steht unter "#". Auch eine Figur ohne Erwähnung steht im Register, mit "keine Erwähnung". Hinter dem Namen stehen die Lebensdaten aus `geburt` und `tod`, wie sie geschrieben sind (`* 1921, † 2003`); fehlt eines, steht nur das andere, fehlen beide, steht nichts. Je Band mit einer Erwähnung folgt eine Zeile mit `Band <n>` (ohne `band` der Name des Ordners) und dem Titel, dahinter die Kapitel in der Reihenfolge der Gliederung, mit ihrem Titel, ohne Titel mit `Kapitel <n>` oder dem Dateinamen. Titel von Band und Kapitel enden nach 200 Zeichen mit `…`. Ein Suchfeld behält die Figuren, deren Name den Suchtext enthält, ohne Rücksicht auf Groß- und Kleinschreibung und Akzente.
 
@@ -881,10 +882,10 @@ Die Funde stehen nach Datei, Zeile und Spalte. Nach 1000 Funden hört die Prüfu
 
 ### Fundliste und gewollte Funde
 
-Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung: "Konsistenz", "Zeit", "Namen", "Stil" oder "Typografie"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
+Die Fundliste zeigt die Funde aller Prüfungen: je Fund die Herkunft (die Prüfung: "Konsistenz", "Zeit", "Namen", "Stil", "Erwähnungen" oder "Typografie"), die Datei, die Zeile mit einem Ausschnitt und, wo es einen gibt, einen Vorschlag. Mit einem Fund kann der Autor dreierlei tun:
 
 - **Annehmen** übernimmt den Vorschlag in die Datei. Einen Vorschlag haben zwei Arten von Funden. Die Altersangabe, die nicht zur Geburt passt, hat einen, wenn Writer genau ein Alter errechnet: Annehmen ersetzt dann die Zahl in der Zeile `am <Datum> | Alter | <Zahl>` des Verlaufs. Ein Fund der Typografie hat einen, wenn die Stellung des Zeichens klar ist: Annehmen ersetzt dann genau dieses eine Zeichen (bei `--` die beiden Bindestriche) durch das Zeichen der Reihe; andere Funde derselben Zeile bleiben offen, es gibt kein Annehmen für mehrere Stellen auf einmal. Alles andere in der Datei bleibt Zeichen für Zeichen gleich; nur eine Datei, die verschiedene Zeilenenden mischt, schreibt Writer dabei wie bei jedem Sichern einheitlich mit dem häufigsten. Steht in der Zeile inzwischen etwas anderes, schreibt Writer nichts und bittet, neu zu prüfen. Bei der Typografie prüft Writer das Kapitel dafür unmittelbar vor dem Schreiben neu und ersetzt nur, wenn die Prüfung denselben Vorschlag an derselben Zeile und Spalte noch einmal ergibt; das gilt auch, wenn sich inzwischen `typografie` in `reihe.yml` geändert hat. Ein offenes Kapitel sichert die App vorher; gelingt das nicht, schreibt sie nichts.
-- **Verwerfen** blendet den Fund aus, solange das Fenster der Reihe offen ist. Writer merkt sich dabei nichts.
+- **Verwerfen** blendet den Fund aus, solange das Fenster der Reihe offen ist. Writer merkt sich dabei nichts. Bei Funden der Prüfung "Erwähnungen" ist "Verwerfen" dagegen eine Entscheidung, die in der Reihe bleibt (siehe "Erwähnungen", "Vorschläge entscheiden").
 - **Gewollt** merkt sich Writer in der Reihe: Der Fund gilt bei jeder weiteren Prüfung als erledigt, auch auf einem anderen Gerät.
 
 Oben in der Fundliste wählt der Autor, was der nächste Lauf prüft: den Umfang (das offene Kapitel, einen Band oder die ganze Reihe) und die einzelnen Prüfungen. "Offenes Kapitel" folgt dem Kapitel, das gerade offen ist; ist keines mehr offen, gilt wieder die ganze Reihe. Bei Kapitel und Band zeigt die Liste nur Funde in deren Dateien; Funde in Almanach-Einträgen erscheinen nur bei der ganzen Reihe, auch wenn die Prüfungen den ganzen Almanach lesen. Ein neuer Lauf ersetzt die ganze Liste, Gewolltes bleibt gemerkt. Die Zeile "Letzter Lauf" nennt Umfang, Prüfungen und Uhrzeit des Laufs, dessen Funde die Liste zeigt; nach dem Annehmen eines Vorschlags wiederholt Writer genau diesen Lauf. Die Auswahl gilt, solange das Fenster der Reihe offen ist, und wird nicht in der Reihe gespeichert.
@@ -932,7 +933,7 @@ Writer ändert beim Laden keinen Verweis. Andere Markdown-Programme lösen Wiki-
 
 Writer findet im Manuskript, wo Einträge des Almanachs vorkommen, auch ohne Verweis, und führt darüber einen Index: je Eintrag die Bände und Kapitel mit der Zahl der Stellen, die erste und die letzte. In der App nutzen ihn der Zeitstrahl und das Personenregister: Sie bringen den Index beim Öffnen auf den Stand; der Zeitstrahl zeigt die sicheren Erwähnungen auf den Spuren (siehe "Zeitstrahl"), das Register je Figur die Kapitel, die sie sicher erwähnen (siehe "Personenregister"). Neu aufbauen lässt sich der Index mit dem Befehl `amiscara-writer index` (siehe "Index neu aufbauen").
 
-**Im Editor.** Die App markiert die erkannten Namen im offenen Kapitel nach denselben Regeln: eine Erwähnung dezent unterstrichen, ein Vorschlag gepunktet und blasser. Erkannt wird der Text, wie er gerade im Editor steht, nicht die gespeicherte Datei, und zwar nach einer kurzen Tipp-Pause im Hintergrund; beim Tippen wandern die Markierungen mit, ein Name, in oder an dem getippt wird, verliert seine bis zur nächsten Pause. Fährt man mit der Maus über einen Namen, erscheint die Karteikarte des Eintrags, bei einem Vorschlag die aller möglichen Einträge. Rechts neben dem Text zeigt der Reiter "Karteikarte" die Karte des Namens, in oder an dem der Cursor steht; sie bleibt stehen, bis der Cursor an einen anderen Namen kommt oder ein anderes Kapitel öffnet. Die Karte zeigt für jeden Typ Name, Typ, "Entwurf" bei `stand: entwurf`, die ausgefüllten Felder ohne `stand`, `quelle`, `kategorie`, `modul` und `typ_pruefen` (Listen mit Komma) und den ersten Absatz des Textes, Verweise darin als ihr Text; Name, Werte und Text sind ab etwa 240 Zeichen am Wortende mit "…" gekürzt. Den Almanach liest die App dafür beim Öffnen der Reihe und nach jedem Neuladen, etwa nach Änderungen im Almanach-Bildschirm, im Hintergrund neu; bis dahin gelten die Namen von vorher. Die Markierung schreibt nichts, auch nicht in den Index.
+**Im Editor.** Die App markiert die erkannten Namen im offenen Kapitel nach denselben Regeln: eine Erwähnung dezent unterstrichen, ein Vorschlag gepunktet und blasser; Entscheidungen des Autors gelten dabei schon (siehe "Vorschläge entscheiden"). Erkannt wird der Text, wie er gerade im Editor steht, nicht die gespeicherte Datei, und zwar nach einer kurzen Tipp-Pause im Hintergrund; beim Tippen wandern die Markierungen mit, ein Name, in oder an dem getippt wird, verliert seine bis zur nächsten Pause. Fährt man mit der Maus über einen Namen, erscheint die Karteikarte des Eintrags, bei einem Vorschlag die aller möglichen Einträge. Rechts neben dem Text zeigt der Reiter "Karteikarte" die Karte des Namens, in oder an dem der Cursor steht; sie bleibt stehen, bis der Cursor an einen anderen Namen kommt oder ein anderes Kapitel öffnet. Die Karte zeigt für jeden Typ Name, Typ, "Entwurf" bei `stand: entwurf`, die ausgefüllten Felder ohne `stand`, `quelle`, `kategorie`, `modul` und `typ_pruefen` (Listen mit Komma) und den ersten Absatz des Textes, Verweise darin als ihr Text; Name, Werte und Text sind ab etwa 240 Zeichen am Wortende mit "…" gekürzt. Den Almanach liest die App dafür beim Öffnen der Reihe und nach jedem Neuladen, etwa nach Änderungen im Almanach-Bildschirm, im Hintergrund neu; bis dahin gelten die Namen von vorher. Die Markierung schreibt nichts, auch nicht in den Index.
 
 **Neue Namen.** Im Editor markiert die App auch Namen, die der Almanach noch nicht kennt, gestrichelt in einer warmen Farbe. Ein Wort zählt als neuer Name, wenn alles zutrifft:
 
@@ -966,7 +967,7 @@ Steht der Cursor in einem neuen Namen, zeigt der Reiter "Karteikarte" "Neuer Nam
 | Name, Namensteil oder Verweis, der zu mehreren Einträgen passt | Vorschlag mit allen Einträgen, höchstens 20 |
 | Name als Teil eines Worts mit Bindestrich ("Greta-Akte", "AHW-12-7") | Vorschlag |
 
-Zusammensetzungen ohne Bindestrich ("Stempelhalter") findet der Index nicht. Vorschläge bestätigen oder verwerfen kann man noch nicht (#339). Heißt ein Eintrag mit Beschreibung, etwa "Tannfurt - Hauptstadt", erkennt Writer "Tannfurt" nur, wenn das als Alias dabei steht.
+Zusammensetzungen ohne Bindestrich ("Stempelhalter") findet der Index nicht. Einen Vorschlag kann der Autor bestätigen oder verwerfen (siehe unten, "Vorschläge entscheiden"). Heißt ein Eintrag mit Beschreibung, etwa "Tannfurt - Hauptstadt", erkennt Writer "Tannfurt" nur, wenn das als Alias dabei steht.
 
 **Regeln der Reihe.** Der Block `erwaehnungen` in der `reihe.yml`:
 
@@ -986,6 +987,41 @@ Beide Listen nehmen einzelne Wörter ohne Rücksicht auf Groß- und Kleinschreib
 "Ignorieren" an einem neuen Namen ergänzt das Wort in `ausnahmen` und ändert sonst nichts an der Datei, Zeichen für Zeichen: Ohne den Block hängt Writer `erwaehnungen:` mit `ausnahmen: [Wort]` an, ohne das Feld kommt es in den Block. Eine Liste in Klammern bekommt `, Wort` vor der `]`, eine Liste aus Zeilen eine Zeile `- Wort` mit der Einrückung der letzten, ein einzelnes Wort wird zu `[Alt, Wort]`, ein leerer Wert (`~`, `null`) zu `[Wort]`. Steht das Wort schon darin, bleibt die Datei, wie sie ist. Ist der Block anders geschrieben (in Klammern `{…}`, über mehrere Zeilen in Klammern), ändert Writer nichts und sagt, dass das Wort von Hand eingetragen werden muss. Hat die Liste schon 500 Wörter, sagt Writer, dass zuerst eines heraus muss. Das Wort gilt danach auf allen Geräten nie mehr allein als Name, auch nicht als Erwähnung eines Eintrags.
 
 Die mitgelieferten Anreden: Herr, Frau, Fräulein, Doktor, Doktorin, Dr., Professor, Professorin, Prof., Magister, Magistra, Mag., Meister, Meisterin, Direktor, Direktorin, Kommissar, Kommissarin, Inspektor, Inspektorin, Hauptmann, Leutnant, Major, Oberst, General, Kapitän, Pater, Bruder, Schwester, Pfarrer, Pfarrerin, Bischof, Tante, Onkel, König, Königin, Kaiser, Kaiserin, Prinz, Prinzessin, Fürst, Fürstin, Herzog, Herzogin, Graf, Gräfin, Baron, Baronin, Freiherr, Freifrau, Ritter, Sir, Lady, Lord.
+
+**Vorschläge entscheiden.** Der Autor sagt je Stelle, welcher Eintrag gemeint ist oder dass keiner gemeint ist, an zwei Orten:
+
+- Im Editor zeigt der Reiter "Karteikarte" an einem gepunkteten Namen unter jedem möglichen Eintrag "Gemeint" und darunter "Keiner gemeint". An einer bestätigten Stelle steht "Bestätigt" mit "Entscheidung zurücknehmen"; danach ist sie wieder ein Vorschlag.
+- In der Fundliste nennt die Prüfung "Erwähnungen" jeden Vorschlag im gewählten Umfang als Fund (Art `erwaehnung`) mit den möglichen Einträgen: "Bestätigen" wählt einen davon, "Verwerfen" merkt sich, dass keiner gemeint ist. Die App sichert vorher das offene Kapitel; steht die Stelle nicht mehr so in der Datei, schreibt Writer nichts und bittet, neu zu prüfen. Anders als bei anderen Funden ist "Verwerfen" hier eine Entscheidung, die in der Reihe bleibt; "Gewollt" gibt es für diese Funde nicht.
+
+Eine bestätigte Stelle zählt danach als Erwähnung des gewählten Eintrags (im Index als eigene Stufe "bestätigt"), im Zeitstrahl, im Personenregister und im Editor, der sie wie eine Erwähnung durchgezogen unterstreicht. Eine verworfene zählt nirgends und ist im Editor nicht mehr markiert. Bestätigen geht nur mit einem der vorgeschlagenen Einträge. Der Editor übernimmt eine Entscheidung sofort, Zeitstrahl und Personenregister beim nächsten Öffnen; dabei baut Writer den Index ganz neu auf, weil eine Entscheidung zu jedem Kapitel gehören kann.
+
+Die Entscheidungen stehen in `pruefung/erwaehnungen.yml` im Reihenordner, neben den gewollten Funden; beim Laden der Reihe übergeht Writer den Ordner. Writer legt Ordner und Datei mit der ersten Entscheidung an und schreibt die Datei bei jeder Änderung neu; eigene Kommentare darin bleiben nicht erhalten.
+
+```yaml
+- wort: "Tann"
+  stelle: "9c2f41d07be35a68"
+  nr: 1
+  gemeint: "figuren/jost-tann"
+  datei: "baende/01-erster-band/manuskript/03-markt.md"
+- wort: "Aktenberg"
+  stelle: "40d1c2e9a7b35f08"
+  nr: 2
+  gemeint: "keiner"
+```
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `wort` | ja | Das Wort, wie es im Text steht |
+| `stelle` | ja | Kennzahl der Zeile, aus ihrem Inhalt errechnet (ohne Leerraum am Rand), wie in `gewollt.yml` |
+| `nr` | ja | Das wievielte Mal das Wort in der Zeile steht, ab 1; auch als Teil eines längeren Worts gezählt ("Tanne" zählt für "Tann") |
+| `gemeint` | ja | Der gemeinte Eintrag als `<ordner>/<datei>` (Ordner des Typs, Dateiname ohne `.md`) oder `keiner` |
+| `datei` | nein | Das Kapitel, in dem entschieden wurde; nur ein Hinweis für den Autor |
+
+Writer erkennt eine Stelle an Zeile, Wort und Vorkommen wieder, nicht an der Datei: Beim Umordnen wandern Zeilen in andere Kapitel und Dateien bekommen neue Namen, die Entscheidung bleibt. Verschiebt sich die Zeile nur oder ändert sich der Text anderswo, bleibt sie ebenso. Ändert der Autor die Zeile selbst, ist die Stelle wieder ein Vorschlag. Zwei Zeilen mit gleichem Inhalt, auch in verschiedenen Kapiteln, teilen sich ihre Entscheidungen; steht dieselbe Stelle zweimal in der Datei, gilt die spätere.
+
+Eine Entscheidung, die zu keiner Stelle mehr passt (die Zeile ist geändert oder fort, oder der gewählte Eintrag ist an der Stelle nicht mehr vorgeschlagen), ändert nichts und bleibt in der Datei. Die Prüfung "Erwähnungen" über die ganze Reihe nennt sie als Fund an `pruefung/erwaehnungen.yml` (Art `erwaehnung-ohne-stelle`) mit dem Wort und dem Kapitel aus `datei`; "Entfernen" nimmt sie aus der Datei. Lässt sich ein Kapitel nicht lesen, nennt die Prüfung keine solchen Funde.
+
+Die Datei darf höchstens 1 MB groß sein und 10 000 Einträge haben; was darüber hinausginge, merkt sich Writer nicht und sagt es. Sie ist eine schlichte Liste wie `gewollt.yml`, jedes Feld als Text, `nr` als Zahl. Kann Writer sie nicht lesen (kein YAML, keine solche Liste, ein Eintrag ohne die Pflichtfelder, mit einem anderen Feld oder einem unbekannten Eintragsordner, eine Verknüpfung), gelten alle Stellen als Vorschläge, die Prüfung "Erwähnungen" über die ganze Reihe nennt den Grund, und Writer ändert die Datei nicht, bis sie wieder lesbar ist.
 
 **Wo der Index liegt.** Der Index ist aus den Dateien abgeleitet, eine SQLite-Datei je Reihe, nie im Reihenordner: auf dem Mac unter `~/Library/Caches/net.staude.amiscara.writer/erwaehnungen/`, unter Linux unter `$XDG_CACHE_HOME/amiscara-writer/erwaehnungen/` (ohne die Variable `~/.cache/…`), unter Windows unter `%LOCALAPPDATA%\amiscara-writer\erwaehnungen\`. Er enthält Fundstellen und Kennungen, keinen Text aus dem Manuskript. Er lässt sich jederzeit löschen; eine beschädigte Datei oder eine aus einer anderen Version von Writer ersetzt Writer selbst. Der Name der Datei hängt am Pfad des Reihenordners, nach einem Umzug entsteht deshalb eine neue, und die alte bleibt im Cache liegen.
 

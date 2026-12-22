@@ -36,6 +36,26 @@ pub fn line_starts(text: &str) -> Vec<usize> {
     starts
 }
 
+/// Fingerprint of `text`, 16 hex digits (FNV-1a with 64 bits): short, the same on every
+/// device and in every version, but no protection against a purposeful collision.
+#[must_use]
+pub fn fingerprint(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Fingerprint of a line without blanks at its edges, as the list of findings and the
+/// decisions about mentions recognize a line again: `pruefung/gewollt.yml` and
+/// `pruefung/erwaehnungen.yml` keep it.
+#[must_use]
+pub fn line_print(line: &str) -> String {
+    fingerprint(line.trim())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{line_starts, lines};

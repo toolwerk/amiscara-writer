@@ -28,7 +28,7 @@ final class EditorController {
     @ObservationIgnored var onText: ((EditorText) -> Void)?
     /// `cursorNames`: the cursor came to a name with these entries (keys
     /// `<kind>:<id>`), certain or a suggestion.
-    @ObservationIgnored var onCursorNames: (([String], Bool) -> Void)?
+    @ObservationIgnored var onCursorNames: (([String], Bool, String?, Bool) -> Void)?
     /// `cursorNew`: the cursor came to a new name, the almanac does not know it.
     @ObservationIgnored var onCursorNew: ((String, NewNameKind) -> Void)?
     /// `nameAtCursor`: the answer to `askName(request:)`, the name to add or `nil`.
@@ -136,7 +136,10 @@ final class EditorController {
             "type": "names",
             "version": version,
             "marken": names.marks.map {
-                ["von": $0.from, "bis": $0.to, "eintraege": $0.keys, "sicher": $0.certain] as [String: Any]
+                var mark: [String: Any] = ["von": $0.from, "bis": $0.to, "eintraege": $0.keys, "sicher": $0.certain]
+                if let place = $0.place { mark["stelle"] = place }
+                if $0.confirmed { mark["bestaetigt"] = true }
+                return mark
             },
             "karten": names.cards.map { card in
                 var value: [String: Any] = [
@@ -210,7 +213,7 @@ final class EditorController {
             guard pendingLoads == 0, let keys = message["eintraege"] as? [String],
                 let certain = message["sicher"] as? Bool
             else { return }
-            onCursorNames?(keys, certain)
+            onCursorNames?(keys, certain, message["stelle"] as? String, message["bestaetigt"] as? Bool ?? false)
         case "cursorNew":
             guard pendingLoads == 0, let name = message["name"] as? String,
                 let kind = (message["art"] as? String).flatMap(NewNameKind.init(rawValue:))

@@ -53,6 +53,31 @@ struct FindingItem: Identifiable, Equatable, Sendable {
     var intended: Bool
     /// `nil` without a readable line.
     let anchor: FindingAnchor?
+    /// Of the check "Erwähnungen": the place and the entries it may mean.
+    var mention: FindingMentionChoice? = nil
+}
+
+/// A place the recognition only suggests, as the decisions in
+/// `pruefung/erwaehnungen.yml` know it; or a decision that no longer finds
+/// its place, then without candidates.
+struct FindingMentionChoice: Equatable, Sendable {
+    /// Fingerprint of the line.
+    let line: String
+    let word: String
+    /// Which occurrence of the word in the line, from 1.
+    let nr: UInt64
+    /// The entries it may mean, with their keys `<kind>:<id>`.
+    let candidates: [MentionCandidateChoice]
+
+    /// A decision without its place: it can only be removed.
+    var isOrphan: Bool { candidates.isEmpty }
+}
+
+/// An entry a place may mean.
+struct MentionCandidateChoice: Equatable, Sendable {
+    /// `<kind>:<id>`, as the marks of the editor name the entry.
+    let key: String
+    let name: String
 }
 
 /// What the author decided about a finding.

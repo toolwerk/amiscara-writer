@@ -165,6 +165,7 @@ fn a_run_takes_a_scope_and_the_names_of_checks() {
             ("zeit", "Zeit"),
             ("namen", "Namen"),
             ("stil", "Stil"),
+            ("erwaehnungen", "Erwähnungen"),
             ("typografie", "Typografie"),
         ]
     );

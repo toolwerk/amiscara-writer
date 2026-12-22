@@ -2,12 +2,14 @@
 //! folder and passes on what the author decides about a finding. The rules stay in
 //! `writer_check::review`.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use writer_check::{IntendedMark, Origin, ReviewError, ReviewRun, ReviewScope, Suggestion};
 use writer_model::{BOOKS, MANUSCRIPT};
 
 use crate::SeriesError;
+use crate::almanac::{EntryRef, EntryType};
 
 /// Why a decision about a finding was not carried out, mirrors
 /// `writer_check::ReviewError`. Nothing was written then.
@@ -35,6 +37,10 @@ pub enum ReviewFailure {
     Write {
         reason: String,
     },
+    /// `pruefung/erwaehnungen.yml` cannot be read and is not written over.
+    Decisions {
+        reason: String,
+    },
 }
 
 impl ReviewFailure {
@@ -47,6 +53,7 @@ impl ReviewFailure {
             Self::Suggestion => ReviewError::Suggestion,
             Self::Read { reason } => ReviewError::Read(reason.clone()),
             Self::Write { reason } => ReviewError::Write(reason.clone()),
+            Self::Decisions { reason } => ReviewError::Decisions(reason.clone()),
         }
     }
 }
@@ -69,6 +76,7 @@ impl From<ReviewError> for ReviewFailure {
             ReviewError::Suggestion => Self::Suggestion,
             ReviewError::Read(reason) => Self::Read { reason },
             ReviewError::Write(reason) => Self::Write { reason },
+            ReviewError::Decisions(reason) => Self::Decisions { reason },
         }
     }
 }
@@ -107,6 +115,54 @@ pub struct ReviewFinding {
     /// Finds the line again after the file changed, see [`line_of_finding`]; `None` without
     /// a readable line.
     pub anchor: Option<LineAnchor>,
+    /// Of the check "Erwähnungen": the place and the entries it may mean.
+    pub mention: Option<FindingMention>,
+}
+
+/// A place in the manuscript as the decisions about mentions know it again
+/// (`pruefung/erwaehnungen.yml`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct MentionPlace {
+    /// Fingerprint of the line.
+    pub line: String,
+    /// The word as it stands.
+    pub word: String,
+    /// Which occurrence of the word in the line, from 1.
+    pub nr: u64,
+}
+
+impl From<writer_index::MentionPlace> for MentionPlace {
+    fn from(place: writer_index::MentionPlace) -> Self {
+        Self {
+            line: place.line,
+            word: place.word,
+            nr: place.nr as u64,
+        }
+    }
+}
+
+impl MentionPlace {
+    fn to_core(&self) -> Option<writer_index::MentionPlace> {
+        Some(writer_index::MentionPlace {
+            line: self.line.clone(),
+            word: self.word.clone(),
+            nr: usize::try_from(self.nr).ok()?,
+        })
+    }
+}
+
+/// An entry a place may mean.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MentionCandidate {
+    pub entry: EntryRef,
+    pub name: String,
+}
+
+/// A place the recognition only suggests, or a decision without its place (no candidates).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FindingMention {
+    pub place: MentionPlace,
+    pub candidates: Vec<MentionCandidate>,
 }
 
 /// Mirrors `writer_check::LineAnchor`.
@@ -238,6 +294,20 @@ impl From<writer_check::ReviewFinding> for ReviewFinding {
             intended: found.intended,
             mark: found.mark.into(),
             anchor: found.anchor.map(Into::into),
+            mention: found.finding.mention.map(|mention| FindingMention {
+                place: mention.place.into(),
+                candidates: mention
+                    .candidates
+                    .into_iter()
+                    .map(|entry| MentionCandidate {
+                        name: entry.id.clone(),
+                        entry: EntryRef {
+                            kind: entry.kind.into(),
+                            id: entry.id,
+                        },
+                    })
+                    .collect(),
+            }),
         }
     }
 }
@@ -325,8 +395,23 @@ fn run_on(path: &str, run: &ReviewRun) -> Result<SeriesReview, SeriesError> {
         return Err(SeriesError::ScopeGone);
     }
     let review = writer_check::review_run(root, &folder, run);
+    let names: HashMap<(EntryType, &str), &str> = folder
+        .entries
+        .iter()
+        .map(|e| ((e.kind.into(), e.id.as_str()), e.name.as_str()))
+        .collect();
+    let mut findings: Vec<ReviewFinding> = review.findings.into_iter().map(Into::into).collect();
+    for candidate in findings
+        .iter_mut()
+        .filter_map(|f| f.mention.as_mut())
+        .flat_map(|m| m.candidates.iter_mut())
+    {
+        if let Some(name) = names.get(&(candidate.entry.kind, candidate.entry.id.as_str())) {
+            candidate.name = writer_model::one_line(name);
+        }
+    }
     Ok(SeriesReview {
-        findings: review.findings.into_iter().map(Into::into).collect(),
+        findings,
         note: review.note,
     })
 }
@@ -382,6 +467,50 @@ pub fn apply_finding_suggestion(
         Path::new(&file),
         &suggestion,
     )?)
+}
+
+/// Remembers in `pruefung/erwaehnungen.yml` of the series at `path` which entry the
+/// place means, `None` for none; `file` is the chapter, relative to the series folder, as
+/// a hint. The index and the marks of the editor take it with their next update. With
+/// `saved` (a finding of the list) the saved chapter must still have the place as a
+/// suggestion, else nothing is written (`Changed`); the editor passes `false`, its text
+/// may be ahead of the file.
+///
+/// # Errors
+///
+/// If the file of decisions cannot be read (it is never written over then), is full or
+/// cannot be written.
+#[uniffi::export]
+pub fn decide_mention(
+    path: String,
+    place: MentionPlace,
+    entry: Option<EntryRef>,
+    file: String,
+    saved: bool,
+) -> Result<(), ReviewFailure> {
+    let place = place.to_core().ok_or(ReviewFailure::Changed)?;
+    let entry = entry.map(|entry| writer_index::EntryRef {
+        kind: entry.kind.into(),
+        id: entry.id,
+    });
+    Ok(writer_check::decide_mention(
+        Path::new(&path),
+        &place,
+        entry,
+        &file,
+        saved,
+    )?)
+}
+
+/// Forgets the decision about the place, so that it is a suggestion again.
+///
+/// # Errors
+///
+/// Like [`decide_mention`].
+#[uniffi::export]
+pub fn forget_mention(path: String, place: MentionPlace) -> Result<(), ReviewFailure> {
+    let place = place.to_core().ok_or(ReviewFailure::Changed)?;
+    Ok(writer_check::forget_mention(Path::new(&path), &place)?)
 }
 
 #[cfg(test)]

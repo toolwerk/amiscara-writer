@@ -216,3 +216,86 @@ fn a_folder_without_series_is_refused() {
     let temp = tempfile::tempdir().expect("temp folder");
     assert!(NameScanner::open(temp.path().to_str().expect("UTF-8").to_owned()).is_err());
 }
+
+#[test]
+fn a_decided_suggestion_is_confirmed_or_gone_and_can_be_taken_back() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    series(root);
+    let path = root.to_str().expect("UTF-8 path").to_owned();
+    let text = "Tann kam. Dann Tann.".to_owned();
+    let marks = scanner(root).scan(text.clone()).marks;
+    assert_eq!(marks.len(), 2);
+    assert!(marks.iter().all(|m| !m.certain && !m.confirmed));
+    let first = marks[0].place.clone().expect("place");
+    let second = marks[1].place.clone().expect("place");
+    assert_eq!((first.nr, second.nr), (1, 2));
+
+    writer_ffi::decide_mention(
+        path.clone(),
+        first.clone(),
+        Some(entry(EntryType::Figure, "jost")),
+        "baende/01/manuskript/01.md".to_owned(),
+        false,
+    )
+    .expect("decide");
+    writer_ffi::decide_mention(path.clone(), second, None, String::new(), false).expect("decide");
+    let found = scanner(root).scan(text.clone());
+    assert!(found.unknown.is_empty(), "{:?}", found.unknown);
+    let marks = found.marks;
+    assert_eq!(marks.len(), 1);
+    assert!(marks[0].certain && marks[0].confirmed);
+    assert_eq!(marks[0].entries, [entry(EntryType::Figure, "jost")]);
+    assert_eq!(marks[0].place, Some(first.clone()));
+
+    writer_ffi::forget_mention(path, first).expect("forget");
+    let marks = scanner(root).scan(text).marks;
+    assert_eq!(marks.len(), 1);
+    assert!(!marks[0].certain && !marks[0].confirmed);
+}
+
+#[test]
+fn the_list_of_findings_offers_the_candidates_by_name() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    series(root);
+    write(&root.join("baende/01/band.yml"), "band: 1\ntitel: Eins\n");
+    write(&root.join("baende/01/manuskript/01.md"), "Tann kam.\n");
+    let review = writer_ffi::review_series_run(
+        root.to_str().expect("UTF-8 path").to_owned(),
+        writer_ffi::FindingScope::Series,
+        vec!["erwaehnungen".to_owned()],
+    )
+    .expect("review");
+    assert_eq!(review.findings.len(), 1);
+    assert_eq!(review.findings[0].origin, "Erwähnungen");
+    let mention = review.findings[0].mention.clone().expect("mention");
+    let names: Vec<_> = mention.candidates.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Greta Tann", "Jost Tann"]);
+    assert_eq!(
+        mention.candidates[1].entry,
+        entry(EntryType::Figure, "jost")
+    );
+}
+
+#[test]
+fn a_very_long_suggested_name_gets_no_place_for_the_editor() {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    series(root);
+    let long = vec![format!("Q{}", "u".repeat(63)); 15].join(" ");
+    assert!(long.len() > 900);
+    write(
+        &root.join("almanach/figuren/lang.md"),
+        &format!("---\nname: {long}\n---\n"),
+    );
+    write(
+        &root.join("almanach/orte/lang.md"),
+        &format!("---\nname: {long}\n---\n"),
+    );
+    let marks = scanner(root).scan(format!("{long} kam. Tann ging.")).marks;
+    let long_mark = marks.iter().find(|m| m.from == 0).expect("long name");
+    assert!(!long_mark.certain && long_mark.place.is_none());
+    let tann = marks.iter().find(|m| m.from > 0).expect("Tann");
+    assert!(!tann.certain && tann.place.is_some());
+}

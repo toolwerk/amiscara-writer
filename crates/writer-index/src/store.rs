@@ -16,6 +16,7 @@ use writer_model::{
     MentionRules, SeriesFolder, read_text,
 };
 
+use crate::decision::{Decisions, read_decisions};
 use crate::recognize::{Certainty, Recognizer};
 
 /// Marks the file as an index of Writer ("AWIx").
@@ -23,7 +24,7 @@ const APPLICATION: i32 = 0x4157_4978;
 
 /// The version of tables and recognition. To be raised with every change to either, so that
 /// an older index is built anew.
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 
 const TABLES: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -226,7 +227,12 @@ impl MentionIndex {
     fn write(&mut self, folder: &SeriesFolder, all: bool) -> Result<(), IndexError> {
         let default = MentionRules::default();
         let rules = folder.series.as_ref().map_or(&default, |s| &s.mentions);
-        let names = fingerprint(&folder.entries, rules);
+        // Unreadable decisions count as none; the list of findings says why.
+        let decisions = Decisions::new(&read_decisions(&folder.root).unwrap_or_default());
+        let mut names = fingerprint(&folder.entries, rules);
+        if !decisions.is_empty() {
+            names = format!("{names}:{}", decisions.fingerprint());
+        }
         let recognizer = Recognizer::new(&folder.entries, rules);
         let tx = self
             .db
@@ -276,7 +282,7 @@ impl MentionIndex {
                 )?
                 .execute(params![key.0, key.1, position, hash])?;
                 let id = tx.last_insert_rowid();
-                add_mentions(&tx, id, &recognizer, &folder.entries, &text)?;
+                add_mentions(&tx, id, &recognizer, &decisions, &folder.entries, &text)?;
             }
         }
         for (id, _) in known.into_values() {
@@ -477,7 +483,15 @@ impl MentionIndex {
 
 /// The number of the first certainty in [`Certainty::ALL`] that is a suggestion; a mention
 /// is stored with its position there.
-const FIRST_SUGGESTION: usize = 3;
+const FIRST_SUGGESTION: usize = 4;
+const _: () = assert!(matches!(
+    Certainty::ALL[FIRST_SUGGESTION],
+    Certainty::Ambiguous
+));
+const _: () = assert!(matches!(
+    Certainty::ALL[FIRST_SUGGESTION - 1],
+    Certainty::Confirmed
+));
 
 /// The number of [`Certainty::Link`] in [`Certainty::ALL`].
 const LINK: usize = 0;
@@ -493,6 +507,7 @@ fn add_mentions(
     tx: &Transaction,
     chapter: i64,
     recognizer: &Recognizer,
+    decisions: &Decisions,
     entries: &[Entry],
     text: &str,
 ) -> Result<(), rusqlite::Error> {
@@ -502,7 +517,8 @@ fn add_mentions(
     let mut candidate = tx.prepare_cached(
         "INSERT INTO candidate (mention, rank, kind, entry) VALUES (?1, ?2, ?3, ?4)",
     )?;
-    for found in recognizer.mentions(text) {
+    let found = recognizer.mentions(text);
+    for found in decisions.apply(text, found, entries).mentions {
         let certainty = Certainty::ALL.iter().position(|c| *c == found.certainty);
         mention.execute(params![
             chapter,

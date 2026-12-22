@@ -11,12 +11,22 @@ extension SeriesSession {
     /// The timeline as the files hold it now. The open chapter is saved
     /// first, so that its front matter and links count as typed; if that
     /// fails, `saved` is false and the timeline shows the files as they are.
-    func loadTimeline() async -> (saved: Bool, result: Result<SeriesTimeline, TimelineProblem>) {
+    ///
+    /// Without `waiting` an empty index of the mentions, as on the first
+    /// opening of the series, is not filled: the timeline comes at once
+    /// without mentions and says so in `mentionsPending`; a second load with
+    /// `waiting` brings them.
+    func loadTimeline(waiting: Bool = true) async
+        -> (saved: Bool, result: Result<SeriesTimeline, TimelineProblem>) {
         let saved = await flush()
         // Events changed in the form of the almanac count too.
         await almanac.flush()
         let path = path
-        let result = await Task.detached { Result { try AmiscaraWriter.loadTimeline(path: path) } }.value
+        let result = await Task.detached {
+            Result {
+                waiting ? try AmiscaraWriter.loadTimeline(path: path) : try loadTimelineAtOnce(path: path)
+            }
+        }.value
         return (saved, result.mapError { TimelineProblem(text: seriesErrorText($0)) })
     }
 

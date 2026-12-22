@@ -594,8 +594,8 @@ fn add_mentions(
 enum Found {
     /// An index of this version.
     Fits(Connection),
-    /// A database without application id and version: empty, or being created by another
-    /// program right now.
+    /// A database without application id, version and tables: empty, or being created by
+    /// another program right now.
     Fresh,
     /// Damaged, of another version or no index at all.
     Foreign,
@@ -605,7 +605,13 @@ enum Found {
 fn usable(path: &Path) -> Result<Found, IndexError> {
     let checked = connect(path).and_then(|db| {
         let found = version(&db)?;
-        if found == (0, 0) {
+        // Writer creates tables and version in one transaction: tables without a version
+        // are not its own.
+        if found == (0, 0)
+            && db.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+                row.get::<_, i64>(0)
+            })? == 0
+        {
             return Ok(Found::Fresh);
         }
         let fits = found == (APPLICATION, VERSION)

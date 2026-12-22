@@ -491,3 +491,26 @@ fn a_file_being_created_is_not_deleted() {
         .expect("id");
     assert_ne!(application, 0);
 }
+
+/// A file with tables but without version is not Writer's: it is replaced.
+#[test]
+fn tables_without_a_version_are_replaced() {
+    let dir = tempfile::tempdir().expect("temp");
+    let folder = load(&series(dir.path()));
+    let cache = dir.path().join("cache");
+    let path = MentionIndex::open(&cache, &folder.root)
+        .expect("open")
+        .path()
+        .to_owned();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+    rusqlite::Connection::open(&path)
+        .expect("other")
+        .execute_batch("CREATE TABLE meta (x)")
+        .expect("table");
+
+    let mut index = MentionIndex::open(&cache, &folder.root).expect("open");
+    index.update(&folder).expect("update");
+    assert!(!index.is_empty().expect("empty"));
+}

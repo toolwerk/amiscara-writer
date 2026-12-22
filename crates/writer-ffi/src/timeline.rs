@@ -262,6 +262,8 @@ pub fn load_timeline_at_once_in(
     // An index that cannot be opened is not pending: the timeline says why it is missing.
     let mut index = match MentionIndex::open(cache_dir, &folder.root) {
         Ok(index) => index,
+        // An index from before the write-ahead log that another program is building.
+        Err(e) if e.is_busy() => return Ok(timeline_with_mentions(&folder, &Mentions::later())),
         Err(e) => return Ok(timeline_with_problem(&folder, e.to_string())),
     };
     let has_chapters = folder.books.iter().any(|book| !book.chapters.is_empty());
@@ -309,6 +311,16 @@ pub(crate) struct Mentions {
     pub(crate) pending: bool,
 }
 
+impl Mentions {
+    /// None yet: the index could not even be read while another program writes it.
+    fn later() -> Self {
+        Self {
+            list: Vec::new(),
+            pending: true,
+        }
+    }
+}
+
 /// The certain mentions of the series after updating its index, or why there are none;
 /// wiki-links only `with_links`. Waits for another program that writes the index only
 /// with `wait`, and then no longer than the index waits.
@@ -320,7 +332,12 @@ pub(crate) fn certain_mentions(
 ) -> Result<Mentions, String> {
     let cache_dir =
         cache_dir.ok_or_else(|| "Das System nennt keinen Ordner für den Index.".to_owned())?;
-    let mut index = MentionIndex::open(cache_dir, &folder.root).map_err(|e| e.to_string())?;
+    let mut index = match MentionIndex::open(cache_dir, &folder.root) {
+        Ok(index) => index,
+        // An index from before the write-ahead log that another program is building.
+        Err(e) if e.is_busy() => return Ok(Mentions::later()),
+        Err(e) => return Err(e.to_string()),
+    };
     mentions_of(&mut index, folder, with_links, wait)
 }
 

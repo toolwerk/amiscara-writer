@@ -1,9 +1,12 @@
 //! The story time of a book, chapter or scene, read in the calendar of the series.
 
+use std::path::Path;
+
 use crate::book::StoryTime;
 use crate::calendar::{Anchors, Calendar, DateError, DateSpan};
-use crate::folder::{BookFolder, ChapterFile, SeriesFolder};
-use crate::scene::Scene;
+use crate::chapter::read_chapter;
+use crate::folder::{BOOKS, BookFolder, ChapterFile, SeriesFolder};
+use crate::scene::{SCENE_DATE, SCENE_END, Scene, read_scenes};
 
 /// The story time of a book, chapter or scene as far as Writer can read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,4 +96,74 @@ pub(crate) fn read_span(
         _ => None,
     };
     span.map_or(StorySpan::Unreadable, StorySpan::Span)
+}
+
+/// The story times of a chapter text as the editor shows it: that of the chapter and that
+/// of each scene. See [`SeriesFolder::text_scene_dates`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextDates {
+    /// The story time of the chapter in the text; if it has none, that of its book.
+    pub chapter: StorySpan,
+    /// Each scene with a date of its own or an unreadable one, as bytes of the text, by
+    /// their start; a scene without a date is left out and gets `chapter`.
+    pub scenes: Vec<(std::ops::Range<usize>, StorySpan)>,
+}
+
+impl TextDates {
+    /// The story time at the byte `byte` of the text: in a scene with a date of its own its
+    /// date, elsewhere that of the chapter.
+    #[must_use]
+    pub fn at(&self, byte: usize) -> &StorySpan {
+        let after = self
+            .scenes
+            .partition_point(|(bytes, _)| bytes.start <= byte);
+        match after.checked_sub(1).map(|at| &self.scenes[at]) {
+            Some((bytes, span)) if byte < bytes.end => span,
+            _ => &self.chapter,
+        }
+    }
+}
+
+impl SeriesFolder {
+    /// The story times in `text`, the chapter at `chapter` (relative to the series folder,
+    /// `baende/<band>/manuskript/<datei>`) as the editor shows it, also unsaved: the story
+    /// time of its front matter, without one that of its book, and the date of each scene.
+    /// A scene with an unreadable date stays unreadable and does not fall back to the
+    /// chapter. A book the series does not know has no story time.
+    #[must_use]
+    pub fn text_scene_dates(&self, chapter: &Path, text: &str, anchors: &Anchors) -> TextDates {
+        let book = chapter
+            .strip_prefix(BOOKS)
+            .ok()
+            .and_then(|rest| rest.components().next())
+            .and_then(|folder| {
+                self.books
+                    .iter()
+                    .find(|book| std::ffi::OsStr::new(&book.folder) == folder.as_os_str())
+            });
+        let own = read_chapter(text).value.map_or(StorySpan::Missing, |c| {
+            self.story_span(&c.story_time, anchors, false)
+        });
+        let chapter = match own {
+            StorySpan::Missing => book.map_or(StorySpan::Missing, |book| {
+                self.book_story_span(book, anchors)
+            }),
+            span => span,
+        };
+        // Most chapters have no dates of scenes; their text is not read a second time.
+        let may_have_dates =
+            text.contains("<!--") && (text.contains(SCENE_DATE) || text.contains(SCENE_END));
+        let scenes = if may_have_dates {
+            read_scenes(text)
+                .iter()
+                .filter_map(|scene| match self.scene_story_span(scene, anchors) {
+                    StorySpan::Missing => None,
+                    span => Some((scene.pos.bytes.start..scene.pos.bytes.end, span)),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        TextDates { chapter, scenes }
+    }
 }

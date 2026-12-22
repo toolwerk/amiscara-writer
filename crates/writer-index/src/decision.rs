@@ -73,6 +73,9 @@ pub struct MentionDecision {
     pub file: String,
 }
 
+/// Where counting a word in a line goes on, and how many were before.
+type Counted = (usize, usize);
+
 /// The places of the mentions in one text. Asked by their start in ascending order, each
 /// line is fingerprinted once and each word counted from where it was counted last, so a
 /// long line costs no more than once.
@@ -83,7 +86,7 @@ pub struct Places<'t> {
     prints: RefCell<HashMap<usize, String>>,
     /// Per line and word: where counting goes on (behind the last occurrence counted) and
     /// how many there were before.
-    counted: RefCell<HashMap<(usize, &'t str), (usize, usize)>>,
+    counted: RefCell<HashMap<(usize, &'t str), Counted>>,
 }
 
 impl<'t> Places<'t> {

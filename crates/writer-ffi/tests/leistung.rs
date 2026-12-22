@@ -53,14 +53,21 @@ fn write(path: &Path, text: &str) {
 }
 
 /// `chars` characters of text or a little more in `scenes` scenes, one wiki-link in
-/// every sentence; `seed` varies the names without chance.
-fn prose(chars: usize, scenes: usize, seed: usize) -> String {
+/// every sentence; `seed` varies the names without chance. With `year` each scene begins
+/// with a date of its own in that year.
+fn prose(chars: usize, scenes: usize, seed: usize, year: Option<usize>) -> String {
     let mut text = String::new();
     let mut length = 0;
     let mut sentence = 0;
     for scene in 0..scenes {
         if scene > 0 {
             text.push_str("\n\n---\n\n");
+        }
+        if let Some(year) = year {
+            text.push_str(&format!(
+                "<!-- datum: {year}-{:02}-15 -->\n",
+                1 + scene % 12
+            ));
         }
         while length < chars * (scene + 1) / scenes {
             let name = format!("Figur {}", (seed * 31 + sentence * 7) % ENTRIES);
@@ -149,7 +156,8 @@ fn write_series(root: &Path) {
             ),
         );
         for chapter in 1..=CHAPTERS {
-            let chars = if (book, chapter) == (LARGE_BOOK, 1) {
+            let large = (book, chapter) == (LARGE_BOOK, 1);
+            let chars = if large {
                 LARGE_CHAPTER_CHARS
             } else {
                 CHAPTER_CHARS
@@ -162,7 +170,7 @@ fn write_series(root: &Path) {
                     book * chapter,
                     1 + (chapter - 1) * 12 / CHAPTERS,
                     1 + chapter % 28,
-                    prose(chars, SCENES, book * 100 + chapter),
+                    prose(chars, SCENES, book * 100 + chapter, large.then_some(year)),
                 ),
             );
         }

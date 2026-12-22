@@ -22,7 +22,7 @@ Das größte Kapitel soll dazu in höchstens 0,1 s im Editor stehen, und die Nam
 
 `scripts/leistung.sh` erzeugt die Messreihe unter `target/leistung/reihe`, misst sie und endet mit Fehler, sobald ein Wert über seiner Grenze liegt. Die Reihe ist immer dieselbe, ihr Text ist erfunden:
 
-- 8 Bände mit je 30 Kapiteln, rund 5 Mio. Zeichen Manuskript, in jedem Satz ein Verweis; das größte Kapitel (Band 5, Kapitel 1) hat 400 000 Zeichen,
+- 8 Bände mit je 30 Kapiteln, rund 5 Mio. Zeichen Manuskript, in jedem Satz ein Verweis; das größte Kapitel (Band 5, Kapitel 1) hat 400 000 Zeichen, und jede seiner Szenen beginnt mit einer Datumszeile, einem Kommentar `<!-- datum: … -->` (#366),
 - 1500 Einträge im Almanach (Figuren mit Verlauf, Orte, Ereignisse) mit zusammen über 1 Mio. Zeichen, untereinander verknüpft.
 
 Gemessen werden dazu der Erwähnungsindex (Neuaufbau mit dem Laden der Reihe, Nachziehen nach dem Sichern des größten Kapitels, nur das Nachziehen zählt), der Zeitstrahl beim ersten Öffnen mit leerem Index, einmal sofort ohne Erwähnungen, wie die App ihn zuerst zeigt, und einmal mit ihnen nach dem Aufbau des Index, und, mit dem Zusatz "(Index im Hintergrund)", Laden, Almanach, Zeitstrahl, Figurenverlauf, Wortzählung und Tippen ein zweites Mal, während ein anderer Faden bzw. der Befehl `amiscara-writer index` den Index der Messreihe ohne Pause neu aufbaut. Jeder Index liegt dabei in einem eigenen temporären Ordner, nicht im Cache des Benutzers.
@@ -96,6 +96,35 @@ Seit #28 sucht die Erkennung im Kapitel auch nach neuen Namen, und der Namen-Erk
 | Tastendruck mit neuen Namen im Text (95. Perzentil) | 0,0002 | 0,0002 | 0,016 | ok |
 
 Die Erkennung im größten Kapitel braucht mit den neuen Namen 0,06 statt 0,035 s, bleibt aber unter 0,1 s; sie läuft nach einer Tipp-Pause im Hintergrund, nicht je Taste. Der Aufwand wächst linear mit der Länge eines Absatzes: Auch ein Kapitel von 4 MB in einem einzigen Absatz mit lauter großgeschriebenen Wörtern braucht rund 0,4 s. Liest der Namen-Erkenner die Kapitel nacheinander statt parallel, braucht sein Öffnen 0,64 s und liegt über der Grenze.
+
+### Kommentare im Kapitel (#366)
+
+Sobald ein Kapitel einen Kommentar `<!-- … -->` enthielt, etwa die Datumszeile einer Szene, verdoppelte sich die Wortzählung ungefähr: Mit nur drei Datumszeilen im größten Kapitel lag "Wörter im größten Kapitel" bei 0,017 s, über der Grenze von 0,016 s, die Erkennung der Namen bei rund 0,077 s statt 0,060 s. Die Messreihe hatte bis dahin keine Kommentare im größten Kapitel, deshalb fiel das nicht auf.
+
+Writer suchte die Kommentare des Kapitels für den Manuskripttext zweimal, und das Ergebnis der einen Suche brauchte er dort gar nicht, nur wo die Werkstatt beginnt. Dieselbe überflüssige Suche lief zweimal bei jeder Erkennung der Namen. Dazu rechnete die Suche für jeden Teil des Textes eine Position im Editor aus, die sie nicht braucht. Beides fällt weg; welcher Text als Kommentar gilt und herausfällt, bleibt gleich (`docs/format.md`). Seitdem beginnt jede Szene des größten Kapitels der Messreihe mit einer Datumszeile, damit der Fall dauerhaft gemessen wird.
+
+Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, Stand `79a3b01` (auf `main` `8fa428f`), bei Last 7; drei Durchgänge hintereinander bei Last 7 bis 13 ergaben für "Wörter im größten Kapitel" 0,0106 bis 0,0113 s (schnellster Lauf 0,0106 s) und für "Namen im größten Kapitel erkennen" 0,0658 bis 0,0662 s. Hier der dritte Durchgang ohne die Zeilen mit dem Index im Hintergrund, die ebenfalls unter ihren Grenzen blieben:
+
+| Messpunkt | Median s | Schnellster s | Grenze s | Ergebnis |
+|---|---|---|---|---|
+| Reihe laden (einmal) | 0,3616 | 0,3598 | 0,5 | ok |
+| Almanach | 0,3795 | 0,3778 | 0,5 | ok |
+| Zeitstrahl | 0,4126 | 0,4103 | 0,5 | ok |
+| Zeitstrahl beim ersten Öffnen | 0,8904 | 0,8749 | 3 | ok |
+| Figurenverlauf | 0,3759 | 0,3668 | 0,5 | ok |
+| Prüflauf | 0,7472 | 0,7420 | 3 | ok |
+| Wörter im größten Kapitel | 0,0108 | 0,0106 | 0,016 | ok |
+| Namen-Erkenner öffnen | 0,3996 | 0,3973 | 0,5 | ok |
+| Namen im größten Kapitel erkennen | 0,0662 | 0,0656 | 0,1 | ok |
+| Erwähnungsindex neu aufbauen | 1,0746 | 0,8769 | 3 | ok |
+| Erwähnungsindex nach dem Sichern eines Kapitels | 0,0865 | 0,0857 | 0,5 | ok |
+| Schnappschuss der Reihe | 0,2740 | 0,2652 | 3 | ok |
+| Größtes Kapitel in den Editor | 0,0019 | 0,0014 | 0,1 | ok |
+| Tastendruck im Editor (95. Perzentil) | 0,0003 | 0,0002 | 0,016 | ok |
+| Tastendruck mit Namen im Text (95. Perzentil) | 0,0002 | 0,0002 | 0,016 | ok |
+| Tastendruck mit neuen Namen im Text (95. Perzentil) | 0,0002 | 0,0002 | 0,016 | ok |
+
+Mit allen Datumszeilen braucht die Wortzählung rund 0,011 s statt 0,008 s ohne Kommentare; zur Grenze bleibt rund ein Drittel Luft. Die Erkennung der Namen liest das Kapitel weiter zweimal aus, einmal für die bekannten und einmal für die neuen Namen; das ist nicht Teil von #366.
 
 ## Was geändert wurde
 

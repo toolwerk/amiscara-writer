@@ -214,6 +214,38 @@ fn new_names_are_marked_beside_the_known_ones() {
 }
 
 #[test]
+fn a_full_name_at_the_start_of_a_sentence_is_offered_whole() {
+    let chapter = "baende/01-band/manuskript/02-kapitel.md";
+    let new_names = |root: &Path, text: &str| -> Vec<String> {
+        write(&root.join(chapter), text);
+        write(
+            &root.join("baende/01-band/band.yml"),
+            "band: 1\ntitel: Eins\n",
+        );
+        let names = scanner(root).scan(text.to_owned(), Some(chapter.to_owned()));
+        names.unknown.into_iter().map(|m| m.name).collect()
+    };
+    // Another chapter has the first name inside a sentence.
+    let temp = tempfile::tempdir().expect("temp folder");
+    series(temp.path());
+    write(
+        &temp.path().join("baende/01-band/manuskript/01-kapitel.md"),
+        "Gestern traf sie Hanne.\n",
+    );
+    assert_eq!(
+        new_names(temp.path(), "Hanne Quastenfels lachte.\n"),
+        ["Hanne Quastenfels"]
+    );
+    // The saved form of the open chapter does not confirm its own pair.
+    let temp = tempfile::tempdir().expect("temp folder");
+    series(temp.path());
+    assert_eq!(
+        new_names(temp.path(), "Gestern Quastenfels lachte.\n"),
+        ["Quastenfels"]
+    );
+}
+
+#[test]
 fn each_mark_has_the_date_of_its_scene_and_each_card_its_stand_there() {
     let temp = tempfile::tempdir().expect("temp folder");
     series(temp.path());

@@ -384,6 +384,7 @@ impl Chapter<'_> {
                 line,
                 message,
                 suggestion: None,
+                mention: None,
             });
         }
     }

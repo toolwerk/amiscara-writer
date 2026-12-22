@@ -18,7 +18,11 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use writer_core::{WriteRefusal, create_folder_below, replace_below};
-use writer_model::text::{line_starts, lines};
+use writer_index::{
+    DECISIONS_FILE, DECISIONS_FOLDER, EntryRef, MAX_DECISIONS, MAX_DECISIONS_BYTES,
+    MentionDecision, MentionPlace, read_decisions, render_decisions,
+};
+use writer_model::text::{fingerprint, line_print as line_fingerprint, line_starts, lines};
 use writer_model::{
     ALMANAC, BOOKS, MANUSCRIPT, MAX_MARKDOWN_BYTES, MAX_YAML_BYTES, ReadRefused, SERIES_FILE,
     SeriesFolder, Typography, one_line, read_series, read_text, yaml_quoted as quoted,
@@ -28,6 +32,7 @@ use yaml_rust2::scanner::TScalarStyle;
 
 use crate::consistency::{MAX_FINDINGS, check_consistency};
 use crate::finding::{Finding, Origin, Suggestion};
+use crate::mentions::check_mentions_in;
 use crate::names::check_names_in;
 use crate::style::check_style_in;
 use crate::time::check_time_in;
@@ -143,6 +148,8 @@ pub enum ReviewError {
     Suggestion,
     Read(String),
     Write(String),
+    /// `pruefung/erwaehnungen.yml` cannot be read, so it is not written over; the reason.
+    Decisions(String),
 }
 
 impl fmt::Display for ReviewError {
@@ -166,6 +173,10 @@ impl fmt::Display for ReviewError {
             Self::Suggestion => f.write_str("Diesen Vorschlag kann Writer nicht übernehmen."),
             Self::Read(reason) => write!(f, "Die Datei konnte nicht gelesen werden: {reason}"),
             Self::Write(reason) => write!(f, "Die Datei konnte nicht gesichert werden: {reason}"),
+            Self::Decisions(reason) => write!(
+                f,
+                "`{DECISIONS_FOLDER}/{DECISIONS_FILE}` ist nicht lesbar, Writer ändert die Datei nicht: {reason}"
+            ),
         }
     }
 }
@@ -260,6 +271,7 @@ pub fn run_findings(folder: &SeriesFolder, run: &ReviewRun) -> Vec<Finding> {
             Origin::Time => check_time_in(folder, &run.scope),
             Origin::Names => check_names_in(folder, &run.scope),
             Origin::Style => check_style_in(folder, &run.scope),
+            Origin::Mentions => check_mentions_in(folder, &run.scope),
             Origin::Typography => check_typography_in(folder, &run.scope),
         };
         findings.extend(
@@ -356,6 +368,76 @@ pub fn set_intended(root: &Path, mark: &IntendedMark, intended: bool) -> Result<
         }
     }
     write_store(root, &marks)
+}
+
+/// Remembers which entry the place `place` means, `None` for none, in
+/// `pruefung/erwaehnungen.yml` of the series in `root`; `file` is the chapter, relative to
+/// the series folder, as a hint for the author. A decision for the same place before is
+/// replaced. The index and the marks in the editor take it with their next update.
+///
+/// # Errors
+///
+/// [`ReviewError::Decisions`] if the file is there but cannot be read as the list Writer
+/// wrote, [`ReviewError::Full`] at [`MAX_DECISIONS`] decisions or beyond
+/// [`MAX_DECISIONS_BYTES`], [`ReviewError::Write`] if writing fails. Nothing is written
+/// then.
+pub fn decide_mention(
+    root: &Path,
+    place: &MentionPlace,
+    entry: Option<EntryRef>,
+    file: &str,
+) -> Result<(), ReviewError> {
+    let mut decisions = read_decisions(root).map_err(ReviewError::Decisions)?;
+    decisions.retain(|d| d.place != *place);
+    if decisions.len() >= MAX_DECISIONS {
+        return Err(ReviewError::Full);
+    }
+    decisions.push(MentionDecision {
+        place: place.clone(),
+        entry,
+        file: file.to_owned(),
+    });
+    write_decisions(root, &decisions)
+}
+
+/// Forgets the decision about `place`, so that it is a suggestion again; nothing happens
+/// without one.
+///
+/// # Errors
+///
+/// Like [`decide_mention`].
+pub fn forget_mention(root: &Path, place: &MentionPlace) -> Result<(), ReviewError> {
+    let mut decisions = read_decisions(root).map_err(ReviewError::Decisions)?;
+    let before = decisions.len();
+    decisions.retain(|d| d.place != *place);
+    if decisions.len() == before {
+        return Ok(());
+    }
+    write_decisions(root, &decisions)
+}
+
+fn write_decisions(root: &Path, decisions: &[MentionDecision]) -> Result<(), ReviewError> {
+    let text = render_decisions(decisions);
+    if text.len() as u64 > MAX_DECISIONS_BYTES {
+        return Err(ReviewError::Full);
+    }
+    let refused = |refusal: WriteRefusal| match refusal {
+        WriteRefusal::Link => ReviewError::Decisions("Eine Verknüpfung liegt im Weg.".to_owned()),
+        WriteRefusal::NotPlainFile => ReviewError::Decisions("Sie ist keine Datei.".to_owned()),
+        WriteRefusal::Failed(e) => ReviewError::Write(e.to_string()),
+    };
+    create_folder_below(root, Path::new(DECISIONS_FOLDER)).map_err(|refusal| match refusal {
+        WriteRefusal::NotPlainFile => {
+            ReviewError::Decisions(format!("`{DECISIONS_FOLDER}` ist kein Ordner."))
+        }
+        other => refused(other),
+    })?;
+    replace_below(
+        root,
+        &Path::new(DECISIONS_FOLDER).join(DECISIONS_FILE),
+        text.as_bytes(),
+    )
+    .map_err(refused)
 }
 
 /// Carries out the proposal `suggestion` of a finding about the file `path` (relative to
@@ -595,22 +677,6 @@ fn excerpt(line: &str) -> String {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line.to_owned(),
     }
-}
-
-/// FNV-1a over the bytes of `text`, as 16 hex digits. It only tells lines apart; it
-/// protects nothing.
-fn fingerprint(text: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in text.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("{hash:016x}")
-}
-
-/// The fingerprint of a line without blanks at its edges.
-fn line_fingerprint(line: &str) -> String {
-    fingerprint(line.trim())
 }
 
 /// The fingerprint of a whole file, see [`LineAnchor::file`].

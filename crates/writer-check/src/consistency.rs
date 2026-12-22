@@ -62,6 +62,7 @@ pub fn check_consistency(folder: &SeriesFolder) -> Vec<Finding> {
                 line: None,
                 message: "Der Tod liegt vor der Geburt.".to_owned(),
                 suggestion: None,
+                mention: None,
             });
             death = None;
             checked = false;
@@ -191,6 +192,7 @@ fn lifetime_date(
                     one_line(&e.0)
                 ),
                 suggestion: None,
+                mention: None,
             });
             None
         }
@@ -209,6 +211,7 @@ fn ages(dates: &Dates<'_>, entry: &Entry, life: &Life, path: &Path, findings: &m
             line: Some(line),
             message,
             suggestion,
+            mention: None,
         });
     };
     // Without a birth: the births each age allows, with their lines.
@@ -368,6 +371,7 @@ fn chapters(
                 line: Some(link.line),
                 message,
                 suggestion: None,
+                mention: None,
             });
         }
     }
@@ -427,6 +431,7 @@ fn events(folder: &SeriesFolder, lives: &HashMap<&str, Life>, findings: &mut Vec
                     line: None,
                     message,
                     suggestion: None,
+                    mention: None,
                 });
             }
         }

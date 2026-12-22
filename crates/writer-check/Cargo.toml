@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 writer-core = { path = "../writer-core" }
+writer-index = { path = "../writer-index" }
 writer-markdown = { path = "../writer-markdown" }
 writer-model = { path = "../writer-model" }
 yaml-rust2 = { version = "0.13", default-features = false }

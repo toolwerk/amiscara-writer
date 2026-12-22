@@ -310,6 +310,7 @@ fn word_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
                     named(entry)
                 ),
                 suggestion: None,
+                mention: None,
             })
         })
         .take(MAX_FINDINGS)
@@ -398,6 +399,7 @@ fn link_findings(folder: &SeriesFolder, scope: &ReviewScope) -> Vec<Finding> {
                 named(entry)
             ),
             suggestion: None,
+            mention: None,
         });
     }
     findings

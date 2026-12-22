@@ -515,7 +515,7 @@ do {
     else { fail("Zeitstrahl: Erwähnungen weichen ab: \(timeline.mentionProblem)") }
     // Mit gefülltem Index ist der Zeitstrahl ohne Warten derselbe.
     let atOnce = try loadTimelineAtOnce(path: seriesPath)
-    guard !timeline.mentionsPending, atOnce == timeline else {
+    guard !atOnce.mentionsPending, atOnce == timeline else {
         fail("Zeitstrahl ohne Warten weicht ab: \(atOnce.mentionsPending)")
     }
 } catch {

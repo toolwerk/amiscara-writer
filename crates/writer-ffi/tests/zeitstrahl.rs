@@ -250,6 +250,22 @@ fn an_empty_index_gives_the_timeline_at_once_and_the_mentions_follow() {
 
     let again = load_timeline_at_once_in(&path, Some(cache.path())).expect("at once again");
     assert_eq!(again, full);
+
+    // A filled index that is out of date is brought up to date before the timeline comes.
+    std::fs::write(
+        dir.path().join("baende/01-eins/manuskript/02.md"),
+        "Bo ging.\n",
+    )
+    .expect("second chapter");
+    let later = load_timeline_at_once_in(&path, Some(cache.path())).expect("at once later");
+    assert!(!later.mentions_pending);
+    let mentioned: Vec<_> = later
+        .items
+        .iter()
+        .filter(|item| item.mentioned_only == [0])
+        .filter_map(|item| item.chapter_file.as_deref())
+        .collect();
+    assert_eq!(mentioned, ["01.md", "02.md"]);
 }
 
 /// A series without chapters has nothing to wait for, and an index that cannot be used is

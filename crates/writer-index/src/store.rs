@@ -69,7 +69,7 @@ impl fmt::Display for IndexError {
         match self {
             Self::Location(why) => f.write_str(why),
             Self::Io(path, e) => write!(f, "{}: {e}", path.display()),
-            Self::Database(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => {
+            Self::Database(_) if self.is_busy() => {
                 f.write_str("Ein anderes Programm schreibt gerade am Index. Bitte erneut aufrufen.")
             }
             Self::Database(e) => write!(f, "Der Index lässt sich nicht lesen oder schreiben: {e}"),

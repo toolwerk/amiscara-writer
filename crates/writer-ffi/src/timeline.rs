@@ -260,11 +260,10 @@ pub fn load_timeline_at_once_in(
         return Ok(timeline_of(&folder, None));
     };
     // An index that cannot be opened is not pending: the timeline says why it is missing.
-    let mut index = match MentionIndex::open(cache_dir, &folder.root) {
-        Ok(index) => index,
-        // An index from before the write-ahead log that another program is building.
-        Err(e) if e.is_busy() => return Ok(timeline_with_mentions(&folder, &Mentions::later())),
-        Err(e) => return Ok(timeline_with_problem(&folder, e.to_string())),
+    let mut index = match open_index(cache_dir, &folder) {
+        Ok(Some(index)) => index,
+        Ok(None) => return Ok(timeline_with_mentions(&folder, &Mentions::later())),
+        Err(problem) => return Ok(timeline_with_problem(&folder, problem)),
     };
     let has_chapters = folder.books.iter().any(|book| !book.chapters.is_empty());
     // An index that cannot be read is not pending either; the update says why.
@@ -332,13 +331,21 @@ pub(crate) fn certain_mentions(
 ) -> Result<Mentions, String> {
     let cache_dir =
         cache_dir.ok_or_else(|| "Das System nennt keinen Ordner für den Index.".to_owned())?;
-    let mut index = match MentionIndex::open(cache_dir, &folder.root) {
-        Ok(index) => index,
-        // An index from before the write-ahead log that another program is building.
-        Err(e) if e.is_busy() => return Ok(Mentions::later()),
-        Err(e) => return Err(e.to_string()),
-    };
-    mentions_of(&mut index, folder, with_links, wait)
+    match open_index(cache_dir, folder)? {
+        Some(mut index) => mentions_of(&mut index, folder, with_links, wait),
+        None => Ok(Mentions::later()),
+    }
+}
+
+/// The index of `folder` in `cache_dir`; `None` if another program holds an index from
+/// before the write-ahead log alone while it builds it, so that it cannot even be read.
+/// Else why it cannot be opened.
+fn open_index(cache_dir: &Path, folder: &SeriesFolder) -> Result<Option<MentionIndex>, String> {
+    match MentionIndex::open(cache_dir, &folder.root) {
+        Ok(index) => Ok(Some(index)),
+        Err(e) if e.is_busy() => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// The certain mentions of `index` after updating it; wiki-links only `with_links`. If

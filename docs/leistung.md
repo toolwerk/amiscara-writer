@@ -243,4 +243,4 @@ Gemessen am 2026-12-22 auf demselben Mac, Release-Bau, Stand `0c6afe9` (auf `e29
 | Zeitstrahl (Index im Hintergrund) | 0,43 (0,42) | 0,5 |
 | Figurenverlauf (Index im Hintergrund) | 0,43 (0,43) | 0,5 |
 
-Alle übrigen Messpunkte blieben unter ihren Grenzen. Die Prüfung, ob der Index aktuell ist, liest nur eine Zeile des Index und kostet neben dem Laden der Reihe nichts Messbares.
+Alle übrigen Messpunkte blieben unter ihren Grenzen. Die Prüfung, ob der Index aktuell ist, bildet den Fingerabdruck aus Namen, Regeln und Entscheidungen und vergleicht ihn mit einer Zeile des Index; gegen einen Lauf ohne diese Prüfung ist sie nicht gemessen, Zeitstrahl und Figurenverlauf liegen aber auf dem Stand von vorher (0,40 bis 0,41 s).

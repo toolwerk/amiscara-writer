@@ -56,7 +56,7 @@ const schreibschutzFilter = EditorState.transactionFilter.of((tr) =>
 
 export function createEditor(parent: HTMLElement): BridgeEditor {
   let onDocChange = () => {};
-  let onCursorNames: (eintraege: readonly string[], sicher: boolean) => void = () => {};
+  let onCursorNames: (eintraege: readonly string[], sicher: boolean, datum?: string) => void = () => {};
   let onCursorNew: (name: string, art: NeueMarke["art"]) => void = () => {};
   // Die Regeln der Reihe gelten auch nach `setText`, das einen neuen State baut.
   let typografieStand: Typografie = TYPOGRAFIE_AUS;
@@ -89,7 +89,7 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     schreibmodus(),
     funde(),
     namen(
-      (eintraege, sicher) => onCursorNames(eintraege, sicher),
+      (eintraege, sicher, datum) => onCursorNames(eintraege, sicher, datum),
       (name, art) => onCursorNew(name, art),
     ),
     schreibschutzFilter,
@@ -176,8 +176,8 @@ export function createEditor(parent: HTMLElement): BridgeEditor {
     merkeStand(version) {
       view.dispatch({ effects: merkeStand.of(version) });
     },
-    setNamen(version, marken, karten, neue = []) {
-      view.dispatch({ effects: setzeNamen.of({ version, marken, karten, neue }) });
+    setNamen(version, marken, karten, neue = [], daten = []) {
+      view.dispatch({ effects: setzeNamen.of({ version, marken, karten, neue, daten }) });
     },
     onCursorNames(listener) {
       onCursorNames = listener;

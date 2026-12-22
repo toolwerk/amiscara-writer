@@ -1,6 +1,6 @@
 import { ChangeSet, type EditorState, type Extension, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, hoverTooltip, type Tooltip } from "@codemirror/view";
-import type { NamenKarte, NamenMarke, NeueMarke } from "./protocol";
+import type { KartenStand, NamenKarte, NamenMarke, NeueMarke } from "./protocol";
 
 /**
  * Erkannte Namen im Text: Die Hülle erkennt sie in einer Tipp-Pause im Text, den die Fläche
@@ -10,6 +10,10 @@ import type { NamenKarte, NamenMarke, NeueMarke } from "./protocol";
  * Beim Tippen wandern die Marken nur mit; eine Marke, in oder an der getippt wird, fällt
  * weg, bis die nächste Erkennung sie wieder bringt. Die Marken sind nur Klassen, der Text
  * ändert sich nie.
+ *
+ * Zu jeder Marke kommt das Datum der Szene, in der sie steht, als Text; die Karte zeigt dazu
+ * Alter und Verlaufswerte des Eintrags zu diesem Datum. Beim Tippen wandert das Datum mit der
+ * Marke, erst die nächste Erkennung bringt ein geändertes.
  *
  * Neue Namen, die der Almanach nicht kennt, kommen mit derselben Nachricht und stehen im
  * selben Set, gestrichelt. Steht der Cursor in einem, meldet die Fläche ihn der Hülle
@@ -26,15 +30,20 @@ type Namen = {
   staende: readonly Stand[];
   marken: DecorationSet;
   karten: ReadonlyMap<string, NamenKarte>;
-  /** Die Einträge der letzten Marke unter dem Cursor als Schlüssel, leer vor der ersten. */
+  /** Die Daten der Szenen als Text, auf die `KartenStand.datum` zeigt. */
+  daten: readonly string[];
+  /** Einträge und Datum der letzten Marke unter dem Cursor als Schlüssel, leer vor der ersten. */
   amCursor: string;
 };
 
 /** Ein neuer Name: wie ein Eintrag ihn hätte und als was er zuerst angeboten wird. */
 type NeuerName = { name: string; art: NeueMarke["art"] };
 
-/** Daten einer Marke, an der Dekoration gemerkt. Ein neuer Name hat keine Einträge. */
-type MarkenDaten = { eintraege: readonly string[]; sicher: boolean; neu?: NeuerName };
+/**
+ * Daten einer Marke, an der Dekoration gemerkt. Ein neuer Name hat keine Einträge. `datum` ist
+ * das Datum ihrer Szene als Text, nicht als Index, damit es auch nach der nächsten Nachricht stimmt.
+ */
+type MarkenDaten = { eintraege: readonly string[]; sicher: boolean; datum?: string; neu?: NeuerName };
 
 /** Merkt sich den Text als gemeldet unter `version`; die Antwort der Hülle bezieht sich darauf. */
 export const merkeStand = StateEffect.define<number>();
@@ -45,10 +54,12 @@ export const setzeNamen = StateEffect.define<{
   marken: readonly NamenMarke[];
   karten: readonly NamenKarte[];
   neue: readonly NeueMarke[];
+  daten: readonly string[];
 }>();
 
-function dekoration(marke: NamenMarke): Decoration {
+function dekoration(marke: NamenMarke, daten: readonly string[]): Decoration {
   const namen: MarkenDaten = { eintraege: marke.eintraege, sicher: marke.sicher };
+  if (marke.datum !== undefined && marke.datum < daten.length) namen.datum = daten[marke.datum];
   return Decoration.mark({ class: marke.sicher ? "cm-name" : "cm-name cm-name-vorschlag", namen });
 }
 
@@ -63,12 +74,14 @@ function daten(deko: Decoration): MarkenDaten {
 }
 
 const schluesselVon = (daten: MarkenDaten) =>
-  daten.neu ? `neu|${daten.neu.art}|${daten.neu.name}` : `${daten.sicher}|${daten.eintraege.join("\n")}`;
+  daten.neu
+    ? `neu|${daten.neu.art}|${daten.neu.name}`
+    : `${daten.sicher}|${daten.datum ?? ""}|${daten.eintraege.join("\n")}`;
 
 const namenFeld = StateField.define<Namen>({
-  create: () => ({ staende: [], marken: Decoration.none, karten: new Map(), amCursor: "" }),
+  create: () => ({ staende: [], marken: Decoration.none, karten: new Map(), daten: [], amCursor: "" }),
   update(namen, tr) {
-    let { staende, marken, karten, amCursor } = namen;
+    let { staende, marken, karten, daten, amCursor } = namen;
     if (tr.docChanged) {
       staende = staende.map((stand) => ({ version: stand.version, changes: stand.changes.compose(tr.changes) }));
       marken = marken.map(tr.changes);
@@ -89,7 +102,8 @@ const namenFeld = StateField.define<Namen>({
         const stand = staende.find((s) => s.version === effect.value.version);
         // Zu einem Text, den die Fläche nicht mehr kennt: verworfen.
         if (!stand) continue;
-        marken = markenAus(effect.value.marken, effect.value.neue, stand.changes, tr.state.doc.length);
+        daten = effect.value.daten;
+        marken = markenAus(effect.value.marken, effect.value.neue, daten, stand.changes, tr.state.doc.length);
         karten = new Map(effect.value.karten.map((karte) => [karte.schluessel, karte]));
         // Ältere Antworten sind damit überholt; derselbe Stand darf erneut kommen.
         staende = staende.filter((s) => s.version >= stand.version);
@@ -100,7 +114,7 @@ const namenFeld = StateField.define<Namen>({
       // Ohne Marke unter dem Cursor bleibt die letzte stehen.
       if (marke) amCursor = schluesselVon(marke.daten);
     }
-    return { staende, marken, karten, amCursor };
+    return { staende, marken, karten, daten, amCursor };
   },
   provide: (feld) => EditorView.decorations.from(feld, (namen) => namen.marken),
 });
@@ -112,6 +126,7 @@ const namenFeld = StateField.define<Namen>({
 function markenAus(
   liste: readonly NamenMarke[],
   neue: readonly NeueMarke[],
+  daten: readonly string[],
   changes: ChangeSet,
   laenge: number,
 ): DecorationSet {
@@ -130,7 +145,7 @@ function markenAus(
     const von = changes.mapPos(marke.von, 1);
     const bis = changes.mapPos(marke.bis, -1);
     if (von >= bis || bis > laenge) continue;
-    const deko = bekannt ? dekoration(marke as NamenMarke) : neueDekoration(marke as NeueMarke);
+    const deko = bekannt ? dekoration(marke as NamenMarke, daten) : neueDekoration(marke as NeueMarke);
     ranges.push(deko.range(von, bis));
   }
   return Decoration.set(ranges);
@@ -171,11 +186,50 @@ function neuDom(neu: NeuerName): HTMLElement {
   return huelle;
 }
 
+/** Der Stand von `karte` am Datum `datum` (Text), mit `liste` als den Daten der Nachricht. */
+function standAm(karte: NamenKarte, datum: string | undefined, liste: readonly string[]): KartenStand | undefined {
+  if (datum === undefined) return undefined;
+  return karte.staende?.find((stand) => liste[stand.datum] === datum);
+}
+
+/** „Stand am …“, das Alter und die Werte zum Datum als DOM, nur mit `textContent`. */
+function standDom(datum: string, stand: KartenStand): HTMLElement {
+  const teil = document.createElement("div");
+  teil.className = "cm-namenkarte-stand";
+  const kopf = document.createElement("div");
+  kopf.className = "cm-namenkarte-datum";
+  kopf.textContent = `Stand am ${datum}`;
+  teil.append(kopf);
+  if (stand.alter) {
+    const alter = document.createElement("div");
+    alter.className = "cm-namenkarte-alter";
+    alter.textContent = stand.alter;
+    teil.append(alter);
+  }
+  if (stand.werte.length > 0) {
+    const liste = document.createElement("dl");
+    for (const wert of stand.werte) {
+      const label = document.createElement("dt");
+      label.textContent = wert.aussage;
+      const inhalt = document.createElement("dd");
+      inhalt.textContent = wert.unsicher ? `${wert.wert} (unsicher)` : wert.wert;
+      liste.append(label, inhalt);
+    }
+    teil.append(liste);
+  }
+  return teil;
+}
+
 /**
  * Die Karteikarten zu einer Marke als DOM, nur mit `textContent`; zu einem neuen Namen der
- * Hinweis mit den Kürzeln. `null` ohne bekannte Karte.
+ * Hinweis mit den Kürzeln. `null` ohne bekannte Karte. Mit `liste`, den Daten der Nachricht,
+ * zeigt jede Karte ihren Stand am Datum der Marke, wenn sie dort einen hat.
  */
-export function karteDom(daten: MarkenDaten, karten: ReadonlyMap<string, NamenKarte>): HTMLElement | null {
+export function karteDom(
+  daten: MarkenDaten,
+  karten: ReadonlyMap<string, NamenKarte>,
+  liste: readonly string[] = [],
+): HTMLElement | null {
   if (daten.neu) return neuDom(daten.neu);
   const bekannte = daten.eintraege.map((s) => karten.get(s)).filter((k): k is NamenKarte => k !== undefined);
   if (bekannte.length === 0) return null;
@@ -206,16 +260,18 @@ export function karteDom(daten: MarkenDaten, karten: ReadonlyMap<string, NamenKa
       entwurf.textContent = "Entwurf";
       teil.append(entwurf);
     }
+    const stand = standAm(karte, daten.datum, liste);
+    if (stand && daten.datum !== undefined) teil.append(standDom(daten.datum, stand));
     if (karte.zeilen.length > 0) {
-      const liste = document.createElement("dl");
+      const felder = document.createElement("dl");
       for (const zeile of karte.zeilen) {
         const label = document.createElement("dt");
         label.textContent = zeile.label;
         const wert = document.createElement("dd");
         wert.textContent = zeile.wert;
-        liste.append(label, wert);
+        felder.append(label, wert);
       }
-      teil.append(liste);
+      teil.append(felder);
     }
     if (karte.text) {
       const text = document.createElement("p");
@@ -230,19 +286,20 @@ export function karteDom(daten: MarkenDaten, karten: ReadonlyMap<string, NamenKa
 const karteImHover = hoverTooltip((view, pos): Tooltip | null => {
   const marke = markeIn(view.state.field(namenFeld).marken, pos);
   if (!marke) return null;
-  const dom = karteDom(marke.daten, view.state.field(namenFeld).karten);
+  const feld = view.state.field(namenFeld);
+  const dom = karteDom(marke.daten, feld.karten, feld.daten);
   if (!dom) return null;
   return { pos: marke.von, end: marke.bis, above: true, create: () => ({ dom }) };
 });
 
 /**
  * Markierung der erkannten Namen mit Karteikarte beim Darüberfahren. `melde` bekommt die
- * Einträge der Marke unter dem Cursor, sobald es andere sind als zuletzt gemeldet, `meldeNeu`
+ * Einträge und das Datum der Marke unter dem Cursor, sobald es andere sind als zuletzt gemeldet, `meldeNeu`
  * ebenso einen neuen Namen; ohne Marke unter dem Cursor bleibt es still, die Karte der Hülle
  * bleibt dann stehen. Ein neuer Text (`load`) beginnt ohne gemeldete Marke.
  */
 export function namen(
-  melde: (eintraege: readonly string[], sicher: boolean) => void,
+  melde: (eintraege: readonly string[], sicher: boolean, datum?: string) => void,
   meldeNeu: (name: string, art: NeueMarke["art"]) => void = () => {},
 ): Extension {
   return [
@@ -255,7 +312,7 @@ export function namen(
       const marke = markeIn(jetzt.marken, update.state.selection.main.head);
       if (!marke) return;
       if (marke.daten.neu) meldeNeu(marke.daten.neu.name, marke.daten.neu.art);
-      else melde(marke.daten.eintraege, marke.daten.sicher);
+      else melde(marke.daten.eintraege, marke.daten.sicher, marke.daten.datum);
     }),
   ];
 }
@@ -288,8 +345,8 @@ export function nameAmCursor(state: EditorState): string | null {
 /** Alle Marken in der Reihenfolge des Textes (für Tests). */
 export function markenIn(
   state: EditorState,
-): { von: number; bis: number; eintraege: readonly string[]; sicher: boolean; neu?: NeuerName }[] {
-  const liste: { von: number; bis: number; eintraege: readonly string[]; sicher: boolean; neu?: NeuerName }[] = [];
+): ({ von: number; bis: number } & MarkenDaten)[] {
+  const liste: ({ von: number; bis: number } & MarkenDaten)[] = [];
   state.field(namenFeld).marken.between(0, state.doc.length, (von, bis, deko) => {
     liste.push({ von, bis, ...daten(deko) });
   });

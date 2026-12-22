@@ -7,7 +7,7 @@ function fakeEditor() {
   let text = "";
   let selection = { cursor: 0, anchor: 0 };
   let listener = () => {};
-  let cursorListener: (eintraege: readonly string[], sicher: boolean) => void = () => {};
+  let cursorListener: (eintraege: readonly string[], sicher: boolean, datum?: string) => void = () => {};
   let neuListener: (name: string, art: "figure" | "place") => void = () => {};
   let amCursor: string | null = null;
   const editor = {
@@ -39,11 +39,11 @@ function fakeEditor() {
     },
     merkeStand: vi.fn(),
     setNamen: vi.fn(),
-    onCursorNames: (next: (eintraege: readonly string[], sicher: boolean) => void) => {
+    onCursorNames: (next: (eintraege: readonly string[], sicher: boolean, datum?: string) => void) => {
       cursorListener = next;
     },
-    cursorAnName(eintraege: string[], sicher: boolean) {
-      cursorListener(eintraege, sicher);
+    cursorAnName(eintraege: string[], sicher: boolean, datum?: string) {
+      cursorListener(eintraege, sicher, datum);
     },
     onCursorNew: (next: (name: string, art: "figure" | "place") => void) => {
       neuListener = next;
@@ -384,9 +384,18 @@ describe("names und cursorNames", () => {
   test("reicht die Namen an den Editor und meldet nichts", () => {
     const { editor, sent, bridge } = setup();
     bridge.receive({ type: "names", version: 3, marken, karten, neue });
-    expect(editor.setNamen).toHaveBeenCalledWith(3, marken, karten, neue);
+    expect(editor.setNamen).toHaveBeenCalledWith(3, marken, karten, neue, []);
     vi.runAllTimers();
     expect(sent).toEqual([]);
+  });
+
+  test("reicht die Daten der Szenen und die Stände an den Editor", () => {
+    const { editor, bridge } = setup();
+    const datiert = [{ ...marken[0], datum: 1 }];
+    const mitStand = [{ ...karten[0], staende: [{ datum: 1, alter: "Alter 31", werte: [{ aussage: "Beruf", wert: "Rätin", unsicher: true }] }] }];
+    const daten = ["1488", "2. April 1488"];
+    bridge.receive({ type: "names", version: 3, marken: datiert, karten: mitStand, neue, daten });
+    expect(editor.setNamen).toHaveBeenCalledWith(3, datiert, mitStand, neue, daten);
   });
 
   test("meldet falsche Namen als Fehler und ändert nichts", () => {
@@ -420,5 +429,11 @@ describe("names und cursorNames", () => {
     const { editor, sent } = setup();
     editor.cursorAnName(["place:a", "place:b"], false);
     expect(sent).toEqual([{ type: "cursorNames", eintraege: ["place:a", "place:b"], sicher: false }]);
+  });
+
+  test("meldet mit den Einträgen das Datum der Szene als Text", () => {
+    const { editor, sent } = setup();
+    editor.cursorAnName(["figure:merle"], true, "2. April 1488");
+    expect(sent).toEqual([{ type: "cursorNames", eintraege: ["figure:merle"], sicher: true, datum: "2. April 1488" }]);
   });
 });

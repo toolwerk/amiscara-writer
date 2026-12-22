@@ -1,5 +1,5 @@
 /** Version der Brücke zwischen Editor-Fläche und Hülle. */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 /** Zulässige Werte der Typografie-Regeln einer Reihe. */
 export const ANFUEHRUNGSZEICHEN = ["aus", "deutsch", "franzoesisch", "schweizerisch"] as const;
@@ -51,6 +51,25 @@ export type NamenMarke = {
   eintraege: string[];
   /** Genau ein Eintrag ist gemeint; sonst ein Vorschlag. */
   sicher: boolean;
+  /** Index in `daten` der Nachricht: das Datum der Szene, in der die Marke steht; fehlt ohne lesbares Datum. */
+  datum?: number;
+};
+
+/** Ein Wert aus dem Verlauf eines Eintrags, der zum Datum gilt. */
+export type KartenWert = {
+  aussage: string;
+  wert: string;
+  /** Der Wert gilt zum Datum vielleicht noch nicht oder nicht mehr. */
+  unsicher?: boolean;
+};
+
+/** Was die Karteikarte eines Eintrags zu einem Datum zeigt. */
+export type KartenStand = {
+  /** Index in `daten` der Nachricht. */
+  datum: number;
+  /** Das Alter einer Figur als ganze Zeile, etwa „Alter 31“ oder „verstorben“. */
+  alter?: string;
+  werte: KartenWert[];
 };
 
 /** Eine Zeile einer Karteikarte: ein ausgefülltes Feld des Eintrags. */
@@ -68,9 +87,11 @@ export type NamenKarte = {
   zeilen: KartenZeile[];
   /** Anfang des Freitexts. */
   text?: string;
+  /** Was die Karte zu den Daten zeigt, an denen der Eintrag eine Marke hat. */
+  staende?: KartenStand[];
 };
 
-/** Mehr Marken und mehr Karten nimmt die Fläche in einer Nachricht nicht an. */
+/** Mehr Marken, Karten, Daten und Stände nimmt die Fläche in einer Nachricht nicht an. */
 export const MAX_NAMEN = 20000;
 
 /** Arten, als die ein neuer Name zuerst angeboten wird. */
@@ -119,9 +140,11 @@ export type HostMessage =
   /**
    * Erkannte Namen im Text der Version `version` (aus `text` oder 0 nach `load`), dazu die
    * neuen Namen, die der Almanach nicht kennt. Ersetzt die bisherigen Marken; seither
-   * getippte Änderungen verschieben sie, berührte entfallen.
+   * getippte Änderungen verschieben sie, berührte entfallen. `daten` sind die Daten der
+   * Szenen als Text, auf die `NamenMarke.datum` und `KartenStand.datum` zeigen; ohne gibt es
+   * keine Stände.
    */
-  | { type: "names"; version: number; marken: NamenMarke[]; karten: NamenKarte[]; neue: NeueMarke[] }
+  | { type: "names"; version: number; marken: NamenMarke[]; karten: NamenKarte[]; neue: NeueMarke[]; daten?: string[] }
   /** Fragt nach dem Namen am Cursor; die Antwort ist `nameAtCursor` mit derselben `anfrage`. */
   | { type: "askName"; anfrage: number };
 
@@ -132,8 +155,12 @@ export type EditorMessage =
   /** `cursor` ist der Kopf, `anchor` der Anker der Hauptauswahl, in UTF-16-Einheiten. */
   | { type: "text"; version: number; text: string; cursor: number; anchor: number }
   | { type: "error"; message: string }
-  /** Der Cursor steht in oder an einem erkannten Namen mit anderen Einträgen als zuletzt gemeldet. */
-  | { type: "cursorNames"; eintraege: string[]; sicher: boolean }
+  /**
+   * Der Cursor steht in oder an einem erkannten Namen mit anderen Einträgen oder in einer Szene
+   * mit anderem Datum als zuletzt gemeldet. `datum` ist das Datum der Szene als Text, wie in
+   * `daten`; fehlt ohne lesbares Datum.
+   */
+  | { type: "cursorNames"; eintraege: string[]; sicher: boolean; datum?: string }
   /** Der Cursor steht in oder an einem neuen Namen, einem anderen als zuletzt gemeldet. */
   | { type: "cursorNew"; name: string; art: NeueMarke["art"] }
   /**
@@ -171,6 +198,7 @@ export function parseHostMessage(raw: unknown): ParseResult {
     marken,
     karten,
     neue,
+    daten,
     anfrage,
   } = value as Record<string, unknown>;
   if (typeof type !== "string") {
@@ -240,11 +268,16 @@ export function parseHostMessage(raw: unknown): ParseResult {
       if (!isInteger(version) || version < 0) {
         return { error: "names braucht version als ganze Zahl ab 0" };
       }
-      const gelesen = parseNamen(marken, karten);
+      if (daten !== undefined && (!isStringList(daten) || daten.length > MAX_NAMEN)) {
+        return { error: `names braucht daten als Liste von höchstens ${MAX_NAMEN} Strings` };
+      }
+      const gelesen = parseNamen(marken, karten, daten?.length ?? 0);
       if ("error" in gelesen) return gelesen;
       const gelesenNeue = parseNeue(neue);
       if ("error" in gelesenNeue) return gelesenNeue;
-      return { message: { type, version, ...gelesen, neue: gelesenNeue.neue } };
+      const nachricht: Extract<HostMessage, { type: "names" }> = { type, version, ...gelesen, neue: gelesenNeue.neue };
+      if (daten !== undefined) nachricht.daten = [...daten];
+      return { message: nachricht };
     }
     case "askName":
       if (!isInteger(anfrage) || anfrage < 0) {
@@ -295,9 +328,14 @@ function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((eintrag) => typeof eintrag === "string");
 }
 
+/** Ein Index in `daten` mit `anzahl` Einträgen. */
+const istDatum = (value: unknown, anzahl: number): value is number =>
+  isInteger(value) && value >= 0 && value < anzahl;
+
 function parseNamen(
   marken: unknown,
   karten: unknown,
+  daten: number,
 ): { marken: NamenMarke[]; karten: NamenKarte[] } | { error: string } {
   if (!Array.isArray(marken) || !Array.isArray(karten)) {
     return { error: "names braucht marken und karten als Liste" };
@@ -308,7 +346,7 @@ function parseNamen(
   const gelesen: NamenMarke[] = [];
   for (const marke of marken as unknown[]) {
     if (!isObject(marke)) return { error: "names braucht jede Marke als Objekt" };
-    const { von, bis, eintraege, sicher } = marke;
+    const { von, bis, eintraege, sicher, datum } = marke;
     if (!isInteger(von) || !isInteger(bis) || von < 0 || bis <= von) {
       return { error: "names braucht von und bis als ganze Zahlen mit 0 ≤ von < bis" };
     }
@@ -316,12 +354,18 @@ function parseNamen(
       return { error: "names braucht eintraege als nicht leere Liste von Strings" };
     }
     if (typeof sicher !== "boolean") return { error: "names braucht sicher als Boolean" };
-    gelesen.push({ von, bis, eintraege: [...eintraege], sicher });
+    if (datum !== undefined && !istDatum(datum, daten)) {
+      return { error: "names braucht datum einer Marke als Index in daten" };
+    }
+    const gelesenMarke: NamenMarke = { von, bis, eintraege: [...eintraege], sicher };
+    if (datum !== undefined) gelesenMarke.datum = datum;
+    gelesen.push(gelesenMarke);
   }
   const gelesenKarten: NamenKarte[] = [];
+  let staendeGesamt = 0;
   for (const karte of karten as unknown[]) {
     if (!isObject(karte)) return { error: "names braucht jede Karte als Objekt" };
-    const { schluessel, name, art, entwurf, zeilen, text } = karte;
+    const { schluessel, name, art, entwurf, zeilen, text, staende } = karte;
     if (typeof schluessel !== "string" || typeof name !== "string" || typeof art !== "string") {
       return { error: "names braucht schluessel, name und art einer Karte als String" };
     }
@@ -340,9 +384,44 @@ function parseNamen(
     const gelesenKarte: NamenKarte = { schluessel, name, art, zeilen: gelesenZeilen };
     if (entwurf !== undefined) gelesenKarte.entwurf = entwurf;
     if (text !== undefined) gelesenKarte.text = text;
+    if (staende !== undefined) {
+      if (!Array.isArray(staende)) return { error: "names braucht staende als Liste" };
+      staendeGesamt += staende.length;
+      if (staendeGesamt > MAX_NAMEN) return { error: `names nimmt höchstens ${MAX_NAMEN} Stände` };
+      const gelesenStaende = parseStaende(staende, daten);
+      if ("error" in gelesenStaende) return gelesenStaende;
+      gelesenKarte.staende = gelesenStaende.staende;
+    }
     gelesenKarten.push(gelesenKarte);
   }
   return { marken: gelesen, karten: gelesenKarten };
+}
+
+function parseStaende(staende: unknown[], daten: number): { staende: KartenStand[] } | { error: string } {
+  const gelesen: KartenStand[] = [];
+  for (const stand of staende) {
+    if (!isObject(stand)) return { error: "names braucht jeden Stand als Objekt" };
+    const { datum, alter, werte } = stand;
+    if (!istDatum(datum, daten)) return { error: "names braucht datum eines Stands als Index in daten" };
+    if (alter !== undefined && typeof alter !== "string") return { error: "names braucht alter als String" };
+    if (!Array.isArray(werte)) return { error: "names braucht werte eines Stands als Liste" };
+    const gelesenWerte: KartenWert[] = [];
+    for (const wert of werte as unknown[]) {
+      if (!isObject(wert) || typeof wert.aussage !== "string" || typeof wert.wert !== "string") {
+        return { error: "names braucht jeden Wert mit aussage und wert als String" };
+      }
+      if (wert.unsicher !== undefined && typeof wert.unsicher !== "boolean") {
+        return { error: "names braucht unsicher als Boolean" };
+      }
+      const gelesenWert: KartenWert = { aussage: wert.aussage, wert: wert.wert };
+      if (wert.unsicher !== undefined) gelesenWert.unsicher = wert.unsicher;
+      gelesenWerte.push(gelesenWert);
+    }
+    const gelesenStand: KartenStand = { datum, werte: gelesenWerte };
+    if (alter !== undefined) gelesenStand.alter = alter;
+    gelesen.push(gelesenStand);
+  }
+  return { staende: gelesen };
 }
 
 function parseNeue(neue: unknown): { neue: NeueMarke[] } | { error: string } {
